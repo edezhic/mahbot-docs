@@ -371,6 +371,7 @@ pub fn documents() -> &'static [Document] {
         DOCX_ENDNOTE_STORY,
         DOCX_HIDDEN_RUN,
         DOCX_COMMENT_THREAD,
+        DOCX_SYMBOL_RUNS,
         XLSX_COMMENT_CELL,
         PPTX_COMMENT_SLIDE,
         XLSX_PRINT_AREA_HEADER,
@@ -1486,6 +1487,21 @@ pub const DOCX_COMMENT_THREAD: Document = Document {
     layout: Layout::PagesClaimed,
     blank: &[],
     not_shown: &["comments: the reference prints no comment, its anchor or its text"],
+    engine_computed: &[],
+};
+
+/// A Word document whose runs draw mapped legacy symbols beside ordinary text, with a symbol-face
+/// bullet whose level text is the Wingdings check-mark slot.
+pub const DOCX_SYMBOL_RUNS: Document = Document {
+    id: "docx/symbol-runs",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_symbol_runs),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
     engine_computed: &[],
 };
 

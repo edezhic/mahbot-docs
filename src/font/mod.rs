@@ -71,6 +71,7 @@ pub(crate) mod shape;
 // the choice of one face for each unit of a run — the tie-break that makes the same set of faces
 // draw the same picture.
 mod carried;
+pub(crate) mod name;
 pub mod set;
 mod system;
 

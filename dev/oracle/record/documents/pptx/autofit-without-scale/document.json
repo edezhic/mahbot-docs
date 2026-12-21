@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-f30ba7d5112d450bdf32f8eb116ec15723592c45a394cad7dfda83e2b5b44a32",
+  "shape": "sha256-b2ec08457e87e8e0163a89047eb02b3f53190ce1fd2b090e3251a7c8af9202a0",
   "id": "pptx/autofit-without-scale",
   "format": "pptx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "This text is far too",
+            "runs": [
+              {
+                "text": "This text is far too",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 73.049,
             "y_pt": 83.906,
             "size_pt": 14.995,
@@ -47,6 +53,12 @@
           },
           {
             "text": "long to fit the small",
+            "runs": [
+              {
+                "text": "long to fit the small",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 73.049,
             "y_pt": 98.306,
             "size_pt": 14.995,
@@ -60,6 +72,12 @@
           },
           {
             "text": "frame on the slide",
+            "runs": [
+              {
+                "text": "frame on the slide",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 73.049,
             "y_pt": 112.706,
             "size_pt": 14.995,
@@ -73,6 +91,12 @@
           },
           {
             "text": "in one or two lines.",
+            "runs": [
+              {
+                "text": "in one or two lines.",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 73.049,
             "y_pt": 127.106,
             "size_pt": 14.995,

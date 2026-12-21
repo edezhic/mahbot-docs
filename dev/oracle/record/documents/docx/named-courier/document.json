@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-c27e41d15b2b8cb6ac3f469f9d9837c258df5c2d8e3327180fd5827356d59456",
+  "shape": "sha256-03621924732330f9d67ecdffa6f9a0c0b9c22c765555d30e7719623785c5d930",
   "id": "docx/named-courier",
   "format": "docx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "A paragraph long enough to reach",
+            "runs": [
+              {
+                "text": "A paragraph long enough to reach",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 85.301,
             "size_pt": 16.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "the end of its column and break",
+            "runs": [
+              {
+                "text": "the end of its column and break",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 103.451,
             "size_pt": 16.0,
@@ -60,6 +72,12 @@
           },
           {
             "text": "where the face's own advances",
+            "runs": [
+              {
+                "text": "where the face's own advances",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 121.601,
             "size_pt": 16.0,
@@ -73,6 +91,12 @@
           },
           {
             "text": "put the break, so a page states",
+            "runs": [
+              {
+                "text": "put the break, so a page states",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 139.751,
             "size_pt": 16.0,
@@ -86,6 +110,12 @@
           },
           {
             "text": "whether the counterpart keeps",
+            "runs": [
+              {
+                "text": "whether the counterpart keeps",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 157.901,
             "size_pt": 16.0,
@@ -99,6 +129,12 @@
           },
           {
             "text": "the family's metrics: every line",
+            "runs": [
+              {
+                "text": "the family's metrics: every line",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 176.051,
             "size_pt": 16.0,
@@ -112,6 +148,12 @@
           },
           {
             "text": "here is measured in the face",
+            "runs": [
+              {
+                "text": "here is measured in the face",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 194.201,
             "size_pt": 16.0,
@@ -125,6 +167,12 @@
           },
           {
             "text": "that stands in for the one",
+            "runs": [
+              {
+                "text": "that stands in for the one",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 212.351,
             "size_pt": 16.0,
@@ -138,6 +186,12 @@
           },
           {
             "text": "named.",
+            "runs": [
+              {
+                "text": "named.",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 230.501,
             "size_pt": 16.0,
@@ -151,6 +205,12 @@
           },
           {
             "text": "A paragraph long enough to reach the end of",
+            "runs": [
+              {
+                "text": "A paragraph long enough to reach the end of",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 244.501,
             "size_pt": 11.0,
@@ -164,6 +224,12 @@
           },
           {
             "text": "its column and break where the face's own",
+            "runs": [
+              {
+                "text": "its column and break where the face's own",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 256.951,
             "size_pt": 11.0,
@@ -177,6 +243,12 @@
           },
           {
             "text": "advances put the break, so a page states",
+            "runs": [
+              {
+                "text": "advances put the break, so a page states",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 269.401,
             "size_pt": 11.0,
@@ -190,6 +262,12 @@
           },
           {
             "text": "whether the counterpart keeps the family's",
+            "runs": [
+              {
+                "text": "whether the counterpart keeps the family's",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 281.851,
             "size_pt": 11.0,
@@ -203,6 +281,12 @@
           },
           {
             "text": "metrics: every line here is measured in the",
+            "runs": [
+              {
+                "text": "metrics: every line here is measured in the",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 294.301,
             "size_pt": 11.0,
@@ -216,6 +300,12 @@
           },
           {
             "text": "face that stands in for the one named.",
+            "runs": [
+              {
+                "text": "face that stands in for the one named.",
+                "face": "CourierNewPSMT"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 306.751,
             "size_pt": 11.0,

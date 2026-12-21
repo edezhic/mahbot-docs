@@ -891,6 +891,10 @@ fn own_entry(id: &str) -> crate::oracle::record::DocumentRecord {
                     .iter()
                     .map(|line| LineRecord {
                         text: line.text.clone(),
+                        runs: vec![crate::oracle::record::RunRecord {
+                            text: line.text.clone(),
+                            face: "Carlito".to_string(),
+                        }],
                         x_pt: line.x_pt,
                         y_pt: line.y_pt,
                         size_pt: line.size_pt,

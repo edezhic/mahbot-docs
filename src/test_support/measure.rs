@@ -114,6 +114,7 @@ impl Program {
             Options {
                 kerning: false,
                 ligatures: false,
+                missing: false,
                 direction: Direction::Rtl,
             },
             &Work::new(),

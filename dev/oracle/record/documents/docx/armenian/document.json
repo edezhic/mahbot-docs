@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
+  "shape": "sha256-603e778393df5d98e203bb941a016fd6b57106683aa94ad19b6cbe74ab80a01f",
   "id": "docx/armenian",
   "format": "docx",
   "direct": false,
@@ -63,6 +63,12 @@
         "lines": [
           {
             "text": "Հայերենվերնագիր",
+            "runs": [
+              {
+                "text": "Հայերենվերնագիր",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 86.251,
             "size_pt": 16.0,
@@ -76,6 +82,16 @@
           },
           {
             "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word ԱԲԳԴԶԷԹԺԻԼԽԾԿՀՁՃ",
+            "runs": [
+              {
+                "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word ",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "ԱԲԳԴԶԷԹԺԻԼԽԾԿՀՁՃ",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 99.301,
             "size_pt": 10.0,
@@ -89,6 +105,16 @@
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,ՄՅՆՇՈՉՊՋ",
+            "runs": [
+              {
+                "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "ՄՅՆՇՈՉՊՋ",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 110.851,
             "size_pt": 10.0,
@@ -102,6 +128,16 @@
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.ՌՎՏՐՑՒՓՔ",
+            "runs": [
+              {
+                "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "ՌՎՏՐՑՒՓՔ",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 122.401,
             "size_pt": 10.0,
@@ -115,6 +151,16 @@
           },
           {
             "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word  stands in aՕՖՙ՜՞՟բգդզէժլծհ",
+            "runs": [
+              {
+                "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "ՕՖՙ՜՞՟բգդզէժլծհ",
+                "face": "NotoSansArmenian-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 133.951,
             "size_pt": 10.0,
@@ -128,6 +174,16 @@
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, whichձճմշչջռտ",
+            "runs": [
+              {
+                "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "ձճմշչջռտ",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 145.501,
             "size_pt": 10.0,
@@ -141,6 +197,16 @@
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The wordւօֆև։֊֍",
+            "runs": [
+              {
+                "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "ւօֆև։֊֍",
+                "face": "NotoSansArmenian-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 157.051,
             "size_pt": 10.0,
@@ -154,6 +220,16 @@
           },
           {
             "text": "֏ﬓﬔﬕﬖﬗ stands in a line of Latin prose, which breaks at its spaces. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "֏ﬓﬔﬕﬖﬗ",
+                "face": "NotoSansArmenian-Regular"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 168.601,
             "size_pt": 10.0,
@@ -167,6 +243,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 180.151,
             "size_pt": 10.0,
@@ -180,6 +262,12 @@
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 191.701,
             "size_pt": 10.0,
@@ -193,6 +281,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 203.251,
             "size_pt": 10.0,
@@ -206,6 +300,12 @@
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 214.801,
             "size_pt": 10.0,
@@ -219,6 +319,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 226.351,
             "size_pt": 10.0,
@@ -232,6 +338,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 237.901,
             "size_pt": 10.0,
@@ -245,6 +357,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 249.451,
             "size_pt": 10.0,
@@ -258,6 +376,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 261.001,
             "size_pt": 10.0,
@@ -271,6 +395,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 272.551,
             "size_pt": 10.0,
@@ -284,6 +414,12 @@
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 284.101,
             "size_pt": 10.0,
@@ -297,6 +433,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 295.651,
             "size_pt": 10.0,
@@ -310,6 +452,12 @@
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 307.201,
             "size_pt": 10.0,
@@ -323,6 +471,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 318.751,
             "size_pt": 10.0,
@@ -336,6 +490,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 330.301,
             "size_pt": 10.0,
@@ -349,6 +509,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 341.851,
             "size_pt": 10.0,
@@ -362,6 +528,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 353.401,
             "size_pt": 10.0,
@@ -375,6 +547,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 364.951,
             "size_pt": 10.0,
@@ -388,6 +566,12 @@
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 376.501,
             "size_pt": 10.0,
@@ -401,6 +585,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 388.051,
             "size_pt": 10.0,
@@ -414,6 +604,12 @@
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 399.601,
             "size_pt": 10.0,
@@ -427,6 +623,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 411.151,
             "size_pt": 10.0,
@@ -440,6 +642,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 422.701,
             "size_pt": 10.0,
@@ -453,6 +661,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 434.251,
             "size_pt": 10.0,
@@ -466,6 +680,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 445.801,
             "size_pt": 10.0,
@@ -479,6 +699,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 457.351,
             "size_pt": 10.0,
@@ -492,6 +718,12 @@
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 468.901,
             "size_pt": 10.0,
@@ -505,6 +737,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 480.451,
             "size_pt": 10.0,
@@ -518,6 +756,12 @@
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 492.001,
             "size_pt": 10.0,
@@ -531,6 +775,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 503.551,
             "size_pt": 10.0,
@@ -544,6 +794,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 515.101,
             "size_pt": 10.0,
@@ -557,6 +813,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 526.651,
             "size_pt": 10.0,
@@ -570,6 +832,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 538.201,
             "size_pt": 10.0,
@@ -583,6 +851,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 549.751,
             "size_pt": 10.0,
@@ -596,6 +870,12 @@
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 561.301,
             "size_pt": 10.0,
@@ -609,6 +889,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 572.851,
             "size_pt": 10.0,
@@ -622,6 +908,12 @@
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 584.401,
             "size_pt": 10.0,
@@ -635,6 +927,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 595.951,
             "size_pt": 10.0,
@@ -648,6 +946,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 607.501,
             "size_pt": 10.0,
@@ -661,6 +965,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 619.051,
             "size_pt": 10.0,
@@ -674,6 +984,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 630.601,
             "size_pt": 10.0,
@@ -687,6 +1003,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 642.151,
             "size_pt": 10.0,
@@ -700,6 +1022,12 @@
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 653.701,
             "size_pt": 10.0,
@@ -713,6 +1041,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 665.251,
             "size_pt": 10.0,
@@ -726,6 +1060,12 @@
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 676.801,
             "size_pt": 10.0,
@@ -739,6 +1079,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 688.351,
             "size_pt": 10.0,
@@ -752,6 +1098,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 699.901,
             "size_pt": 10.0,
@@ -765,6 +1117,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 711.451,
             "size_pt": 10.0,
@@ -778,6 +1136,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 723.001,
             "size_pt": 10.0,
@@ -791,6 +1155,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 734.551,
             "size_pt": 10.0,
@@ -804,6 +1174,12 @@
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 746.101,
             "size_pt": 10.0,
@@ -817,6 +1193,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 757.651,
             "size_pt": 10.0,
@@ -830,6 +1212,12 @@
           },
           {
             "text": "Page 1 of 2",
+            "runs": [
+              {
+                "text": "Page 1 of 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,
@@ -857,6 +1245,12 @@
         "lines": [
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.901,
             "size_pt": 10.0,
@@ -870,6 +1264,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 92.451,
             "size_pt": 10.0,
@@ -883,6 +1283,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 104.001,
             "size_pt": 10.0,
@@ -896,6 +1302,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 115.551,
             "size_pt": 10.0,
@@ -909,6 +1321,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 127.101,
             "size_pt": 10.0,
@@ -922,6 +1340,12 @@
           },
           {
             "text": "The second heading",
+            "runs": [
+              {
+                "text": "The second heading",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 144.001,
             "size_pt": 16.0,
@@ -935,6 +1359,16 @@
           },
           {
             "text": "Հայերենվերնագիր ............................................................................................................................................ 1",
+            "runs": [
+              {
+                "text": "Հայերենվերնագիր",
+                "face": "DejaVuSans"
+              },
+              {
+                "text": " ............................................................................................................................................ 1",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 157.051,
             "size_pt": 10.0,
@@ -948,6 +1382,12 @@
           },
           {
             "text": "The second heading.................................................................................................................................................. 2",
+            "runs": [
+              {
+                "text": "The second heading.................................................................................................................................................. 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 168.601,
             "size_pt": 10.0,
@@ -961,6 +1401,12 @@
           },
           {
             "text": "Page 2 of 2",
+            "runs": [
+              {
+                "text": "Page 2 of 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,

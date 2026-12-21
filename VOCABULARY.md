@@ -5,11 +5,12 @@ embedded at build time (`include_str!`) and read through `src/vocabulary.rs`. Th
 vocabulary but assets: `assets/NotoSans-Regular.ttf` is the writer's own face, and `assets/fonts/`
 holds the rest of the set the crate carries — the four members of each metric-compatible counterpart
 (Liberation Serif, Liberation Sans, Liberation Mono, Carlito and Caladea), the face of each script
-group, and the math face. All are embedded the same way and drawn with only after the faces the
-document and the machine supply have been tried — `src/font/set.rs` is the one statement of that
-order, and `src/font/carried.rs` of which face stands in for a family the set does not hold. Each copy
-carries its licence beside it (`NotoSans-LICENSE.txt` beside the Noto Sans faces,
-`NotoSansMath-LICENSE.txt` beside the math one, `DejaVu-LICENSE.txt` beside DejaVu Sans,
+group, the math face, and the two Unicode symbol faces that draw the legacy symbol table's targets.
+All are embedded the same way and drawn with only after the faces the document and the machine supply
+have been tried — `src/font/set.rs` is the one statement of that order, and `src/font/carried.rs` of
+which face stands in for a family the set does not hold. Each copy carries its licence beside it
+(`NotoSans-LICENSE.txt` beside the Noto Sans faces, `NotoSansMath-LICENSE.txt` beside the math one,
+`NotoSansSymbols-LICENSE.txt` beside the two symbol faces, `DejaVu-LICENSE.txt` beside DejaVu Sans,
 `Liberation-LICENSE.txt` and `Carlito-LICENSE.txt` beside the two families under the open font
 licence, and `Caladea-LICENSE.txt` beside the one under Apache), and the programs the layout's width
 tables are measured from are recorded, with their licences and notice files, in

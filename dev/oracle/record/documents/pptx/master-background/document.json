@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-83564f61a21aacc513f435bf43dc4f24a70896a8bf8fe7086ae3332371e6d76f",
+  "shape": "sha256-5c904c5379599f3ea565f12a850097f4fb459c18d4362bf61a922603fdcef03b",
   "id": "pptx/master-background",
   "format": "pptx",
   "direct": true,
@@ -36,6 +36,12 @@
         "lines": [
           {
             "text": "Existing slide",
+            "runs": [
+              {
+                "text": "Existing slide",
+                "face": "Helvetica-Bold"
+              }
+            ],
             "x_pt": 73.077,
             "y_pt": 121.55,
             "size_pt": 39.997,
@@ -49,6 +55,16 @@
           },
           {
             "text": "• Existing body",
+            "runs": [
+              {
+                "text": "• ",
+                "face": "OpenSymbol"
+              },
+              {
+                "text": "Existing body",
+                "face": "Helvetica"
+              }
+            ],
             "x_pt": 73.077,
             "y_pt": 167.301,
             "size_pt": 20.013,
@@ -62,6 +78,12 @@
           },
           {
             "text": "Master bar",
+            "runs": [
+              {
+                "text": "Master bar",
+                "face": "Helvetica"
+              }
+            ],
             "x_pt": 43.058,
             "y_pt": 251.717,
             "size_pt": 11.991,
@@ -75,6 +97,12 @@
           },
           {
             "text": "Layout bar",
+            "runs": [
+              {
+                "text": "Layout bar",
+                "face": "Helvetica"
+              }
+            ],
             "x_pt": 43.058,
             "y_pt": 330.463,
             "size_pt": 11.991,
@@ -88,6 +116,12 @@
           },
           {
             "text": "1",
+            "runs": [
+              {
+                "text": "1",
+                "face": "Helvetica"
+              }
+            ],
             "x_pt": 637.002,
             "y_pt": 391.635,
             "size_pt": 18.0,
@@ -322,7 +356,7 @@
     "not_metric_compatible": [
       {
         "face": "OpenSymbol",
-        "reason": "the reference draws its bullet glyphs in it; it substitutes nothing"
+        "reason": "the reference draws a symbol glyph in it; it substitutes nothing"
       }
     ],
     "without_metric_substitute": [

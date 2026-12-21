@@ -196,8 +196,8 @@ impl Entry {
         Self {
             key: family.to_lowercase(),
             postscript_key: postscript.to_lowercase(),
-            folded: fold(&family),
-            postscript_folded: fold(postscript),
+            folded: crate::font::name::fold_face(&family),
+            postscript_folded: crate::font::name::fold_face(postscript),
             file,
             index,
             source,
@@ -638,7 +638,7 @@ impl Faces {
         // displaced by a looser one — and each pass asks the predicate [`Entry::is_named`] composes,
         // so the face chosen here and the face an answer says drew the name are one comparison.
         let key = name.to_lowercase();
-        let folded = fold(name);
+        let folded = crate::font::name::fold_face(name);
         if let Some(index) = self.best_where(|entry| entry.states(&key), bold, italic) {
             return Some(Matched::Stated(index));
         }
@@ -678,7 +678,8 @@ impl Faces {
         if name.is_empty() {
             return false;
         }
-        entry.is_named(&name.to_lowercase(), &fold(name)) || entry.is_counterpart_of(name)
+        entry.is_named(&name.to_lowercase(), &crate::font::name::fold_face(name))
+            || entry.is_counterpart_of(name)
     }
 
     /// The best of `held` for a requested weight and slant, or nothing when the set holds none.
@@ -762,9 +763,10 @@ struct Kept {
     /// Each order, holding only the run's own faces: the pools it walks after them are the ranking of
     /// its script and style, shared by every order of that script and style.
     orders: Vec<Candidates>,
-    /// The decision made for a unit, by the order it was made in and the unit's characters: what the
-    /// walk answered, kept while the count the vocabulary states allows.
-    decisions: BTreeMap<(usize, Vec<char>), Decision>,
+    /// The decision made for a unit, by the order it was made in, whether it was a placeholder run,
+    /// and the unit's characters: what the walk answered, kept while the count the vocabulary states
+    /// allows.
+    decisions: BTreeMap<(usize, bool, Vec<char>), Decision>,
     /// What each family a run states means to [`Faces::say`], by the spelling stated: a run says one
     /// family on every unit, so the name's lookup forms and what the set holds under them are worked
     /// out once for the document rather than once for each unit.
@@ -957,7 +959,7 @@ impl Kept {
                 .collect::<Vec<_>>()
                 .into();
             Said {
-                folded: fold(&stripped),
+                folded: crate::font::name::fold_face(&stripped),
                 held: keyed.len() > embedded.len(),
                 holds: !keyed.is_empty(),
                 embedded,
@@ -1292,6 +1294,7 @@ fn ligature(face: &Face, characters: &[char]) -> Formed {
         shape::Options {
             kerning: false,
             ligatures: true,
+            missing: false,
             // The direction the code runs in, which is what decides which glyph of a cursive pair
             // carries the attachment.
             direction: characters
@@ -1415,6 +1418,9 @@ pub(crate) struct Run<'a> {
     pub ligatures: bool,
     /// Letter spacing, in points, added after each character's own advance.
     pub letter_spacing_pt: f64,
+    /// Whether every character is a placeholder box: the run draws its face's missing glyph and
+    /// names no character as undrawn.
+    pub missing: bool,
 }
 
 /// The name a run states for `slot`: its own, else the run's Latin name, which is what a run that
@@ -1437,29 +1443,6 @@ fn default_family(slot: Slot) -> &'static str {
         Slot::EastAsian => FALLBACK_EAST_ASIAN_FAMILY,
         Slot::Latin | Slot::Complex => DEFAULT_FAMILY,
     }
-}
-
-/// A name with the differences a file's `/BaseFont` and a face's own family disagree on removed:
-/// case, punctuation, and a trailing style word. `SongtiSC-Regular` and `Songti SC` fold alike, which
-/// is what lets a file's name find the face a machine installs under another spelling.
-fn fold(name: &str) -> String {
-    let mut folded: String = name
-        .chars()
-        .filter(|character| character.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
-    for style in [
-        "regular", "book", "roman", "bold", "italic", "oblique", "light", "medium", "black",
-        "heavy", "thin",
-    ] {
-        if let Some(rest) = folded.strip_suffix(style)
-            && !rest.is_empty()
-        {
-            folded.truncate(rest.len());
-            break;
-        }
-    }
-    folded
 }
 
 /// How well a face's weight and slant answer the run's: the exact member first, then the regular one,
@@ -1528,6 +1511,92 @@ fn stand_in_for(name: &str, slot: Slot) -> Option<&'static str> {
 }
 
 impl Faces {
+    /// The face the set holds under `name` that draws a symbol slot, and the character it draws: the
+    /// slot's own private-use code when the face maps it, else the mapped character.
+    ///
+    /// Only a face the name itself answers is tried: no counterpart or class stand-in is used, and a
+    /// face that cannot be read is passed over and named through `events`.
+    pub(crate) fn symbol_face_holding(
+        &self,
+        name: &str,
+        slot: u8,
+        mapped: char,
+        bold: bool,
+        italic: bool,
+        events: &mut Vec<Event>,
+    ) -> Option<(String, char)> {
+        let slot_character = crate::symbols::slot_char(slot);
+        self.symbol_face_pick(name, bold, italic, events, |face| {
+            if places(face, slot_character) {
+                Some(slot_character)
+            } else if places(face, mapped) {
+                Some(mapped)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The family of the face the set holds under `name` that draws `character`, or `None`.
+    pub(crate) fn symbol_face_holding_char(
+        &self,
+        name: &str,
+        character: char,
+        bold: bool,
+        italic: bool,
+        events: &mut Vec<Event>,
+    ) -> Option<String> {
+        self.symbol_face_pick(name, bold, italic, events, |face| {
+            places(face, character).then_some(character)
+        })
+        .map(|(family, _)| family)
+    }
+
+    /// The first face the set holds under `name` that `pick` answers a character for, with that
+    /// character. The document's own faces come first, then the rest, each style-ranked as a named
+    /// lookup is; no counterpart or class stand-in is used.
+    fn symbol_face_pick(
+        &self,
+        name: &str,
+        bold: bool,
+        italic: bool,
+        events: &mut Vec<Event>,
+        mut pick: impl FnMut(&Face) -> Option<char>,
+    ) -> Option<(String, char)> {
+        let key = name.to_lowercase();
+        let folded = crate::font::name::fold_face(name);
+        let mut candidates: Vec<usize> = (0..self.entries.len())
+            .filter(|index| self.entries[*index].is_named(&key, &folded))
+            .collect();
+        candidates.sort_by_key(|index| {
+            let entry = &self.entries[*index];
+            (
+                entry.source != Source::Document,
+                style_rank(entry, bold, italic),
+            )
+        });
+        self.with_kept(|kept| {
+            for index in candidates {
+                let entry = &self.entries[index];
+                match kept.face(self, index) {
+                    Ok(face) => {
+                        if let Some(character) = pick(&face) {
+                            return Some((entry.family().to_owned(), character));
+                        }
+                    }
+                    Err(error) => push(
+                        events,
+                        Event::Untrusted {
+                            name: entry.label().to_owned(),
+                            form: error.to_string(),
+                        },
+                    ),
+                }
+            }
+            None
+        })
+    }
+
     /// The faces a run naming `name` tries first, in the order the choice tries them: the document's
     /// own copies of the family, then — for a name the engine chose for itself — the copy the crate
     /// carries rather than whatever the machine installed under that name, or, for a name the
@@ -1698,6 +1767,19 @@ impl Faces {
             pool.sort_by(|a, b| self.compare(*a, *b, preference, script, bold, italic));
             order.extend(pool);
         }
+        // The carried symbol faces are reached only after every ordinary face, in their stated order
+        // and stable within each family. A document's own face of one of those names is not a
+        // carried face and keeps its ordinary place.
+        order.sort_by_key(|index| {
+            let entry = &self.entries[*index];
+            if entry.source != Source::Carried {
+                return 0;
+            }
+            carried::SYMBOLS
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(entry.family()))
+                .map_or(0, |rank| rank.saturating_add(1))
+        });
         order
     }
 
@@ -1805,7 +1887,7 @@ impl Faces {
         let slot = unicode::slot(characters[unit.range.start]);
         let named = named_for(run.named, slot);
         let id = self.order(kept, named, slot, unit.script, run.bold, run.italic);
-        let key = (id, characters[unit.range.clone()].to_vec());
+        let key = (id, run.missing, characters[unit.range.clone()].to_vec());
         let (chosen, held) = if let Some(decision) = kept.decisions.get(&key).cloned() {
             for event in &decision.said {
                 push(events, event.clone());
@@ -1814,7 +1896,15 @@ impl Faces {
         } else {
             let first = events.len();
             let candidates = kept.orders[id].clone();
-            let (reached, cut) = self.walk(kept, &candidates, characters, unit, work, events);
+            let (reached, cut) = self.walk(
+                kept,
+                &candidates,
+                characters,
+                unit,
+                work,
+                events,
+                run.missing,
+            );
             // A walk the page's bound cut short is not a decision the rest of the document can be
             // answered from, so only a walk that reached the end of the order is kept.
             if !cut && kept.decisions.len() < vocabulary().render.face_decisions_max {
@@ -1832,7 +1922,14 @@ impl Faces {
             }
         };
         let Some(index) = chosen else {
-            return (None, characters[unit.range.clone()].to_vec());
+            return (
+                None,
+                if run.missing {
+                    Vec::new()
+                } else {
+                    characters[unit.range.clone()].to_vec()
+                },
+            );
         };
         let entry = &self.entries[index];
         self.say(
@@ -1845,7 +1942,11 @@ impl Faces {
             events,
         );
         let held = held.unwrap_or_else(|| kept.face(self, index));
-        let missing = Self::missing(&held, entry, characters, unit, events);
+        let missing = if run.missing {
+            Vec::new()
+        } else {
+            Self::missing(&held, entry, characters, unit, events)
+        };
         (Some(index), missing)
     }
 
@@ -1858,6 +1959,10 @@ impl Faces {
     /// it. A unit no candidate places at all is drawn in the first candidate that can be read, as its
     /// missing glyph: a page shows the box an editor shows rather than a hole, and the characters it
     /// stands for are named.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one unit's walk: the keep, candidates, characters, unit, budget, events and whether it is a placeholder"
+    )]
     fn walk(
         &self,
         kept: &mut Kept,
@@ -1866,7 +1971,28 @@ impl Faces {
         unit: &shape::Unit,
         work: &mut usize,
         events: &mut Vec<Event>,
+        missing: bool,
     ) -> (Option<Asked>, bool) {
+        if missing {
+            for index in candidates
+                .named
+                .iter()
+                .chain(candidates.ranking.iter())
+                .copied()
+            {
+                if let Ok(held) = kept.face(self, index) {
+                    return (
+                        Some(Asked {
+                            index,
+                            held: Ok(held),
+                            placed: 0,
+                        }),
+                        false,
+                    );
+                }
+            }
+            return (None, false);
+        }
         let total = unit.range.len();
         let mut best: Option<Asked> = None;
         let mut readable: Option<usize> = None;
@@ -2190,6 +2316,7 @@ impl Faces {
         let options = Options {
             kerning: run.kerning,
             ligatures: run.ligatures,
+            missing: run.missing,
             direction: if line.level.is_multiple_of(2) {
                 Direction::Ltr
             } else {
@@ -2789,6 +2916,7 @@ mod tests {
             kerning: false,
             ligatures: false,
             letter_spacing_pt: 0.0,
+            missing: false,
         }
     }
 
@@ -3264,6 +3392,7 @@ mod tests {
         let spaced = faces.draw(
             &Run {
                 letter_spacing_pt: 2.0,
+                missing: false,
                 ..run("ab", &Named::default())
             },
             10.0,
@@ -3828,5 +3957,114 @@ mod tests {
                 (0, 5, Some("न्दी".to_owned())),
             ]
         );
+    }
+
+    #[test]
+    fn an_unreadable_symbol_face_is_named_untrusted() {
+        let mut bytes = Builder::new("Wingdings")
+            .glyph(1, 500, &SQUARE_OUTLINE)
+            .map('a', 1)
+            .build();
+        let tables = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+        let mut cmap = None;
+        for index in 0..tables {
+            let entry = 12 + index * 16;
+            if &bytes[entry..entry + 4] == b"cmap" {
+                let offset = u32::from_be_bytes(
+                    bytes[entry + 8..entry + 12]
+                        .try_into()
+                        .expect("a table offset"),
+                ) as usize;
+                cmap = Some(offset);
+            }
+        }
+        let offset = cmap.expect("the builder states a cmap table");
+        bytes[offset + 2..offset + 4].fill(0);
+        let faces = Faces::of(vec![bytes]);
+        let mut events = Vec::new();
+        assert_eq!(
+            faces.symbol_face_holding("Wingdings", 0xFE, '\u{2611}', false, false, &mut events,),
+            None,
+            "an unreadable face draws nothing"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Untrusted { .. })),
+            "the unreadable symbol face is named: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_named_symbol_face_is_found_by_the_slot_it_draws() {
+        let font = Builder::new("Symbol Fixture")
+            .glyph(1, 500, &SQUARE_OUTLINE)
+            .map('\u{F0FE}', 1)
+            .build();
+        let faces = Faces::of(vec![font]).document();
+        assert_eq!(
+            faces.symbol_face_holding(
+                "Symbol Fixture",
+                0xFE,
+                '\u{2611}',
+                false,
+                false,
+                &mut Vec::new(),
+            ),
+            Some(("Symbol Fixture".to_owned(), '\u{F0FE}')),
+            "the face places the slot it maps"
+        );
+        assert_eq!(
+            faces.symbol_face_holding(
+                "Symbol Fixture",
+                0xFD,
+                '\u{2611}',
+                false,
+                false,
+                &mut Vec::new(),
+            ),
+            None,
+            "the face states no glyph for that slot"
+        );
+    }
+
+    #[test]
+    fn a_machine_face_named_like_a_carried_symbol_face_keeps_its_place() {
+        let faces = Faces::of(vec![
+            face("Noto Sans Symbols", "abc").build(),
+            face("Zzz Test", "abc").build(),
+        ]);
+        let order = faces.ranked("Common", false, false);
+        let position = |family: &str| {
+            order
+                .iter()
+                .position(|index| faces.entries[*index].family() == family)
+                .unwrap_or_else(|| panic!("{family} is in the set"))
+        };
+        assert!(
+            position("Noto Sans Symbols") < position("Zzz Test"),
+            "a machine face named like a carried symbol face is not demoted"
+        );
+    }
+
+    #[test]
+    fn carried_symbol_faces_rank_after_the_ordinary_faces() {
+        let faces = Faces::carried();
+        let order = faces.ranked("Common", false, false);
+        let position = |family: &str| {
+            order
+                .iter()
+                .position(|index| faces.entries[*index].family() == family)
+                .unwrap_or_else(|| panic!("{family} is in the carried set"))
+        };
+        let dejavu = position("DejaVu Sans");
+        let math = position("Noto Sans Math");
+        let symbols2 = position("Noto Sans Symbols 2");
+        let symbols = position("Noto Sans Symbols");
+        assert!(
+            symbols2 > dejavu && symbols2 > math,
+            "Symbols 2 ranks after the ordinary symbol faces"
+        );
+        assert!(symbols > symbols2, "Symbols ranks after Symbols 2");
     }
 }

@@ -764,10 +764,31 @@ struct Styles {
     /// is an entry this reader could not read — the value the cell has is then shown under a
     /// mark rather than as a display.
     cell_xfs: Vec<Option<u32>>,
+    /// The `fontId` of each `cellXfs` entry, in order, resolved like `cell_xfs`.
+    cell_fonts: Vec<Option<u32>>,
+    /// Declared font names by id, in `<fonts>` order; `None` for a font stating no name.
+    fonts: Vec<Option<String>>,
     /// Whether the workbook's formats were there to read and no table came back: the part is
     /// missing, will not parse, or declares a format but no cell format to name it from. Every
     /// cell then shows the value it has under a mark, not one of a workbook declaring no format.
     lost: bool,
+}
+
+impl Styles {
+    /// The font name a cell's style names, or `None` when the style or the font states none.
+    fn font_name(&self, style: Style) -> Option<&str> {
+        let index = match style {
+            Style::Index(index) => index,
+            Style::None => 0,
+            Style::Unread => return None,
+        };
+        let font = match self.cell_fonts.get(index) {
+            Some(font) => (*font)?,
+            None if index == 0 && !self.lost => 0,
+            None => return None,
+        };
+        self.fonts.get(font as usize)?.as_deref()
+    }
 }
 
 /// Parse `xl/styles.xml`. [`PartFault::Malformed`] when it cannot be read as XML;
@@ -785,14 +806,17 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
     // Whether a chunk of the part is not valid UTF-8 and was skipped: the formats around it are
     // read, and the caller names the hole with the part.
     let mut lost_chunk = false;
-    // The base styles a cell format may inherit from, and the cell formats as the three things
-    // each declares: its own `numFmtId`, the base style it names, whether it applies it.
+    // The base styles a cell format may inherit from, and the cell formats as the things each
+    // declares: its own `numFmtId` and `fontId`, the base style it names, and whether it applies
+    // the number format and the font.
     let mut base_xfs: Vec<Option<u32>> = Vec::new();
-    let mut cell_xfs: Vec<(Option<u32>, Base, bool)> = Vec::new();
+    let mut base_fonts: Vec<Option<u32>> = Vec::new();
+    let mut cell_xfs: Vec<CellXf> = Vec::new();
+    let mut fonts: Vec<Option<String>> = Vec::new();
     // Whether the stylesheet declares any format at all — a `numFmt` (a malformed one is still
     // a format the workbook claims), a cell-format list, or a base-style list.
     let mut declares_formats = false;
-    let (mut in_cell_xfs, mut in_base_xfs) = (false, false);
+    let (mut in_fonts, mut in_cell_xfs, mut in_base_xfs) = (false, false, false);
     loop {
         let event = match step(&mut reader, &mut buffer) {
             Step::Event(event) => event,
@@ -822,6 +846,11 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
                     event.local_name().as_ref(),
                 ) {
                     (Some("spreadsheetml"), "styleSheet") => part.kind_seen(),
+                    (Some("spreadsheetml"), "fonts") => in_fonts = true,
+                    (Some("spreadsheetml"), "font") if in_fonts => fonts.push(None),
+                    (Some("spreadsheetml"), "name") if in_fonts => {
+                        set_font_name(scopes, &event, &mut fonts);
+                    }
                     (Some("spreadsheetml"), "cellXfs") => {
                         in_cell_xfs = true;
                         declares_formats = true;
@@ -835,7 +864,14 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
                         add_num_fmt(scopes, &event, &mut num_fmts);
                     }
                     (Some("spreadsheetml"), "xf") if in_cell_xfs || in_base_xfs => {
-                        collect_xf(scopes, &event, in_cell_xfs, &mut cell_xfs, &mut base_xfs);
+                        collect_xf(
+                            scopes,
+                            &event,
+                            in_cell_xfs,
+                            &mut cell_xfs,
+                            &mut base_xfs,
+                            &mut base_fonts,
+                        );
                     }
                     _ => {}
                 }
@@ -846,6 +882,10 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
                     event.local_name().as_ref(),
                 ) {
                     (Some("spreadsheetml"), "styleSheet") => part.kind_seen(),
+                    (Some("spreadsheetml"), "font") if in_fonts => fonts.push(None),
+                    (Some("spreadsheetml"), "name") if in_fonts => {
+                        set_font_name(scopes, &event, &mut fonts);
+                    }
                     (Some("spreadsheetml"), "cellXfs" | "cellStyleXfs") => {
                         declares_formats = true;
                     }
@@ -854,7 +894,14 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
                         add_num_fmt(scopes, &event, &mut num_fmts);
                     }
                     (Some("spreadsheetml"), "xf") if in_cell_xfs || in_base_xfs => {
-                        collect_xf(scopes, &event, in_cell_xfs, &mut cell_xfs, &mut base_xfs);
+                        collect_xf(
+                            scopes,
+                            &event,
+                            in_cell_xfs,
+                            &mut cell_xfs,
+                            &mut base_xfs,
+                            &mut base_fonts,
+                        );
                     }
                     _ => {}
                 }
@@ -864,6 +911,7 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
                     scopes.namespace(event.name().as_ref()),
                     event.local_name().as_ref(),
                 ) {
+                    (Some("spreadsheetml"), "fonts") => in_fonts = false,
                     (Some("spreadsheetml"), "cellXfs") => in_cell_xfs = false,
                     (Some("spreadsheetml"), "cellStyleXfs") => in_base_xfs = false,
                     _ => {}
@@ -889,55 +937,93 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
     }
     // A cell format declaring no format of its own and not applying it shows the one its base
     // style holds. Resolving here keeps every cell lookup a plain index into `cell_xfs`.
-    let cell_xfs = cell_xfs
+    let (cell_xfs, cell_fonts) = cell_xfs
         .into_iter()
-        .map(|(own, base, applies)| match (own, base) {
-            // The inherited format cannot be read (the base style's declaration is unreadable,
-            // or its `xfId` is not one to place), so the entry reads as underivable.
-            (Some(0), Base::Unread) if !applies => None,
-            (Some(0), Base::Index(base)) if !applies => base_xfs
-                .get(base as usize)
-                .copied()
-                // A base list that does not hold the entry the format names: entry 0
-                // stands for the schema's default base style, which is `General`, while
-                // a later entry the list does not hold leaves the format underivable.
-                .unwrap_or_else(|| (base == 0).then_some(0)),
-            // A format that applies its own declaration keeps it, even when that
-            // declaration is `General` (`numFmtId` 0): the format claims the format it
-            // shows, so it is not handed the base style's.
-            (own, _) => own,
+        .map(|xf| {
+            (
+                inherit_xf(xf.num_fmt, xf.base, xf.applies_number, &base_xfs),
+                inherit_xf(xf.font, xf.base, xf.applies_font, &base_fonts),
+            )
         })
-        .collect();
+        .unzip();
     Ok((
         Styles {
             num_fmts,
             cell_xfs,
+            cell_fonts,
+            fonts,
             lost: false,
         },
         lost_chunk,
     ))
 }
 
-/// Record an `xf`: a cell format (`numFmtId`, the base style it inherits from and
-/// whether it applies the format it declares — only the three together decide what
-/// a cell shows) or, before `cellXfs`, a base style's own `numFmtId`.
+/// Resolve one `cellXfs` declaration against the base styles: a declaration naming the default and
+/// not applying it inherits its base style's, while one applying its own keeps it even when that is
+/// the default.
+fn inherit_xf(own: Option<u32>, base: Base, applies: bool, bases: &[Option<u32>]) -> Option<u32> {
+    match (own, base) {
+        // The inherited value cannot be read (the base style's declaration is unreadable, or its
+        // `xfId` is not one to place), so the entry reads as underivable.
+        (Some(0), Base::Unread) if !applies => None,
+        (Some(0), Base::Index(base)) if !applies => bases
+            .get(base as usize)
+            .copied()
+            // A base list that does not hold the entry the format names: entry 0 stands for the
+            // schema's default base style, while a later entry the list does not hold leaves the
+            // value underivable.
+            .unwrap_or_else(|| (base == 0).then_some(0)),
+        // A format that applies its own declaration keeps it, even when that declaration is the
+        // default: the format claims what it shows, so it is not handed the base style's.
+        (own, _) => own,
+    }
+}
+
+/// One `cellXfs` entry as the stylesheet states it: its number format and font, the base style it
+/// inherits from, and whether it applies each.
+struct CellXf {
+    num_fmt: Option<u32>,
+    font: Option<u32>,
+    base: Base,
+    applies_number: bool,
+    applies_font: bool,
+}
+
+/// Record an `xf`: a cell format (`numFmtId`, `fontId`, the base style it inherits from and whether
+/// it applies the number format and the font — only these together decide what a cell shows) or,
+/// before `cellXfs`, a base style's own `numFmtId` and `fontId`.
 fn collect_xf(
     scopes: &Scopes,
     event: &BytesStart<'_>,
     in_cell_xfs: bool,
-    cell_xfs: &mut Vec<(Option<u32>, Base, bool)>,
+    cell_xfs: &mut Vec<CellXf>,
     base_xfs: &mut Vec<Option<u32>>,
+    base_fonts: &mut Vec<Option<u32>>,
 ) {
     if in_cell_xfs {
-        cell_xfs.push((
-            xf_num_fmt_id(scopes, event),
-            xf_base_id(scopes, event),
-            attr(scopes, event, "applyNumberFormat")
+        cell_xfs.push(CellXf {
+            num_fmt: xf_num_fmt_id(scopes, event),
+            font: xf_font_id(scopes, event),
+            base: xf_base_id(scopes, event),
+            applies_number: attr(scopes, event, "applyNumberFormat")
                 .as_deref()
                 .is_some_and(is_true),
-        ));
+            applies_font: attr(scopes, event, "applyFont")
+                .as_deref()
+                .is_some_and(is_true),
+        });
     } else {
         base_xfs.push(xf_num_fmt_id(scopes, event));
+        base_fonts.push(xf_font_id(scopes, event));
+    }
+}
+
+/// Record a `<name val="..."/>` inside `<fonts>`: the name of the font entry being read.
+fn set_font_name(scopes: &Scopes, event: &BytesStart<'_>, fonts: &mut [Option<String>]) {
+    if let Some(name) = attr(scopes, event, "val")
+        && let Some(font) = fonts.last_mut()
+    {
+        *font = Some(unescaped_x_string(&name).into_owned());
     }
 }
 
@@ -960,6 +1046,15 @@ fn add_num_fmt(scopes: &Scopes, event: &BytesStart<'_>, formats: &mut HashMap<u3
 /// entry whose own format this reader cannot read.
 fn xf_num_fmt_id(scopes: &Scopes, event: &BytesStart<'_>) -> Option<u32> {
     match attr(scopes, event, "numFmtId") {
+        None => Some(0),
+        Some(id) => id.trim().parse().ok(),
+    }
+}
+
+/// The `fontId` an `xf` declares: `Some(0)`, the default font, when it declares none, and `None`
+/// when the attribute is there and does not parse.
+fn xf_font_id(scopes: &Scopes, event: &BytesStart<'_>) -> Option<u32> {
+    match attr(scopes, event, "fontId") {
         None => Some(0),
         Some(id) => id.trim().parse().ok(),
     }
@@ -2207,8 +2302,11 @@ impl Link {
 
 /// A cell's value as this reader shows it.
 struct Shown {
-    /// The text the cell's line carries: always one line ([`one_line`]).
+    /// The text the cell's line carries, mapped through its symbol face and folded to one line.
     text: String,
+    /// The text before symbol mapping changed it, when it did, so a hyperlink caption can still be
+    /// compared with what the file states.
+    raw: Option<String>,
     /// How `text` stands to the value, which is the mark its line carries.
     kind: Mark,
 }
@@ -2231,7 +2329,8 @@ impl Shown {
     /// workbook wrote may carry a break of its own.
     fn displayed(text: String) -> Self {
         Self {
-            text: one_line(text),
+            text,
+            raw: None,
             kind: Mark::Displayed,
         }
     }
@@ -2239,7 +2338,8 @@ impl Shown {
     /// The value as the file states it, its escape undone, under the stored-value mark.
     fn stored(text: String) -> Self {
         Self {
-            text: one_line(text),
+            text,
+            raw: None,
             kind: Mark::Stored,
         }
     }
@@ -2248,7 +2348,8 @@ impl Shown {
     /// states no text for it, so the line must not say it did.
     fn computed_stored(text: String) -> Self {
         Self {
-            text: one_line(text),
+            text,
+            raw: None,
             kind: Mark::ComputedStored,
         }
     }
@@ -2451,7 +2552,9 @@ fn render_lines(
             // reading would otherwise drop is still read.
             let caption = link.display.as_deref().filter(|caption| {
                 !caption.is_empty()
-                    && cell.shown().map(|shown| shown.text.as_str()) != Some(*caption)
+                    && cell.shown().is_none_or(|shown| {
+                        shown.text != *caption && shown.raw.as_deref() != Some(*caption)
+                    })
             });
             if let Some(caption) = caption {
                 text.push_str(&note(
@@ -2716,10 +2819,13 @@ impl Cell {
             Some((sheet.cell(column, row)?, sheet.spill(column, row)))
         });
         let (computed, spill) = held.map_or((None, None), |(cell, spill)| (Some(cell), spill));
-        let (shown, marks) = match computed.and_then(|cell| self.computed(cell, spill, book)) {
+        let (mut shown, marks) = match computed.and_then(|cell| self.computed(cell, spill, book)) {
             Some(parts) => parts,
             None => (self.value(book), String::new()),
         };
+        if let Some(shown) = &mut shown {
+            self.fold_shown(shown, book);
+        }
         // The formula half reads a shared formula's follower into the text it stands for, so its
         // own text is the one printed; the part's text stands where the engine holds none. Either
         // way it is the workbook's own text like a value, and it is printed on the cell's line, so
@@ -2758,6 +2864,45 @@ impl Cell {
             held,
             marks,
         })
+    }
+
+    /// The cell's symbol family and the spelling its font states, when its font names one of the
+    /// legacy symbol faces.
+    fn symbol_face<'a>(&self, book: &'a Book<'_>) -> Option<(&'a str, &'static str)> {
+        let name = book.styles.font_name(self.style)?;
+        let family = crate::symbols::symbols().family(name)?;
+        Some((name, family))
+    }
+
+    /// Map `shown` through the cell's legacy symbol face and fold it to one line, keeping the
+    /// unmapped text when mapping changed it.
+    fn fold_shown(&self, shown: &mut Shown, book: Book<'_>) {
+        let raw = std::mem::take(&mut shown.text);
+        let (folded, kept) = match self.symbol_face(&book) {
+            Some((name, family)) => {
+                let mapped = crate::symbols::symbols().reading_run_family(name, family, &raw);
+                if mapped == raw {
+                    (one_line(raw), None)
+                } else {
+                    (one_line(mapped), Some(raw))
+                }
+            }
+            None => (one_line(raw), None),
+        };
+        shown.text = folded;
+        shown.raw = kept;
+    }
+
+    /// A cell text as its line shows it: mapped through the cell's legacy symbol face when it names
+    /// one, then made one line.
+    fn fold_text(&self, text: String, book: Book<'_>) -> String {
+        let text = match self.symbol_face(&book) {
+            Some((name, family)) => {
+                crate::symbols::symbols().reading_run_family(name, family, &text)
+            }
+            None => text,
+        };
+        one_line(text)
     }
 
     /// What the formula half makes of one cell: the value its line shows and the marks that
@@ -2812,7 +2957,10 @@ impl Cell {
             && !same_value(value, stated_value)
         {
             marks.push_str(&match &stated {
-                Some(shown) => note("xlsx_cell_states", &[("value", &shown.text)]),
+                Some(shown) => {
+                    let text = self.fold_text(shown.text.clone(), book);
+                    note("xlsx_cell_states", &[("value", &text)])
+                }
                 None => mark("xlsx_cell_states_nothing").to_owned(),
             });
         }

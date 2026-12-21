@@ -6,6 +6,16 @@ use std::path::Path;
 
 use crate::render::{Faces, Item, Page, Rendered};
 
+/// One unknown-symbol mark a line carries: its byte span in the line's text and the face and printed
+/// code it names.
+#[derive(Clone, Debug)]
+pub struct MarkedSymbolMark {
+    pub start: usize,
+    pub end: usize,
+    pub face: String,
+    pub code: String,
+}
+
 /// One text line the renderer drew, with what the page itself holds for it.
 #[derive(Clone, Debug)]
 pub struct MarkedLine {
@@ -16,6 +26,7 @@ pub struct MarkedLine {
     pub width_pt: f64,
     pub colour: [f64; 3],
     pub order: u32,
+    pub symbol_marks: Vec<MarkedSymbolMark>,
 }
 
 /// One picture the renderer drew, with its place in the page's paint order.
@@ -155,6 +166,16 @@ fn marks_of(page: &Page, index: usize, picture_over_budget: bool) -> PageMarks {
             width_pt: detail.width_pt,
             colour: detail.colour,
             order: detail.order,
+            symbol_marks: detail
+                .symbol_marks
+                .into_iter()
+                .map(|mark| MarkedSymbolMark {
+                    start: mark.start,
+                    end: mark.end,
+                    face: mark.face,
+                    code: mark.code,
+                })
+                .collect(),
         });
     }
     PageMarks {

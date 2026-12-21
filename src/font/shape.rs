@@ -230,6 +230,8 @@ pub(crate) struct Options {
     pub kerning: bool,
     /// The document states its ligatures on.
     pub ligatures: bool,
+    /// Every character is a placeholder box: draw the face's missing glyph whatever the map states.
+    pub missing: bool,
     /// The direction the run is drawn in, which decides which glyph of a cursive pair carries the
     /// attachment.
     pub direction: Direction,
@@ -351,7 +353,7 @@ pub(crate) fn shape(
         .iter()
         .enumerate()
         .map(|(index, character)| Slot {
-            id: glyph_of(face, slice, index),
+            id: glyph_of(face, slice, index, options.missing),
             cluster: range.start.saturating_add(index),
             unit: range.start.saturating_add(index),
             character: *character,
@@ -448,9 +450,9 @@ pub(crate) fn shape(
 /// zero, for a character the face cannot draw. A character the face cannot draw is drawn as its
 /// missing glyph, at that glyph's advance: the box an editor shows, with the text after it where
 /// the editor puts it.
-fn glyph_of(face: &Face, slice: &[char], index: usize) -> u16 {
+fn glyph_of(face: &Face, slice: &[char], index: usize, missing: bool) -> u16 {
     let character = slice[index];
-    if unicode::is_variation_selector(character) || face.is_placeholder() {
+    if missing || unicode::is_variation_selector(character) || face.is_placeholder() {
         return 0;
     }
     let variant = slice
@@ -1775,6 +1777,7 @@ mod tests {
         Options {
             kerning: true,
             ligatures: true,
+            missing: false,
             direction: Direction::Ltr,
         }
     }

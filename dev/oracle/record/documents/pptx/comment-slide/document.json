@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-2ec563b95fb598ecc65e3d93fba7ae10b44b99c8421c76ba46d92455bc451124",
+  "shape": "sha256-f7e1ce203b7f401cd7fc14fe91658484c325126e1d165e2b3d1edb8c26d1808c",
   "id": "pptx/comment-slide",
   "format": "pptx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "Commented slide",
+            "runs": [
+              {
+                "text": "Commented slide",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 79.058,
             "y_pt": 99.524,
             "size_pt": 24.009,

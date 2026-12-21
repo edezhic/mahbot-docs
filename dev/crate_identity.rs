@@ -130,6 +130,7 @@ pub fn crate_identity() -> &'static Identity {
             ("assets/fonts", "fonts"),
             ("assets/linebreak", "linebreak"),
             ("assets/shape-definitions", "shape-definitions"),
+            ("assets/symbols", "symbols"),
         ] {
             let captured_root = root.join(directory);
             let mut captured = Vec::new();

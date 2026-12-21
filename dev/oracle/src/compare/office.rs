@@ -66,7 +66,7 @@ use serde::Serialize;
 use document_engine::reading::Picture;
 use document_engine::render::{Faces, Rendered, RenderedPage};
 use document_engine::test_support::drawn::{MarkedLine, MarkedPicture, PageMarks};
-use document_engine::vocabulary::Family;
+use document_engine::vocabulary::{Family, symbols};
 
 use crate::oracle::chain::Assets;
 use crate::oracle::compare::cases::Class;
@@ -77,7 +77,7 @@ use crate::oracle::compare::fractions::{
 use crate::oracle::compare::metric::{
     Attribution, Cause, Control, Divergence, DivergenceKind, DocumentOutcome, MechanismFailure,
     MechanismKind, NotCompared, OfficePixel, OfficePixelOutcome, OfficeTolerances, PageOutcome,
-    PageState, Stated, StatedKind, key,
+    PageState, Stated, StatedKind, is_symbol_face, key,
 };
 use crate::oracle::compare::paint::{self, Area, Box as PaintBox, OfficePixelClass, PathMark};
 use crate::oracle::compare::statements;
@@ -841,15 +841,19 @@ fn compare_page(
     // What the page itself shows: whether the two sides say the same words in the same order,
     // whether they agree once a dot leader is set aside, and whether the only word one side lacks
     // is a formula value it named.
-    let recorded_words = words_of(record.lines.iter().map(|line| line.text.as_str()));
-    let drawn_words = words_of(engine_lines.iter().map(|line| line.text.as_str()));
+    let recorded_texts: Vec<String> = record
+        .lines
+        .iter()
+        .map(recorded_line_comparison_text)
+        .collect();
+    let drawn_texts: Vec<String> = engine_lines.iter().map(folded_engine_line).collect();
+    let recorded_words = words_of(recorded_texts.iter().map(String::as_str));
+    let drawn_words = words_of(drawn_texts.iter().map(String::as_str));
     let text_cause = if recorded_words == drawn_words {
         Cause::WordsAgree
-    } else if without_leaders(&page_text(
-        record.lines.iter().map(|line| line.text.as_str()),
-    )) == without_leaders(&page_text(
-        engine_lines.iter().map(|line| line.text.as_str()),
-    )) {
+    } else if without_leaders(&page_text(recorded_texts.iter().map(String::as_str)))
+        == without_leaders(&page_text(drawn_texts.iter().map(String::as_str)))
+    {
         Cause::DotsDiffer
     } else if is_subsequence(&drawn_words, &recorded_words) && names_formula(engine) {
         // The workbook states a formula and no value for it, so the engine draws nothing where the
@@ -949,7 +953,7 @@ fn compare_page(
 /// One paired record and engine line for the draw-order comparison.
 fn line_matched(line: &LineRecord, placed: &MarkedLine) -> Matched {
     Matched {
-        what: format!("the line {:?}", line.text),
+        what: format!("the line {:?}", recorded_line_text(line)),
         record_box: paint::line_box(line.x_pt, line.y_pt, line.size_pt, line.width_pt),
         engine_box: paint::line_box(placed.x_pt, placed.y_pt, placed.size_pt, placed.width_pt),
         record_order: line.order,
@@ -968,12 +972,12 @@ fn compare_lines(
 ) -> (Vec<Divergence>, Vec<Matched>) {
     let recorded: Vec<(&LineRecord, String)> = recorded
         .iter()
-        .map(|line| (line, normalise(&line.text)))
+        .map(|line| (line, normalise(&recorded_line_comparison_text(line))))
         .filter(|(_, text)| !text.is_empty())
         .collect();
     let drawn: Vec<(&MarkedLine, String)> = drawn
         .iter()
-        .map(|line| (line, normalise(&line.text)))
+        .map(|line| (line, normalise(&folded_engine_line(line))))
         .filter(|(_, text)| !text.is_empty())
         .collect();
     let (mut matched_record, matched_engine) = pair_candidates(
@@ -998,7 +1002,9 @@ fn compare_lines(
     for (index, (line, text)) in recorded.iter().enumerate() {
         if let Some(other) = matched_record[index] {
             let (placed, _) = drawn[other];
-            if let Some(divergence) = line_colour_divergence(number, line, placed, cause) {
+            if let Some(divergence) =
+                line_colour_divergence(number, line, placed, cause, tolerances)
+            {
                 divergences.push(divergence);
             }
             matched.push(line_matched(line, placed));
@@ -1021,6 +1027,8 @@ fn compare_lines(
             let moved = (line.x_pt - placed.x_pt).abs() > tolerances.line_position_tolerance_pt
                 || (line.y_pt - placed.y_pt).abs() > tolerances.line_position_tolerance_pt;
             let resized = (line.size_pt - placed.size_pt).abs() > tolerances.line_size_tolerance_pt;
+            let shown = recorded_line_text(line);
+            let note = substitute_symbol_note(line, tolerances);
             if moved {
                 divergences.push(
                     Divergence::about(
@@ -1030,8 +1038,8 @@ fn compare_lines(
                         Attribution::Undetermined,
                         format!(
                             "the recorded line {:?} is at ({:.3}, {:.3}) pt and the engine draws \
-                             it at ({:.3}, {:.3}) pt: beyond the position tolerance",
-                            line.text, line.x_pt, line.y_pt, placed.x_pt, placed.y_pt
+                             it at ({:.3}, {:.3}) pt: beyond the position tolerance{}",
+                            shown, line.x_pt, line.y_pt, placed.x_pt, placed.y_pt, note
                         ),
                     )
                     .because(cause),
@@ -1046,14 +1054,16 @@ fn compare_lines(
                         Attribution::Undetermined,
                         format!(
                             "the recorded line {:?} is in {:.3} pt and the engine draws it in \
-                             {:.3} pt: beyond the size tolerance",
-                            line.text, line.size_pt, placed.size_pt
+                             {:.3} pt: beyond the size tolerance{}",
+                            shown, line.size_pt, placed.size_pt, note
                         ),
                     )
                     .because(cause),
                 );
             }
-            if let Some(divergence) = line_colour_divergence(number, line, placed, cause) {
+            if let Some(divergence) =
+                line_colour_divergence(number, line, placed, cause, tolerances)
+            {
                 divergences.push(divergence);
             }
             matched.push(line_matched(line, placed));
@@ -1072,8 +1082,12 @@ fn compare_lines(
                 "missing",
                 Attribution::Undetermined,
                 format!(
-                    "the recorded line {:?} at ({:.3}, {:.3}) pt is missing from the engine's page",
-                    line.text, line.x_pt, line.y_pt
+                    "the recorded line {:?} at ({:.3}, {:.3}) pt is missing from the engine's \
+                     page{}",
+                    recorded_line_text(line),
+                    line.x_pt,
+                    line.y_pt,
+                    substitute_symbol_note(line, tolerances)
                 ),
             )
             .because(cause)
@@ -1103,6 +1117,7 @@ fn line_colour_divergence(
     line: &LineRecord,
     placed: &MarkedLine,
     cause: Cause,
+    tolerances: &OfficeTolerances,
 ) -> Option<Divergence> {
     let drawn = paint::quantise(placed.colour);
     (line.colour != drawn).then(|| {
@@ -1112,10 +1127,11 @@ fn line_colour_divergence(
             "colour",
             Attribution::Undetermined,
             format!(
-                "the recorded line {:?} is drawn in {} and the engine draws it in {}",
-                line.text,
+                "the recorded line {:?} is drawn in {} and the engine draws it in {}{}",
+                recorded_line_text(line),
                 colour_text(line.colour),
-                colour_text(drawn)
+                colour_text(drawn),
+                substitute_symbol_note(line, tolerances)
             ),
         )
         .because(cause)
@@ -2199,6 +2215,83 @@ fn failed_pixel_controls(detail: &str) -> Vec<Control> {
         .collect()
 }
 
+/// A recorded line's text with each part drawn in a symbol face mapped through the table.
+fn recorded_line_text(line: &LineRecord) -> String {
+    let table = symbols();
+    let mut out = String::new();
+    for run in &line.runs {
+        if let Some(family) = table.family(&run.face) {
+            out.push_str(&table.reading_run_family(&run.face, family, &run.text));
+        } else {
+            out.push_str(&run.text);
+        }
+    }
+    out
+}
+
+/// A recorded line's comparison text: its symbol runs mapped through the table, with the face
+/// spelling inside each unknown-symbol mark folded for comparison.
+fn recorded_line_comparison_text(line: &LineRecord) -> String {
+    let table = symbols();
+    let mut out = String::new();
+    for run in &line.runs {
+        if let Some(family) = table.family(&run.face) {
+            out.push_str(&table.comparison_run_family(&run.face, family, &run.text));
+        } else {
+            out.push_str(&run.text);
+        }
+    }
+    out
+}
+
+/// An engine line's comparison text: the face spelling inside each unknown-symbol mark the line
+/// structurally carries is folded, while literal text is left exactly as drawn.
+fn folded_engine_line(line: &MarkedLine) -> String {
+    let table = symbols();
+    let mut out = String::with_capacity(line.text.len());
+    let mut at = 0;
+    for mark in &line.symbol_marks {
+        if mark.start < at || mark.end > line.text.len() {
+            continue;
+        }
+        let Some(before) = line.text.get(at..mark.start) else {
+            continue;
+        };
+        if line.text.get(mark.start..mark.end).is_none() {
+            continue;
+        }
+        out.push_str(before);
+        out.push_str(&table.folded_mark(&mark.face, &mark.code));
+        at = mark.end;
+    }
+    out.push_str(&line.text[at..]);
+    out
+}
+
+/// The note appended to a divergence for a recorded line whose symbol text the table cannot map
+/// because the reference drew it through a substitute face with its own numbering.
+fn substitute_symbol_note(line: &LineRecord, tolerances: &OfficeTolerances) -> String {
+    let table = symbols();
+    line.runs
+        .iter()
+        .find_map(|run| {
+            (is_symbol_face(&run.face, tolerances)
+                && table.family(&run.face).is_none()
+                && run
+                    .text
+                    .chars()
+                    .any(|character| table.character_code(character).is_some()))
+            .then(|| {
+                format!(
+                    "; the reference drew the symbol through substitute face {}, whose numbering \
+                     the table does not know",
+                    run.face
+                )
+            })
+        })
+        .unwrap_or_default()
+}
+
 /// A line's characters with every run of whitespace counted as one space, so the two readings of a
 /// line agree on what it says whatever each did with its spacing, while a word glued to its
 /// neighbour stays a different line. Case is kept: two lines differing in case are two different
@@ -2282,9 +2375,7 @@ fn names_formula(engine: &RenderedPage) -> bool {
 /// two on the other still agrees on this quantity; the set the engine drew with is recorded, and a
 /// run whose set differs is not compared at all.
 fn drew_text(stated: &[String], tolerances: &OfficeTolerances) -> bool {
-    stated
-        .iter()
-        .any(|face| !tolerances.symbol_faces.contains(face))
+    stated.iter().any(|face| !is_symbol_face(face, tolerances))
 }
 
 /// Pair recorded and drawn elements by the best score `score` gives each possible pair.
@@ -2847,6 +2938,10 @@ mod tests {
     fn a_moved_line_still_reports_a_colour_change() {
         let recorded = LineRecord {
             text: "hello".to_string(),
+            runs: vec![crate::oracle::record::RunRecord {
+                text: "hello".to_string(),
+                face: "Carlito".to_string(),
+            }],
             x_pt: 10.0,
             y_pt: 20.0,
             size_pt: 12.0,
@@ -2862,6 +2957,7 @@ mod tests {
             width_pt: 30.0,
             colour: [1.0, 0.0, 0.0],
             order: 0,
+            symbol_marks: Vec::new(),
         };
         let (divergences, matched) = compare_lines(
             1,
@@ -3053,5 +3149,206 @@ mod tests {
         ];
         let divergences = compare_order(1, &matched);
         assert_eq!(divergences.len(), 3, "{divergences:?}");
+    }
+
+    #[test]
+    fn a_symbol_face_run_maps_its_slots_and_leaves_other_characters() {
+        let line = LineRecord {
+            text: "\u{F0FE}\u{2611} Task".to_string(),
+            runs: vec![
+                crate::oracle::record::RunRecord {
+                    text: "\u{F0FE}\u{2611} ".to_string(),
+                    face: "Wingdings-Regular".to_string(),
+                },
+                crate::oracle::record::RunRecord {
+                    text: "Task".to_string(),
+                    face: "Carlito".to_string(),
+                },
+            ],
+            x_pt: 0.0,
+            y_pt: 0.0,
+            size_pt: 10.0,
+            colour: [0, 0, 0],
+            width_pt: 0.0,
+            order: 0,
+        };
+        assert_eq!(recorded_line_text(&line), "\u{1F5F9}\u{2611} Task");
+        let plain = LineRecord {
+            text: "\u{F0FC}".to_string(),
+            runs: vec![crate::oracle::record::RunRecord {
+                text: "\u{F0FC}".to_string(),
+                face: "Carlito".to_string(),
+            }],
+            ..line
+        };
+        assert_eq!(recorded_line_text(&plain), "\u{F0FC}");
+        let unknown = LineRecord {
+            text: "\u{F0FF}\u{AD}".to_string(),
+            runs: vec![crate::oracle::record::RunRecord {
+                text: "\u{F0FF}\u{AD}".to_string(),
+                face: "Wingdings-Regular".to_string(),
+            }],
+            ..line
+        };
+        let mark = document_engine::vocabulary::vocabulary().marks.format(
+            "symbol_unknown",
+            &[("face", "Wingdings-Regular"), ("code", "F0FF")],
+        );
+        assert_eq!(
+            recorded_line_text(&unknown),
+            format!("{mark}\u{AD}"),
+            "an unknown slot keeps the recorded face spelling and a soft hyphen stays ordinary"
+        );
+    }
+
+    #[test]
+    fn a_symbol_mark_compares_equal_across_face_spellings() {
+        let recorded = LineRecord {
+            text: "\u{F0FF}".to_string(),
+            runs: vec![crate::oracle::record::RunRecord {
+                text: "\u{F0FF}".to_string(),
+                face: "Wingdings-Regular".to_string(),
+            }],
+            x_pt: 10.0,
+            y_pt: 20.0,
+            size_pt: 10.0,
+            colour: [0, 0, 0],
+            width_pt: 10.0,
+            order: 0,
+        };
+        let text = document_engine::vocabulary::vocabulary().marks.format(
+            "symbol_unknown",
+            &[("face", "Wing-dings"), ("code", "F0FF")],
+        );
+        let drawn = MarkedLine {
+            symbol_marks: vec![document_engine::test_support::drawn::MarkedSymbolMark {
+                start: 0,
+                end: text.len(),
+                face: "Wing-dings".to_string(),
+                code: "F0FF".to_string(),
+            }],
+            text,
+            x_pt: 10.0,
+            y_pt: 20.0,
+            size_pt: 10.0,
+            width_pt: 10.0,
+            colour: [0.0, 0.0, 0.0],
+            order: 0,
+        };
+        let (divergences, _) = compare_lines(
+            1,
+            std::slice::from_ref(&recorded),
+            std::slice::from_ref(&drawn),
+            &tolerances(),
+            Cause::Unexplained,
+        );
+        assert!(divergences.is_empty(), "{divergences:?}");
+    }
+
+    #[test]
+    fn literal_text_that_mimics_a_symbol_mark_is_not_folded() {
+        let recorded = LineRecord {
+            text: "[symbol Wingdings-Regular F0FF]".to_string(),
+            runs: vec![crate::oracle::record::RunRecord {
+                text: "[symbol Wingdings-Regular F0FF]".to_string(),
+                face: "Carlito".to_string(),
+            }],
+            x_pt: 10.0,
+            y_pt: 20.0,
+            size_pt: 10.0,
+            colour: [0, 0, 0],
+            width_pt: 10.0,
+            order: 0,
+        };
+        let drawn = MarkedLine {
+            text: "[symbol wingdings F0FF]".to_string(),
+            x_pt: 10.0,
+            y_pt: 20.0,
+            size_pt: 10.0,
+            width_pt: 10.0,
+            colour: [0.0, 0.0, 0.0],
+            order: 0,
+            symbol_marks: Vec::new(),
+        };
+        let (divergences, _) = compare_lines(
+            1,
+            std::slice::from_ref(&recorded),
+            std::slice::from_ref(&drawn),
+            &tolerances(),
+            Cause::Unexplained,
+        );
+        assert!(
+            !divergences.is_empty(),
+            "literal text is compared as drawn, not as a symbol mark"
+        );
+    }
+
+    #[test]
+    fn a_symbol_mark_folds_a_face_containing_the_mark_delimiters() {
+        let raw = document_engine::vocabulary::vocabulary().marks.format(
+            "symbol_unknown",
+            &[("face", "Foo] 00FF]"), ("code", "00FF")],
+        );
+        let drawn = MarkedLine {
+            symbol_marks: vec![document_engine::test_support::drawn::MarkedSymbolMark {
+                start: 0,
+                end: raw.len(),
+                face: "Foo] 00FF]".to_string(),
+                code: "00FF".to_string(),
+            }],
+            text: raw,
+            x_pt: 0.0,
+            y_pt: 0.0,
+            size_pt: 10.0,
+            width_pt: 10.0,
+            colour: [0.0, 0.0, 0.0],
+            order: 0,
+        };
+        assert_eq!(folded_engine_line(&drawn), "[symbol foo00ff 00FF]");
+    }
+
+    #[test]
+    fn a_substitute_symbol_face_is_named_in_the_missing_line_reason() {
+        let mut tolerances = tolerances();
+        tolerances.symbol_faces = vec!["OpenSymbol".to_string()];
+        let recorded = LineRecord {
+            text: "\u{F0FC}".to_string(),
+            runs: vec![crate::oracle::record::RunRecord {
+                text: "\u{F0FC}".to_string(),
+                face: "OpenSymbol".to_string(),
+            }],
+            x_pt: 10.0,
+            y_pt: 20.0,
+            size_pt: 10.0,
+            colour: [0, 0, 0],
+            width_pt: 10.0,
+            order: 0,
+        };
+        let (divergences, _) = compare_lines(
+            1,
+            std::slice::from_ref(&recorded),
+            &[],
+            &tolerances,
+            Cause::Unexplained,
+        );
+        assert_eq!(divergences.len(), 1, "{divergences:?}");
+        assert!(
+            divergences[0].detail.contains(
+                "the reference drew the symbol through substitute face OpenSymbol, whose numbering \
+                 the table does not know"
+            ),
+            "{}",
+            divergences[0].detail
+        );
+    }
+
+    #[test]
+    fn a_listed_symbol_face_matches_case_and_spacing_insensitively() {
+        let mut tolerances = tolerances();
+        tolerances.symbol_faces = vec!["Wingdings 2".to_string(), "OpenSymbol".to_string()];
+        assert!(is_symbol_face("Wingdings2-Regular", &tolerances));
+        assert!(is_symbol_face("ABCDEF+Wingdings 2", &tolerances));
+        assert!(is_symbol_face("OpenSymbol-Regular", &tolerances));
+        assert!(!is_symbol_face("Wingdings-Regular", &tolerances));
     }
 }

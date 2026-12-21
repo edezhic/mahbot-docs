@@ -46,11 +46,13 @@ const METRIC_SUBSTITUTES: &[(&str, &str)] = &[
 /// and are no substitute for anything.
 const SYMBOL_FAMILIES: &[&str] = &["OpenSymbol"];
 
-/// Whether `family` is one of the faces the reference draws its own glyphs in.
+/// Whether `family` is one of the faces the reference draws its own glyphs in, or one of the five
+/// legacy symbol faces the table knows.
 fn symbol_family(family: &str) -> bool {
     SYMBOL_FAMILIES
         .iter()
         .any(|symbol| symbol.eq_ignore_ascii_case(family))
+        || document_engine::vocabulary::symbols().is_face(family)
 }
 
 /// The family the reference applies to a document that names no face at all, which is every Word
@@ -837,7 +839,7 @@ pub(crate) fn classify(
         if symbol_family(family) {
             not_metric_compatible.push(OtherFace {
                 face: family.clone(),
-                reason: "the reference draws its bullet glyphs in it; it substitutes nothing"
+                reason: "the reference draws a symbol glyph in it; it substitutes nothing"
                     .to_string(),
             });
             continue;
@@ -1239,7 +1241,7 @@ mod tests {
             report.not_metric_compatible,
             [OtherFace {
                 face: "OpenSymbol".to_string(),
-                reason: "the reference draws its bullet glyphs in it; it substitutes nothing"
+                reason: "the reference draws a symbol glyph in it; it substitutes nothing"
                     .to_string(),
             }]
         );

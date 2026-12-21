@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-1dbbecc9aa880e92abe3747788d93ac9daf90ecdfdaf9824bc73bcc9a82658f8",
+  "shape": "sha256-a5d321fc32d7e4377b6704f65d258613b35bdb1a105f128f739eb4cd5e034949",
   "id": "docx/picture",
   "format": "docx",
   "direct": false,
@@ -55,6 +55,12 @@
         "lines": [
           {
             "text": "Above the picture.",
+            "runs": [
+              {
+                "text": "Above the picture.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.901,
             "size_pt": 10.0,
@@ -68,6 +74,12 @@
           },
           {
             "text": "Below the picture.",
+            "runs": [
+              {
+                "text": "Below the picture.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 150.451,
             "size_pt": 10.0,

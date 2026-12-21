@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-105db9f9dd5f8a362f37bcbc1b301c1db0f0f200eccf679923efa7390b3bed3b",
+  "shape": "sha256-4f3b8ade73acf13aa6b44f8ac21e62e2178897e74f5eac7ff99506039ed73f1a",
   "id": "docx/endnote-story",
   "format": "docx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "The report cites its first sourcei and its secondii.",
+            "runs": [
+              {
+                "text": "The report cites its first sourcei and its secondii.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.251,
             "size_pt": 11.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "Body text stands before the endnote story begins.",
+            "runs": [
+              {
+                "text": "Body text stands before the endnote story begins.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 93.701,
             "size_pt": 11.0,
@@ -60,6 +72,12 @@
           },
           {
             "text": "i The first source.",
+            "runs": [
+              {
+                "text": "i The first source.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 120.601,
             "size_pt": 11.0,
@@ -73,6 +91,12 @@
           },
           {
             "text": "ii The second source.",
+            "runs": [
+              {
+                "text": "ii The second source.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 134.051,
             "size_pt": 11.0,

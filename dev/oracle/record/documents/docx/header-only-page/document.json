@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-55e8c4b013b1ef51cf57c7821cfb18b5b7f0130af7516c9b7f04e7a5b8330544",
+  "shape": "sha256-3391deb58d7d297490ccb235b5b20929abf9dc283c68790eaac3a2f58e5794b9",
   "id": "docx/header-only-page",
   "format": "docx",
   "direct": false,
@@ -59,6 +59,12 @@
         "lines": [
           {
             "text": "Quarterly report",
+            "runs": [
+              {
+                "text": "Quarterly report",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 44.301,
             "size_pt": 10.0,
@@ -72,6 +78,12 @@
           },
           {
             "text": "Before the page that carries only the header and the footer.",
+            "runs": [
+              {
+                "text": "Before the page that carries only the header and the footer.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.901,
             "size_pt": 10.0,
@@ -85,6 +97,12 @@
           },
           {
             "text": "Page 1 of 3",
+            "runs": [
+              {
+                "text": "Page 1 of 3",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,
@@ -111,6 +129,12 @@
         "lines": [
           {
             "text": "Quarterly report",
+            "runs": [
+              {
+                "text": "Quarterly report",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 44.301,
             "size_pt": 10.0,
@@ -124,6 +148,12 @@
           },
           {
             "text": "Page 2 of 3",
+            "runs": [
+              {
+                "text": "Page 2 of 3",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,
@@ -150,6 +180,12 @@
         "lines": [
           {
             "text": "Quarterly report",
+            "runs": [
+              {
+                "text": "Quarterly report",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 44.301,
             "size_pt": 10.0,
@@ -163,6 +199,12 @@
           },
           {
             "text": "After it.",
+            "runs": [
+              {
+                "text": "After it.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.901,
             "size_pt": 10.0,
@@ -176,6 +218,12 @@
           },
           {
             "text": "Page 3 of 3",
+            "runs": [
+              {
+                "text": "Page 3 of 3",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,

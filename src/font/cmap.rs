@@ -11,6 +11,10 @@
 //! this engine can place, and saying so is better than answering "no glyph" for every character it
 //! states.
 //!
+//! A platform 3 subtable at encoding 0 is the Microsoft symbol map. It is read beside the Unicode
+//! map and consulted only for a code in 0xF000..=0xF0FF, so a symbol face never claims ordinary text
+//! in a fallback walk.
+//!
 //! Format 13 is the last-resort map: every code in a range draws the same glyph, which for such a
 //! face is a box. It is recognised and the face is flagged a placeholder, so nothing is ever drawn
 //! from it — a box is not a character the document stated.
@@ -32,9 +36,24 @@ use super::tables::{i16_at, u8_at, u16_at, u24_at, u32_at};
 pub(super) struct Mapping {
     /// The character map itself.
     map: Map,
+    /// The Microsoft symbol map (platform 3, encoding 0), when the face states one.
+    symbol: Option<Map>,
     /// The variation sequences the face states, which is a second answer for a base character a
     /// selector follows.
     variations: Variations,
+}
+
+/// The subtable the parser prefers among `candidates`, or the first when none is preferred.
+fn pick<'a>(candidates: &[(u16, &'a [u8])]) -> Option<(u16, &'a [u8])> {
+    [12_u16, 4, 0, 6, 13]
+        .into_iter()
+        .find_map(|format| {
+            candidates
+                .iter()
+                .find(|(stated, _)| *stated == format)
+                .map(|(_, subtable)| (format, *subtable))
+        })
+        .or_else(|| candidates.first().copied())
 }
 
 impl Mapping {
@@ -42,6 +61,7 @@ impl Mapping {
     pub(super) fn absent() -> Self {
         Self {
             map: Map::Absent,
+            symbol: None,
             variations: Variations::default(),
         }
     }
@@ -51,6 +71,7 @@ impl Mapping {
         let count =
             u16_at(cmap, 2).ok_or(FontError::Malformed("`cmap` states no subtable count"))?;
         let mut candidates = Vec::new();
+        let mut symbol_candidates = Vec::new();
         let mut variations = None;
         for index in 0..count {
             let at = 4_usize.saturating_add(8 * usize::from(index));
@@ -59,7 +80,8 @@ impl Mapping {
             };
             let platform = u16_at(record, 0).unwrap_or(0);
             let encoding = u16_at(record, 2).unwrap_or(0);
-            if !(platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10))) {
+            let symbol = platform == 3 && encoding == 0;
+            if !symbol && !(platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10))) {
                 continue;
             }
             let Some(subtable) = usize::try_from(u32_at(record, 4).unwrap_or(0))
@@ -69,6 +91,12 @@ impl Mapping {
                 continue;
             };
             let format = u16_at(subtable, 0).unwrap_or(0);
+            if symbol {
+                if matches!(format, 4 | 12 | 0 | 6 | 13) {
+                    symbol_candidates.push((format, subtable));
+                }
+                continue;
+            }
             if format == 14 {
                 // A face states one variation table; a second is a table this parser already has.
                 if variations.is_none() {
@@ -78,30 +106,43 @@ impl Mapping {
             }
             candidates.push((format, subtable));
         }
-        let chosen = [12_u16, 4, 0, 6, 13]
-            .into_iter()
-            .find_map(|format| {
-                candidates
-                    .iter()
-                    .find(|(stated, _)| *stated == format)
-                    .map(|(_, subtable)| (format, *subtable))
-            })
-            .or_else(|| candidates.first().copied());
-        let map = match chosen {
-            Some((format, subtable)) => Map::from_subtable(format, subtable)?,
-            // A face stating only variation sequences states no character at all.
-            None if variations.is_some() => Map::Absent,
+        let map = pick(&candidates)
+            .map(|(format, subtable)| Map::from_subtable(format, subtable))
+            .transpose()?;
+        let symbol = pick(&symbol_candidates)
+            .and_then(|(format, subtable)| Map::from_subtable(format, subtable).ok());
+        let map = match map {
+            Some(map) => map,
+            // A face stating only variation sequences or only a symbol map states no Unicode
+            // character at all.
+            None if variations.is_some() || symbol.is_some() => Map::Absent,
             None => return Err(FontError::Malformed("`cmap` states no Unicode subtable")),
         };
         Ok(Self {
             map,
+            symbol,
             variations: variations.unwrap_or_default(),
         })
     }
 
     /// The glyph a code maps to, or 0 when the map has none.
+    ///
+    /// The Unicode map is read first. A code in the private-use symbol range falls to the symbol map
+    /// at the code itself and then at its low byte, which some symbol faces key instead.
     pub(super) fn lookup(&self, code: u32) -> u16 {
-        self.map.lookup(code)
+        let glyph = self.map.lookup(code);
+        if glyph != 0 || !(0xF000..=0xF0FF).contains(&code) {
+            return glyph;
+        }
+        let Some(symbol) = &self.symbol else {
+            return 0;
+        };
+        let glyph = symbol.lookup(code);
+        if glyph != 0 {
+            glyph
+        } else {
+            symbol.lookup(code & 0xFF)
+        }
     }
 
     /// The glyph the face draws `base` with when `selector` follows it, or `None` when the face
@@ -553,6 +594,113 @@ mod tests {
         let face = faces.remove(0);
         assert_eq!(face.glyph('A'), Some(1));
         assert_eq!(face.glyph('\u{1F600}'), Some(2));
+    }
+
+    /// A `cmap` table stating one subtable per `(platform, encoding, subtable)` record.
+    fn cmap_of(records: &[(u16, u16, Vec<u8>)]) -> Vec<u8> {
+        let header = 4 + 8 * records.len();
+        let mut table = Vec::new();
+        table.extend_from_slice(&0_u16.to_be_bytes());
+        table.extend_from_slice(&u16::try_from(records.len()).unwrap_or(0).to_be_bytes());
+        let mut offset = header;
+        for (platform, encoding, subtable) in records {
+            table.extend_from_slice(&platform.to_be_bytes());
+            table.extend_from_slice(&encoding.to_be_bytes());
+            table.extend_from_slice(&u32::try_from(offset).unwrap_or(0).to_be_bytes());
+            offset += subtable.len();
+        }
+        for (_, _, subtable) in records {
+            table.extend_from_slice(subtable);
+        }
+        table
+    }
+
+    /// A format 4 subtable mapping each `(code, glyph)` through a one-code segment, with the
+    /// required sentinel last.
+    fn segmented(entries: &[(u16, u16)]) -> Vec<u8> {
+        let mut segments: Vec<(u16, u16, i16)> = entries
+            .iter()
+            .map(|&(code, glyph)| {
+                let delta = glyph.wrapping_sub(code);
+                (code, code, i16::from_be_bytes(delta.to_be_bytes()))
+            })
+            .collect();
+        segments.sort_unstable_by_key(|(start, _, _)| *start);
+        segments.push((0xFFFF, 0xFFFF, 1));
+        let span = u16::try_from(2 * segments.len()).expect("a segment count");
+        let mut data = Vec::new();
+        data.extend_from_slice(&4_u16.to_be_bytes());
+        data.extend_from_slice(&0_u16.to_be_bytes());
+        data.extend_from_slice(&0_u16.to_be_bytes());
+        data.extend_from_slice(&span.to_be_bytes());
+        data.extend_from_slice(&0_u16.to_be_bytes());
+        data.extend_from_slice(&0_u16.to_be_bytes());
+        data.extend_from_slice(&0_u16.to_be_bytes());
+        for &(_, end, _) in &segments {
+            data.extend_from_slice(&end.to_be_bytes());
+        }
+        data.extend_from_slice(&0_u16.to_be_bytes());
+        for &(start, _, _) in &segments {
+            data.extend_from_slice(&start.to_be_bytes());
+        }
+        for &(_, _, delta) in &segments {
+            data.extend_from_slice(&delta.to_be_bytes());
+        }
+        for _ in &segments {
+            data.extend_from_slice(&0_u16.to_be_bytes());
+        }
+        let length = u16::try_from(data.len()).expect("a subtable length");
+        data[2..4].copy_from_slice(&length.to_be_bytes());
+        data
+    }
+
+    #[test]
+    fn a_symbol_only_map_reads_its_private_use_codes_and_no_ascii() {
+        let cmap = cmap_of(&[(3, 0, segmented(&[(0xF0FE, 1)]))]);
+        let mapping = super::Mapping::parse(&cmap).expect("a symbol-only map parses");
+        assert_eq!(mapping.lookup(0xF0FE), 1);
+        assert_eq!(mapping.lookup(u32::from('A')), 0);
+    }
+
+    #[test]
+    fn a_malformed_symbol_subtable_does_not_make_a_unicode_map_unreadable() {
+        let cmap = cmap_of(&[
+            (
+                3,
+                1,
+                segmented(&[(
+                    u16::try_from(u32::from('A')).expect("a basic-plane code"),
+                    1,
+                )]),
+            ),
+            (3, 0, vec![0, 6]),
+        ]);
+        let mapping = super::Mapping::parse(&cmap).expect("the Unicode map still parses");
+        assert_eq!(mapping.lookup(u32::from('A')), 1);
+        assert_eq!(mapping.lookup(0xF0FE), 0);
+    }
+
+    #[test]
+    fn a_face_with_both_maps_reads_unicode_and_symbol_codes_separately() {
+        let cmap = cmap_of(&[
+            (
+                3,
+                1,
+                segmented(&[(
+                    u16::try_from(u32::from('A')).expect("a basic-plane code"),
+                    1,
+                )]),
+            ),
+            (3, 0, segmented(&[(0xF0FE, 2)])),
+        ]);
+        let mapping = super::Mapping::parse(&cmap).expect("both maps parse");
+        assert_eq!(mapping.lookup(u32::from('A')), 1);
+        assert_eq!(mapping.lookup(0xF0FE), 2);
+        assert_eq!(
+            mapping.lookup(0xFE),
+            0,
+            "the symbol map is not consulted for a low code"
+        );
     }
 
     /// A `cmap` table stating one Unicode full-repertoire subtable with `groups`.

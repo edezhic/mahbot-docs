@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-a301e653e49c0ed576b700dacfbca1e796ccaa20f107af2527e66f9ca6726fa4",
+  "shape": "sha256-3f642a808dcc83d8665828283cd09ad4385dd56a6fbedbc429fec9eab902b3ae",
   "id": "xlsx/cell-paint",
   "format": "xlsx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "Paint Bar Scale Icon Wrap Spark Overflow Hashes",
+            "runs": [
+              {
+                "text": "Paint Bar Scale Icon Wrap Spark Overflow Hashes",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 70.186,
             "size_pt": 10.998,
@@ -47,6 +53,12 @@
           },
           {
             "text": "Alpha beta",
+            "runs": [
+              {
+                "text": "Alpha beta",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 317.679,
             "y_pt": 83.31,
             "size_pt": 10.998,
@@ -60,6 +72,12 @@
           },
           {
             "text": "Filled",
+            "runs": [
+              {
+                "text": "Filled",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 88.639,
             "size_pt": 10.998,
@@ -73,6 +91,12 @@
           },
           {
             "text": "10 5 10 gamma Overflowing te ###",
+            "runs": [
+              {
+                "text": "10 5 10 gamma Overflowing te ###",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 171.411,
             "y_pt": 94.025,
             "size_pt": 10.998,
@@ -86,6 +110,12 @@
           },
           {
             "text": "Delta epsilon",
+            "runs": [
+              {
+                "text": "Delta epsilon",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 317.679,
             "y_pt": 107.093,
             "size_pt": 10.998,
@@ -99,6 +129,12 @@
           },
           {
             "text": "Row three 30 15 50 zeta Overflowing text",
+            "runs": [
+              {
+                "text": "Row three 30 15 50 zeta Overflowing text",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 117.865,
             "size_pt": 10.998,
@@ -112,6 +148,12 @@
           },
           {
             "text": "Bordered 60 25 90 Clip me at the edge of the cell",
+            "runs": [
+              {
+                "text": "Bordered 60 25 90 Clip me at the edge of the cell",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 135.865,
             "size_pt": 10.998,
@@ -125,6 +167,12 @@
           },
           {
             "text": "Medium botto",
+            "runs": [
+              {
+                "text": "Medium botto",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 384.321,
             "y_pt": 148.961,
             "size_pt": 10.998,
@@ -138,6 +186,12 @@
           },
           {
             "text": "Diagonal Dashed Indexed Pattern Double top Theme fill",
+            "runs": [
+              {
+                "text": "Diagonal Dashed Indexed Pattern Double top Theme fill",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 157.861,
             "size_pt": 10.998,
@@ -151,6 +205,12 @@
           },
           {
             "text": "Merged",
+            "runs": [
+              {
+                "text": "Merged",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 182.409,
             "size_pt": 10.998,
@@ -164,6 +224,12 @@
           },
           {
             "text": "Rule below",
+            "runs": [
+              {
+                "text": "Rule below",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 211.861,
             "size_pt": 10.998,
@@ -177,6 +243,12 @@
           },
           {
             "text": "50",
+            "runs": [
+              {
+                "text": "50",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 104.825,
             "y_pt": 247.861,
             "size_pt": 10.998,
@@ -190,6 +262,12 @@
           },
           {
             "text": "100 Total",
+            "runs": [
+              {
+                "text": "100 Total",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 99.241,
             "y_pt": 280.857,
             "size_pt": 10.998,
@@ -22072,6 +22150,12 @@
         "lines": [
           {
             "text": "Rotated",
+            "runs": [
+              {
+                "text": "Rotated",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 70.186,
             "size_pt": 10.998,
@@ -22085,6 +22169,12 @@
           },
           {
             "text": "t",
+            "runs": [
+              {
+                "text": "t",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 65.565,
             "y_pt": 86.542,
             "size_pt": 10.998,
@@ -22098,6 +22188,12 @@
           },
           {
             "text": "o",
+            "runs": [
+              {
+                "text": "o",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 61.455,
             "y_pt": 90.652,
             "size_pt": 10.998,
@@ -22111,6 +22207,12 @@
           },
           {
             "text": "R",
+            "runs": [
+              {
+                "text": "R",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 57.26,
             "y_pt": 94.847,
             "size_pt": 10.998,

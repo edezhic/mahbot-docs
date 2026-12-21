@@ -193,6 +193,7 @@ fn run<'a>(text: &'a str, named: &'a set::Named) -> set::Run<'a> {
         kerning: false,
         ligatures: false,
         letter_spacing_pt: 0.0,
+        missing: false,
     }
 }
 

@@ -39,6 +39,10 @@
 //! its declared minimum, and carries the `[profile]` tables, so the nested build runs at the same
 //! optimisation as the ordinary one with the same `cargo`, and so the same toolchain, as this suite.
 
+#[expect(
+    dead_code,
+    reason = "the shared test helpers are compiled per target and this target uses only some of them"
+)]
 mod common;
 
 use std::path::{Path, PathBuf};

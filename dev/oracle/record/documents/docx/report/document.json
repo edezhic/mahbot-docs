@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-1f88314e65a1cba4fe0086f894077098a8822a99db5fde4ea4b38303bd35c851",
+  "shape": "sha256-b319669022295c2115ab9dfa012a1a996690ca3e218199df888b7d5856f0db43",
   "id": "docx/report",
   "format": "docx",
   "direct": false,
@@ -140,6 +140,12 @@
         "lines": [
           {
             "text": "Quarterly report",
+            "runs": [
+              {
+                "text": "Quarterly report",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 44.301,
             "size_pt": 10.0,
@@ -153,6 +159,12 @@
           },
           {
             "text": "Quarterly report",
+            "runs": [
+              {
+                "text": "Quarterly report",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 86.251,
             "size_pt": 16.0,
@@ -166,6 +178,12 @@
           },
           {
             "text": "Every page in this record is the writer's own output, laid out by the outside reference. This paragraph is long",
+            "runs": [
+              {
+                "text": "Every page in this record is the writer's own output, laid out by the outside reference. This paragraph is long",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 99.301,
             "size_pt": 10.0,
@@ -179,6 +197,12 @@
           },
           {
             "text": "enough that the reference has to break it across several lines, which is what makes a page boundary worth",
+            "runs": [
+              {
+                "text": "enough that the reference has to break it across several lines, which is what makes a page boundary worth",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 110.851,
             "size_pt": 10.0,
@@ -192,6 +216,12 @@
           },
           {
             "text": "recording at all. The words after it are ordinary prose.",
+            "runs": [
+              {
+                "text": "recording at all. The words after it are ordinary prose.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 122.401,
             "size_pt": 10.0,
@@ -205,6 +235,12 @@
           },
           {
             "text": "Revenue by region",
+            "runs": [
+              {
+                "text": "Revenue by region",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 136.651,
             "size_pt": 13.0,
@@ -218,6 +254,12 @@
           },
           {
             "text": "● North",
+            "runs": [
+              {
+                "text": "● North",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 90.1,
             "y_pt": 148.901,
             "size_pt": 10.0,
@@ -231,6 +273,12 @@
           },
           {
             "text": "● South",
+            "runs": [
+              {
+                "text": "● South",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 90.1,
             "y_pt": 160.451,
             "size_pt": 10.0,
@@ -244,6 +292,12 @@
           },
           {
             "text": "● East",
+            "runs": [
+              {
+                "text": "● East",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 90.1,
             "y_pt": 172.001,
             "size_pt": 10.0,
@@ -257,6 +311,12 @@
           },
           {
             "text": "● West",
+            "runs": [
+              {
+                "text": "● West",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 90.1,
             "y_pt": 183.551,
             "size_pt": 10.0,
@@ -270,6 +330,12 @@
           },
           {
             "text": "The same regions, in the order the report reads them:",
+            "runs": [
+              {
+                "text": "The same regions, in the order the report reads them:",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 195.101,
             "size_pt": 10.0,
@@ -283,6 +349,12 @@
           },
           {
             "text": "1. North",
+            "runs": [
+              {
+                "text": "1. North",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 206.651,
             "size_pt": 10.0,
@@ -296,6 +368,12 @@
           },
           {
             "text": "2. South",
+            "runs": [
+              {
+                "text": "2. South",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 218.201,
             "size_pt": 10.0,
@@ -309,6 +387,12 @@
           },
           {
             "text": "3. East",
+            "runs": [
+              {
+                "text": "3. East",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 229.751,
             "size_pt": 10.0,
@@ -322,6 +406,12 @@
           },
           {
             "text": "4. West",
+            "runs": [
+              {
+                "text": "4. West",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 241.301,
             "size_pt": 10.0,
@@ -335,6 +425,12 @@
           },
           {
             "text": "Detail",
+            "runs": [
+              {
+                "text": "Detail",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 254.651,
             "size_pt": 12.0,
@@ -348,6 +444,12 @@
           },
           {
             "text": "Region Revenue Growth",
+            "runs": [
+              {
+                "text": "Region Revenue Growth",
+                "face": "TimesNewRomanPS-BoldMT"
+              }
+            ],
             "x_pt": 77.75,
             "y_pt": 267.151,
             "size_pt": 10.0,
@@ -361,6 +463,12 @@
           },
           {
             "text": "North 1 200 4%",
+            "runs": [
+              {
+                "text": "North 1 200 4%",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.75,
             "y_pt": 279.201,
             "size_pt": 10.0,
@@ -374,6 +482,12 @@
           },
           {
             "text": "South 980 2%",
+            "runs": [
+              {
+                "text": "South 980 2%",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.75,
             "y_pt": 291.251,
             "size_pt": 10.0,
@@ -387,6 +501,12 @@
           },
           {
             "text": "East 1 540 7%",
+            "runs": [
+              {
+                "text": "East 1 540 7%",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.75,
             "y_pt": 303.301,
             "size_pt": 10.0,
@@ -400,6 +520,12 @@
           },
           {
             "text": "The full breakdown is published.",
+            "runs": [
+              {
+                "text": "The full breakdown is published.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 445.351,
             "size_pt": 10.0,
@@ -413,6 +539,12 @@
           },
           {
             "text": "Page 1 of 2",
+            "runs": [
+              {
+                "text": "Page 1 of 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,
@@ -691,6 +823,12 @@
         "lines": [
           {
             "text": "Quarterly report",
+            "runs": [
+              {
+                "text": "Quarterly report",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 44.301,
             "size_pt": 10.0,
@@ -704,6 +842,12 @@
           },
           {
             "text": "Appendix",
+            "runs": [
+              {
+                "text": "Appendix",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 83.601,
             "size_pt": 13.0,
@@ -717,6 +861,12 @@
           },
           {
             "text": "Quarterly report........................................................................................................................................................ 1",
+            "runs": [
+              {
+                "text": "Quarterly report........................................................................................................................................................ 1",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 95.851,
             "size_pt": 10.0,
@@ -730,6 +880,12 @@
           },
           {
             "text": "Revenue by region...............................................................................................................................................1",
+            "runs": [
+              {
+                "text": "Revenue by region...............................................................................................................................................1",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 83.1,
             "y_pt": 107.401,
             "size_pt": 10.0,
@@ -743,6 +899,12 @@
           },
           {
             "text": "Detail...............................................................................................................................................................1",
+            "runs": [
+              {
+                "text": "Detail...............................................................................................................................................................1",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 94.1,
             "y_pt": 118.951,
             "size_pt": 10.0,
@@ -756,6 +918,12 @@
           },
           {
             "text": "Appendix.............................................................................................................................................................. 2",
+            "runs": [
+              {
+                "text": "Appendix.............................................................................................................................................................. 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 83.1,
             "y_pt": 130.501,
             "size_pt": 10.0,
@@ -769,6 +937,12 @@
           },
           {
             "text": "A paragraph carrying a footnote.1",
+            "runs": [
+              {
+                "text": "A paragraph carrying a footnote.1",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 153.601,
             "size_pt": 10.0,
@@ -782,6 +956,12 @@
           },
           {
             "text": "1The footnote's own text, on the page the reference gives it.",
+            "runs": [
+              {
+                "text": "1The footnote's own text, on the page the reference gives it.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 767.251,
             "size_pt": 10.0,
@@ -795,6 +975,12 @@
           },
           {
             "text": "Page 2 of 2",
+            "runs": [
+              {
+                "text": "Page 2 of 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,

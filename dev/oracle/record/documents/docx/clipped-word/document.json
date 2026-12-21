@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-fe05db69d79d684727398164cf6a8468a11e67d7d4abb40f2b316f8620c0c211",
+  "shape": "sha256-fca4947a77591bef801437919d0869e7d75377e1dbdd7690337bbdc6db35376e",
   "id": "docx/clipped-word",
   "format": "docx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "Header text",
+            "runs": [
+              {
+                "text": "Header text",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 43.701,
             "size_pt": 11.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "pneumon",
+            "runs": [
+              {
+                "text": "pneumon",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 271.0,
             "y_pt": 79.151,
             "size_pt": 11.0,
@@ -60,6 +72,12 @@
           },
           {
             "text": "oultramicr",
+            "runs": [
+              {
+                "text": "oultramicr",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 271.0,
             "y_pt": 92.601,
             "size_pt": 11.0,
@@ -73,6 +91,12 @@
           },
           {
             "text": "oscopicsili",
+            "runs": [
+              {
+                "text": "oscopicsili",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 271.0,
             "y_pt": 106.051,
             "size_pt": 11.0,
@@ -86,6 +110,12 @@
           },
           {
             "text": "covolcano",
+            "runs": [
+              {
+                "text": "covolcano",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 271.0,
             "y_pt": 119.501,
             "size_pt": 11.0,
@@ -99,6 +129,12 @@
           },
           {
             "text": "coniosis",
+            "runs": [
+              {
+                "text": "coniosis",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 271.0,
             "y_pt": 132.951,
             "size_pt": 11.0,
@@ -112,6 +148,12 @@
           },
           {
             "text": "Footer text",
+            "runs": [
+              {
+                "text": "Footer text",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 801.251,
             "size_pt": 11.0,

@@ -71,6 +71,7 @@ mod picture;
 pub mod reading;
 pub mod render;
 mod support;
+mod symbols;
 mod unshown;
 pub mod vocabulary;
 mod writing;

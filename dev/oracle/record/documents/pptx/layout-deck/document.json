@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-6cf2db918f1180f1ee73eaa16301406787e1077d7c5c54ae921ece50150128e0",
+  "shape": "sha256-36d7b90b6474d71f51b0b9833833974a342dd3d3ba2cee3706b1552cfed782a2",
   "id": "pptx/layout-deck",
   "format": "pptx",
   "direct": false,
@@ -55,6 +55,12 @@
         "lines": [
           {
             "text": "Existing slide",
+            "runs": [
+              {
+                "text": "Existing slide",
+                "face": "Helvetica-Bold"
+              }
+            ],
             "x_pt": 73.077,
             "y_pt": 121.55,
             "size_pt": 39.997,
@@ -68,6 +74,16 @@
           },
           {
             "text": "• Existing body",
+            "runs": [
+              {
+                "text": "• ",
+                "face": "OpenSymbol"
+              },
+              {
+                "text": "Existing body",
+                "face": "Helvetica"
+              }
+            ],
             "x_pt": 73.077,
             "y_pt": 167.301,
             "size_pt": 20.013,
@@ -142,6 +158,12 @@
         "lines": [
           {
             "text": "A slide the deck frames",
+            "runs": [
+              {
+                "text": "A slide the deck frames",
+                "face": "Helvetica-Bold"
+              }
+            ],
             "x_pt": 73.077,
             "y_pt": 121.55,
             "size_pt": 39.997,
@@ -155,6 +177,16 @@
           },
           {
             "text": "• Its type is the layout's, not the engine's.",
+            "runs": [
+              {
+                "text": "• ",
+                "face": "OpenSymbol"
+              },
+              {
+                "text": "Its type is the layout's, not the engine's.",
+                "face": "Helvetica"
+              }
+            ],
             "x_pt": 73.077,
             "y_pt": 167.301,
             "size_pt": 20.013,
@@ -168,6 +200,16 @@
           },
           {
             "text": "• Its colour comes from the theme's accent.",
+            "runs": [
+              {
+                "text": "• ",
+                "face": "OpenSymbol"
+              },
+              {
+                "text": "Its colour comes from the theme's accent.",
+                "face": "Helvetica"
+              }
+            ],
             "x_pt": 73.077,
             "y_pt": 191.31,
             "size_pt": 20.013,
@@ -255,7 +297,7 @@
     "not_metric_compatible": [
       {
         "face": "OpenSymbol",
-        "reason": "the reference draws its bullet glyphs in it; it substitutes nothing"
+        "reason": "the reference draws a symbol glyph in it; it substitutes nothing"
       }
     ],
     "without_metric_substitute": [

@@ -118,6 +118,7 @@ use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::page::{self, Colour, Frame, Size, Transform};
 use super::shape::{Fill, Issue, Orientation, Placement, ShapePaint, apply_placement, paint};
+use super::symbol;
 use super::table::{self as shared_table, BorderForm, Edge, FallbackForm};
 use super::text::{self, Case, Rendered};
 use super::theme::{self, Palette, Set, Theme};
@@ -1649,6 +1650,8 @@ struct Declared {
     indent: Option<f64>,
     /// The marker it draws, which `a:buNone` states as none.
     bullet: Option<Marker>,
+    /// The face `<a:buFont>` names for its marker, when it names one.
+    bullet_face: Option<String>,
     /// The underline it states.
     underline: Option<Underline>,
     /// The strikethrough it states.
@@ -1685,6 +1688,7 @@ impl Declared {
         stated.margin = node.attribute("marL").and_then(emu_pt);
         stated.indent = node.attribute("indent").and_then(emu_pt);
         stated.bullet = marker(node);
+        stated.bullet_face = face(Some(node), "a:buFont");
         stated
     }
 
@@ -1731,6 +1735,9 @@ impl Declared {
         self.indent = self.indent.or(lower.indent);
         if self.bullet.is_none() {
             self.bullet.clone_from(&lower.bullet);
+        }
+        if self.bullet_face.is_none() {
+            self.bullet_face.clone_from(&lower.bullet_face);
         }
         self.underline = self.underline.take().or_else(|| lower.underline.clone());
         self.strike = self.strike.or(lower.strike);
@@ -2151,6 +2158,8 @@ struct Style {
     /// as written and resolved through the deck's theme when the run's own text is known, because
     /// the theme's face for a script is a property of the text and not of the run.
     named: Named,
+    /// The legacy symbol face the run or paragraph names, when it names one.
+    symbol: Option<String>,
     /// The smallest size it kerns at, in points: `a:rPr@kern` states that minimum in hundredths of
     /// a point, so a run smaller than it is not kerned however the attribute is set, and `kern="0"`
     /// states no kerning at all. A deck states no ligature setting, so a presentation's runs never
@@ -2170,6 +2179,7 @@ struct Style {
     /// Its highlight fill, when it states one.
     highlight: Option<Colour>,
 }
+
 impl Style {
     /// The style `properties` states, with `fallback` standing in for every property it states none
     /// of: what the paragraph and the deck say for its outline level.
@@ -2207,6 +2217,7 @@ impl Style {
                 })
                 .unwrap_or(page::BLACK),
             named,
+            symbol: sym_face(properties),
             kerning: properties
                 .and_then(|properties| properties.attribute("kern"))
                 .and_then(parsed)
@@ -2271,6 +2282,9 @@ impl Style {
 
     /// The size the tallest piece of `text` in this style draws at, before any enclosing scale.
     fn drawn_size(&self, text: &str) -> f64 {
+        if self.symbol.is_some() {
+            return self.size * self.baseline_factor();
+        }
         let factor = self
             .rendered(text)
             .views()
@@ -2295,6 +2309,100 @@ impl Style {
         case.render(text)
     }
 
+    /// The pieces `text` is drawn as in this style: a symbol run resolves its codes through the
+    /// table and the set, and any other run keeps its case mapping.
+    fn pieces(&self, faces: &Faces, theme: &Theme, text: &str) -> Vec<symbol::DrawPiece> {
+        if let Some(symbol_face) = &self.symbol {
+            let fallback = self.named(theme, text);
+            return symbol::resolve(
+                faces,
+                symbol_face,
+                &fallback,
+                text,
+                symbol::Code::Text,
+                self.bold,
+                self.italic,
+            );
+        }
+        self.rendered(text)
+            .views()
+            .map(|piece| symbol::DrawPiece {
+                draw: piece.text.to_owned(),
+                reported: piece.reported.map(str::to_owned),
+                scale: piece.scale,
+                named: None,
+                unresolved: Vec::new(),
+                quiet: false,
+                missing: false,
+                events: Vec::new(),
+            })
+            .collect()
+    }
+
+    /// The named face one resolved piece draws in: its own override for a symbol piece, else the
+    /// style's theme-resolved name for its drawn text.
+    fn piece_named(
+        &self,
+        theme: &Theme,
+        piece: &symbol::DrawPiece,
+        fallback: Option<&Named>,
+    ) -> Named {
+        if self.symbol.is_some() {
+            piece
+                .named
+                .clone()
+                .unwrap_or_else(|| fallback.cloned().unwrap_or_default())
+        } else {
+            self.named(theme, &piece.draw)
+        }
+    }
+
+    /// The width `text` is drawn at in `named`, in points, at the size `scale` gives it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one piece of a run: its page, faces, named face, text, direction, scale and factor"
+    )]
+    fn measure_named(
+        &self,
+        page: &Page,
+        faces: &Faces,
+        named: &Named,
+        text: &str,
+        direction: Direction,
+        scale: f64,
+        factor: f64,
+        missing: bool,
+    ) -> f64 {
+        page.measure(
+            faces,
+            &self.asked(named, text, direction, scale, factor, missing),
+            scaled(self.size * factor, scale),
+        )
+    }
+
+    /// The advance of each prefix of `text` in `named`, in points, at the size `scale` gives it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one piece of a run: its page, faces, named face, text, direction, scale and factor"
+    )]
+    fn measure_named_prefixes(
+        &self,
+        page: &Page,
+        faces: &Faces,
+        named: &Named,
+        text: &str,
+        direction: Direction,
+        scale: f64,
+        factor: f64,
+        missing: bool,
+    ) -> Vec<f64> {
+        page.measure_prefixes(
+            faces,
+            &self.asked(named, text, direction, scale, factor, missing),
+            scaled(self.size * factor, scale),
+        )
+    }
+
     /// The width `text` is drawn at in this style, in points, at the size `scale` gives it.
     #[expect(
         clippy::too_many_arguments,
@@ -2311,11 +2419,7 @@ impl Style {
         factor: f64,
     ) -> f64 {
         let named = self.named(theme, text);
-        page.measure(
-            faces,
-            &self.asked(&named, text, direction, scale, factor),
-            scaled(self.size * factor, scale),
-        )
+        self.measure_named(page, faces, &named, text, direction, scale, factor, false)
     }
 
     /// The faces a run of `text` in this style asks for, by slot: the names it states, with each
@@ -2347,7 +2451,56 @@ impl Style {
         if let Some((slot, face)) = theme::scripted(theme, text, set) {
             theme::set_slot(&mut named, slot, face);
         }
+        symbol::clear_symbol_faces(&mut named);
         named
+    }
+
+    /// The width one resolved symbol piece is drawn at in this style.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one piece: its page, faces, theme, fallback face, direction and scale"
+    )]
+    fn measure_symbol_piece(
+        &self,
+        page: &Page,
+        faces: &Faces,
+        theme: &Theme,
+        piece: &symbol::DrawPiece,
+        fallback: &Named,
+        direction: Direction,
+        scale: f64,
+    ) -> f64 {
+        let named = self.piece_named(theme, piece, Some(fallback));
+        let factor = self.piece_factor(piece.scale);
+        self.measure_named(
+            page,
+            faces,
+            &named,
+            &piece.draw,
+            direction,
+            scale,
+            factor,
+            piece.missing,
+        )
+    }
+
+    /// The width `text` is drawn at as a symbol run in this style.
+    fn measure_symbol(
+        &self,
+        page: &Page,
+        faces: &Faces,
+        theme: &Theme,
+        text: &str,
+        direction: Direction,
+        scale: f64,
+    ) -> f64 {
+        let fallback = self.named(theme, text);
+        self.pieces(faces, theme, text)
+            .iter()
+            .map(|piece| {
+                self.measure_symbol_piece(page, faces, theme, piece, &fallback, direction, scale)
+            })
+            .sum()
     }
 
     /// The width `text` is drawn at in this style, in points, at the size `scale` gives it.
@@ -2360,6 +2513,9 @@ impl Style {
         direction: Direction,
         scale: f64,
     ) -> f64 {
+        if self.symbol.is_some() {
+            return self.measure_symbol(page, faces, theme, text, direction, scale);
+        }
         self.rendered(text)
             .views()
             .map(|piece| {
@@ -2386,13 +2542,31 @@ impl Style {
         direction: Direction,
         scale: f64,
     ) -> Vec<f64> {
+        if self.symbol.is_some() {
+            let fallback = self.named(theme, text);
+            let pieces = self.pieces(faces, theme, text);
+            return symbol::prefix_widths_of(&pieces, |piece| {
+                let named = self.piece_named(theme, piece, Some(&fallback));
+                let factor = self.piece_factor(piece.scale);
+                self.measure_named_prefixes(
+                    page,
+                    faces,
+                    &named,
+                    &piece.draw,
+                    direction,
+                    scale,
+                    factor,
+                    piece.missing,
+                )
+            });
+        }
         let pieces = self.rendered(text).into_pieces();
         text::piece_prefixes(text, &pieces, |piece| {
             let factor = self.piece_factor(piece.scale);
             let named = self.named(theme, &piece.text);
             page.measure_prefixes(
                 faces,
-                &self.asked(&named, &piece.text, direction, scale, factor),
+                &self.asked(&named, &piece.text, direction, scale, factor, false),
                 scaled(self.size * factor, scale),
             )
         })
@@ -2406,6 +2580,7 @@ impl Style {
         direction: Direction,
         scale: f64,
         factor: f64,
+        missing: bool,
     ) -> Asked<'a> {
         let size = scaled(self.size * factor, scale);
         Asked {
@@ -2417,6 +2592,7 @@ impl Style {
             kerning: self.kerns(size),
             ligatures: self.ligatures,
             letter_spacing_pt: self.character_spacing * scale,
+            missing,
         }
     }
 
@@ -2449,6 +2625,13 @@ fn face(properties: Option<&Node>, element: &str) -> Option<String> {
         .and_then(|face| face.attribute("typeface"))
         .filter(|name| !name.is_empty())
         .map(str::to_string)
+}
+
+/// The legacy symbol face a run's own `a:rPr` names, even when the element states no typeface.
+fn sym_face(properties: Option<&Node>) -> Option<String> {
+    properties
+        .and_then(|properties| properties.child("a:sym"))
+        .map(|sym| sym.attribute("typeface").unwrap_or_default().to_string())
 }
 
 /// The size a run's properties state, in points, held to the largest page the vocabulary allows so
@@ -2501,10 +2684,11 @@ impl From<crate::math::Justification> for Align {
 /// The marker a paragraph draws before its first line.
 #[derive(Clone)]
 enum Bullet {
-    /// A character the paragraph states.
-    Char(String),
-    /// A number, counting from the number the paragraph states.
-    Number(u32),
+    /// A character the paragraph states, with the face `<a:buFont>` names when it names one.
+    Char(String, Option<String>),
+    /// A number, counting from the number the paragraph states, with the face `<a:buFont>` names
+    /// when it names one.
+    Number(u32, Option<String>),
 }
 
 /// One paragraph of a text body.
@@ -2760,9 +2944,10 @@ fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, deck: &Deck<'
     }
     let align_stated = stated.align.is_some();
     stated.inherit(&inherited.at(own, level + 1));
+    let bullet_face = stated.bullet_face.take();
     let bullet = match stated.bullet.take() {
-        Some(Marker::Char(character)) => Some(Bullet::Char(character)),
-        Some(Marker::Number(start)) => Some(Bullet::Number(start)),
+        Some(Marker::Char(character)) => Some(Bullet::Char(character, bullet_face)),
+        Some(Marker::Number(start)) => Some(Bullet::Number(start, bullet_face)),
         _ => None,
     };
     let contents: Vec<Content> = node
@@ -2944,14 +3129,33 @@ impl Line {
         theme: &Theme,
     ) {
         let drawn_size = style.drawn_size(&text);
-        if drawn_size > self.size || self.height == 0.0 {
-            let named = style.named(theme, &text);
-            let (metrics, unnamed) =
-                faces.metrics_face(&named, &text, style.bold, style.italic, drawn_size);
+        let dominates = drawn_size > self.size || self.height == 0.0;
+        if dominates || style.symbol.is_some() {
+            let (metrics, unnamed) = if style.symbol.is_some() {
+                let fallback = style.named(theme, &text);
+                let pieces = style.pieces(faces, theme, &text);
+                let metrics = symbol::tallest_metrics(
+                    faces,
+                    &pieces,
+                    &fallback,
+                    &text,
+                    style.bold,
+                    style.italic,
+                    drawn_size,
+                );
+                (metrics, None)
+            } else {
+                let named = style.named(theme, &text);
+                let (metrics, unnamed) =
+                    faces.metrics_face(&named, &text, style.bold, style.italic, drawn_size);
+                (metrics, unnamed.map(str::to_owned))
+            };
+            if dominates || metrics.text_height_pt > self.height {
+                self.height = metrics.text_height_pt;
+                self.descent = metrics.descent_pt;
+                self.unnamed = unnamed;
+            }
             self.size = self.size.max(drawn_size);
-            self.height = metrics.text_height_pt;
-            self.descent = metrics.descent_pt;
-            self.unnamed = unnamed.map(str::to_owned);
         }
         match self.segments.last_mut() {
             Some(last)
@@ -3602,7 +3806,7 @@ impl Drawing<'_> {
             }
             self.lines_left = self.lines_left.saturating_sub(1);
         }
-        if matches!(paragraph.bullet, Some(Bullet::Number(_))) {
+        if matches!(paragraph.bullet, Some(Bullet::Number(..))) {
             self.counted += 1;
         }
     }
@@ -3909,11 +4113,11 @@ fn draw_marker(
     scale: f64,
     direction: Direction,
 ) {
-    let text = match marker {
-        Bullet::Char(character) => character.clone(),
-        Bullet::Number(start) => format!("{}.", start + counted),
+    let (text, face) = match marker {
+        Bullet::Char(character, face) => (character.clone(), face),
+        Bullet::Number(start, face) => (format!("{}.", start + counted), face),
     };
-    let style = paragraph
+    let mut style = paragraph
         .contents
         .iter()
         .find_map(|content| match content {
@@ -3921,6 +4125,12 @@ fn draw_marker(
             Content::Math(_) => None,
         })
         .unwrap_or_else(|| paragraph.style.clone());
+    style.symbol = None;
+    if let Some(face) = face
+        && crate::symbols::symbols().is_face(face)
+    {
+        style.symbol = Some(face.clone());
+    }
     draw_text(
         page, faces, theme, x, baseline, &text, &style, scale, direction, None,
     );
@@ -3980,24 +4190,33 @@ fn draw_text(
     }
     let baseline = baseline - style.rise_pt(scale);
     let mut cursor = x;
-    let rendered = style.rendered(text);
-    for piece in rendered.views() {
-        if piece.text.is_empty() {
+    let fallback = style.symbol.is_some().then(|| style.named(theme, text));
+    let pieces = style.pieces(faces, theme, text);
+    for piece in &pieces {
+        if piece.draw.is_empty() {
             continue;
         }
         let factor = style.piece_factor(piece.scale);
         let size = scaled(style.size * factor, scale);
+        let named = style.piece_named(theme, piece, fallback.as_ref());
         if let Some(colour) = style.highlight {
-            let width =
-                style.measure_piece(&*page, faces, theme, piece.text, direction, scale, factor);
+            let width = style.measure_named(
+                &*page,
+                faces,
+                &named,
+                &piece.draw,
+                direction,
+                scale,
+                factor,
+                piece.missing,
+            );
             page::highlight(page, cursor, width, baseline, size, colour, clip, false);
         }
-        let named = style.named(theme, piece.text);
         let before = page.items.len();
         page.push_text(
             faces,
             Text {
-                text: piece.text.to_owned(),
+                text: piece.draw.clone(),
                 geometry: page::TextGeometry {
                     x_pt: cursor,
                     baseline_pt: baseline,
@@ -4016,9 +4235,13 @@ fn draw_text(
                     letter_spacing_pt: style.character_spacing * scale,
                 },
                 shape: None,
-                reported: piece.reported.map(str::to_owned),
+                reported: piece.reported.clone(),
                 clip_x: clip,
                 word: None,
+                symbols: piece.unresolved.clone(),
+                quiet: piece.quiet,
+                missing: piece.missing,
+                events: piece.events.clone(),
             },
         );
         let Some(Item::Text(drawn)) = page.items.get(before) else {

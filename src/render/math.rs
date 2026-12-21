@@ -641,6 +641,7 @@ fn text_of(faces: &Faces, text: &str, size: f64, style: Style) -> MathBox {
         kerning: false,
         ligatures: false,
         letter_spacing_pt: 0.0,
+        missing: false,
     };
     let drawn = faces.draw(&run, size);
     let width = drawn.width;
@@ -686,6 +687,10 @@ fn text_of(faces: &Faces, text: &str, size: f64, style: Style) -> MathBox {
             reported: None,
             clip_x: None,
             word: None,
+            symbols: Vec::new(),
+            quiet: false,
+            missing: false,
+            events: Vec::new(),
         }))],
     )
 }

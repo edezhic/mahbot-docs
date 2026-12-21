@@ -19,9 +19,11 @@
 //! the arrows and check marks and a broad Latin, Greek and Cyrillic repertoire, and Noto Sans Math
 //! for an equation's own symbols. The math face ranks after every family the preferences name, so it
 //! draws only a character no other face can — a math alphanumeric in prose, say — and an equation's
-//! run states it by name ([`MATH_FAMILY`]) so its symbols are drawn in it. Each program is embedded
-//! at build time and its licence sits beside it, so the crate's build identity covers the programs
-//! and not the notices.
+//! run states it by name ([`MATH_FAMILY`]) so its symbols are drawn in it. Two Unicode symbol faces,
+//! Noto Sans Symbols 2 and Noto Sans Symbols, come last: they are never a class stand-in or
+//! counterpart, and they are reached only after every ordinary face. Each program is embedded at
+//! build time and its licence sits beside it, so the crate's build identity covers the programs and
+//! not the notices.
 //!
 //! # What the set does not carry
 //!
@@ -68,7 +70,8 @@ pub(crate) const MATH_FAMILY: &str = "Noto Sans Math";
 ///
 /// The five counterpart families come first, in the order of the families they stand in for, each
 /// with its four members; a family's members are held under one family name, so the choice takes the
-/// member the run states and never synthesises a weight for one of them.
+/// member the run states and never synthesises a weight for one of them. The two Unicode symbol
+/// faces come last, reached after every ordinary face.
 pub(super) const CARRIED: &[(&str, &[u8])] = &[
     (
         "Liberation Serif",
@@ -190,7 +193,18 @@ pub(super) const CARRIED: &[(&str, &[u8])] = &[
         "DejaVu Sans",
         include_bytes!("../../assets/fonts/DejaVuSans.ttf"),
     ),
+    (
+        "Noto Sans Symbols 2",
+        include_bytes!("../../assets/fonts/NotoSansSymbols2-Regular.ttf"),
+    ),
+    (
+        "Noto Sans Symbols",
+        include_bytes!("../../assets/fonts/NotoSansSymbols-Regular.ttf"),
+    ),
 ];
+
+/// The carried Unicode symbol faces, in the order they are reached: Symbols 2 first, then Symbols.
+pub(super) const SYMBOLS: &[&str] = &["Noto Sans Symbols 2", "Noto Sans Symbols"];
 
 /// Per script, the family names in the order a person on this platform would expect them: the carried
 /// family first, then the platform's own faces, then anything else.

@@ -265,6 +265,13 @@
       "reason": "The engine fills a contents entry's dot leader with its own count of dots to the tab stop, and the reference's count differs by one, so the entry's characters differ from the record's. The title and the page number agree; the dots and the space before the number do not. The footnote's mark is one line more: the engine separates the mark from the word it belongs to, so the line reads \"footnote. 1\" where the record glues the two, and the same words stand on both."
     },
     {
+      "key": "docx/symbol-runs/1/text/moved",
+      "count": 3,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "the line's height mixes a taller symbol face with the ordinary face: the reference takes the ordinary face's line gap beside the symbol face's ascent, while the engine takes the gap of the face that sets the ascent (Wingdings' gap is zero), so later lines sit a few points higher; the words, the mapped symbols and the symbol faces agree."
+    },
+    {
       "key": "docx/symbols/2/fill/missing",
       "count": 4,
       "cause": "unexplained",

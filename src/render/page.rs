@@ -13,7 +13,7 @@
 //! answer it was given there, so one run is shaped once however many pages it is drawn on.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::docx::word::{RuleRestate, WordPage, WordText};
@@ -306,6 +306,14 @@ pub(crate) struct PageReport {
     /// from [`PageFaces::events`], and a fact about the whole document is stated once in the
     /// document's notes.
     pub(crate) notes: Vec<String>,
+    /// The first `report_names_max` symbol faces and stored codes this page drew a box for, each
+    /// once, with its first-use order.
+    pub(crate) symbols: BTreeMap<(String, String), usize>,
+    /// The distinct symbol pairs past the report cap, so merging slices counts each beyond-cap pair
+    /// once without a hash collision.
+    symbols_beyond: BTreeSet<(String, String)>,
+    /// The next first-use order a newly met symbol pair takes.
+    next_symbol: usize,
     /// The things past the page's item bound, counted so the report can name them.
     pub(crate) dropped: usize,
     /// The placeholders this page drew in a default area because no part stated their frame. A note
@@ -329,6 +337,46 @@ pub(crate) struct PageReport {
     /// counted for nothing. Counted where the page's ink is laid, so a run the page does not draw and
     /// a face it could not embed add nothing.
     pub(crate) boxed: usize,
+}
+
+impl PageReport {
+    /// Note an unknown symbol face and printed code once, in first-use order, keeping the first
+    /// `report_names_max` pairs and counting the distinct pairs past the cap.
+    pub(crate) fn note_symbol(&mut self, face: &str, code: &str) {
+        let pair = (face.to_owned(), code.to_owned());
+        if self.symbols.contains_key(&pair) {
+            return;
+        }
+        if self.symbols.len() < vocabulary().render.report_names_max {
+            let order = self.next_symbol;
+            self.next_symbol = self.next_symbol.saturating_add(1);
+            self.symbols.insert(pair, order);
+        } else {
+            self.symbols_beyond.insert(pair);
+        }
+    }
+
+    /// The symbol pairs named on the page, in first-use order.
+    pub(crate) fn symbols_in_order(&self) -> Vec<&(String, String)> {
+        let mut pairs: Vec<(&(String, String), &usize)> = self.symbols.iter().collect();
+        pairs.sort_by_key(|(_, order)| **order);
+        pairs.into_iter().map(|(pair, _)| pair).collect()
+    }
+
+    /// The number of distinct symbol pairs past the report cap.
+    pub(crate) fn symbols_beyond(&self) -> usize {
+        self.symbols_beyond.len()
+    }
+
+    /// Fold another report's symbol pairs into this one.
+    pub(crate) fn merge_symbols(&mut self, other: &Self) {
+        for (face, code) in other.symbols_in_order() {
+            self.note_symbol(face, code);
+        }
+        for (face, code) in &other.symbols_beyond {
+            self.note_symbol(face, code);
+        }
+    }
 }
 
 /// The faces a page drew text in.
@@ -384,6 +432,7 @@ impl PageSlice {
             }
             self.report.drawn_pictures.insert(part.clone());
         }
+        self.report.merge_symbols(&other.report);
         self.report.stated.extend(other.report.stated);
         self.report.notes.extend(other.report.notes);
         self.report.dropped = self.report.dropped.saturating_add(other.report.dropped);
@@ -1004,6 +1053,15 @@ pub(crate) struct Text {
     pub(crate) clip_x: Option<(f64, f64)>,
     /// What the Word arm records about this run.
     pub(crate) word: Option<WordText>,
+    /// The unknown symbol faces and stored codes this run names on the page.
+    pub(crate) symbols: Vec<(String, String)>,
+    /// Whether this run's face choice says nothing on the page: a symbol run whose face the table
+    /// chose.
+    pub(crate) quiet: bool,
+    /// Whether this run draws a placeholder box rather than a character.
+    pub(crate) missing: bool,
+    /// The face events resolving this run's symbol pieces raised.
+    pub(crate) events: Vec<Event>,
 }
 
 impl Text {
@@ -1022,7 +1080,19 @@ impl Text {
             kerning: self.style.kerning,
             ligatures: self.style.ligatures,
             letter_spacing_pt: self.style.letter_spacing_pt,
+            missing: self.missing,
         }
+    }
+
+    /// The unknown-symbol face and printed code this run's reported text is a mark for, when it is
+    /// one.
+    pub(crate) fn symbol_mark(&self) -> Option<(&str, &str)> {
+        let [(face, code)] = self.symbols.as_slice() else {
+            return None;
+        };
+        let reported = self.reported.as_deref()?;
+        (reported == crate::symbols::mark_display(face, code))
+            .then_some((face.as_str(), code.as_str()))
     }
 
     /// The width the run was shaped at, or zero before it is shaped.
@@ -1629,6 +1699,9 @@ impl Page {
                 unshown: Unshown::default(),
                 stated: Vec::new(),
                 notes: Vec::new(),
+                symbols: BTreeMap::new(),
+                symbols_beyond: BTreeSet::new(),
+                next_symbol: 0,
                 dropped: 0,
                 defaulted: 0,
                 named_outside: 0,
@@ -1678,6 +1751,7 @@ impl Page {
         for part in &other_drawn {
             self.add_picture_drawn(part);
         }
+        self.report.merge_symbols(&report);
         for line in report.stated {
             self.state(line);
         }
@@ -1828,9 +1902,25 @@ impl Page {
             return;
         }
         self.shape_text(faces, &mut text);
-        let (used, events) = noted(text.drawn(), &self.faces.events);
-        self.items.push(Item::Text(text));
+        let (used, mut events) = noted(text.drawn(), &self.faces.events);
+        for event in std::mem::take(&mut text.events) {
+            if !self.faces.events.contains(&event) && !events.contains(&event) {
+                events.push(event);
+            }
+        }
+        let events = if text.quiet {
+            events
+                .into_iter()
+                .filter(|event| matches!(event, Event::Untrusted { .. }))
+                .collect()
+        } else {
+            events
+        };
         self.note_drawn(faces, used, events);
+        for (face, code) in &text.symbols {
+            self.report.note_symbol(face, code);
+        }
+        self.items.push(Item::Text(text));
     }
 
     /// Note what one run drew: the faces it was drawn in, once each per page, and the events it
@@ -2048,6 +2138,10 @@ pub(crate) mod fixtures {
             reported: None,
             clip_x: None,
             word: None,
+            symbols: Vec::new(),
+            quiet: false,
+            missing: false,
+            events: Vec::new(),
         }
     }
 }
@@ -2523,6 +2617,43 @@ mod tests {
         assert!(
             Page::outside(&high, 400.0, 400.0),
             "a rotated run whose drawn box crosses the top edge is outside"
+        );
+    }
+
+    #[test]
+    fn merging_page_slices_deduplicates_each_beyond_cap_symbol_pair_once() {
+        let max = crate::vocabulary::vocabulary().render.report_names_max;
+        let mut first = PageSlice::default();
+        for index in 0..=max {
+            first
+                .report
+                .note_symbol("Wingdings", &format!("{index:04X}"));
+        }
+        let mut second = PageSlice::default();
+        second
+            .report
+            .note_symbol("Wingdings", &format!("{max:04X}"));
+        second.report.note_symbol("Wingdings", "00AA");
+        first.merge(second);
+        let expected: Vec<(String, String)> = (0..max)
+            .map(|index| ("Wingdings".to_string(), format!("{index:04X}")))
+            .collect();
+        let actual: Vec<(String, String)> = first
+            .report
+            .symbols_in_order()
+            .into_iter()
+            .cloned()
+            .collect();
+        assert_eq!(actual, expected);
+        let expected_beyond: BTreeSet<(String, String)> = [
+            ("Wingdings".to_string(), format!("{max:04X}")),
+            ("Wingdings".to_string(), "00AA".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            first.report.symbols_beyond, expected_beyond,
+            "the repeated beyond-cap pair is one pair and the new one is named too"
         );
     }
 }

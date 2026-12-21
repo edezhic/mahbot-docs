@@ -48,6 +48,7 @@ use crate::reading::output::{labeled_block, lines_of, note, text_lines};
 use crate::support::{
     Ending, Step, attr, counted, mark, one_line, part_directory, rels_part_for, step, truncate,
 };
+use crate::symbols::FaceStatement;
 use crate::vocabulary::Family;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -274,6 +275,21 @@ struct Para {
     style: Option<String>,
 }
 
+/// The symbol face a run resolves to, with the table family its name folds to.
+#[derive(Clone)]
+struct CachedSymbol {
+    face: String,
+    family: Option<&'static str>,
+}
+
+/// The symbol face a run resolves to, cached after its first text node.
+#[derive(Default)]
+enum RunSymbol {
+    #[default]
+    Unknown,
+    Known(Option<CachedSymbol>),
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag states one independent fact about the walk"
@@ -301,6 +317,14 @@ struct Word {
     run_style: Option<String>,
     /// The run's own `w:rPr/w:vanish`, when its properties state one.
     run_vanish: Option<bool>,
+    /// The legacy symbol face the run being read names through `w:rFonts`, when it names one.
+    run_font: Option<String>,
+    /// Whether the run's own `w:rFonts` states a face at all, so an ordinary face suppresses an
+    /// inherited symbol face.
+    run_font_explicit: bool,
+    /// The symbol face the run being read resolves to, cached after the first text node so a run's
+    /// style chains and table context are walked once per run.
+    run_symbol: RunSymbol,
     /// The `w14:paraId` of the last paragraph read, which identifies a comment's entry in
     /// `commentsExtended.xml`.
     current_para_id: Option<String>,
@@ -440,6 +464,9 @@ impl Word {
             section_index: 0,
             run_style: None,
             run_vanish: None,
+            run_font: None,
+            run_font_explicit: false,
+            run_symbol: RunSymbol::Unknown,
             current_para_id: None,
             comment_para_parents,
             section_pending: false,
@@ -694,6 +721,20 @@ impl Word {
                         .map(str::trim)
                         .filter(|style| !style.is_empty())
                         .map(str::to_owned);
+                    self.run_symbol = RunSymbol::Unknown;
+                    return self.ignored(reader, level, empty);
+                }
+                "rFonts" => {
+                    if let Some(statement) =
+                        crate::symbols::rfonts_statement(|name| elem.attr(name))
+                    {
+                        self.run_font = match statement {
+                            crate::symbols::FaceStatement::Symbol(face) => Some(face),
+                            crate::symbols::FaceStatement::Ordinary => None,
+                        };
+                        self.run_font_explicit = true;
+                        self.run_symbol = RunSymbol::Unknown;
+                    }
                     return self.ignored(reader, level, empty);
                 }
                 _ => {}
@@ -777,7 +818,14 @@ impl Word {
         }
         let start = self.buffers.last().map_or(0, |sink| sink.text.len());
         // A run nested inside this one — a text box's own runs — must not clear this run's state.
-        let outer = (self.run_style.take(), self.run_vanish.take());
+        let outer = (
+            self.run_style.take(),
+            self.run_vanish.take(),
+            self.run_font.take(),
+            self.run_font_explicit,
+            std::mem::take(&mut self.run_symbol),
+        );
+        self.run_font_explicit = false;
         let result = self.content(reader, level + 1, Ctx::Flow);
         if self.run_is_hidden()
             && let Some(sink) = self.buffers.last_mut().map(|sink| &mut sink.text)
@@ -788,6 +836,9 @@ impl Word {
         }
         self.run_style = outer.0;
         self.run_vanish = outer.1;
+        self.run_font = outer.2;
+        self.run_font_explicit = outer.3;
+        self.run_symbol = outer.4;
         result
     }
 
@@ -838,12 +889,49 @@ impl Word {
         }
     }
 
+    /// The legacy symbol face the run being read draws in: its own `w:rFonts` when that states a
+    /// face, else the run's character style chain, its paragraph style chain, its table style and the
+    /// document default.
+    fn run_symbol_face(&mut self) -> Option<CachedSymbol> {
+        if let RunSymbol::Known(face) = &self.run_symbol {
+            return face.clone();
+        }
+        let computed = if self.run_font_explicit {
+            self.run_font.clone()
+        } else {
+            let para_style = self.paras.last().and_then(|para| para.style.as_deref());
+            let table = self.tables.last();
+            let table_style = table.and_then(|table| table.style.as_deref());
+            let cell = table
+                .filter(|table| table.shape.is_some())
+                .and_then(|table| self.table_cell_context(table));
+            self.styles
+                .symbol_face(self.run_style.as_deref(), para_style, table_style, cell)
+        };
+        let resolved = computed.map(|face| CachedSymbol {
+            family: crate::symbols::symbols().family(&face),
+            face,
+        });
+        self.run_symbol = RunSymbol::Known(resolved.clone());
+        resolved
+    }
+
+    /// Append run text, mapping the slot codes of a legacy symbol face the run draws in.
+    fn push_run_text(&mut self, text: &str) {
+        if let Some(symbol) = self.run_symbol_face() {
+            let table = crate::symbols::symbols();
+            self.push_text(&table.reading_run_in(&symbol.face, symbol.family, text));
+        } else {
+            self.push_text(text);
+        }
+    }
+
     /// The character data of a `w:t`/`w:delText`; a `w:t` inside `w:del` is deleted text.
     fn run_text(&mut self, reader: &mut Xml<'_>, level: usize) -> Result<(), Fault> {
         let mut buffer = Vec::new();
         loop {
             match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
-                Ev::Text(text) => self.push_text(&text),
+                Ev::Text(text) => self.push_run_text(&text),
                 Ev::Start(elem) => {
                     self.record(&elem);
                     self.ignored(reader, level, false)?;
@@ -1018,13 +1106,20 @@ impl Word {
         }
     }
 
-    /// The text a leaf run element contributes: `w:softHyphen` and `w:sym` are formatting marks
-    /// with nothing readable, a tab is a tab, and a line break is a line end.
+    /// The text a leaf run element contributes: `w:softHyphen` is a formatting mark with nothing
+    /// readable, a tab is a tab, a line break is a line end, and `w:sym` is a symbol code read
+    /// through the legacy symbol table.
     fn leaf_text(&mut self, elem: &Elem) {
         match elem.name.as_str() {
             "tab" => self.push_str("\t"),
             "br" | "cr" => self.end_line(),
-            "noBreakHyphen" => self.push_str("-"),
+            "noBreakHyphen" => self.push_run_text("-"),
+            "sym" => {
+                let face = elem.attr("w:font").unwrap_or_default().trim();
+                let code = crate::symbols::parse_sym_code(elem.attr("w:char"));
+                let text = crate::symbols::reading_text(face, code);
+                self.push_str(&text);
+            }
             _ => {}
         }
     }
@@ -3225,6 +3320,8 @@ struct Styles {
     defs: HashMap<String, StyleDef>,
     /// The document default `w:docDefaults/w:rPrDefault/w:rPr/w:vanish`.
     default_vanish: Option<bool>,
+    /// The document default `w:docDefaults/w:rPrDefault/w:rPr/w:rFonts` symbol-face statement.
+    default_symbol_face: Option<FaceStatement>,
     /// The paragraph style a paragraph that names none is drawn in.
     default_paragraph: Option<String>,
     /// The table style a table that names none is drawn in.
@@ -3248,8 +3345,12 @@ struct StyleDef {
     default: bool,
     /// The style's own `w:rPr/w:vanish`, when it states one.
     vanish: Option<bool>,
+    /// The style's own `w:rPr/w:rFonts` symbol-face statement.
+    symbol_face: Option<FaceStatement>,
     /// The hidden state each `w:tblStylePr` region states, by its `w:type`.
     regions: HashMap<String, Option<bool>>,
+    /// The symbol-face statement each `w:tblStylePr` region states.
+    symbol_regions: HashMap<String, FaceStatement>,
     /// The table style's row and column band sizes.
     row_band: Option<usize>,
     col_band: Option<usize>,
@@ -3317,6 +3418,7 @@ impl Styles {
                 Step::Cut(_) => {
                     walk.cut = true;
                     styles.default_vanish = scan.default_vanish;
+                    styles.default_symbol_face = scan.default_symbol_face;
                     return Ok((styles, walk));
                 }
                 Step::Malformed(reason) => {
@@ -3346,6 +3448,7 @@ impl Styles {
             walk.cut = true;
         }
         styles.default_vanish = scan.default_vanish;
+        styles.default_symbol_face = scan.default_symbol_face;
         Ok((styles, walk))
     }
 
@@ -3395,32 +3498,99 @@ impl Styles {
 
     /// The hidden state `style` states through its `w:basedOn` chain, up to [`max_style_chain`].
     fn chain_vanish(&self, style: Option<&str>) -> Option<bool> {
+        self.chain_value(style, |style| style.vanish.as_ref())
+    }
+
+    /// The hidden state a table style's chain states: its whole-table properties and region, then
+    /// the conditional regions the cell's place enables, based-on first.
+    fn table_vanish(&self, style: Option<&str>, cell: Option<TableCellContext>) -> Option<bool> {
+        self.table_value(
+            style,
+            cell,
+            |def| def.vanish.as_ref(),
+            |def, region| def.regions.get(region).and_then(Option::as_ref),
+        )
+    }
+
+    /// The legacy symbol face a run inherits: its character style chain, then its paragraph style
+    /// chain (or the default paragraph style), then its table style chain, then the document
+    /// default. An ordinary `w:rFonts` in an earlier layer stops a symbol face below it.
+    fn symbol_face(
+        &self,
+        run_style: Option<&str>,
+        para_style: Option<&str>,
+        table_style: Option<&str>,
+        table_cell: Option<TableCellContext>,
+    ) -> Option<String> {
+        match self
+            .chain_symbol_face(run_style)
+            .or_else(|| self.chain_symbol_face(para_style.or(self.default_paragraph.as_deref())))
+            .or_else(|| self.table_symbol_face(table_style, table_cell))
+            .or_else(|| self.default_symbol_face.clone())?
+        {
+            FaceStatement::Symbol(face) => Some(face),
+            FaceStatement::Ordinary => None,
+        }
+    }
+
+    /// The symbol-face statement `style` states through its `w:basedOn` chain.
+    fn chain_symbol_face(&self, style: Option<&str>) -> Option<FaceStatement> {
+        self.chain_value(style, |style| style.symbol_face.as_ref())
+    }
+
+    /// The symbol-face statement a table style's chain states: its whole-table properties and
+    /// region, then the conditional regions the cell's place enables, based-on first.
+    fn table_symbol_face(
+        &self,
+        style: Option<&str>,
+        cell: Option<TableCellContext>,
+    ) -> Option<FaceStatement> {
+        self.table_value(
+            style,
+            cell,
+            |def| def.symbol_face.as_ref(),
+            |def, region| def.symbol_regions.get(region),
+        )
+    }
+
+    /// The first value `pick` states along `style`'s `w:basedOn` chain.
+    fn chain_value<T: Clone>(
+        &self,
+        style: Option<&str>,
+        pick: impl Fn(&StyleDef) -> Option<&T>,
+    ) -> Option<T> {
         let mut id = style?;
         for _ in 0..max_style_chain() {
             let style = self.defs.get(id)?;
-            if let Some(vanish) = style.vanish {
-                return Some(vanish);
+            if let Some(value) = pick(style) {
+                return Some(value.clone());
             }
             id = style.based_on.as_deref()?;
         }
         None
     }
 
-    /// The hidden state a table style's chain states: its whole-table properties and region, then
+    /// The last value a table style chain states through its whole-table properties, region, and
     /// the conditional regions the cell's place enables, based-on first.
-    fn table_vanish(&self, style: Option<&str>, cell: Option<TableCellContext>) -> Option<bool> {
+    fn table_value<T: Clone>(
+        &self,
+        style: Option<&str>,
+        cell: Option<TableCellContext>,
+        own: impl for<'a> Fn(&'a StyleDef) -> Option<&'a T>,
+        region: impl for<'a, 'b> Fn(&'a StyleDef, &'b str) -> Option<&'a T>,
+    ) -> Option<T> {
         let chain = self.table_chain(style);
-        let mut vanish = None;
+        let mut value = None;
         for def in &chain {
-            if let Some(value) = def.vanish {
-                vanish = Some(value);
+            if let Some(stated) = own(def) {
+                value = Some(stated.clone());
             }
-            if let Some(value) = def.regions.get("wholeTable").copied().flatten() {
-                vanish = Some(value);
+            if let Some(stated) = region(def, "wholeTable") {
+                value = Some(stated.clone());
             }
         }
         if let Some(cell) = cell {
-            for region in crate::support::conditional_regions(
+            for enabled in crate::support::conditional_regions(
                 cell.look,
                 cell.row,
                 cell.row_span,
@@ -3432,13 +3602,13 @@ impl Styles {
                 cell.col_band,
             ) {
                 for def in &chain {
-                    if let Some(value) = def.regions.get(region).copied().flatten() {
-                        vanish = Some(value);
+                    if let Some(stated) = region(def, enabled) {
+                        value = Some(stated.clone());
                     }
                 }
             }
         }
-        vanish
+        value
     }
 
     /// The table style's `basedOn` chain, based-on first.
@@ -3508,6 +3678,7 @@ struct StyleScan {
     default_rpr_default: bool,
     default_run_props: bool,
     default_vanish: Option<bool>,
+    default_symbol_face: Option<FaceStatement>,
 }
 
 impl StyleScan {
@@ -3562,6 +3733,10 @@ impl StyleScan {
     /// Note one element: what a style states about itself, and where its own
     /// properties begin. `Some` when the element is a style that closed itself. An element in a
     /// namespace the vocabulary does not state states nothing about a style, whatever its name.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per style element in a single styles-part walk"
+    )]
     fn element(&mut self, elem: &Elem, empty: bool) -> Option<(String, StyleDef)> {
         if !elem.in_namespace("w") {
             return None;
@@ -3626,6 +3801,22 @@ impl StyleScan {
                     self.run_props = true;
                 }
             }
+            "rFonts" if self.default_run_props => {
+                if let Some(stated) = rfonts_symbol_face(elem) {
+                    self.default_symbol_face = Some(stated);
+                }
+            }
+            "rFonts" if self.run_props => {
+                if let Some(stated) = rfonts_symbol_face(elem)
+                    && let Some((_, style)) = self.current.as_mut()
+                {
+                    if let Some(region) = &self.region {
+                        style.symbol_regions.insert(region.clone(), stated);
+                    } else {
+                        style.symbol_face = Some(stated);
+                    }
+                }
+            }
             // The two statements only count inside the style's own properties.
             "outlineLvl" if self.paragraph_props => {
                 if let Some((_, style)) = self.current.as_mut() {
@@ -3658,6 +3849,11 @@ impl StyleScan {
         }
         None
     }
+}
+
+/// The symbol-face statement a `w:rFonts` makes: `None` when it states no face at all.
+fn rfonts_symbol_face(elem: &Elem) -> Option<FaceStatement> {
+    crate::symbols::rfonts_statement(|name| elem.attr(name))
 }
 
 /// The level a `w:outlineLvl` states, clamped to the schema's 0..=9 — where 9 is

@@ -13,6 +13,7 @@
 /assets/fonts/**/*.otf -text
 /assets/linebreak/kinsoku.json -text
 /assets/shape-definitions/** -text
+/assets/symbols/** -text
 
 # The Word layout data is this project's own measurement: the measurer's test compares each table byte
 # for byte with what the programs state, so a line-ending conversion would fail that comparison and

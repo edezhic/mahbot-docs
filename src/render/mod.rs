@@ -105,6 +105,7 @@ mod pdf;
 mod picture;
 mod pptx;
 pub(crate) mod shape;
+mod symbol;
 mod table;
 mod text;
 mod theme;
@@ -653,6 +654,16 @@ fn baseline_bands(mut runs: Vec<Run<'_>>, band: f64) -> Vec<Vec<Run<'_>>> {
     bands
 }
 
+/// One unknown-symbol mark a line carries: its byte span in the line's text and the face and printed
+/// code it names.
+#[derive(Clone, Debug)]
+pub(crate) struct LineSymbolMark {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) face: String,
+    pub(crate) code: String,
+}
+
 /// Group a page's text items into visual lines and hand each band and its placed line to `finish`.
 ///
 /// Runs carrying a visual line id are grouped and ordered by their flow and line id, so a page's
@@ -681,7 +692,7 @@ fn baseline_bands(mut runs: Vec<Run<'_>>, band: f64) -> Vec<Vec<Run<'_>>> {
 )]
 fn banded<T>(
     items: &[Item],
-    mut finish: impl FnMut(&[Run<'_>], &Run<'_>, PlacedLine) -> T,
+    mut finish: impl FnMut(&[Run<'_>], &Run<'_>, PlacedLine, Vec<LineSymbolMark>) -> T,
 ) -> Vec<T> {
     let runs: Vec<Run<'_>> = items
         .iter()
@@ -782,6 +793,7 @@ fn banded<T>(
         } else {
             band.iter().collect()
         };
+        let mut symbol_marks = Vec::new();
         for run in ordered {
             if !line.text.is_empty() {
                 let space = if right_to_left {
@@ -793,8 +805,17 @@ fn banded<T>(
                     line.text.push(' ');
                 }
             }
+            let start = line.text.len();
             line.text
                 .push_str(run.text.reported.as_deref().unwrap_or(&run.text.text));
+            if let Some((face, code)) = run.text.symbol_mark() {
+                symbol_marks.push(LineSymbolMark {
+                    start,
+                    end: line.text.len(),
+                    face: face.to_owned(),
+                    code: code.to_owned(),
+                });
+            }
             line.size_pt = line.size_pt.max(run.text.geometry.size_pt);
             end = if right_to_left {
                 run.text.geometry.x_pt
@@ -802,14 +823,14 @@ fn banded<T>(
                 run.text.geometry.x_pt + run.width
             };
         }
-        lines.push(finish(&band, anchor, line));
+        lines.push(finish(&band, anchor, line, symbol_marks));
     }
     lines
 }
 
 /// The lines a page's text items make, grouped into visual lines and sorted for reading.
 pub(crate) fn lines_of(items: &[Item]) -> Vec<PlacedLine> {
-    banded(items, |_, _, line| line)
+    banded(items, |_, _, line, _| line)
 }
 
 /// One placed line with the questions the comparison asks that [`PlacedLine`] does not state: its
@@ -821,12 +842,13 @@ pub(crate) struct DetailLine {
     pub(crate) width_pt: f64,
     pub(crate) colour: Colour,
     pub(crate) order: u32,
+    pub(crate) symbol_marks: Vec<LineSymbolMark>,
 }
 
 /// The lines a page's text items make, with the detail the test-support surface reads.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn detail_lines(items: &[Item]) -> Vec<DetailLine> {
-    banded(items, |band, anchor, line| {
+    banded(items, |band, anchor, line, symbol_marks| {
         let min_x = band
             .iter()
             .map(|run| run.text.geometry.x_pt)
@@ -840,6 +862,7 @@ pub(crate) fn detail_lines(items: &[Item]) -> Vec<DetailLine> {
             width_pt: (max_x - min_x).max(0.0),
             colour: anchor.text.style.colour,
             order: band.iter().map(|run| run.order).min().unwrap_or(0),
+            symbol_marks,
         }
     })
 }

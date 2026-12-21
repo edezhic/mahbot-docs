@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-ef93257595017ff284e575c396e103cdb811bdf3b1817df3006c93a80ba6b2b1",
+  "shape": "sha256-44b17eeda54c39cb31cf4feee5e1a48bc2d66075a3a0b2bab947f667ab83df29",
   "id": "xlsx/formulas-volatile",
   "format": "xlsx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "2 6 3",
+            "runs": [
+              {
+                "text": "2 6 3",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 236.041,
             "y_pt": 80.532,
             "size_pt": 10.006,

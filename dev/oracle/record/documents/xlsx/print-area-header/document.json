@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-1d6c4f2223239cb0f547ce8382b55024339c9aee52835cf00f58f24334fcb004",
+  "shape": "sha256-868d0638c388754410dd939bdae5d0681213f8bd3fb18421c265c6f7127c584e",
   "id": "xlsx/print-area-header",
   "format": "xlsx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "Printed report Print page 1 of 1",
+            "runs": [
+              {
+                "text": "Printed report Print page 1 of 1",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 50.4,
             "y_pt": 29.851,
             "size_pt": 11.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "Item 1 1 Note 1",
+            "runs": [
+              {
+                "text": "Item 1 1 Note 1",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 65.198,
             "size_pt": 10.998,
@@ -60,6 +72,12 @@
           },
           {
             "text": "Item 2 2 Note 2",
+            "runs": [
+              {
+                "text": "Item 2 2 Note 2",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 80.193,
             "size_pt": 10.998,
@@ -73,6 +91,12 @@
           },
           {
             "text": "Item 3 3 Note 3",
+            "runs": [
+              {
+                "text": "Item 3 3 Note 3",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 95.188,
             "size_pt": 10.998,
@@ -86,6 +110,12 @@
           },
           {
             "text": "Item 4 4 Note 4",
+            "runs": [
+              {
+                "text": "Item 4 4 Note 4",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 110.184,
             "size_pt": 10.998,
@@ -99,6 +129,12 @@
           },
           {
             "text": "Item 5 5 Note 5",
+            "runs": [
+              {
+                "text": "Item 5 5 Note 5",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 125.179,
             "size_pt": 10.998,
@@ -112,6 +148,12 @@
           },
           {
             "text": "Item 6 14 Note 6",
+            "runs": [
+              {
+                "text": "Item 6 14 Note 6",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 140.174,
             "size_pt": 10.998,
@@ -125,6 +167,12 @@
           },
           {
             "text": "Footer 1/1",
+            "runs": [
+              {
+                "text": "Footer 1/1",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 273.9,
             "y_pt": 817.501,
             "size_pt": 11.0,

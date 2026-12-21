@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-ddcf4535e3b5ff8777eaf448a7a1f14de489c5b360d8d9bb5ab65368132c476b",
+  "shape": "sha256-05f00cbc6e82e4c2734bd0dad9d4fa1ae43e03b1f010e8a34317d654d5005865",
   "id": "docx/tracked-render",
   "format": "docx",
   "direct": true,
@@ -35,6 +35,12 @@
         "lines": [
           {
             "text": "The committee approved rejected the proposal.",
+            "runs": [
+              {
+                "text": "The committee approved rejected the proposal.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.25,
             "size_pt": 11.0,
@@ -48,6 +54,16 @@
           },
           {
             "text": "A formatting-only change in this paragraph.",
+            "runs": [
+              {
+                "text": "A formatting-only change ",
+                "face": "Carlito-Bold"
+              },
+              {
+                "text": "in this paragraph.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 93.7,
             "size_pt": 11.0,
@@ -61,6 +77,12 @@
           },
           {
             "text": "The plan was drafted is final now.",
+            "runs": [
+              {
+                "text": "The plan was drafted is final now.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 107.15,
             "size_pt": 11.0,
@@ -74,6 +96,12 @@
           },
           {
             "text": "Paragraph mark revision.",
+            "runs": [
+              {
+                "text": "Paragraph mark revision.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 120.6,
             "size_pt": 11.0,
@@ -87,6 +115,12 @@
           },
           {
             "text": "Revised row cell Plain cell",
+            "runs": [
+              {
+                "text": "Revised row cell Plain cell",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 134.05,
             "size_pt": 11.0,
@@ -330,6 +364,12 @@
         "lines": [
           {
             "text": "A second page carries its own insertion.",
+            "runs": [
+              {
+                "text": "A second page carries its own insertion.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.25,
             "size_pt": 11.0,

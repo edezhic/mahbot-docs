@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-8e608e8eaa7c0fc17174bf9c81a24682f9ef76a578bd2a1c797104de5aeca326",
+  "shape": "sha256-db0f8817580ddac76cad3ad4d8d313e2662da129c9d542e7225a70ceff874281",
   "id": "pptx/tables",
   "format": "pptx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "Item Qty Total",
+            "runs": [
+              {
+                "text": "Item Qty Total",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 79.2,
             "y_pt": 89.603,
             "size_pt": 14.003,
@@ -47,6 +53,12 @@
           },
           {
             "text": "Merged across",
+            "runs": [
+              {
+                "text": "Merged across",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 79.2,
             "y_pt": 125.603,
             "size_pt": 14.003,
@@ -60,6 +72,12 @@
           },
           {
             "text": "One",
+            "runs": [
+              {
+                "text": "One",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 463.181,
             "y_pt": 137.594,
             "size_pt": 14.003,
@@ -73,6 +91,12 @@
           },
           {
             "text": "Merged down Dashed",
+            "runs": [
+              {
+                "text": "Merged down Dashed",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 79.2,
             "y_pt": 161.603,
             "size_pt": 14.003,
@@ -86,6 +110,12 @@
           },
           {
             "text": "Centred",
+            "runs": [
+              {
+                "text": "Centred",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 463.181,
             "y_pt": 167.613,
             "size_pt": 14.003,
@@ -99,6 +129,12 @@
           },
           {
             "text": "Plain Plain two",
+            "runs": [
+              {
+                "text": "Plain Plain two",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 271.191,
             "y_pt": 197.603,
             "size_pt": 14.003,

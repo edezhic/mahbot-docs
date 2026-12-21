@@ -52,6 +52,8 @@ fn the_carried_set_holds_the_faces_the_crate_ships() {
             "Noto Sans Thai",
             "Noto Sans Ethiopic",
             "DejaVu Sans",
+            "Noto Sans Symbols 2",
+            "Noto Sans Symbols",
         ]
     );
     assert!(!faces.cut_short(), "the carried set is never a scan");

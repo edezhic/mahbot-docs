@@ -1000,6 +1000,10 @@ mod tests {
             .lines
             .push(crate::oracle::record::LineRecord {
                 text: "Caption".to_string(),
+                runs: vec![crate::oracle::record::RunRecord {
+                    text: "Caption".to_string(),
+                    face: "Carlito".to_string(),
+                }],
                 x_pt: 10.0,
                 y_pt: 40.0,
                 size_pt: 12.0,

@@ -381,6 +381,10 @@ mod tests {
             pages[0].lines,
             vec![crate::oracle::record::LineRecord {
                 text: "Hi".to_string(),
+                runs: vec![crate::oracle::record::RunRecord {
+                    text: "Hi".to_string(),
+                    face: "LiberationSerif".to_string(),
+                }],
                 x_pt: 10.0,
                 y_pt: 831.89,
                 size_pt: 12.0,

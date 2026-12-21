@@ -50,8 +50,10 @@ use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::oracle::FORM_DEPTH;
-use crate::oracle::pages::{dereference, dictionary, is_form, round_pt, size, stream};
-use crate::oracle::record::{FillRecord, LineRecord, PathRecord, PathSegmentRecord, PictureRecord};
+use crate::oracle::pages::{dereference, dictionary, is_form, name, round_pt, size, stream};
+use crate::oracle::record::{
+    FillRecord, LineRecord, PathRecord, PathSegmentRecord, PictureRecord, RunRecord,
+};
 
 /// How far apart two baselines may be and still be one line, in points: the engine's own stated
 /// band, so a superscript marker or a bullet is part of the line it belongs to on both sides.
@@ -130,6 +132,8 @@ struct Shown {
     size: f64,
     /// What it shows, decoded.
     text: String,
+    /// The face that drew it, by PostScript name.
+    face: String,
     /// The device x where its advance ends.
     end_x: f64,
     /// Its fill colour, as eight-bit RGB.
@@ -741,7 +745,7 @@ impl Walker<'_> {
         );
         advance_text(state, advance);
         let end = origin(state);
-        self.record(start, end, text, state);
+        self.record(start, end, text, font, state);
     }
 
     /// Show one `TJ` array, concatenating its strings and applying its kerning to the advance.
@@ -773,7 +777,7 @@ impl Walker<'_> {
         }
         advance_text(state, advance);
         let end = origin(state);
-        self.record(start, end, text, state);
+        self.record(start, end, text, font, state);
     }
 
     /// The font the current state names, or a bare one that decodes printable ASCII when it names
@@ -789,7 +793,14 @@ impl Walker<'_> {
     }
 
     /// Record one shown operation, unless it shows nothing.
-    fn record(&mut self, start: (f64, f64), end: (f64, f64), text: String, state: &State) {
+    fn record(
+        &mut self,
+        start: (f64, f64),
+        end: (f64, f64),
+        text: String,
+        font: &Font,
+        state: &State,
+    ) {
         let order = self.order;
         self.order = self.order.wrapping_add(1);
         if text.is_empty() {
@@ -800,6 +811,7 @@ impl Walker<'_> {
             y: start.1,
             size: state.size * state.ctm.vertical_scale(),
             text,
+            face: font.face.clone(),
             end_x: end.0,
             colour: state.fill_colour,
             order,
@@ -1111,6 +1123,7 @@ fn line_of(mut runs: Vec<&Shown>, height: f64) -> Option<LineRecord> {
         .unwrap_or(first);
     let size = runs.iter().map(|run| run.size).fold(0.0_f64, f64::max);
     let mut text = String::new();
+    let mut parts: Vec<RunRecord> = Vec::new();
     let mut previous_end: Option<f64> = None;
     for run in &runs {
         if let Some(end_x) = previous_end {
@@ -1119,14 +1132,37 @@ fn line_of(mut runs: Vec<&Shown>, height: f64) -> Option<LineRecord> {
                 || run.text.chars().next().is_some_and(char::is_whitespace);
             if gap > space_gap() && !spaced {
                 text.push(' ');
+                if let Some(last) = parts.last_mut() {
+                    last.text.push(' ');
+                }
             }
         }
         text.push_str(&run.text);
+        if let Some(last) = parts.last_mut()
+            && last.face == run.face
+        {
+            last.text.push_str(&run.text);
+        } else {
+            parts.push(RunRecord {
+                text: run.text.clone(),
+                face: run.face.clone(),
+            });
+        }
         previous_end = Some(run.end_x);
     }
     let text = text.trim_end().to_string();
     if text.is_empty() {
         return None;
+    }
+    while let Some(last) = parts.last_mut() {
+        let trimmed = last.text.trim_end();
+        if trimmed.len() == last.text.len() {
+            break;
+        }
+        last.text.truncate(trimmed.len());
+        if last.text.is_empty() {
+            parts.pop();
+        }
     }
     let min_x = runs.iter().map(|run| run.x).fold(f64::INFINITY, f64::min);
     let max_end = runs
@@ -1141,6 +1177,7 @@ fn line_of(mut runs: Vec<&Shown>, height: f64) -> Option<LineRecord> {
         .unwrap_or(first.order);
     Some(LineRecord {
         text,
+        runs: parts,
         x_pt: round_pt(first.x),
         y_pt: round_pt(height - anchor.y),
         size_pt: round_pt(size),
@@ -1349,6 +1386,8 @@ impl Scope {
 struct Font {
     /// Whether a code is two bytes (a Type0 font) rather than one.
     two_byte: bool,
+    /// The face that draws it, by PostScript name, without a subset tag.
+    face: String,
     /// The code-to-Unicode mapping `/ToUnicode` states.
     to_unicode: BTreeMap<u32, String>,
     /// Its glyph widths.
@@ -1363,6 +1402,27 @@ impl Font {
             .ok()
             .and_then(|value| value.as_name().ok())
             == Some(b"Type0".as_slice());
+        let base = if two_byte {
+            dict.get(b"DescendantFonts")
+                .ok()
+                .and_then(|value| dereference(document, value).ok())
+                .and_then(|value| match value {
+                    Object::Array(items) => items
+                        .first()
+                        .and_then(|item| dictionary(document, item).ok().flatten()),
+                    Object::Dictionary(descendant) => Some(descendant),
+                    _ => None,
+                })
+                .and_then(|descendant| descendant.get(b"BaseFont").ok())
+                .and_then(|value| name(document, value).ok().flatten())
+        } else {
+            dict.get(b"BaseFont")
+                .ok()
+                .and_then(|value| name(document, value).ok().flatten())
+        };
+        let face = base.map_or_else(String::new, |stated| {
+            crate::oracle::ink::strip_subset(&stated)
+        });
         let to_unicode = dict
             .get(b"ToUnicode")
             .ok()
@@ -1377,6 +1437,7 @@ impl Font {
         };
         Self {
             two_byte,
+            face,
             to_unicode,
             widths,
         }
@@ -2042,6 +2103,10 @@ mod tests {
             pages[0].lines,
             [crate::oracle::record::LineRecord {
                 text: "Hi".to_string(),
+                runs: vec![crate::oracle::record::RunRecord {
+                    text: "Hi".to_string(),
+                    face: "Test".to_string(),
+                }],
                 x_pt: 10.0,
                 y_pt: 80.0,
                 size_pt: 12.0,
@@ -2152,6 +2217,10 @@ mod tests {
             pages[0].lines,
             [crate::oracle::record::LineRecord {
                 text: "Hi".to_string(),
+                runs: vec![crate::oracle::record::RunRecord {
+                    text: "Hi".to_string(),
+                    face: "Test".to_string(),
+                }],
                 x_pt: 10.0,
                 y_pt: 80.0,
                 size_pt: 12.0,
@@ -2327,6 +2396,7 @@ mod tests {
                 y: 60.0,
                 size: 10.0,
                 text: "left".to_string(),
+                face: "Arial".to_string(),
                 end_x: 30.0,
                 colour: [0, 0, 0],
                 order: 0,
@@ -2336,6 +2406,7 @@ mod tests {
                 y: 60.0,
                 size: 10.0,
                 text: "right".to_string(),
+                face: "Arial".to_string(),
                 end_x: 100.0,
                 colour: [0, 0, 0],
                 order: 1,
@@ -2345,6 +2416,7 @@ mod tests {
                 y: 30.0,
                 size: 10.0,
                 text: "below".to_string(),
+                face: "Arial".to_string(),
                 end_x: 40.0,
                 colour: [0, 0, 0],
                 order: 2,
@@ -2354,6 +2426,7 @@ mod tests {
                 y: 30.0,
                 size: 10.0,
                 text: "belowRight".to_string(),
+                face: "Arial".to_string(),
                 end_x: 110.0,
                 colour: [0, 0, 0],
                 order: 3,
@@ -2380,5 +2453,65 @@ mod tests {
         let font = Font::default();
         assert_eq!(font.text(b"Hi"), "Hi");
         assert_eq!(font.text(&[0x01]), "\u{fffd}");
+    }
+
+    /// One shown operation for the line tests.
+    fn shown(x: f64, end_x: f64, text: &str, face: &str) -> Shown {
+        Shown {
+            x,
+            y: 20.0,
+            size: 10.0,
+            text: text.to_string(),
+            face: face.to_string(),
+            end_x,
+            colour: [0, 0, 0],
+            order: 0,
+        }
+    }
+
+    #[test]
+    fn a_line_records_each_part_with_the_face_that_drew_it() {
+        let line = line_of(
+            vec![
+                &shown(10.0, 20.0, "ü", "Wingdings"),
+                &shown(20.0, 40.0, " label", "Carlito"),
+            ],
+            100.0,
+        )
+        .expect("the line is not empty");
+        assert_eq!(line.text, "ü label");
+        assert_eq!(
+            line.runs,
+            [
+                RunRecord {
+                    text: "ü".to_string(),
+                    face: "Wingdings".to_string(),
+                },
+                RunRecord {
+                    text: " label".to_string(),
+                    face: "Carlito".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gap_puts_its_space_in_the_preceding_run_and_same_faces_merge() {
+        let line = line_of(
+            vec![
+                &shown(10.0, 20.0, "A", "Arial"),
+                &shown(50.0, 60.0, "B", "Arial"),
+            ],
+            100.0,
+        )
+        .expect("the line is not empty");
+        assert_eq!(line.text, "A B");
+        assert_eq!(
+            line.runs,
+            [RunRecord {
+                text: "A B".to_string(),
+                face: "Arial".to_string(),
+            }]
+        );
     }
 }

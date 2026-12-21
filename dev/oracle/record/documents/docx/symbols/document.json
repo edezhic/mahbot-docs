@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-27cf5ca698e0bc1624dfb71b4fe540e3d056044ffbdcebf457c280be06823c23",
+  "shape": "sha256-5786018c808ba94e2329db7076568031259d999cb53ce93c56ebc6ae35bde590",
   "id": "docx/symbols",
   "format": "docx",
   "direct": false,
@@ -73,6 +73,12 @@
         "lines": [
           {
             "text": "Symbols in ordinary prose",
+            "runs": [
+              {
+                "text": "Symbols in ordinary prose",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 86.251,
             "size_pt": 16.0,
@@ -86,6 +92,16 @@
           },
           {
             "text": "The word ⌂ stands in a line of Latin prose, which breaks at its spaces. The word ⌐⌠ stands⌀⌁⌃⌅⌇⌈⌌⌑⌒⌗⌘⌜⌢",
+            "runs": [
+              {
+                "text": "The word ⌂ stands in a line of Latin prose, which breaks at its spaces. The word ⌐⌠ stands",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⌀⌁⌃⌅⌇⌈⌌⌑⌒⌗⌘⌜⌢",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 99.301,
             "size_pt": 10.0,
@@ -99,6 +115,16 @@
           },
           {
             "text": "in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,⌤⌦⌨⌬⌲⌶⌷⌸",
+            "runs": [
+              {
+                "text": "in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⌤⌦⌨⌬⌲⌶⌷⌸",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 110.851,
             "size_pt": 10.0,
@@ -112,6 +138,16 @@
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.⌽⌾⌿⍅⍋⍏⍘⍚",
+            "runs": [
+              {
+                "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⌽⌾⌿⍅⍋⍏⍘⍚",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 122.401,
             "size_pt": 10.0,
@@ -125,6 +161,16 @@
           },
           {
             "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word  stands⍝⍢⍣⍤⍦⍧⍪⍳⍴⍵⍶⍷⍼⍽⎔⎛",
+            "runs": [
+              {
+                "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word  stands",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⍝⍢⍣⍤⍦⍧⍪⍳⍴⍵⍶⍷⍼⍽⎔⎛",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 133.951,
             "size_pt": 10.0,
@@ -138,6 +184,16 @@
           },
           {
             "text": "in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,⎡⎧⎰⎲⎴⎶⎷⏎",
+            "runs": [
+              {
+                "text": "in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⎡⎧⎰⎲⎴⎶⎷⏎",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 145.501,
             "size_pt": 10.0,
@@ -151,6 +207,16 @@
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.⏏⏐⏢⏤⏥⏨␣①",
+            "runs": [
+              {
+                "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⏏⏐⏢⏤⏥⏨␣①",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 157.051,
             "size_pt": 10.0,
@@ -164,6 +230,16 @@
           },
           {
             "text": "The word ─■▪▲ stands in a line of Latin prose, which breaks at its spaces. The word ◊◌◘┆▁▯▰▴▷◯◻◽",
+            "runs": [
+              {
+                "text": "The word ─■▪▲ stands in a line of Latin prose, which breaks at its spaces. The word ◊◌◘",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "┆▁▯▰▴▷◯◻◽",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 168.601,
             "size_pt": 10.0,
@@ -177,6 +253,16 @@
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin★☇☈☉☊☌☍☎",
+            "runs": [
+              {
+                "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "★☇☈☉☊☌☍☎",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 180.151,
             "size_pt": 10.0,
@@ -190,6 +276,16 @@
           },
           {
             "text": "prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its☏☓☝☡☤☥☦☧",
+            "runs": [
+              {
+                "text": "prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "☏☓☝☡☤☥☦☧",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 191.701,
             "size_pt": 10.0,
@@ -203,6 +299,16 @@
           },
           {
             "text": "spaces. The word ☻☼♀ stands in a line of Latin prose, which breaks at its spaces. The word☨☬☹☽☿",
+            "runs": [
+              {
+                "text": "spaces. The word ☻☼♀ stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "☨☬☹☽☿",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 203.251,
             "size_pt": 10.0,
@@ -216,6 +322,16 @@
           },
           {
             "text": "♁♡♩♭♮♰♱⚀⚕⚡♂♣♦♪♫ stands in a line of Latin prose, which breaks at its spaces. The word ♯ stands in a line of",
+            "runs": [
+              {
+                "text": "♁♡♩♭♮♰♱⚀⚕⚡",
+                "face": "DejaVuSans"
+              },
+              {
+                "text": "♂♣♦♪♫ stands in a line of Latin prose, which breaks at its spaces. The word ♯ stands in a line of",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 214.801,
             "size_pt": 10.0,
@@ -229,6 +345,16 @@
           },
           {
             "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks⚢⚣⚤⚪⚬⚰⚶✓",
+            "runs": [
+              {
+                "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⚢⚣⚤⚪⚬⚰⚶✓",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 226.351,
             "size_pt": 10.0,
@@ -242,6 +368,16 @@
           },
           {
             "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word✠✪✶✽❛❝❲➛",
+            "runs": [
+              {
+                "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "✠✪✶✽❛❝❲➛",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 237.901,
             "size_pt": 10.0,
@@ -255,6 +391,20 @@
           },
           {
             "text": "⟀⟁⟅⟇⟈⟋⟌⟑⟒⟕⟗⟘⟚⟜⟟⟊ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+            "runs": [
+              {
+                "text": "⟀⟁⟅⟇⟈⟋⟌⟑⟒⟕⟗⟘⟚⟜⟟",
+                "face": "STIXTwoMath-Regular"
+              },
+              {
+                "text": "⟊",
+                "face": "AppleSymbols"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 249.451,
             "size_pt": 10.0,
@@ -268,6 +418,16 @@
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which⟡⟢⟦⟨⟪⟬⟮⟰",
+            "runs": [
+              {
+                "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⟡⟢⟦⟨⟪⟬⟮⟰",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 261.001,
             "size_pt": 10.0,
@@ -281,6 +441,16 @@
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its⟲⟴⟵⟷⟿⤀⤁⤂",
+            "runs": [
+              {
+                "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⟲⟴⟵⟷⟿⤀⤁⤂",
+                "face": "DejaVuSerif"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 272.551,
             "size_pt": 10.0,
@@ -294,6 +464,16 @@
           },
           {
             "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word⤄⤊⤌⤎⤐⤔⤖⤝",
+            "runs": [
+              {
+                "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⤄⤊⤌⤎⤐⤔⤖⤝",
+                "face": "DejaVuSerif"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 284.101,
             "size_pt": 10.0,
@@ -307,6 +487,16 @@
           },
           {
             "text": "⤡⤣⤧⤨⤳⤴⤶⤸⤺⤾⥀⥈⥉⥌⥏⥑ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+            "runs": [
+              {
+                "text": "⤡⤣⤧⤨⤳⤴⤶⤸⤺⤾⥀⥈⥉⥌⥏⥑",
+                "face": "DejaVuSerif"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 295.651,
             "size_pt": 10.0,
@@ -320,6 +510,16 @@
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which⥣⥷⥹⥼⦀⦁⦂⦃",
+            "runs": [
+              {
+                "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⥣⥷⥹⥼⦀⦁⦂⦃",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 307.201,
             "size_pt": 10.0,
@@ -333,6 +533,16 @@
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word⦇⦉⦋⦑⦓⦕⦗⦙",
+            "runs": [
+              {
+                "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⦇⦉⦋⦑⦓⦕⦗⦙",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 318.751,
             "size_pt": 10.0,
@@ -346,6 +556,16 @@
           },
           {
             "text": "⦚⦡⦦⦬⦵⦶⧂⧃⧉⧍⧎⧏⧑⧖⧘⧚ stands in a line of Latin prose, which breaks at its spaces. The word  stands in",
+            "runs": [
+              {
+                "text": "⦚⦡⦦⦬⦵⦶⧂⧃⧉⧍⧎⧏⧑⧖⧘⧚",
+                "face": "STIXTwoMath-Regular"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 330.301,
             "size_pt": 10.0,
@@ -359,6 +579,16 @@
           },
           {
             "text": "a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,⧜⧢⧣⧦⧧⧨⧪⧬",
+            "runs": [
+              {
+                "text": "a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⧜⧢⧣⧦⧧⧨⧪⧬",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 341.851,
             "size_pt": 10.0,
@@ -372,6 +602,16 @@
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.⧮⧰⧲⧴⧸⧺⧻⧼",
+            "runs": [
+              {
+                "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⧮⧰⧲⧴⧸⧺⧻⧼",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 353.401,
             "size_pt": 10.0,
@@ -385,6 +625,16 @@
           },
           {
             "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word⧾⨀⨃⨇⨊⨌⨝⨞",
+            "runs": [
+              {
+                "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⧾⨀⨃⨇⨊⨌⨝⨞",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 364.951,
             "size_pt": 10.0,
@@ -398,6 +648,16 @@
           },
           {
             "text": "⨟⨠⨡⨭⨯⨰⨳⨾⨿⩅⩤⩨⩴⩶⩹⪤ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+            "runs": [
+              {
+                "text": "⨟⨠⨡⨭⨯⨰⨳⨾⨿⩅⩤⩨⩴⩶⩹⪤",
+                "face": "STIXTwoMath-Regular"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 376.501,
             "size_pt": 10.0,
@@ -411,6 +671,16 @@
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which⪥⪦⪪⪻⪿⫍⫝̸⫝",
+            "runs": [
+              {
+                "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⪥⪦⪪⪻⪿⫍⫝̸⫝",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 388.051,
             "size_pt": 10.0,
@@ -424,6 +694,16 @@
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word⫞⫡⫮⫴⫵⫶⫻⫽",
+            "runs": [
+              {
+                "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⫞⫡⫮⫴⫵⫶⫻⫽",
+                "face": "STIXTwoMath-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 399.601,
             "size_pt": 10.0,
@@ -437,6 +717,24 @@
           },
           {
             "text": "⫾⬒⬝⬣⬦⬧⬩⬪⬮⬷⬸⬿⭅⭑⸎⬄ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+            "runs": [
+              {
+                "text": "⫾⬒⬝⬣⬦⬧⬩⬪⬮⬷⬸⬿⭅⭑",
+                "face": "STIXTwoMath-Regular"
+              },
+              {
+                "text": "⸎",
+                "face": "NotoSans-Regular"
+              },
+              {
+                "text": "⬄",
+                "face": "DejaVuMathTeXGyre-Regular"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 411.151,
             "size_pt": 10.0,
@@ -450,6 +748,16 @@
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word ⸗ stands in a line of Latin prose, which breaks⸒⸓⸘⸢⸨⸪⸬",
+            "runs": [
+              {
+                "text": "line of Latin prose, which breaks at its spaces. The word ⸗ stands in a line of Latin prose, which breaks",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⸒⸓⸘⸢⸨⸪⸬",
+                "face": "NotoSans-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 422.701,
             "size_pt": 10.0,
@@ -463,6 +771,16 @@
           },
           {
             "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word⸭ⸯ⸱⸶⸷⸸⸹⸺",
+            "runs": [
+              {
+                "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "⸭ⸯ⸱⸶⸷⸸⸹⸺",
+                "face": "NotoSans-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 434.251,
             "size_pt": 10.0,
@@ -476,6 +794,20 @@
           },
           {
             "text": "⸻⸼⸽⸾⸿⹀⹂⹅⹊⹐� stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line𝐀𝐂𝐅𝐆𝐇",
+            "runs": [
+              {
+                "text": "⸻⸼⸽⸾⸿⹀⹂⹅⹊⹐�",
+                "face": "NotoSans-Regular"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝐀𝐂𝐅𝐆𝐇",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 445.801,
             "size_pt": 10.0,
@@ -489,6 +821,16 @@
           },
           {
             "text": "of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks𝐉𝐊𝐋𝐍𝐏𝐑𝐕𝐖",
+            "runs": [
+              {
+                "text": "of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝐉𝐊𝐋𝐍𝐏𝐑𝐕𝐖",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 457.351,
             "size_pt": 10.0,
@@ -502,6 +844,16 @@
           },
           {
             "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word𝐛𝐜𝐞𝐟𝐡𝐢𝐨𝐬",
+            "runs": [
+              {
+                "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝐛𝐜𝐞𝐟𝐡𝐢𝐨𝐬",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 468.901,
             "size_pt": 10.0,
@@ -515,6 +867,16 @@
           },
           {
             "text": "𝐭𝐯𝐰𝐱𝐳𝐶𝐹𝐺𝐻𝐿𝑁𝑂𝑃𝑆𝑇𝑈 stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
+            "runs": [
+              {
+                "text": "𝐭𝐯𝐰𝐱𝐳𝐶𝐹𝐺𝐻𝐿𝑁𝑂𝑃𝑆𝑇𝑈",
+                "face": "DejaVuMathTeXGyre-Regular"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 480.451,
             "size_pt": 10.0,
@@ -528,6 +890,16 @@
           },
           {
             "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its𝑉𝑎𝑐𝑒𝑓𝑖𝑗𝑚",
+            "runs": [
+              {
+                "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝑉𝑎𝑐𝑒𝑓𝑖𝑗𝑚",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 492.001,
             "size_pt": 10.0,
@@ -541,6 +913,16 @@
           },
           {
             "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word 𝑜𝑝𝑠𝑡𝑣𝑤𝑥𝑧𝑨𝑪𝑬𝑭𝑰𝑲𝑶𝑹",
+            "runs": [
+              {
+                "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word ",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝑜𝑝𝑠𝑡𝑣𝑤𝑥𝑧𝑨𝑪𝑬𝑭𝑰𝑲𝑶𝑹",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 503.551,
             "size_pt": 10.0,
@@ -554,6 +936,16 @@
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,𝑼𝑾𝑿𝒀𝒂𝒃𝒆𝒊",
+            "runs": [
+              {
+                "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝑼𝑾𝑿𝒀𝒂𝒃𝒆𝒊",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 515.101,
             "size_pt": 10.0,
@@ -567,6 +959,16 @@
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The𝒋𝒎𝒑𝒓𝒔𝒚𝒜𝒥",
+            "runs": [
+              {
+                "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝒋𝒎𝒑𝒓𝒔𝒚𝒜𝒥",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 526.651,
             "size_pt": 10.0,
@@ -580,6 +982,16 @@
           },
           {
             "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word  stands in a𝒦𝒩𝒫𝒬𝒮𝒯𝒰𝒱𝒲𝒶𝒷𝒻𝒽𝒿𝓁𝓈",
+            "runs": [
+              {
+                "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝒦𝒩𝒫𝒬𝒮𝒯𝒰𝒱𝒲𝒶𝒷𝒻𝒽𝒿𝓁𝓈",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 538.201,
             "size_pt": 10.0,
@@ -593,6 +1005,16 @@
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which𝓋𝓌𝓍𝓐𝓑𝓓𝓔𝓕",
+            "runs": [
+              {
+                "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝓋𝓌𝓍𝓐𝓑𝓓𝓔𝓕",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 549.751,
             "size_pt": 10.0,
@@ -606,6 +1028,16 @@
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The𝓗𝓚𝓛𝓠𝓢𝓣𝓥𝓦",
+            "runs": [
+              {
+                "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝓗𝓚𝓛𝓠𝓢𝓣𝓥𝓦",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 561.301,
             "size_pt": 10.0,
@@ -619,6 +1051,16 @@
           },
           {
             "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word  stands in𝓨𝓫𝓬𝓮𝓯𝓶𝓸𝓼𝔀𝔃𝔇𝔉𝔊𝔎𝔐𝔒",
+            "runs": [
+              {
+                "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word  stands in",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝓨𝓫𝓬𝓮𝓯𝓶𝓸𝓼𝔀𝔃𝔇𝔉𝔊𝔎𝔐𝔒",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 572.851,
             "size_pt": 10.0,
@@ -632,6 +1074,16 @@
           },
           {
             "text": "a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which𝔔𝔙𝔛𝔜𝔢𝔣𝔤𝔧",
+            "runs": [
+              {
+                "text": "a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝔔𝔙𝔛𝔜𝔢𝔣𝔤𝔧",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 584.401,
             "size_pt": 10.0,
@@ -645,6 +1097,16 @@
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word𝔩𝔪𝔫𝔬𝔮𝔱𝔲𝔶",
+            "runs": [
+              {
+                "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝔩𝔪𝔫𝔬𝔮𝔱𝔲𝔶",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 595.951,
             "size_pt": 10.0,
@@ -658,6 +1120,16 @@
           },
           {
             "text": "𝔷𝔽𝕀𝕁𝕂𝕃𝕆𝕋𝕌𝕎𝕙𝕛𝕞𝕟𝕤𝕥 stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
+            "runs": [
+              {
+                "text": "𝔷𝔽𝕀𝕁𝕂𝕃𝕆𝕋𝕌𝕎𝕙𝕛𝕞𝕟𝕤𝕥",
+                "face": "DejaVuMathTeXGyre-Regular"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 607.501,
             "size_pt": 10.0,
@@ -671,6 +1143,16 @@
           },
           {
             "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks𝕬𝕭𝕮𝕯𝕳𝕸𝕹𝕼",
+            "runs": [
+              {
+                "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝕬𝕭𝕮𝕯𝕳𝕸𝕹𝕼",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 619.051,
             "size_pt": 10.0,
@@ -684,6 +1166,16 @@
           },
           {
             "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word𝖂𝖄𝖇𝖌𝖎𝖐𝖑𝖓",
+            "runs": [
+              {
+                "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝖂𝖄𝖇𝖌𝖎𝖐𝖑𝖓",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 630.601,
             "size_pt": 10.0,
@@ -697,6 +1189,16 @@
           },
           {
             "text": "𝖖𝖝𝖤𝖧𝖩𝖮𝖱𝖴𝖻𝗁𝗄𝗋𝗌𝚨𝚫𝚬 stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
+            "runs": [
+              {
+                "text": "𝖖𝖝𝖤𝖧𝖩𝖮𝖱𝖴𝖻𝗁𝗄𝗋𝗌𝚨𝚫𝚬",
+                "face": "DejaVuMathTeXGyre-Regular"
+              },
+              {
+                "text": " stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 642.151,
             "size_pt": 10.0,
@@ -710,6 +1212,16 @@
           },
           {
             "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its𝚭𝚰𝚱𝚿𝛆𝛇𝛈𝛊",
+            "runs": [
+              {
+                "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝚭𝚰𝚱𝚿𝛆𝛇𝛈𝛊",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 653.701,
             "size_pt": 10.0,
@@ -723,6 +1235,16 @@
           },
           {
             "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word 𝛋𝛓𝛚𝛷𝛹𝛺𝜀𝜃𝜄𝜅𝜇𝜈𝜉𝜒𝜓𝜔",
+            "runs": [
+              {
+                "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word ",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝛋𝛓𝛚𝛷𝛹𝛺𝜀𝜃𝜄𝜅𝜇𝜈𝜉𝜒𝜓𝜔",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 665.251,
             "size_pt": 10.0,
@@ -736,6 +1258,16 @@
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,𝜕𝜚𝜛𝜠𝜥𝜨𝜰𝜲",
+            "runs": [
+              {
+                "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝜕𝜚𝜛𝜠𝜥𝜨𝜰𝜲",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 676.801,
             "size_pt": 10.0,
@@ -749,6 +1281,16 @@
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The𝜳𝜻𝜽𝜿𝝀𝝅𝝍𝝐",
+            "runs": [
+              {
+                "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝜳𝜻𝜽𝜿𝝀𝝅𝝍𝝐",
+                "face": "DejaVuMathTeXGyre-Regular"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 688.351,
             "size_pt": 10.0,
@@ -762,6 +1304,20 @@
           },
           {
             "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word 𝝑𝝒𝟋𝟘🀰🁢🂠🂽🐭🐮🐵😂😴",
+            "runs": [
+              {
+                "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word ",
+                "face": "TimesNewRomanPSMT"
+              },
+              {
+                "text": "𝝑𝝒𝟋",
+                "face": "STIXTwoMath-Regular"
+              },
+              {
+                "text": "𝟘🀰🁢🂠🂽🐭🐮🐵😂😴",
+                "face": "DejaVuSans"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 699.901,
             "size_pt": 10.0,
@@ -775,6 +1331,12 @@
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word 🞞 stands in a line of Latin prose, which",
+            "runs": [
+              {
+                "text": "stands in a line of Latin prose, which breaks at its spaces. The word 🞞 stands in a line of Latin prose, which",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 711.451,
             "size_pt": 10.0,
@@ -788,6 +1350,12 @@
           },
           {
             "text": "breaks at its spaces. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "breaks at its spaces. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 723.001,
             "size_pt": 10.0,
@@ -801,6 +1369,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 734.551,
             "size_pt": 10.0,
@@ -814,6 +1388,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 746.101,
             "size_pt": 10.0,
@@ -827,6 +1407,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 757.651,
             "size_pt": 10.0,
@@ -840,6 +1426,12 @@
           },
           {
             "text": "Page 1 of 2",
+            "runs": [
+              {
+                "text": "Page 1 of 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,
@@ -866,6 +1458,12 @@
         "lines": [
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.901,
             "size_pt": 10.0,
@@ -879,6 +1477,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 92.451,
             "size_pt": 10.0,
@@ -892,6 +1496,12 @@
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 104.001,
             "size_pt": 10.0,
@@ -905,6 +1515,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 115.551,
             "size_pt": 10.0,
@@ -918,6 +1534,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 127.101,
             "size_pt": 10.0,
@@ -931,6 +1553,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 138.651,
             "size_pt": 10.0,
@@ -944,6 +1572,12 @@
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "runs": [
+              {
+                "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 150.201,
             "size_pt": 10.0,
@@ -957,6 +1591,12 @@
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "runs": [
+              {
+                "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 161.751,
             "size_pt": 10.0,
@@ -970,6 +1610,12 @@
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "runs": [
+              {
+                "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 173.301,
             "size_pt": 10.0,
@@ -983,6 +1629,12 @@
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "runs": [
+              {
+                "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 184.851,
             "size_pt": 10.0,
@@ -996,6 +1648,12 @@
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 196.401,
             "size_pt": 10.0,
@@ -1009,6 +1667,12 @@
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "runs": [
+              {
+                "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 207.951,
             "size_pt": 10.0,
@@ -1022,6 +1686,12 @@
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "runs": [
+              {
+                "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 219.501,
             "size_pt": 10.0,
@@ -1035,6 +1705,12 @@
           },
           {
             "text": "alone, so it breaks at the spaces between its words.",
+            "runs": [
+              {
+                "text": "alone, so it breaks at the spaces between its words.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 231.051,
             "size_pt": 10.0,
@@ -1048,6 +1724,12 @@
           },
           {
             "text": "☁",
+            "runs": [
+              {
+                "text": "☁",
+                "face": ""
+              }
+            ],
             "x_pt": 77.75,
             "y_pt": 243.101,
             "size_pt": 10.0,
@@ -1061,6 +1743,12 @@
           },
           {
             "text": "The second heading",
+            "runs": [
+              {
+                "text": "The second heading",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 260.501,
             "size_pt": 16.0,
@@ -1074,6 +1762,12 @@
           },
           {
             "text": "Symbols in ordinary prose........................................................................................................................................1",
+            "runs": [
+              {
+                "text": "Symbols in ordinary prose........................................................................................................................................1",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 273.551,
             "size_pt": 10.0,
@@ -1087,6 +1781,12 @@
           },
           {
             "text": "The second heading.................................................................................................................................................. 2",
+            "runs": [
+              {
+                "text": "The second heading.................................................................................................................................................. 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 285.101,
             "size_pt": 10.0,
@@ -1100,6 +1800,12 @@
           },
           {
             "text": "Page 2 of 2",
+            "runs": [
+              {
+                "text": "Page 2 of 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 803.851,
             "size_pt": 10.0,

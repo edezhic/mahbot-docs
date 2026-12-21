@@ -203,7 +203,7 @@ fn collect(
 }
 
 /// A face's name without the six-letter tag the reference puts in front of a subset.
-fn strip_subset(name: &str) -> String {
+pub(crate) fn strip_subset(name: &str) -> String {
     let Some((tag, rest)) = name.split_once('+') else {
         return name.to_string();
     };

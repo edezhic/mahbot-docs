@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-489e5b74faf89b9d82b26410547323c5c463b404c44e7550a96dd6c7556da267",
+  "shape": "sha256-bf5328860be0b75a36dc7354353bd99b27d738c3d3bf1344e82e43d38e4d2bc5",
   "id": "xlsx/formulas",
   "format": "xlsx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "1 0.3 2 3 2 #NAME? 6 12 42",
+            "runs": [
+              {
+                "text": "1 0.3 2 3 2 #NAME? 6 12 42",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 94.422,
             "y_pt": 80.816,
             "size_pt": 10.998,
@@ -47,6 +53,12 @@
           },
           {
             "text": "2 #DIV/0! Err:502 4",
+            "runs": [
+              {
+                "text": "2 #DIV/0! Err:502 4",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 94.422,
             "y_pt": 94.592,
             "size_pt": 10.998,
@@ -60,6 +72,12 @@
           },
           {
             "text": "3 ab #NAME? 6",
+            "runs": [
+              {
+                "text": "3 ab #NAME? 6",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 94.422,
             "y_pt": 108.369,
             "size_pt": 10.998,
@@ -73,6 +91,12 @@
           },
           {
             "text": "yes ###",
+            "runs": [
+              {
+                "text": "yes ###",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 102.019,
             "y_pt": 122.145,
             "size_pt": 10.998,
@@ -86,6 +110,12 @@
           },
           {
             "text": "42 2024-02-29",
+            "runs": [
+              {
+                "text": "42 2024-02-29",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 136.063,
             "y_pt": 135.921,
             "size_pt": 10.998,
@@ -99,6 +129,12 @@
           },
           {
             "text": "1E+14 1E+14",
+            "runs": [
+              {
+                "text": "1E+14 1E+14",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.425,
             "y_pt": 149.698,
             "size_pt": 10.998,
@@ -112,6 +148,12 @@
           },
           {
             "text": "#N/A",
+            "runs": [
+              {
+                "text": "#N/A",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 76.819,
             "y_pt": 163.474,
             "size_pt": 10.998,
@@ -125,6 +167,12 @@
           },
           {
             "text": "2 #NAME? #NAME? 1-2-3",
+            "runs": [
+              {
+                "text": "2 #NAME? #NAME? 1-2-3",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 94.422,
             "y_pt": 177.25,
             "size_pt": 10.998,
@@ -151,6 +199,12 @@
         "lines": [
           {
             "text": "9.99939 2",
+            "runs": [
+              {
+                "text": "9.99939 2",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 63.78,
             "y_pt": 80.816,
             "size_pt": 10.998,
@@ -177,6 +231,12 @@
         "lines": [
           {
             "text": "41 42",
+            "runs": [
+              {
+                "text": "41 42",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 88.866,
             "y_pt": 80.816,
             "size_pt": 10.998,

@@ -401,6 +401,24 @@ fn page_face_notes(page: &Page) -> Vec<String> {
             notes.push(line);
         }
     }
+    let symbols = page.report.symbols_in_order();
+    for (face, code) in &symbols {
+        notes.push(
+            vocabulary()
+                .marks
+                .format("render_symbol_unknown", &[("face", face), ("code", code)]),
+        );
+    }
+    let beyond = page.report.symbols_beyond();
+    if beyond > 0 {
+        notes.push(vocabulary().marks.format(
+            "render_symbol_more",
+            &[
+                ("count", &beyond.to_string()),
+                ("s", crate::support::plural(beyond)),
+            ],
+        ));
+    }
     notes
 }
 

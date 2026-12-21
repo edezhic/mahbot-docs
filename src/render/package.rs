@@ -110,6 +110,8 @@ pub(crate) struct ResolvedRelationship {
     pub(crate) kind: String,
     /// The target resolved against the part's directory.
     pub(crate) target: String,
+    /// Its position in the relationships part, so first-in-document-order lookups match reading.
+    pub(crate) order: usize,
 }
 
 /// The parts of a package, by their archive names.
@@ -378,7 +380,9 @@ impl<'a> Package<'a> {
                         self.reach(&rels_part, super::PartBound::LostChunk);
                     }
                     let base = part_directory(part);
-                    for relationship in declared.entries.unwrap_or_default() {
+                    for (order, relationship) in
+                        declared.entries.unwrap_or_default().into_iter().enumerate()
+                    {
                         // An external target — a link's own URL — is not a part name and is carried
                         // as stated.
                         let target = if relationship.target.contains("://") {
@@ -391,6 +395,7 @@ impl<'a> Package<'a> {
                             ResolvedRelationship {
                                 kind: relationship.kind,
                                 target,
+                                order,
                             },
                         );
                     }

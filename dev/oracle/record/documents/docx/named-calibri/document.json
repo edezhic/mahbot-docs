@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-fe05db69d79d684727398164cf6a8468a11e67d7d4abb40f2b316f8620c0c211",
+  "shape": "sha256-fca4947a77591bef801437919d0869e7d75377e1dbdd7690337bbdc6db35376e",
   "id": "docx/named-calibri",
   "format": "docx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "A paragraph long enough to reach the end of",
+            "runs": [
+              {
+                "text": "A paragraph long enough to reach the end of",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 84.001,
             "size_pt": 16.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "its column and break where the face's own",
+            "runs": [
+              {
+                "text": "its column and break where the face's own",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 103.551,
             "size_pt": 16.0,
@@ -60,6 +72,12 @@
           },
           {
             "text": "advances put the break, so a page states",
+            "runs": [
+              {
+                "text": "advances put the break, so a page states",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 123.101,
             "size_pt": 16.0,
@@ -73,6 +91,12 @@
           },
           {
             "text": "whether the counterpart keeps the family's",
+            "runs": [
+              {
+                "text": "whether the counterpart keeps the family's",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 142.651,
             "size_pt": 16.0,
@@ -86,6 +110,12 @@
           },
           {
             "text": "metrics: every line here is measured in the face",
+            "runs": [
+              {
+                "text": "metrics: every line here is measured in the face",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 162.201,
             "size_pt": 16.0,
@@ -99,6 +129,12 @@
           },
           {
             "text": "that stands in for the one named.",
+            "runs": [
+              {
+                "text": "that stands in for the one named.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 181.751,
             "size_pt": 16.0,
@@ -112,6 +148,12 @@
           },
           {
             "text": "A paragraph long enough to reach the end of its column and break",
+            "runs": [
+              {
+                "text": "A paragraph long enough to reach the end of its column and break",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 197.551,
             "size_pt": 11.0,
@@ -125,6 +167,12 @@
           },
           {
             "text": "where the face's own advances put the break, so a page states",
+            "runs": [
+              {
+                "text": "where the face's own advances put the break, so a page states",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 211.001,
             "size_pt": 11.0,
@@ -138,6 +186,12 @@
           },
           {
             "text": "whether the counterpart keeps the family's metrics: every line here",
+            "runs": [
+              {
+                "text": "whether the counterpart keeps the family's metrics: every line here",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 224.451,
             "size_pt": 11.0,
@@ -151,6 +205,12 @@
           },
           {
             "text": "is measured in the face that stands in for the one named.",
+            "runs": [
+              {
+                "text": "is measured in the face that stands in for the one named.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 144.1,
             "y_pt": 237.901,
             "size_pt": 11.0,

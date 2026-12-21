@@ -104,6 +104,7 @@ use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::package::ResolvedRelationship;
 use super::shape::{Fill, Placement as GroupPlacement, apply_placement, paint};
+use super::symbol;
 use super::table::{self, BorderForm, Edge, VerticalAlign};
 use super::xml::Node;
 use crate::font::order::{self, Direction};
@@ -113,7 +114,7 @@ use crate::names::Scopes;
 use crate::operation::Failure;
 use crate::package::address::{Accept, leading_column, parse, parse_cell};
 use crate::package::family::{
-    SHARED_STRINGS_PART, WORKBOOK_PART, XLSX_BASE, XLSX_STYLES_PART as STYLES_PART,
+    REL_STYLES, SHARED_STRINGS_PART, WORKBOOK_PART, XLSX_BASE, XLSX_STYLES_PART as STYLES_PART,
     XLSX_THEME_PART, XLSX_WORKSHEETS_PREFIX,
 };
 use crate::reading::ooxml::is_true;
@@ -850,12 +851,18 @@ struct Styles {
     fills: Vec<CellFill>,
     /// The borders a cell format may name.
     borders: Vec<Border>,
+    /// The base styles a cell format inherits its font and number format from.
+    base_formats: Vec<Format>,
     /// The cell formats themselves: a cell's `s` indexes this.
     formats: Vec<Format>,
     /// The differential formats a conditional rule names.
     dxfs: Vec<Dxf>,
     /// The indexed colour palette, with the workbook's own overrides applied.
     palette: Vec<Colour>,
+    /// Whether the workbook's formats were there to read and no table came back: the part is
+    /// missing, will not parse, or declares a format but no cell format to name it from. Every
+    /// cell then shows the value it has under a mark, not one of a workbook declaring no format.
+    lost: bool,
 }
 
 impl Default for Styles {
@@ -865,9 +872,11 @@ impl Default for Styles {
             faces: Vec::new(),
             fills: Vec::new(),
             borders: Vec::new(),
+            base_formats: Vec::new(),
             formats: Vec::new(),
             dxfs: Vec::new(),
             palette: default_indexed(),
+            lost: false,
         }
     }
 }
@@ -897,9 +906,23 @@ impl Default for Face {
 /// One cell format's own statement: the number format its value is shown by, the font it is drawn
 /// in, the fill and border around it, and the alignment it is placed with.
 #[derive(Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a cell format states wrap, applyFont and applyNumberFormat independently"
+)]
 struct Format {
-    num_fmt: u32,
-    font: usize,
+    /// The number-format id the format resolves to, or `None` when its declaration or inherited
+    /// base cannot be read.
+    num_fmt: Option<u32>,
+    /// The font index the format resolves to, or `None` when its declaration or inherited base
+    /// cannot be read.
+    font: Option<usize>,
+    /// The base style this format inherits from when it applies neither its font nor its number
+    /// format.
+    base: BaseStyle,
+    /// Whether it applies its own font and number format.
+    applies_font: bool,
+    applies_number: bool,
     fill: usize,
     border: usize,
     horizontal: Option<Horizontal>,
@@ -930,9 +953,19 @@ enum Block {
     Fonts,
     Fills,
     Borders,
+    BaseFormats,
     Formats,
     Dxfs,
     Colors,
+}
+
+/// The base style a `cellXfs` entry names by its `xfId`.
+#[derive(Clone, Copy, Default)]
+enum BaseStyle {
+    #[default]
+    None,
+    Index(usize),
+    Unread,
 }
 
 /// The part of a `<dxf>` being read.
@@ -972,6 +1005,11 @@ struct StyleWalk {
     dxf_part: Option<DxfPart>,
     in_indexed: bool,
     indexed_next: usize,
+    /// Whether the part declares any format at all — a `numFmt`, a cell-format list or a base-style
+    /// list — so a stylesheet that declares one but no cell format is treated as lost.
+    declares_formats: bool,
+    /// Whether the walk found a `<styleSheet>` element.
+    kind_seen: bool,
     /// The prefixes in scope, so an element is read by the namespace the part binds and its local
     /// name together.
     scopes: Scopes,
@@ -984,10 +1022,11 @@ impl StyleWalk {
     ///
     /// The part is not readable XML, with the fault the reader found — the caller names the part. A
     /// part cut short after its `<styleSheet>` element is a cut: the walk ends there, answers the
-    /// formats it read and says it stopped, so the caller names the cut with the part. One cut before
-    /// that element states no format and answers whole: the page is drawn with the defaults, as for a
-    /// part stating no format. The answer's second and third values are the losses the walk met — a
-    /// cut, and a chunk that is not valid UTF-8 — for the caller to record against the part.
+    /// formats it read and says it stopped, so the caller names the cut with the part. A part cut
+    /// before that element, or carrying anything else, loses its formats as the reading treats it. A
+    /// blank part is the part with nothing stated. The answer's second and third values are the losses
+    /// the walk met — a cut, and a chunk that is not valid UTF-8 — for the caller to record against
+    /// the part.
     fn read(xml: &[u8]) -> Result<(Styles, bool, bool), super::PartBound> {
         let mut walk = Self {
             styles: Styles::default(),
@@ -1008,6 +1047,8 @@ impl StyleWalk {
             dxf_part: None,
             in_indexed: false,
             indexed_next: 0,
+            declares_formats: false,
+            kind_seen: false,
             scopes: Scopes::new(),
         };
         let mut reader = Reader::from_reader(xml);
@@ -1038,6 +1079,46 @@ impl StyleWalk {
                 Step::Malformed(reason) => return Err(super::PartBound::Malformed(reason)),
             }
             buffer.clear();
+        }
+        // A stylesheet declaring a format but no cell format to name it from loses its formats, as
+        // the reading treats it: no cell takes a face or number format from it.
+        let blank = xml
+            .strip_prefix(b"\xEF\xBB\xBF")
+            .unwrap_or(xml)
+            .iter()
+            .all(u8::is_ascii_whitespace);
+        if (!walk.kind_seen && !blank) || (walk.declares_formats && walk.styles.formats.is_empty())
+        {
+            return Ok((
+                Styles {
+                    lost: true,
+                    ..Styles::default()
+                },
+                walk.scopes.still_open(),
+                lost_chunk,
+            ));
+        }
+        let bases = walk.styles.base_formats.clone();
+        for format in &mut walk.styles.formats {
+            let base = |index: usize| bases.get(index).copied();
+            if format.font == Some(0) && !format.applies_font {
+                format.font = match format.base {
+                    BaseStyle::Unread => None,
+                    BaseStyle::None => Some(0),
+                    BaseStyle::Index(index) => {
+                        base(index).map_or_else(|| (index == 0).then_some(0), |base| base.font)
+                    }
+                };
+            }
+            if format.num_fmt == Some(0) && !format.applies_number {
+                format.num_fmt = match format.base {
+                    BaseStyle::Unread => None,
+                    BaseStyle::None => Some(0),
+                    BaseStyle::Index(index) => {
+                        base(index).map_or_else(|| (index == 0).then_some(0), |base| base.num_fmt)
+                    }
+                };
+            }
         }
         Ok((walk.styles, walk.scopes.still_open(), lost_chunk))
     }
@@ -1125,7 +1206,11 @@ impl StyleWalk {
 
     /// Close the cell format being read.
     fn finish_format(&mut self) {
-        self.styles.formats.push(self.format);
+        if self.block == Some(Block::BaseFormats) {
+            self.styles.base_formats.push(self.format);
+        } else if self.block == Some(Block::Formats) {
+            self.styles.formats.push(self.format);
+        }
     }
 
     /// Close the differential format being read.
@@ -1145,10 +1230,18 @@ impl StyleWalk {
             return;
         }
         match event.local_name().as_ref() {
+            "styleSheet" => self.kind_seen = true,
             "fonts" => self.block = Some(Block::Fonts),
             "fills" => self.block = Some(Block::Fills),
             "borders" => self.block = Some(Block::Borders),
-            "cellXfs" => self.block = Some(Block::Formats),
+            "cellStyleXfs" => {
+                self.block = Some(Block::BaseFormats);
+                self.declares_formats = true;
+            }
+            "cellXfs" => {
+                self.block = Some(Block::Formats);
+                self.declares_formats = true;
+            }
             "dxfs" => self.block = Some(Block::Dxfs),
             "colors" => self.block = Some(Block::Colors),
             "indexedColors" => {
@@ -1174,6 +1267,7 @@ impl StyleWalk {
                 }
             }
             "numFmt" => {
+                self.declares_formats = true;
                 if let (Some(id), Some(code)) = (
                     attr(&self.scopes, event, "numFmtId")
                         .and_then(|id| id.trim().parse::<u32>().ok()),
@@ -1291,11 +1385,17 @@ impl StyleWalk {
             "color" if self.borders_active() => {
                 self.side_colour = colour_element(&self.scopes, event);
             }
-            "xf" if self.block == Some(Block::Formats) => {
+            "xf" if matches!(self.block, Some(Block::BaseFormats | Block::Formats)) => {
                 self.format = Format {
-                    num_fmt: number_attr(&self.scopes, event, "numFmtId"),
-                    font: usize::try_from(number_attr(&self.scopes, event, "fontId"))
-                        .unwrap_or_default(),
+                    num_fmt: num_fmt_attr(&self.scopes, event, "numFmtId"),
+                    font: font_attr(&self.scopes, event, "fontId"),
+                    base: base_style(&self.scopes, event),
+                    applies_font: attr(&self.scopes, event, "applyFont")
+                        .as_deref()
+                        .is_some_and(is_true),
+                    applies_number: attr(&self.scopes, event, "applyNumberFormat")
+                        .as_deref()
+                        .is_some_and(is_true),
                     fill: usize::try_from(number_attr(&self.scopes, event, "fillId"))
                         .unwrap_or_default(),
                     border: usize::try_from(number_attr(&self.scopes, event, "borderId"))
@@ -1364,7 +1464,9 @@ impl StyleWalk {
             return;
         }
         match event.local_name().as_ref() {
-            "fonts" | "fills" | "borders" | "cellXfs" | "dxfs" | "colors" => self.block = None,
+            "fonts" | "fills" | "borders" | "cellStyleXfs" | "cellXfs" | "dxfs" | "colors" => {
+                self.block = None;
+            }
             "indexedColors" => self.in_indexed = false,
             "font" if self.fonts_active() => self.finish_font(),
             "fill" if self.fills_active() => self.finish_fill(),
@@ -1375,7 +1477,9 @@ impl StyleWalk {
             {
                 self.finish_side();
             }
-            "xf" if self.block == Some(Block::Formats) => self.finish_format(),
+            "xf" if matches!(self.block, Some(Block::BaseFormats | Block::Formats)) => {
+                self.finish_format();
+            }
             _ => {}
         }
     }
@@ -1406,11 +1510,44 @@ fn colour_element(scopes: &Scopes, event: &BytesStart<'_>) -> Option<ColourEleme
     Some(ColourElement { source, tint })
 }
 
+/// The base style an `xf` names by its `xfId`.
+fn base_style(scopes: &Scopes, event: &BytesStart<'_>) -> BaseStyle {
+    match attr(scopes, event, "xfId") {
+        None => BaseStyle::None,
+        Some(id) => id
+            .trim()
+            .parse()
+            .map_or(BaseStyle::Unread, BaseStyle::Index),
+    }
+}
+
 /// One numeric attribute as the index it states.
 fn number_attr(scopes: &Scopes, event: &BytesStart<'_>, name: &str) -> u32 {
     attr(scopes, event, name)
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or_default()
+}
+
+/// A `numFmtId`: the schema default 0 when the attribute is absent, and `None` when it is present
+/// and cannot be read.
+fn num_fmt_attr(scopes: &Scopes, event: &BytesStart<'_>, name: &str) -> Option<u32> {
+    match attr(scopes, event, name) {
+        None => Some(0),
+        Some(value) => value.trim().parse().ok(),
+    }
+}
+
+/// A `fontId`: the schema default 0 when the attribute is absent, and `None` when it is present and
+/// cannot be read.
+fn font_attr(scopes: &Scopes, event: &BytesStart<'_>, name: &str) -> Option<usize> {
+    match attr(scopes, event, name) {
+        None => Some(0),
+        Some(value) => value
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .and_then(|index| usize::try_from(index).ok()),
+    }
 }
 
 /// The alignment an `horizontal` attribute names, for the three this arm places text by.
@@ -1456,14 +1593,31 @@ fn draws(style: &str) -> bool {
 }
 
 impl Styles {
-    /// The format a cell's `s` names, or the schema's default for one it does not.
-    fn format(&self, index: usize) -> Format {
-        self.formats.get(index).copied().unwrap_or_default()
+    /// The format a cell's style names, or the schema's default for one it does not.
+    fn format(&self, style: Style) -> Format {
+        let default = Format {
+            num_fmt: (!self.lost).then_some(0),
+            font: (!self.lost).then_some(0),
+            ..Format::default()
+        };
+        match style {
+            Style::Index(index) => self.formats.get(index).copied().unwrap_or(Format {
+                num_fmt: (index == 0 && !self.lost).then_some(0),
+                font: (index == 0 && !self.lost).then_some(0),
+                ..Format::default()
+            }),
+            Style::None => self.formats.first().copied().unwrap_or(default),
+            Style::Unread => Format::default(),
+        }
     }
 
-    /// The font a format's `fontId` names, or the default for one the part does not hold.
-    fn face(&self, index: usize) -> Face {
-        self.faces.get(index).cloned().unwrap_or_default()
+    /// The font a format's `fontId` names, or the default for one the part does not hold or a
+    /// format whose font cannot be derived.
+    fn face(&self, index: Option<usize>) -> Face {
+        index
+            .and_then(|index| self.faces.get(index))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// The border a format's `borderId` names, or none at all.
@@ -1527,14 +1681,17 @@ fn format_number(stored: &str, id: u32, code: Option<&String>, date1904: bool) -
 ///
 /// `style` is the cell's `s` index, resolved through the cell formats alone — the same resolution
 /// [`format_number`] uses, so a computed number and a stored one are shown by one format.
-fn format_value(value: &formula::Value, style: usize, styles: &Styles, date1904: bool) -> String {
+fn format_value(value: &formula::Value, style: Style, styles: &Styles, date1904: bool) -> String {
     match value {
         formula::Value::Empty => String::new(),
         formula::Value::Number(number) => {
             let format = styles.format(style);
-            let code = styles.code(format.num_fmt);
+            let Some(id) = format.num_fmt else {
+                return crate::number::general(*number);
+            };
+            let code = styles.code(id);
             let code = code.map(String::as_str);
-            crate::numfmt::general_or_display(*number, format.num_fmt, code, date1904)
+            crate::numfmt::general_or_display(*number, id, code, date1904)
                 .unwrap_or_else(|| crate::number::general(*number))
         }
         // A cell draws its text as one line, and its own breaks as spaces, whether the file states
@@ -1551,6 +1708,19 @@ fn format_value(value: &formula::Value, style: usize, styles: &Styles, date1904:
 
 // ── the worksheet ──────────────────────────────────────────────────────────────────────────────
 
+/// Where a cell's format comes from.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    /// The cell format a cell shows: the index its own `s` names, else the one its row or column
+    /// gives it.
+    Index(usize),
+    /// The cell, its row or its column names a style this reader cannot read.
+    Unread,
+    /// The cell names no style of its own and neither its row nor its column gives it one.
+    #[default]
+    None,
+}
+
 /// One `<col>` range: the zero-based columns it covers and the width it gives them, when it states
 /// one.
 struct ColumnSpan {
@@ -1558,6 +1728,7 @@ struct ColumnSpan {
     max: u32,
     width_pt: Option<f64>,
     hidden: bool,
+    style: Option<Style>,
 }
 
 /// One `<row>` the sheet states.
@@ -1565,6 +1736,7 @@ struct ColumnSpan {
 struct RowSpan {
     height_pt: Option<f64>,
     hidden: bool,
+    style: Option<Style>,
 }
 
 /// One cell carrying a value, its text already shown by its number format.
@@ -1577,7 +1749,7 @@ struct Cell {
     /// The numeric value the cell holds, when it holds one, for conditional formats and sparklines.
     number: Option<f64>,
     /// The cell format its `s` names.
-    style: usize,
+    style: Style,
 }
 
 /// One merged range, as its first and last cell.
@@ -2144,7 +2316,7 @@ enum Kind {
 /// A cell being read.
 struct Pending {
     column: u32,
-    style: usize,
+    style: Style,
     styled: bool,
     kind: Kind,
     value: String,
@@ -2200,6 +2372,7 @@ fn worksheet(
     // A phonetic run inside an inline string is a reading of the cell, not its text.
     let mut phonetic = 0usize;
     let mut row = 0_u32;
+    let mut row_style: Option<Style> = None;
     let mut next_column = 0_u32;
     let mut cell: Option<Pending> = None;
     let (mut max_row, mut max_column) = (0_u32, 0_u32);
@@ -2231,6 +2404,7 @@ fn worksheet(
                     name if name == ROW => {
                         let (number, span) = row_span(&scopes, &event, row);
                         row = number;
+                        row_style = span.style;
                         next_column = 0;
                         data = true;
                         rows.insert(row, span);
@@ -2255,8 +2429,7 @@ fn worksheet(
                             .unwrap_or(next_column)
                             .min(crate::support::GRID_COLUMNS - 1);
                         next_column = column + 1;
-                        let style =
-                            usize::try_from(number_attr(&scopes, &event, "s")).unwrap_or_default();
+                        let style = cell_style(&scopes, &event, row_style, &columns, column);
                         cell = Some(Pending {
                             column,
                             style,
@@ -2337,6 +2510,7 @@ fn worksheet(
                         name if name == ROW => {
                             let (number, span) = row_span(&scopes, &event, row);
                             row = number;
+                            row_style = span.style;
                             rows.insert(row, span);
                         }
                         "worksheet" => seen = true,
@@ -2353,8 +2527,8 @@ fn worksheet(
                                 .min(crate::support::GRID_COLUMNS - 1);
                             next_column = column + 1;
                             if attr(&scopes, &event, "s").is_some() {
-                                let style = usize::try_from(number_attr(&scopes, &event, "s"))
-                                    .unwrap_or_default();
+                                let style =
+                                    cell_style(&scopes, &event, row_style, &columns, column);
                                 max_row = max_row.max(row);
                                 max_column = max_column.max(column);
                                 cells.entry(row).or_default().push(Cell {
@@ -2630,7 +2804,7 @@ fn worksheet(
                         .iter()
                         .find(|cell| cell.column == anchor_column.saturating_sub(1))
                 })
-                .map_or(0, |cell| cell.style);
+                .map_or(Style::default(), |cell| cell.style);
             for row in first_row..=last_row {
                 for column in first_column..=last_column {
                     // The anchor states the formula itself rather than a target of it.
@@ -2665,6 +2839,7 @@ fn worksheet(
                     rows.entry(row).or_insert(RowSpan {
                         height_pt: None,
                         hidden: false,
+                        style: None,
                     });
                     cells.entry(row).or_default().push(Cell {
                         row,
@@ -3162,8 +3337,49 @@ fn row_span(scopes: &Scopes, event: &BytesStart<'_>, previous: u32) -> (u32, Row
             hidden: attr(scopes, event, "hidden")
                 .as_deref()
                 .is_some_and(is_true),
+            style: row_default_style(scopes, event),
         },
     )
+}
+
+/// A style attribute as the style it names, or `Unread` when it does not parse.
+fn style_attr(scopes: &Scopes, event: &BytesStart<'_>, name: &str) -> Option<Style> {
+    attr(scopes, event, name).map(|value| value.trim().parse().map_or(Style::Unread, Style::Index))
+}
+
+/// The style a row gives its own cells: `<row s customFormat="1"/>` styles every cell of the row
+/// declaring none, and wins over a covering `<col>`.
+fn row_default_style(scopes: &Scopes, event: &BytesStart<'_>) -> Option<Style> {
+    if !attr(scopes, event, "customFormat")
+        .as_deref()
+        .is_some_and(is_true)
+    {
+        return None;
+    }
+    Some(style_attr(scopes, event, "s").unwrap_or(Style::Index(0)))
+}
+
+/// The style a column gives its cells when it declares none, the last range stating one winning.
+fn column_default_style(columns: &[ColumnSpan], column: u32) -> Option<Style> {
+    columns
+        .iter()
+        .rev()
+        .find(|span| span.style.is_some() && span.min <= column && column <= span.max)
+        .and_then(|span| span.style)
+}
+
+/// The style a cell takes: its own `s`, else its row's or column's default, else none.
+fn cell_style(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    row_style: Option<Style>,
+    columns: &[ColumnSpan],
+    column: u32,
+) -> Style {
+    style_attr(scopes, event, "s")
+        .or(row_style)
+        .or_else(|| column_default_style(columns, column))
+        .unwrap_or_default()
 }
 
 /// The row or column a `<brk>` element breaks after.
@@ -3198,6 +3414,7 @@ fn column_span(scopes: &Scopes, event: &BytesStart<'_>) -> Option<ColumnSpan> {
         hidden: attr(scopes, event, "hidden")
             .as_deref()
             .is_some_and(is_true),
+        style: style_attr(scopes, event, "style"),
     })
 }
 
@@ -3246,12 +3463,10 @@ fn pending_text(cell: &Pending, shared: &[String], styles: &Styles, date1904: bo
                 return String::new();
             }
             let format = styles.format(cell.style);
-            format_number(
-                stored,
-                format.num_fmt,
-                styles.code(format.num_fmt),
-                date1904,
-            )
+            match format.num_fmt {
+                Some(id) => format_number(stored, id, styles.code(id), date1904),
+                None => one_cell_line(&unescaped_x_string(stored)),
+            }
         }
     }
 }
@@ -4435,17 +4650,31 @@ pub(crate) fn render(
     // the fault the reader found, and the page is drawn with the defaults, exactly as the reading of
     // the same workbook answers: the cells' text and formats are what the part would have stated, so
     // the loss is the part's, not the sheet's.
-    let styles = match package.part(STYLES_PART) {
+    let styles_relationship = relationships
+        .values()
+        .filter(|relationship| relationship.kind.ends_with(REL_STYLES))
+        .min_by_key(|relationship| relationship.order);
+    let styles_declared = styles_relationship.is_some();
+    let styles_part = styles_relationship.map_or_else(
+        || STYLES_PART.to_string(),
+        |relationship| relationship.target.clone(),
+    );
+    let lost_styles = || Styles {
+        lost: true,
+        ..Styles::default()
+    };
+    let styles = match package.part(&styles_part) {
         Some(xml) => match StyleWalk::read(xml) {
             Ok((styles, cut, lost_chunk)) => {
-                crate::support::note_ending(&mut laid.unshown, STYLES_PART, cut, lost_chunk);
+                crate::support::note_ending(&mut laid.unshown, &styles_part, cut, lost_chunk);
                 styles
             }
             Err(bound) => {
-                laid.unshown.push(bound.line(STYLES_PART));
-                Styles::default()
+                laid.unshown.push(bound.line(&styles_part));
+                lost_styles()
             }
         },
+        None if styles_declared => lost_styles(),
         None => Styles::default(),
     };
     let shared = match package.part(SHARED_STRINGS_PART) {
@@ -4966,6 +5195,7 @@ fn draw(
                 left_pt: content_left,
                 top_pt: content_top,
                 wrapped: &wrap.lines,
+                wrapped_resolved: &wrap.resolved,
                 cf_plans: &conditional.plans,
                 cf_membership: &conditional.membership,
                 unsupported_conditional: &conditional.unsupported,
@@ -5072,6 +5302,10 @@ fn draw_headings(
                 reported: None,
                 clip_x: None,
                 word: None,
+                symbols: Vec::new(),
+                quiet: false,
+                missing: false,
+                events: Vec::new(),
             },
         );
     };
@@ -5096,6 +5330,7 @@ fn draw_headings(
             kerning: false,
             ligatures: false,
             letter_spacing_pt: 0.0,
+            missing: false,
         };
         let advance = page.measure(faces, &run, size);
         let x = content_left
@@ -5122,6 +5357,7 @@ fn draw_headings(
             kerning: false,
             ligatures: false,
             letter_spacing_pt: 0.0,
+            missing: false,
         };
         let advance = page.measure(faces, &run, size);
         let x = block_left + ((content_left - block_left) - advance).max(0.0) / 2.0;
@@ -5499,6 +5735,10 @@ fn draw_print_line(
                     reported: None,
                     clip_x: None,
                     word: None,
+                    symbols: Vec::new(),
+                    quiet: false,
+                    missing: false,
+                    events: Vec::new(),
                 },
             );
             if underline {
@@ -5559,6 +5799,7 @@ fn measure_print_runs(
             kerning: false,
             ligatures: false,
             letter_spacing_pt: 0.0,
+            missing: false,
         };
         let advance = page.measure(faces, &run, size);
         let metrics = faces.metrics(&named, &text, state.bold, state.italic, size);
@@ -5661,9 +5902,80 @@ fn row_offsets(sheet: &Worksheet, heights: &[f64]) -> Vec<f64> {
     offsets
 }
 
+/// One line a cell draws: plain text in the cell's face, or the resolved symbol pieces that carry
+/// their own faces.
+#[derive(Clone)]
+enum WrappedLine {
+    Plain(String),
+    Symbol(Vec<symbol::DrawPiece>),
+}
+
+impl WrappedLine {
+    fn draw(&self) -> String {
+        match self {
+            Self::Plain(text) => text.clone(),
+            Self::Symbol(pieces) => symbol::draw_pieces(pieces),
+        }
+    }
+
+    fn reported(&self) -> String {
+        match self {
+            Self::Plain(text) => text.clone(),
+            Self::Symbol(pieces) => pieces
+                .iter()
+                .map(|piece| piece.reported.as_deref().unwrap_or(piece.draw.as_str()))
+                .collect(),
+        }
+    }
+
+    fn pieces(&self) -> &[symbol::DrawPiece] {
+        match self {
+            Self::Plain(_) => &[],
+            Self::Symbol(pieces) => pieces,
+        }
+    }
+}
+
+/// The pieces that draw each of the sorted character ranges `ranges` of `pieces`, scanning the
+/// piece list once.
+fn pieces_in_ranges(
+    pieces: &[symbol::DrawPiece],
+    ranges: &[(usize, usize)],
+) -> Vec<Vec<symbol::DrawPiece>> {
+    let lengths: Vec<usize> = pieces
+        .iter()
+        .map(|piece| piece.draw.chars().count())
+        .collect();
+    let mut out = Vec::with_capacity(ranges.len());
+    let mut first = 0usize;
+    let mut first_start = 0usize;
+    for &(start, end) in ranges {
+        while first < pieces.len() && first_start + lengths[first] <= start {
+            first_start += lengths[first];
+            first += 1;
+        }
+        let mut line = Vec::new();
+        let mut index = first;
+        let mut piece_start = first_start;
+        while index < pieces.len() && piece_start < end {
+            let length = lengths[index];
+            let from = start.saturating_sub(piece_start);
+            let to = end.min(piece_start + length).saturating_sub(piece_start);
+            if from < to {
+                line.push(pieces[index].slice_chars(from, to));
+            }
+            piece_start += length;
+            index += 1;
+        }
+        out.push(line);
+    }
+    out
+}
+
 /// The wrapped lines each cell draws and the row heights they need.
 struct WrapPlan {
-    lines: HashMap<(u32, u32), Vec<String>>,
+    lines: HashMap<(u32, u32), Vec<WrappedLine>>,
+    resolved: HashMap<(u32, u32), symbol::CellSymbol>,
     heights: Vec<f64>,
 }
 
@@ -5671,11 +5983,13 @@ struct WrapPlan {
 /// it holds.
 #[expect(
     clippy::cast_precision_loss,
-    reason = "a wrapped line count is far below 2^53"
+    clippy::too_many_lines,
+    reason = "a wrapped line count is far below 2^53, and one cell's symbol resolution and line breaking sit beside the row-height pass it feeds"
 )]
 fn wrap_plan(sheet: &Worksheet, styles: &Styles, faces: &Faces, columns: &[f64]) -> WrapPlan {
     let measure_page = Page::measurement(sheet.geometry.size.width, sheet.geometry.size.height);
     let mut lines_map = HashMap::new();
+    let mut resolved_map = HashMap::new();
     let mut needed: HashMap<u32, f64> = HashMap::new();
     for (&row, row_cells) in &sheet.cells {
         if sheet.hidden_row(row) {
@@ -5690,6 +6004,11 @@ fn wrap_plan(sheet: &Worksheet, styles: &Styles, faces: &Faces, columns: &[f64])
                 continue;
             }
             let face = styles.face(format.font);
+            let resolved =
+                symbol::resolve_cell(faces, &face.name, &cell.text, face.bold, face.italic);
+            if let Some(resolved) = &resolved {
+                resolved_map.insert((row, cell.column), resolved.clone());
+            }
             let named = Named {
                 latin: Some(face.name.clone()),
                 ..Named::default()
@@ -5706,10 +6025,28 @@ fn wrap_plan(sheet: &Worksheet, styles: &Styles, faces: &Faces, columns: &[f64])
             let left = offset(columns, cell.column);
             let right = offset(columns, last_column + 1);
             let inner_width = ((right - left) - 2.0 * CELL_INSET_X_PT).max(0.0);
-            let lines = if format.stacked {
+            let lines = if let Some(resolved) = &resolved {
+                if format.stacked {
+                    resolved
+                        .pieces
+                        .iter()
+                        .flat_map(symbol::DrawPiece::split_chars)
+                        .map(|piece| WrappedLine::Symbol(vec![piece]))
+                        .collect()
+                } else {
+                    wrap_symbol_text(
+                        &measure_page,
+                        faces,
+                        resolved,
+                        &face,
+                        direction,
+                        inner_width,
+                    )
+                }
+            } else if format.stacked {
                 cell.text
                     .chars()
-                    .map(|character| character.to_string())
+                    .map(|character| WrappedLine::Plain(character.to_string()))
                     .collect()
             } else {
                 wrap_text(
@@ -5721,8 +6058,11 @@ fn wrap_plan(sheet: &Worksheet, styles: &Styles, faces: &Faces, columns: &[f64])
                     direction,
                     inner_width,
                 )
+                .into_iter()
+                .map(WrappedLine::Plain)
+                .collect()
             };
-            let metrics = faces.metrics(&named, &cell.text, face.bold, face.italic, face.size_pt);
+            let metrics = cell_metrics(faces, resolved.as_ref(), &named, &cell.text, &face);
             let height = lines.len() as f64 * metrics.text_height_pt + 2.0 * CELL_INSET_Y_PT;
             let entry = needed.entry(row).or_insert(0.0);
             *entry = entry.max(height);
@@ -5747,6 +6087,7 @@ fn wrap_plan(sheet: &Worksheet, styles: &Styles, faces: &Faces, columns: &[f64])
     }
     WrapPlan {
         lines: lines_map,
+        resolved: resolved_map,
         heights,
     }
 }
@@ -5767,13 +6108,6 @@ fn wrap_text(
     if characters.is_empty() {
         return Vec::new();
     }
-    let mut opportunities = breaks.opportunities().clone();
-    for index in 1..characters.len() {
-        if characters[index - 1].is_whitespace() {
-            opportunities.insert(index);
-        }
-    }
-    opportunities.insert(characters.len());
     let run = Run {
         text,
         named,
@@ -5783,11 +6117,32 @@ fn wrap_text(
         kerning: false,
         ligatures: false,
         letter_spacing_pt: 0.0,
+        missing: false,
     };
     let widths = page.measure_prefixes(faces, &run, face.size_pt);
     let width_of = |from: usize, to: usize| -> f64 {
         widths.get(to).copied().unwrap_or(0.0) - widths.get(from).copied().unwrap_or(0.0)
     };
+    wrap_ranges(characters, &breaks, room, width_of)
+        .into_iter()
+        .map(|(start, end)| characters[start..end].iter().collect())
+        .collect()
+}
+
+/// The line ranges a cell's characters wrap into, with leading and trailing whitespace trimmed.
+fn wrap_ranges(
+    characters: &[char],
+    breaks: &page::WordBreaks,
+    room: f64,
+    width_of: impl Fn(usize, usize) -> f64,
+) -> Vec<(usize, usize)> {
+    let mut opportunities = breaks.opportunities().clone();
+    for index in 1..characters.len() {
+        if characters[index - 1].is_whitespace() {
+            opportunities.insert(index);
+        }
+    }
+    opportunities.insert(characters.len());
     let mut lines = Vec::new();
     let mut start = 0_usize;
     while start < characters.len() {
@@ -5816,14 +6171,75 @@ fn wrap_text(
             }
             fit
         });
-        let line: String = characters[start..cut].iter().collect();
-        lines.push(
-            line.trim_end_matches(|character: char| character.is_whitespace())
-                .to_string(),
-        );
+        let mut end = cut;
+        while end > start && characters[end - 1].is_whitespace() {
+            end -= 1;
+        }
+        lines.push((start, end));
         start = cut;
     }
     lines
+}
+
+/// Break a symbol cell's drawn text into lines, carrying each line's reported text and pieces.
+fn wrap_symbol_text(
+    page: &Page,
+    faces: &Faces,
+    resolved: &symbol::CellSymbol,
+    face: &Face,
+    direction: Direction,
+    room: f64,
+) -> Vec<WrappedLine> {
+    let draw = resolved.draw();
+    let breaks = page::WordBreaks::new(&draw, true);
+    let characters = &breaks.characters;
+    if characters.is_empty() {
+        return Vec::new();
+    }
+    let default_named = Named::default();
+    let widths = symbol::prefix_widths_of(&resolved.pieces, |piece| {
+        symbol::measure_piece_prefixes(
+            page,
+            faces,
+            piece,
+            &default_named,
+            face.bold,
+            face.italic,
+            direction,
+            face.size_pt,
+        )
+    });
+    let width_of = |from: usize, to: usize| -> f64 {
+        widths.get(to).copied().unwrap_or(0.0) - widths.get(from).copied().unwrap_or(0.0)
+    };
+    let ranges = wrap_ranges(characters, &breaks, room, width_of);
+    pieces_in_ranges(&resolved.pieces, &ranges)
+        .into_iter()
+        .map(WrappedLine::Symbol)
+        .collect()
+}
+
+/// The tallest metrics among a symbol cell's resolved pieces, or the cell face's own for ordinary
+/// text.
+fn cell_metrics(
+    faces: &Faces,
+    resolved: Option<&symbol::CellSymbol>,
+    fallback: &Named,
+    text: &str,
+    face: &Face,
+) -> crate::font::set::Metrics {
+    let Some(resolved) = resolved else {
+        return faces.metrics(fallback, text, face.bold, face.italic, face.size_pt);
+    };
+    symbol::tallest_metrics(
+        faces,
+        &resolved.pieces,
+        fallback,
+        text,
+        face.bold,
+        face.italic,
+        face.size_pt,
+    )
 }
 
 /// Which sheet axis a band walk runs along.
@@ -6653,7 +7069,9 @@ struct Band<'a> {
     /// The page's y where the content block starts.
     top_pt: f64,
     /// The wrapped lines each wrapped cell draws.
-    wrapped: &'a HashMap<(u32, u32), Vec<String>>,
+    wrapped: &'a HashMap<(u32, u32), Vec<WrappedLine>>,
+    /// The resolved symbol cell text the wrapping pass already computed.
+    wrapped_resolved: &'a HashMap<(u32, u32), symbol::CellSymbol>,
     /// Each conditional format's precomputed thresholds, by format index.
     cf_plans: &'a [CfPlan],
     /// The conditional formats covering each stored cell, by cell coordinate.
@@ -7400,9 +7818,23 @@ impl Band<'_> {
         let top = cell_box.top;
         let format = self.styles.format(cell.style);
         let face = self.styles.face(format.font);
-        let named = Named {
-            latin: Some(face.name.clone()),
-            ..Named::default()
+        let owned = if self.wrapped_resolved.contains_key(&(cell.row, cell.column)) {
+            None
+        } else {
+            symbol::resolve_cell(self.faces, &face.name, &cell.text, face.bold, face.italic)
+        };
+        let resolved = self
+            .wrapped_resolved
+            .get(&(cell.row, cell.column))
+            .or(owned.as_ref());
+        let default_named = Named::default();
+        let named = if resolved.is_some() {
+            default_named.clone()
+        } else {
+            Named {
+                latin: Some(face.name.clone()),
+                ..default_named.clone()
+            }
         };
         let text_colour = self
             .styles
@@ -7412,9 +7844,7 @@ impl Band<'_> {
             .map(|rtl| if rtl { Direction::Rtl } else { Direction::Ltr });
         let characters: Vec<char> = cell.text.chars().collect();
         let direction = order::base(&characters, stated);
-        let metrics = self
-            .faces
-            .metrics(&named, &cell.text, face.bold, face.italic, face.size_pt);
+        let metrics = cell_metrics(self.faces, resolved, &named, &cell.text, &face);
         let line_height = metrics.text_height_pt;
         let ascent = metrics.ascent_pt;
         let inner_left = left + CELL_INSET_X_PT;
@@ -7431,7 +7861,7 @@ impl Band<'_> {
         let overwide = self.columns.cell_end(cell.column) - self.columns.cell_start(cell.column)
             > self.sheet.geometry.across() / scale;
 
-        let mut lines: Vec<String>;
+        let mut lines: Vec<WrappedLine>;
         let mut clip: Option<(Option<f64>, Option<f64>)> = None;
         let mut hashed = false;
         let text_run = Run {
@@ -7443,9 +7873,28 @@ impl Band<'_> {
             kerning: false,
             ligatures: false,
             letter_spacing_pt: 0.0,
+            missing: false,
+        };
+        let resolved_advances = if format.stacked {
+            None
+        } else {
+            resolved.map(|resolved| {
+                symbol::measure_pieces(
+                    page,
+                    self.faces,
+                    &resolved.pieces,
+                    &default_named,
+                    face.bold,
+                    face.italic,
+                    direction,
+                    face.size_pt,
+                )
+            })
         };
         let advance = if format.stacked {
             0.0
+        } else if let Some(advances) = &resolved_advances {
+            advances.iter().sum()
         } else {
             page.measure(self.faces, &text_run, face.size_pt)
         };
@@ -7459,6 +7908,7 @@ impl Band<'_> {
                 kerning: false,
                 ligatures: false,
                 letter_spacing_pt: 0.0,
+                missing: false,
             };
             let hash_advance = page.measure(self.faces, &hash_run, face.size_pt);
             let count = if hash_advance > 0.0 && inner_width > 0.0 {
@@ -7468,25 +7918,15 @@ impl Band<'_> {
             } else {
                 0
             };
-            lines = vec!["#".repeat(count)];
+            let hash_text = "#".repeat(count);
+            lines = vec![WrappedLine::Plain(hash_text)];
             hashed = true;
-        } else if format.stacked {
+        } else if format.stacked || format.wrap {
             lines = self
                 .wrapped
                 .get(&(cell.row, cell.column))
                 .cloned()
-                .unwrap_or_else(|| {
-                    cell.text
-                        .chars()
-                        .map(|character| character.to_string())
-                        .collect()
-                });
-        } else if format.wrap {
-            lines = self
-                .wrapped
-                .get(&(cell.row, cell.column))
-                .cloned()
-                .unwrap_or_else(|| vec![cell.text.clone()]);
+                .unwrap_or_default();
         } else {
             if !cell.numeric && advance > inner_width + page::FIT {
                 let (left, right) = match alignment {
@@ -7498,7 +7938,11 @@ impl Band<'_> {
                     clip = Some((left, right));
                 }
             }
-            lines = vec![cell.text.clone()];
+            lines = vec![if let Some(resolved) = resolved {
+                WrappedLine::Symbol(resolved.pieces.clone())
+            } else {
+                WrappedLine::Plain(cell.text.clone())
+            }];
         }
         let fit = if line_height > 0.0 {
             ((inner_height + page::FIT) / line_height).floor().max(0.0) as usize
@@ -7507,7 +7951,13 @@ impl Band<'_> {
         };
         if (format.wrap || format.stacked) && lines.len() > fit {
             let hidden = lines.len() - fit;
-            let hidden_lines = crate::support::sentence_value(lines[fit..].join("; "));
+            let hidden_lines = crate::support::sentence_value(
+                lines[fit..]
+                    .iter()
+                    .map(WrappedLine::reported)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            );
             page.state(vocabulary().marks.format(
                 "render_table_clipped",
                 &[
@@ -7555,6 +8005,7 @@ impl Band<'_> {
                         kerning: false,
                         ligatures: false,
                         letter_spacing_pt: 0.0,
+                        missing: false,
                     };
                     let advance = page.measure(self.faces, &run, face.size_pt);
                     icon = Some((glyph, colour, advance));
@@ -7600,23 +8051,50 @@ impl Band<'_> {
                     reported: None,
                     clip_x: None,
                     word: None,
+                    symbols: Vec::new(),
+                    quiet: false,
+                    missing: false,
+                    events: Vec::new(),
                 },
             );
         }
         let icon_shift = icon.as_ref().map_or(0.0, |(_, _, advance)| advance + 2.0);
         let indent = f64::from(format.indent) * COLUMN_CHARACTER_PX * POINTS_PER_PIXEL;
         for (index, line) in lines.iter().enumerate() {
-            let run = Run {
-                text: line,
-                named: &named,
-                bold: face.bold,
-                italic: face.italic,
-                direction,
-                kerning: false,
-                ligatures: false,
-                letter_spacing_pt: 0.0,
+            let pieces = line.pieces();
+            let plain = pieces.is_empty().then(|| line.draw());
+            let measured;
+            let (advance, piece_advances): (f64, &[f64]) = if let Some(draw) = &plain {
+                let run = Run {
+                    text: draw,
+                    named: &named,
+                    bold: face.bold,
+                    italic: face.italic,
+                    direction,
+                    kerning: false,
+                    ligatures: false,
+                    letter_spacing_pt: 0.0,
+                    missing: false,
+                };
+                (page.measure(self.faces, &run, face.size_pt), &[])
+            } else {
+                let advances = if !format.wrap && !format.stacked {
+                    resolved_advances.as_deref().unwrap_or(&[])
+                } else {
+                    measured = symbol::measure_pieces(
+                        page,
+                        self.faces,
+                        pieces,
+                        &default_named,
+                        face.bold,
+                        face.italic,
+                        direction,
+                        face.size_pt,
+                    );
+                    &measured
+                };
+                (advances.iter().sum(), advances)
             };
-            let advance = page.measure(self.faces, &run, face.size_pt);
             let align = if rotated.is_some() || format.stacked {
                 Horizontal::Center
             } else {
@@ -7636,45 +8114,70 @@ impl Band<'_> {
             } else {
                 None
             };
-            let held = page.items.len();
-            page.push_text(
-                self.faces,
-                Text {
-                    text: line.clone(),
-                    geometry: page::TextGeometry {
-                        x_pt: self.x(x),
-                        baseline_pt: self.y(baseline),
-                        size_pt: face.size_pt * scale,
-                        transform,
-                    },
-                    style: page::TextStyle {
-                        bold: face.bold,
-                        italic: face.italic,
-                        colour: text_colour,
-                        spaced: true,
-                        named: named.clone(),
-                        direction,
-                        kerning: false,
-                        ligatures: false,
-                        letter_spacing_pt: 0.0,
-                    },
-                    shape: None,
-                    reported: None,
-                    clip_x: line_clip.map(|(from, to)| (self.x(from), self.x(to))),
-                    word: None,
+            let make_text = |text: String, x: f64, named: Named, spaced: bool| Text {
+                text,
+                geometry: page::TextGeometry {
+                    x_pt: self.x(x),
+                    baseline_pt: self.y(baseline),
+                    size_pt: face.size_pt * scale,
+                    transform,
                 },
-            );
+                style: page::TextStyle {
+                    bold: face.bold,
+                    italic: face.italic,
+                    colour: text_colour,
+                    spaced,
+                    named,
+                    direction,
+                    kerning: false,
+                    ligatures: false,
+                    letter_spacing_pt: 0.0,
+                },
+                shape: None,
+                reported: None,
+                clip_x: line_clip.map(|(from, to)| (self.x(from), self.x(to))),
+                word: None,
+                symbols: Vec::new(),
+                quiet: false,
+                missing: false,
+                events: Vec::new(),
+            };
+            let held = page.items.len();
+            if let Some(draw) = plain {
+                page.push_text(self.faces, make_text(draw, x, named.clone(), true));
+            } else {
+                let mut cursor = x;
+                for (index, (piece, piece_advance)) in pieces
+                    .iter()
+                    .zip(piece_advances.iter().copied())
+                    .enumerate()
+                {
+                    let piece_named = piece.named.clone().unwrap_or_else(|| default_named.clone());
+                    let mut item = make_text(piece.draw.clone(), cursor, piece_named, index == 0);
+                    item.reported.clone_from(&piece.reported);
+                    item.symbols.clone_from(&piece.unresolved);
+                    item.quiet = piece.quiet;
+                    item.missing = piece.missing;
+                    item.events.clone_from(&piece.events);
+                    page.push_text(self.faces, item);
+                    cursor += piece_advance;
+                }
+            }
             // A column the sheet states wider than the printable area cannot be banded any
             // narrower, so a value in it is drawn past the page's side and the page's own line
             // names it; if the run was hashed or clipped it is not the number that crossed.
-            if overwide
-                && !hashed
-                && line_clip.is_none()
-                && let Some(Item::Text(text)) = page.items.get(held)
-                && Page::drawable(text)
-                && Page::past_side(text, page.geometry.width_pt)
-            {
-                page.name_outside();
+            if overwide && !hashed && line_clip.is_none() {
+                let outside = page.items[held..].iter().any(|item| {
+                    matches!(
+                        item,
+                        Item::Text(text)
+                            if Page::drawable(text)
+                                && Page::past_side(text, page.geometry.width_pt)
+                    )
+                });
+                if outside {
+                    page.name_outside();
+                }
             }
         }
     }
@@ -8563,6 +9066,7 @@ mod tests {
                 kerning: false,
                 ligatures: false,
                 letter_spacing_pt: 0.0,
+                missing: false,
             },
             CELL_SIZE_PT,
         )
@@ -12738,7 +13242,7 @@ mod tests {
                 text: "x".to_string(),
                 numeric: false,
                 number: None,
-                style: 0,
+                style: Style::Index(0),
             }],
         );
         let conditional = vec![ConditionalFormat {

@@ -45,6 +45,10 @@ fn document(size: (f64, f64), lines: &[&str], source: &str) -> DocumentRecord {
                     .enumerate()
                     .map(|(index, line)| LineRecord {
                         text: (*line).to_string(),
+                        runs: vec![crate::oracle::record::RunRecord {
+                            text: (*line).to_string(),
+                            face: "LiberationSerif".to_string(),
+                        }],
                         x_pt: 72.0,
                         y_pt: 100.0 + index as f64 * 12.0,
                         size_pt: 10.0,
@@ -475,6 +479,10 @@ fn a_shown_string_is_recorded_where_its_text_matrix_puts_it() {
         pages[0].lines,
         [LineRecord {
             text: "Hi".to_string(),
+            runs: vec![crate::oracle::record::RunRecord {
+                text: "Hi".to_string(),
+                face: "Helvetica".to_string(),
+            }],
             x_pt: 10.0,
             y_pt: 832.0,
             size_pt: 12.0,
@@ -845,6 +853,10 @@ fn a_record_entry_that_does_not_describe_its_kept_document_refuses() {
     let mut document = write_record(area.path(), &pdf("first"));
     document.pages.pages[0].lines = vec![LineRecord {
         text: "another line".to_string(),
+        runs: vec![crate::oracle::record::RunRecord {
+            text: "another line".to_string(),
+            face: "Helvetica".to_string(),
+        }],
         x_pt: 72.0,
         y_pt: 100.0,
         size_pt: 10.0,
@@ -919,6 +931,10 @@ fn a_re_record_that_changes_no_description_keeps_the_kept_document() {
     let mut changed = first;
     changed.pages.pages[0].lines = vec![LineRecord {
         text: "another line".to_string(),
+        runs: vec![crate::oracle::record::RunRecord {
+            text: "another line".to_string(),
+            face: "LiberationSerif".to_string(),
+        }],
         x_pt: 72.0,
         y_pt: 100.0,
         size_pt: 10.0,
@@ -956,6 +972,10 @@ fn a_kept_document_its_entry_no_longer_describes_is_not_kept() {
     let mut edited = first;
     edited.pages.pages[0].lines = vec![LineRecord {
         text: "another line".to_string(),
+        runs: vec![crate::oracle::record::RunRecord {
+            text: "another line".to_string(),
+            face: "LiberationSerif".to_string(),
+        }],
         x_pt: 72.0,
         y_pt: 100.0,
         size_pt: 10.0,

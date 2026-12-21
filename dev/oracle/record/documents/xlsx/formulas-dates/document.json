@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-4814118d52deca551b9b0b39df081799582d965aec0b6abca257a6cbea21db79",
+  "shape": "sha256-9ba3dd8ad2910e52cedaa9f75c30dcc0900e4bfad5bdc460c825d7cbcbd04895",
   "id": "xlsx/formulas-dates",
   "format": "xlsx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "1/1/2024 2024-1-1 1/1/1904",
+            "runs": [
+              {
+                "text": "1/1/2024 2024-1-1 1/1/1904",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 58.054,
             "y_pt": 80.816,
             "size_pt": 10.998,

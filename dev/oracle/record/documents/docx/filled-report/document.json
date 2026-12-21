@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-675fef17b5b2e2672d94c8a8f5fa5a07f82911ae074677e243ff905c2560d63f",
+  "shape": "sha256-615dbbf3aba9f74c96b49692aef2c824eec8da77a1087d5e2f8734bf17cbe56d",
   "id": "docx/filled-report",
   "format": "docx",
   "direct": false,
@@ -72,6 +72,12 @@
         "lines": [
           {
             "text": "Name Role City",
+            "runs": [
+              {
+                "text": "Name Role City",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 62.2,
             "y_pt": 66.501,
             "size_pt": 11.0,
@@ -85,6 +91,12 @@
           },
           {
             "text": "Ada Engineer Minsk",
+            "runs": [
+              {
+                "text": "Ada Engineer Minsk",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 62.2,
             "y_pt": 79.151,
             "size_pt": 11.0,
@@ -98,6 +110,12 @@
           },
           {
             "text": "Bo Designer Grodno",
+            "runs": [
+              {
+                "text": "Bo Designer Grodno",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 62.2,
             "y_pt": 91.801,
             "size_pt": 11.0,
@@ -111,6 +129,12 @@
           },
           {
             "text": "Cy Writer Vitebsk",
+            "runs": [
+              {
+                "text": "Cy Writer Vitebsk",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 62.2,
             "y_pt": 104.451,
             "size_pt": 11.0,
@@ -124,6 +148,12 @@
           },
           {
             "text": "Di Analyst Gomel",
+            "runs": [
+              {
+                "text": "Di Analyst Gomel",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 62.2,
             "y_pt": 117.101,
             "size_pt": 11.0,
@@ -137,6 +167,12 @@
           },
           {
             "text": "Ed Editor Brest",
+            "runs": [
+              {
+                "text": "Ed Editor Brest",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 62.2,
             "y_pt": 129.751,
             "size_pt": 11.0,
@@ -150,6 +186,12 @@
           },
           {
             "text": "Total 5 —",
+            "runs": [
+              {
+                "text": "Total 5 —",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 62.2,
             "y_pt": 142.401,
             "size_pt": 11.0,

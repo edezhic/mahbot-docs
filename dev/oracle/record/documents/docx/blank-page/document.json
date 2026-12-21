@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-171dc3ae5cbc1ed9cb28bc89f11856637d125c066f6dd8cb0a365015b20633ee",
+  "shape": "sha256-5e04a79c50757c6e7a1e7baec7b71e04a62efb2bb4e619be6fb88b335b2aa44b",
   "id": "docx/blank-page",
   "format": "docx",
   "direct": false,
@@ -62,6 +62,12 @@
         "lines": [
           {
             "text": "Before the empty page.",
+            "runs": [
+              {
+                "text": "Before the empty page.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.901,
             "size_pt": 10.0,
@@ -98,6 +104,12 @@
         "lines": [
           {
             "text": "After the empty page.",
+            "runs": [
+              {
+                "text": "After the empty page.",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.901,
             "size_pt": 10.0,

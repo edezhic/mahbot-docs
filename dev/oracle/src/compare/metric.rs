@@ -79,6 +79,21 @@ pub struct OfficeTolerances {
     pub pixel: OfficePixel,
 }
 
+/// Whether `face` is one of the listed symbol faces, comparing case- and spacing-insensitively
+/// after canonicalising through the symbol table when it knows the face.
+pub(crate) fn is_symbol_face(face: &str, tolerances: &OfficeTolerances) -> bool {
+    let key = face_key(face);
+    tolerances
+        .symbol_faces
+        .iter()
+        .any(|listed| face_key(listed) == key)
+}
+
+/// A face's comparison key.
+fn face_key(face: &str) -> String {
+    document_engine::vocabulary::symbols().face_key(face)
+}
+
 /// The Office pixel comparison's numbers: the channel difference that counts as changed, and the
 /// target fraction of changed pixels per page class. The targets classify a page as a known gap;
 /// the recorded fraction decides acceptance.

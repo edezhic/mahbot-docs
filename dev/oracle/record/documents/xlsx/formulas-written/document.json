@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-a4c0bd74e240b8642f3a9a474c2ae7b218ae6866bdaf58fa6aff2628030db62c",
+  "shape": "sha256-fdf46cbfc473bcae9046b8ef20fd11400a11e82afb63a15f264ae4bca40f4a6e",
   "id": "xlsx/formulas-written",
   "format": "xlsx",
   "direct": false,
@@ -49,6 +49,12 @@
         "lines": [
           {
             "text": "1 2 12 6 2x Touched 1 6 3 #NAME?",
+            "runs": [
+              {
+                "text": "1 2 12 6 2x Touched 1 6 3 #NAME?",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 94.45,
             "y_pt": 80.532,
             "size_pt": 10.006,
@@ -62,6 +68,12 @@
           },
           {
             "text": "2 4 2 5 #NAME?",
+            "runs": [
+              {
+                "text": "2 4 2 5 #NAME?",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 94.45,
             "y_pt": 93.317,
             "size_pt": 10.006,
@@ -75,6 +87,12 @@
           },
           {
             "text": "3 6 77 #NAME?",
+            "runs": [
+              {
+                "text": "3 6 77 #NAME?",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 94.45,
             "y_pt": 106.101,
             "size_pt": 10.006,
@@ -101,6 +119,12 @@
         "lines": [
           {
             "text": "6 6 1x #DIV/0! 7 #N/A 1 2 #NAME? 1",
+            "runs": [
+              {
+                "text": "6 6 1x #DIV/0! 7 #N/A 1 2 #NAME? 1",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 94.45,
             "y_pt": 80.532,
             "size_pt": 10.006,
@@ -114,6 +138,12 @@
           },
           {
             "text": "6 6 1x #DIV/0! 8 3 4 #NAME? 2",
+            "runs": [
+              {
+                "text": "6 6 1x #DIV/0! 8 3 4 #NAME? 2",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 94.45,
             "y_pt": 93.317,
             "size_pt": 10.006,
@@ -127,6 +157,12 @@
           },
           {
             "text": "#N/A",
+            "runs": [
+              {
+                "text": "#N/A",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 266.57,
             "y_pt": 106.101,
             "size_pt": 10.006,

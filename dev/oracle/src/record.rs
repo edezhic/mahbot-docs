@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use crate::oracle::equivalence::{faces_text, page_differences, used_faces};
 
 /// The shape version of the record, so a change to it is deliberate rather than silent.
-pub const SCHEMA: u32 = 13;
+pub const SCHEMA: u32 = 14;
 
 /// Everything the record states once for the whole corpus.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -370,6 +370,9 @@ pub struct LineRecord {
     /// The line's text, with the reference's own spacing and kerning dropped and a space put back
     /// between two runs that are visibly apart.
     pub text: String,
+    /// Each part of the line with the face that drew it, in reading order; concatenating the parts'
+    /// text gives [`LineRecord::text`].
+    pub runs: Vec<RunRecord>,
     /// The distance from the page's left edge to the start of the line, in points.
     pub x_pt: f64,
     /// The distance from the page's top edge to the line's baseline, in points.
@@ -382,6 +385,15 @@ pub struct LineRecord {
     pub width_pt: f64,
     /// Its paint order among the page's painted operations.
     pub order: u32,
+}
+
+/// One part of a line, and the face that drew it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunRecord {
+    /// The text the part shows, including any space put back after it before the next part.
+    pub text: String,
+    /// The face that drew the part, by PostScript name.
+    pub face: String,
 }
 
 /// One picture a page draws.
@@ -998,7 +1010,35 @@ fn read_document(path: &Path) -> Result<DocumentRecord, String> {
             document_path.display()
         ));
     }
+    validate_lines(&document.id, &document.pages.pages)?;
     Ok(document)
+}
+
+/// Refuse a record whose lines do not carry the runs that state their faces, or whose runs do not
+/// concatenate to the line's own text.
+fn validate_lines(id: &str, pages: &[PageRecord]) -> Result<(), String> {
+    for page in pages {
+        for (index, line) in page.lines.iter().enumerate() {
+            if line.runs.is_empty() {
+                return Err(format!(
+                    "{id} page {} line {} carries no runs",
+                    page.page,
+                    index + 1
+                ));
+            }
+            let joined: String = line.runs.iter().map(|run| run.text.as_str()).collect();
+            if joined != line.text {
+                return Err(format!(
+                    "{id} page {} line {} states {:?} and its runs state {:?}",
+                    page.page,
+                    index + 1,
+                    line.text,
+                    joined
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Read a kept document and refuse it unless it is the one its entry describes.
@@ -1152,4 +1192,55 @@ fn document_directories(documents: &Path) -> Result<Vec<PathBuf>, String> {
         out.extend(read_directory(&family)?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(text: &str, runs: &[&str]) -> LineRecord {
+        LineRecord {
+            text: text.to_string(),
+            runs: runs
+                .iter()
+                .map(|text| RunRecord {
+                    text: (*text).to_string(),
+                    face: "Carlito".to_string(),
+                })
+                .collect(),
+            x_pt: 0.0,
+            y_pt: 0.0,
+            size_pt: 10.0,
+            colour: [0, 0, 0],
+            width_pt: 0.0,
+            order: 0,
+        }
+    }
+
+    fn page(lines: Vec<LineRecord>) -> PageRecord {
+        PageRecord {
+            page: 1,
+            width_pt: 0.0,
+            height_pt: 0.0,
+            faces: Vec::new(),
+            lines,
+            pictures: Vec::new(),
+            fills: Vec::new(),
+            paths: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_line_without_runs_is_refused() {
+        let error = validate_lines("doc", &[page(vec![line("text", &[])])])
+            .expect_err("a line without runs is refused");
+        assert!(error.contains("carries no runs"), "{error}");
+    }
+
+    #[test]
+    fn a_line_whose_runs_do_not_state_its_text_is_refused() {
+        let error = validate_lines("doc", &[page(vec![line("text", &["other"])])])
+            .expect_err("a line whose runs disagree with its text is refused");
+        assert!(error.contains("states \"text\""), "{error}");
+    }
 }

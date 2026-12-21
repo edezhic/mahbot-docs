@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-bc2a31e087670bb949f8730c8019af5229fbd78bdee5e2fc588351490e82546d",
+  "shape": "sha256-633f3d5533a49322a9022f5897459ab38ffa92f2e43a2442b15067e960d525e7",
   "id": "docx/floating-picture-wrap",
   "format": "docx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "This paragraph is long enough that its words wrap around the",
+            "runs": [
+              {
+                "text": "This paragraph is long enough that its words wrap around the",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 225.1,
             "y_pt": 93.701,
             "size_pt": 11.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "floating picture and continue on the right side of it before the line",
+            "runs": [
+              {
+                "text": "floating picture and continue on the right side of it before the line",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 225.1,
             "y_pt": 107.151,
             "size_pt": 11.0,
@@ -60,6 +72,12 @@
           },
           {
             "text": "reaches the page margin. More words follow so the wrap covers",
+            "runs": [
+              {
+                "text": "reaches the page margin. More words follow so the wrap covers",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 225.1,
             "y_pt": 120.601,
             "size_pt": 11.0,
@@ -73,6 +91,12 @@
           },
           {
             "text": "several lines of the page, and then the paragraph ends. A second",
+            "runs": [
+              {
+                "text": "several lines of the page, and then the paragraph ends. A second",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 225.1,
             "y_pt": 134.051,
             "size_pt": 11.0,
@@ -86,6 +110,12 @@
           },
           {
             "text": "paragraph continues below the picture once the text has passed",
+            "runs": [
+              {
+                "text": "paragraph continues below the picture once the text has passed",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 225.1,
             "y_pt": 147.501,
             "size_pt": 11.0,
@@ -99,6 +129,12 @@
           },
           {
             "text": "its bottom edge and the full column width is available again.",
+            "runs": [
+              {
+                "text": "its bottom edge and the full column width is available again.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 160.951,
             "size_pt": 11.0,
@@ -112,6 +148,12 @@
           },
           {
             "text": "This paragraph is long enough that its words wrap around the floating picture and continue on the",
+            "runs": [
+              {
+                "text": "This paragraph is long enough that its words wrap around the floating picture and continue on the",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 174.401,
             "size_pt": 11.0,
@@ -125,6 +167,12 @@
           },
           {
             "text": "right side of it before the line reaches the page margin. More words follow so the wrap covers",
+            "runs": [
+              {
+                "text": "right side of it before the line reaches the page margin. More words follow so the wrap covers",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 187.851,
             "size_pt": 11.0,
@@ -138,6 +186,12 @@
           },
           {
             "text": "several lines of the page, and then the paragraph ends. A second paragraph continues below the",
+            "runs": [
+              {
+                "text": "several lines of the page, and then the paragraph ends. A second paragraph continues below the",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 201.301,
             "size_pt": 11.0,
@@ -151,6 +205,12 @@
           },
           {
             "text": "picture once the text has passed its bottom edge and the full column width is available again.",
+            "runs": [
+              {
+                "text": "picture once the text has passed its bottom edge and the full column width is available again.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 214.751,
             "size_pt": 11.0,

@@ -776,6 +776,16 @@ struct TextRuns {
     in_text: bool,
     /// How many `<a:fld>` elements are open: their text is the field's, not the run's.
     fields: usize,
+    /// The symbol face the current run names through `a:sym`, with the table family its name
+    /// folds to, when it names one.
+    symbol: Option<(String, Option<&'static str>)>,
+}
+
+/// A run's symbol face and its table family.
+fn symbol_run(face: Option<String>) -> (String, Option<&'static str>) {
+    let face = face.unwrap_or_default();
+    let family = crate::symbols::symbols().family(&face);
+    (face, family)
 }
 
 impl TextRuns {
@@ -790,26 +800,40 @@ impl TextRuns {
             ) {
                 (Some("a"), "t") | (Some("p"), "text") => self.in_text = true,
                 (Some("a"), "br") => self.paragraph.push('\n'),
-                (Some("a"), "fld") => self.fields += 1,
+                (Some("a"), "fld") => {
+                    self.fields += 1;
+                    self.symbol = None;
+                }
+                (Some("a"), "r") => self.symbol = None,
+                (Some("a"), "sym") => {
+                    self.symbol = Some(symbol_run(attr(scopes, event, "typeface")));
+                }
                 _ => {}
             },
-            Event::Empty(event) => {
-                if scopes.namespace(event.name().as_ref()) == Some("a")
-                    && event.local_name().as_ref() == "br"
-                {
-                    self.paragraph.push('\n');
+            Event::Empty(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("a"), "br") => self.paragraph.push('\n'),
+                (Some("a"), "sym") => {
+                    self.symbol = Some(symbol_run(attr(scopes, event, "typeface")));
                 }
-            }
+                _ => {}
+            },
             Event::Text(event) if self.in_text && self.fields == 0 => {
-                self.paragraph.push_str(&event.xml10_content());
+                let text = event.xml10_content();
+                self.push_text(&text);
             }
             Event::GeneralRef(event) if self.in_text && self.fields == 0 => {
-                append_entity(&mut self.paragraph, event);
+                let mut text = String::new();
+                append_entity(&mut text, event);
+                self.push_text(&text);
             }
             Event::End(event) => {
                 let namespace = scopes.namespace(event.name().as_ref());
                 let local = event.local_name();
                 if namespace == Some("a") && local.as_ref() == "p" {
+                    self.symbol = None;
                     return true;
                 }
                 match (namespace, local.as_ref()) {
@@ -821,6 +845,19 @@ impl TextRuns {
             _ => {}
         }
         false
+    }
+
+    /// Append run text: the slot codes a symbol face states are read through the symbol table,
+    /// and ordinary text stands as itself.
+    fn push_text(&mut self, text: &str) {
+        match &self.symbol {
+            Some((face, family)) => {
+                let table = crate::symbols::symbols();
+                self.paragraph
+                    .push_str(&table.reading_run_in(face, *family, text));
+            }
+            None => self.paragraph.push_str(text),
+        }
     }
 
     /// Clear the paragraph being read: the caller read it where it belongs to no block, so

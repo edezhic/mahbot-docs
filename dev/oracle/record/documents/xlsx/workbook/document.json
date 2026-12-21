@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-0d0ab24a65b69005a45466cb98f161f8c34067d84049f11ee47603c2b01635eb",
+  "shape": "sha256-414db3e93f261922f3753b7c0c2177bcc008ae4aeff465ddf32d8af83e0efbb3",
   "id": "xlsx/workbook",
   "format": "xlsx",
   "direct": false,
@@ -161,6 +161,12 @@
         "lines": [
           {
             "text": "Kind",
+            "runs": [
+              {
+                "text": "Kind",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 80.816,
             "size_pt": 10.998,
@@ -174,6 +180,12 @@
           },
           {
             "text": "text hello an inline string",
+            "runs": [
+              {
+                "text": "text hello an inline string",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 94.592,
             "size_pt": 10.998,
@@ -187,6 +199,12 @@
           },
           {
             "text": "number 42 a whole number",
+            "runs": [
+              {
+                "text": "number 42 a whole number",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 108.369,
             "size_pt": 10.998,
@@ -200,6 +218,12 @@
           },
           {
             "text": "boolean TRUE a boolean",
+            "runs": [
+              {
+                "text": "boolean TRUE a boolean",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 122.145,
             "size_pt": 10.998,
@@ -213,6 +237,12 @@
           },
           {
             "text": "amount 1,234.50 the edit step gives it a money format",
+            "runs": [
+              {
+                "text": "amount 1,234.50 the edit step gives it a money format",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 135.921,
             "size_pt": 10.998,
@@ -226,6 +256,12 @@
           },
           {
             "text": "share 18.5% the edit step gives it a percentage format",
+            "runs": [
+              {
+                "text": "share 18.5% the edit step gives it a percentage format",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 149.698,
             "size_pt": 10.998,
@@ -239,6 +275,12 @@
           },
           {
             "text": "date 02/01/26 the edit step gives it a date format",
+            "runs": [
+              {
+                "text": "date 02/01/26 the edit step gives it a date format",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 163.474,
             "size_pt": 10.998,
@@ -265,6 +307,12 @@
         "lines": [
           {
             "text": "Region Revenue",
+            "runs": [
+              {
+                "text": "Region Revenue",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 80.816,
             "size_pt": 10.998,
@@ -278,6 +326,12 @@
           },
           {
             "text": "North 1200",
+            "runs": [
+              {
+                "text": "North 1200",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 94.592,
             "size_pt": 10.998,
@@ -291,6 +345,12 @@
           },
           {
             "text": "South 980",
+            "runs": [
+              {
+                "text": "South 980",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 108.369,
             "size_pt": 10.998,
@@ -304,6 +364,12 @@
           },
           {
             "text": "East 1540",
+            "runs": [
+              {
+                "text": "East 1540",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 122.145,
             "size_pt": 10.998,
@@ -317,6 +383,12 @@
           },
           {
             "text": "3,720.00",
+            "runs": [
+              {
+                "text": "3,720.00",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 108.227,
             "y_pt": 135.921,
             "size_pt": 10.998,
@@ -330,6 +402,12 @@
           },
           {
             "text": "North, South, East",
+            "runs": [
+              {
+                "text": "North, South, East",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 102.019,
             "y_pt": 149.698,
             "size_pt": 10.998,
@@ -356,6 +434,12 @@
         "lines": [
           {
             "text": "A third sheet, so the workbook's pages are decided by more than one sheet's content.",
+            "runs": [
+              {
+                "text": "A third sheet, so the workbook's pages are decided by more than one sheet's content.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 54.822,
             "y_pt": 80.816,
             "size_pt": 10.998,

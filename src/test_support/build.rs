@@ -15337,6 +15337,74 @@ pub fn docx_fill_body(body: &str) -> Vec<u8> {
     )
 }
 
+/// A Word document whose runs name a mapped symbol, an unknown symbol and a symbol-face bullet
+/// list: the mapped slot draws its character, the unknown slot is bracketed, and the bullet level
+/// states the face its marker is drawn in.
+#[must_use]
+pub fn docx_symbols() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> Task one</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FF"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> Unknown</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#,
+        r#"<w:r><w:t>Symbol bullet</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+    );
+    docx_symbol_document(body, "ü", false)
+}
+
+/// A Word document whose runs draw mapped legacy symbols beside ordinary text, with a symbol-face
+/// bullet whose level text is the Wingdings check-mark slot.
+#[must_use]
+pub fn docx_symbol_runs() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> Task one</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> Task two</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Symbol" w:char="F061"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> alpha</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#,
+        r#"<w:r><w:t>Symbol bullet</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+    );
+    docx_symbol_document(body, "&#xF0FC;", true)
+}
+
+/// A symbol document's body with a bullet level whose text is `lvl_text`, and the shared styles part
+/// when `styles` asks for it.
+fn docx_symbol_document(body: &str, lvl_text: &str, styles: bool) -> Vec<u8> {
+    let numbering = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>"#,
+            r#"<w:numFmt w:val="bullet"/><w:lvlText w:val="{}"/><w:lvlJc w:val="left"/>"#,
+            r#"<w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr></w:lvl>"#,
+            r#"</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+        ),
+        lvl_text,
+    );
+    let mut rels = vec![("rId1", "numbering", "numbering.xml")];
+    let mut content_types = vec![("/word/numbering.xml", DOCX_NUMBERING_TYPE)];
+    let mut parts: Vec<(&str, &[u8])> = vec![("word/numbering.xml", numbering.as_bytes())];
+    if styles {
+        rels.push(("rId2", "styles", "styles.xml"));
+        content_types.push(("/word/styles.xml", DOCX_STYLES_TYPE));
+        parts.push(("word/styles.xml", DOCX_STYLES.as_bytes()));
+    }
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &docx_rels(&rels),
+        &docx_content_types(&[], &content_types),
+        &parts,
+    )
+}
+
 /// The words and formatting every prefix fixture states: two paragraphs, one centred and indented
 /// and one with a bold, larger run, so a fixture that loses an attribute draws a different page.
 const PREFIX_BODY: &str = concat!(
@@ -18568,6 +18636,34 @@ pub fn docx_unreadable_face() -> Vec<u8> {
             vec![("w:embedRegular", b"not a font".to_vec(), None)],
         )],
     )
+}
+
+/// A Word document whose embedded symbol face cannot be read: a symbol run names it and the page's
+/// face report says the face could not be read.
+#[must_use]
+pub fn docx_unreadable_symbol_face() -> Vec<u8> {
+    let family = "Wingdings";
+    let mut face = crate::test_support::font::Builder::new(family)
+        .glyph(1, 500, &SQUARE_OUTLINE)
+        .map('\u{F0FE}', 1)
+        .build();
+    let tables = usize::from(u16::from_be_bytes([face[4], face[5]]));
+    for index in 0..tables {
+        let entry = 12 + index * 16;
+        if &face[entry..entry + 4] == b"cmap" {
+            let offset = u32::from_be_bytes(
+                face[entry + 8..entry + 12]
+                    .try_into()
+                    .expect("a table offset"),
+            ) as usize;
+            face[offset + 2..offset + 4].fill(0);
+            break;
+        }
+    }
+    let body = format!(
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r></w:p>{SCRIPT_SECTION}"#
+    );
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
 }
 
 /// A Word document whose embedded face states no units to the em: a face no text can be measured in,

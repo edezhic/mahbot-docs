@@ -2805,6 +2805,13 @@ pub const XLSX_PRINT_OPTIONS: Document = Document {
     build: build::xlsx_print_options,
 };
 
+/// A Word document whose runs name a mapped symbol, an unknown symbol and a symbol-face bullet
+/// list.
+pub const DOCX_SYMBOLS: Document = Document {
+    name: "symbols.docx",
+    build: build::docx_symbols,
+};
+
 /// Every document a reading is recorded on, in the order it is recorded: the original corpus
 /// first, the deeper-reading documents after it, and the fixed mutations last.
 #[must_use]
@@ -2847,6 +2854,7 @@ pub fn reader_documents() -> Vec<Document> {
         COMMENT_CELL_XLSX,
         COMMENT_SLIDE_PPTX,
         TEXT_BOX_DOCX,
+        DOCX_SYMBOLS,
         CHART_DOCX,
         EVERY_CHART_KIND_DOCX,
         BROKEN_CHART_DOCX,

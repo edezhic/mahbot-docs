@@ -1727,6 +1727,10 @@ mod tests {
                     faces: Vec::new(),
                     lines: vec![LineRecord {
                         text: text.to_string(),
+                        runs: vec![crate::oracle::record::RunRecord {
+                            text: text.to_string(),
+                            face: "Carlito".to_string(),
+                        }],
                         x_pt: 72.0,
                         y_pt: 100.0,
                         size_pt: 10.0,
@@ -1928,6 +1932,10 @@ mod tests {
         let mut changed = document("docx/report", "other text");
         changed.pages.pages[0].lines = vec![LineRecord {
             text: "other text".to_string(),
+            runs: vec![crate::oracle::record::RunRecord {
+                text: "other text".to_string(),
+                face: "Carlito".to_string(),
+            }],
             x_pt: 72.0,
             y_pt: 100.0,
             size_pt: 10.0,

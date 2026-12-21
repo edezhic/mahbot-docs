@@ -7,6 +7,13 @@
 
 use std::path::{Path, PathBuf};
 
+#[expect(
+    dead_code,
+    reason = "the shared helper module is larger than this target's use of it"
+)]
+mod common;
+
+use common::zip_parts;
 use document_engine::operation::{Destination, Request, execute};
 use document_engine::reading::{self, Reading};
 use document_engine::render::{Rendered, RenderedPage, render, render_with};
@@ -378,7 +385,11 @@ fn a_legacy_arrays_stale_cache_is_not_drawn() {
         r#"<row r="2"><c r="B2"><v>0</v></c></row>"#,
         r#"</sheetData></worksheet>"#,
     );
-    let path = write(directory.path(), "stale.xlsx", &xlsx_workbook(sheet));
+    let path = write(
+        directory.path(),
+        "stale.xlsx",
+        &common::xlsx_package(sheet, None),
+    );
     let (_, pages) = pages(&path, "stale.xlsx");
     let text: Vec<&str> = pages
         .iter()
@@ -469,7 +480,7 @@ fn a_stated_page_scale_no_page_could_hold_is_drawn_at_the_nearest_one_it_could()
         ),
         "1e300",
     );
-    let bytes = xlsx_workbook(&sheet);
+    let bytes = common::xlsx_package(&sheet, None);
     let path = write(directory.path(), "scale.xlsx", &bytes);
     let (_, pages) = pages(&path, "scale.xlsx");
     assert_eq!(pages.len(), 1);
@@ -1473,8 +1484,9 @@ fn render_parts(
             for page in pages {
                 reports.extend(page.unshown);
                 notes.extend(page.notes);
-                // What the picture is a picture of is a printed sentence too.
+                // What the picture is a picture of, and every line it drew, is a printed sentence too.
                 sources.extend(page.source);
+                sources.extend(page.lines.into_iter().map(|line| line.text));
             }
         }
         Rendered::Refused(failure) => reports.push(failure.reason),
@@ -1489,7 +1501,7 @@ fn render_parts(
 /// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
 /// hand, so the test below also checks the other direction — every line a corpus render puts in its
 /// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 49] = [
+const NOTES: [&str; 51] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
@@ -1532,6 +1544,8 @@ const NOTES: [&str; 49] = [
     "render_slide_size_axis_absent",
     "render_slide_size_ignored",
     "render_slide_size_partial",
+    "render_symbol_more",
+    "render_symbol_unknown",
     "render_table_border_form",
     "render_table_merge_split",
     "render_table_merged_overlap",
@@ -1712,41 +1726,6 @@ fn pdf_pages_then_a_composite_font(count: usize, side: u32) -> Vec<u8> {
     );
     let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
     pdf.finish(&catalog, "")
-}
-
-/// A one-sheet workbook whose worksheet part is `sheet`, for a hand-built document.
-fn xlsx_workbook(sheet: &str) -> Vec<u8> {
-    let workbook = concat!(
-        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
-        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
-        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
-    );
-    let relationships = concat!(
-        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
-        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" "#,
-        r#"Target="worksheets/sheet1.xml"/></Relationships>"#,
-    );
-    zip_parts(&[
-        ("xl/workbook.xml", workbook.as_bytes()),
-        ("xl/_rels/workbook.xml.rels", relationships.as_bytes()),
-        ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
-    ])
-}
-
-/// A ZIP package from the named parts, for a hand-built document.
-fn zip_parts(parts: &[(&str, &[u8])]) -> Vec<u8> {
-    use std::io::Write as _;
-    let mut buffer = std::io::Cursor::new(Vec::new());
-    {
-        let mut zip = zip::ZipWriter::new(&mut buffer);
-        for (name, bytes) in parts {
-            zip.start_file(*name, zip::write::SimpleFileOptions::default())
-                .expect("a part");
-            zip.write_all(bytes).expect("part bytes");
-        }
-        zip.finish().expect("a package");
-    }
-    buffer.into_inner()
 }
 
 // ── the honesty of the report ────────────────────────────────────────────────────────────────
@@ -3692,7 +3671,11 @@ fn a_space_no_face_maps_draws_nothing_never_a_box() {
         r#"<row r="1"><c r="A1" t="inlineStr"><is><t>x x</t></is></c></row>"#,
         r"</sheetData></worksheet>",
     );
-    let path = write(directory.path(), "spaces.xlsx", &xlsx_workbook(sheet));
+    let path = write(
+        directory.path(),
+        "spaces.xlsx",
+        &common::xlsx_package(sheet, None),
+    );
     let latin = || Builder::new("Fixture Latin").glyph(0, 500, &SQUARE_OUTLINE);
     let with_x = |face: Builder| face.glyph(2, 500, &SQUARE_OUTLINE).map('x', 2).build();
     let unmapped = Faces::of(vec![with_x(latin())]);
@@ -6162,7 +6145,11 @@ fn a_document_reads_a_face_once_however_many_cells_ask() {
     };
     let parsed = |installed: usize, cells: usize, drawn: bool| {
         let directory = scratch();
-        let path = write(directory.path(), "text.xlsx", &xlsx_workbook(&sheet(cells)));
+        let path = write(
+            directory.path(),
+            "text.xlsx",
+            &common::xlsx_package(&sheet(cells), None),
+        );
         let fonts = scratch();
         for number in 0..installed {
             let face = Builder::new(&format!("Installed {number}"))
@@ -7735,4 +7722,1418 @@ fn conditional_hidden_table_geometry_agrees_between_the_reading_and_the_page() {
             "{token} is not drawn on the page: {drawn:?}"
         );
     }
+}
+
+// ── legacy symbol faces ──────────────────────────────────────────────────────────────────────
+
+/// A Word body part on the standard section, for a hand-built symbol document.
+fn symbol_docx(blocks: &str) -> Vec<u8> {
+    format!(
+        concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            "{blocks}",
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+            r"</w:body></w:document>",
+        ),
+        blocks = blocks,
+    )
+    .into_bytes()
+}
+
+/// A Word symbol document carrying a styles part.
+fn symbol_docx_styled(blocks: &str, styles: &str) -> Vec<u8> {
+    let document = symbol_docx(blocks);
+    let rels = concat!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" "#,
+        r#"Target="styles.xml"/></Relationships>"#,
+    );
+    zip_parts(&[
+        ("word/document.xml", &document),
+        ("word/_rels/document.xml.rels", rels.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+    ])
+}
+
+/// An Excel stylesheet with `body` as its content.
+fn xlsx_styles(body: &str) -> String {
+    format!(
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{body}</styleSheet>"#
+    )
+}
+
+/// An Excel stylesheet whose fonts are the Wingdings face alone, with `body` beside them.
+fn wingdings_styles(body: &str) -> String {
+    xlsx_styles(&format!(
+        r#"<fonts><font><name val="Wingdings"/></font></fonts>{body}"#
+    ))
+}
+
+/// Every note a render states, the document's and each page's.
+fn all_notes(pages: &[RenderedPage], notes: &[String]) -> Vec<String> {
+    notes
+        .iter()
+        .cloned()
+        .chain(pages.iter().flat_map(|page| page.notes.iter().cloned()))
+        .collect()
+}
+
+/// Whether any note matches one of the face-choice marks that a symbol run must not raise.
+fn names_a_face_choice(notes: &[String]) -> bool {
+    [
+        "render_face_substituted",
+        "render_face_absent",
+        "render_face_script",
+        "render_line_face",
+    ]
+    .iter()
+    .any(|mark| {
+        let pattern = sentence(vocabulary().marks.get(mark)).expect("a sentence");
+        notes.iter().any(|note| pattern.is_match(note))
+    })
+}
+
+#[test]
+fn word_symbol_codes_draw_the_characters_the_table_maps() {
+    let directory = scratch();
+    let blocks = concat!(
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> Task one</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> Task two</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Symbol" w:char="F061"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> alpha</w:t></w:r></w:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "symbols.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(blocks))]),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "symbols.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "the carried set draws every mapped character: {unsupported:?}"
+    );
+    let lines: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{1F5F9}')),
+        "F0FE draws its mapped character: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.contains('\u{2713}')),
+        "F0FC draws its mapped check: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.contains('\u{03B1}')),
+        "Symbol F061 draws alpha: {lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        notes.is_empty(),
+        "a mapped symbol run raises no note: {notes:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(
+        ink(picture).is_some(),
+        "the page draws ink where the symbol stands"
+    );
+}
+
+#[test]
+fn a_symbol_face_holding_the_slot_draws_its_own_glyph() {
+    let directory = scratch();
+    let blocks = r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r></w:p>"#;
+    let path = write(
+        directory.path(),
+        "held.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(blocks))]),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Wingdings")
+            .glyph(1, 600, &SQUARE_OUTLINE)
+            .map('\u{F0FE}', 1)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "held.docx", &held)
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{1F5F9}')),
+        "the line reports the mapped character: {lines:?}"
+    );
+    assert!(
+        pages[0].faces.iter().any(|face| face == "Wingdings"),
+        "the page draws in the symbol face that holds the slot: {:?}",
+        pages[0].faces
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        notes.is_empty(),
+        "a symbol face that drew its own glyph raises no note: {notes:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(
+        ink(picture).is_some(),
+        "the symbol face's own glyph is ink on the page"
+    );
+}
+
+#[test]
+fn an_unknown_symbol_code_draws_a_box_and_is_named_once() {
+    let directory = scratch();
+    let blocks = concat!(
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FF"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> label</w:t></w:r></w:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "unknown.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(blocks))]),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "unknown.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "a symbol box is not a character no face draws: {unsupported:?}"
+    );
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("[symbol Wingdings F0FF]")),
+        "the line reports the bracketed mark: {lines:?}"
+    );
+    let named = vocabulary().marks.format(
+        "render_symbol_unknown",
+        &[("face", "Wingdings"), ("code", "F0FF")],
+    );
+    assert!(
+        pages[0].notes.contains(&named),
+        "the page names the unknown code: {:?}",
+        pages[0].notes
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        !names_a_face_choice(&notes),
+        "an unknown symbol raises no substitution note: {notes:?}"
+    );
+    // The box takes its own advance: the label starts after it, so the line and its ink reach
+    // further than the same label alone.
+    let control = write(
+        directory.path(),
+        "label.docx",
+        &zip_parts(&[(
+            "word/document.xml",
+            &symbol_docx(r#"<w:p><w:r><w:t xml:space="preserve"> label</w:t></w:r></w:p>"#),
+        )]),
+    );
+    let (_, marked) =
+        document_engine::test_support::drawn::render_with_marks(&path, "unknown.docx", faces());
+    let (_, control_marked) =
+        document_engine::test_support::drawn::render_with_marks(&control, "label.docx", faces());
+    assert!(
+        marked[0].lines[0].width_pt > control_marked[0].lines[0].width_pt + 1.0,
+        "the box occupies space before the label: {} vs {}",
+        marked[0].lines[0].width_pt,
+        control_marked[0].lines[0].width_pt
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let (_, _, right, _) = ink(picture).expect("the box and label carry ink");
+    let Rendered::Pages {
+        pages: control_pages,
+        ..
+    } = render(&control, "label.docx", faces())
+    else {
+        panic!("the control renders");
+    };
+    let (_, _, control_right, _) = ink(control_pages[0]
+        .picture
+        .as_ref()
+        .expect("the control picture"))
+    .expect("the label carries ink");
+    assert!(
+        right > control_right,
+        "the box stands before the label in the picture: {right} vs {control_right}"
+    );
+}
+
+#[test]
+fn an_unknown_symbol_code_is_named_once_per_code_and_capped() {
+    let directory = scratch();
+    let blocks = concat!(
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FF"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FF"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F001"/></w:r></w:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "dedup.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(blocks))]),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "dedup.docx", faces()) else {
+        panic!("the document renders");
+    };
+    let unknown = sentence(vocabulary().marks.get("render_symbol_unknown")).expect("a sentence");
+    let expected = [
+        vocabulary().marks.format(
+            "render_symbol_unknown",
+            &[("face", "Wingdings"), ("code", "F0FF")],
+        ),
+        vocabulary().marks.format(
+            "render_symbol_unknown",
+            &[("face", "Wingdings"), ("code", "F001")],
+        ),
+    ];
+    let named: Vec<&String> = pages[0]
+        .notes
+        .iter()
+        .filter(|note| unknown.is_match(note))
+        .collect();
+    assert_eq!(
+        named,
+        expected.iter().collect::<Vec<_>>(),
+        "each code is named once, in first-use order, however often it repeats"
+    );
+
+    let max = vocabulary().render.report_names_max;
+    let many: String = (0..=max)
+        .map(|at| {
+            format!(r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0{at:02X}"/></w:r></w:p>"#)
+        })
+        .collect();
+    let path = write(
+        directory.path(),
+        "many.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(&many))]),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "many.docx", faces()) else {
+        panic!("the document renders");
+    };
+    assert!(
+        pages[0].notes.contains(&vocabulary().marks.format(
+            "render_symbol_unknown",
+            &[("face", "Wingdings"), ("code", "F000")],
+        )),
+        "the first code within the bound is named: {:?}",
+        pages[0].notes
+    );
+    assert!(
+        !pages[0].notes.contains(&vocabulary().marks.format(
+            "render_symbol_unknown",
+            &[("face", "Wingdings"), ("code", &format!("F0{max:02X}"))],
+        )),
+        "the code past the bound is not named: {:?}",
+        pages[0].notes
+    );
+    assert!(
+        pages[0].notes.contains(
+            &vocabulary()
+                .marks
+                .format("render_symbol_more", &[("count", "1"), ("s", "")],)
+        ),
+        "the codes past the bound are counted: {:?}",
+        pages[0].notes
+    );
+}
+
+#[test]
+fn a_symbol_face_bullet_draws_the_mapped_marker() {
+    let directory = scratch();
+    let blocks = concat!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#,
+        r#"<w:r><w:t>Item</w:t></w:r></w:p>"#,
+    );
+    let numbering = concat!(
+        r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">"#,
+        r#"<w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xFC;"/>"#,
+        r#"<w:lvlJc w:val="left"/><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/>"#,
+        r#"</w:rPr></w:lvl></w:abstractNum>"#,
+        r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+    );
+    let path = write(
+        directory.path(),
+        "bullet.docx",
+        &zip_parts(&[
+            ("word/document.xml", &symbol_docx(blocks)),
+            ("word/numbering.xml", numbering.as_bytes()),
+        ]),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "bullet.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{2713}')),
+        "the bullet draws the mapped check: {lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        notes.is_empty(),
+        "a symbol bullet raises no note: {notes:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(
+        ink(picture).is_some(),
+        "the bullet's mapped character is ink on the page"
+    );
+}
+
+/// One shape box holding `body` as its text body, at a visible place on the slide.
+fn symbol_pptx_shape(body: &str) -> String {
+    format!(
+        concat!(
+            r#"<p:sp><p:spPr><a:xfrm><a:off x="838200" y="838200"/>"#,
+            r#"<a:ext cx="6858000" cy="1143000"/></a:xfrm></p:spPr>"#,
+            r#"<p:txBody>{body}</p:txBody></p:sp>"#,
+        ),
+        body = body,
+    )
+}
+
+#[test]
+fn a_pptx_symbol_run_draws_the_mapped_character() {
+    let directory = scratch();
+    let shapes = symbol_pptx_shape(
+        r#"<a:bodyPr/><a:p><a:r><a:rPr lang="en-US"><a:sym typeface="Wingdings"/></a:rPr><a:t>ü</a:t></a:r></a:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "symbol.pptx",
+        &common::pptx_shapes_package(&shapes),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "symbol.pptx", faces())
+    else {
+        panic!("the deck renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{2713}')),
+        "the symbol run reports the mapped check: {lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        notes.is_empty(),
+        "a mapped symbol run raises no note: {notes:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(ink(picture).is_some(), "the mapped character is ink");
+}
+
+#[test]
+fn a_pptx_run_naming_a_symbol_face_through_latin_raises_no_substitution_note() {
+    let directory = scratch();
+    let shapes = symbol_pptx_shape(
+        r#"<a:bodyPr/><a:p><a:r><a:rPr lang="en-US"><a:latin typeface="Wingdings"/></a:rPr><a:t>ü</a:t></a:r></a:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "latin-symbol.pptx",
+        &common::pptx_shapes_package(&shapes),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "latin-symbol.pptx", faces()) else {
+        panic!("the deck renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('ü')),
+        "a run naming a symbol face through latin draws its ordinary text: {lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains('\u{2713}')),
+        "the ordinary text is not symbol-mapped: {lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        !names_a_face_choice(&notes),
+        "a symbol face is never a class stand-in: {notes:?}"
+    );
+}
+
+#[test]
+fn a_pptx_bullet_character_inherits_the_face_below_it() {
+    let directory = scratch();
+    let shapes = symbol_pptx_shape(concat!(
+        r#"<a:bodyPr/><a:p><a:pPr marL="342900" indent="-342900">"#,
+        r#"<a:buChar char="ü"/></a:pPr>"#,
+        r#"<a:r><a:rPr lang="en-US"/><a:t>item</a:t></a:r></a:p>"#,
+    ));
+    let default_style = r#"<p:defaultTextStyle><a:lvl1pPr><a:buFont typeface="Wingdings"/></a:lvl1pPr></p:defaultTextStyle>"#;
+    let path = write(
+        directory.path(),
+        "inherited-bullet-face.pptx",
+        &common::pptx_shapes_package_with(&shapes, default_style),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "inherited-bullet-face.pptx", faces())
+    else {
+        panic!("the deck renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{2713}')),
+        "the bullet inherits the symbol face from the style below it: {lines:?}"
+    );
+    assert!(all_notes(&pages, &notes).is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_pptx_symbol_face_bullet_draws_the_mapped_marker() {
+    let directory = scratch();
+    let shapes = symbol_pptx_shape(concat!(
+        r#"<a:bodyPr/><a:p><a:pPr marL="342900" indent="-342900">"#,
+        r#"<a:buFont typeface="Wingdings"/><a:buChar char="ü"/></a:pPr>"#,
+        r#"<a:r><a:rPr lang="en-US"/><a:t>item</a:t></a:r></a:p>"#,
+    ));
+    let path = write(
+        directory.path(),
+        "bullet.pptx",
+        &common::pptx_shapes_package(&shapes),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "bullet.pptx", faces())
+    else {
+        panic!("the deck renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{2713}')),
+        "the bullet draws the mapped check: {lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        notes.is_empty(),
+        "a symbol bullet raises no note: {notes:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(ink(picture).is_some(), "the mapped bullet is ink");
+}
+
+#[test]
+fn a_pptx_symbol_face_numbered_bullet_maps_its_marker() {
+    let directory = scratch();
+    let shapes = symbol_pptx_shape(concat!(
+        r#"<a:bodyPr/><a:p><a:pPr marL="342900" indent="-342900">"#,
+        r#"<a:buFont typeface="Wingdings"/><a:buAutoNum type="arabicPeriod"/></a:pPr>"#,
+        r#"<a:r><a:rPr lang="en-US"/><a:t>item</a:t></a:r></a:p>"#,
+    ));
+    let path = write(
+        directory.path(),
+        "numbered.pptx",
+        &common::pptx_shapes_package(&shapes),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "numbered.pptx", faces())
+    else {
+        panic!("the deck renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{1F5C1}')),
+        "the numbered bullet maps its marker through the face: {lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        notes.is_empty(),
+        "a mapped numbered bullet raises no note: {notes:?}"
+    );
+}
+
+#[test]
+fn an_xlsx_symbol_face_cell_draws_the_mapped_character() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>üü</t></is></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let styles = xlsx_styles(concat!(
+        r#"<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>"#,
+        r#"<font><sz val="11"/><name val="Wingdings"/></font></fonts>"#,
+        r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="1"/></cellStyleXfs>"#,
+        r#"<cellXfs count="1"><xf numFmtId="0" fontId="0" xfId="0" applyFont="0"/></cellXfs>"#,
+    ));
+    let path = write(
+        directory.path(),
+        "symbol.xlsx",
+        &common::xlsx_package(sheet, Some(&styles)),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "symbol.xlsx", faces())
+    else {
+        panic!("the workbook renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains("\u{2713}\u{2713}")),
+        "the cell reports the mapped checks without a space between them: {lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("\u{2713} \u{2713}")),
+        "symbol pieces are not separated by a space: {lines:?}"
+    );
+    assert!(
+        reading_text(&path, "symbol.xlsx", directory.path()).contains("\u{2713}\u{2713}"),
+        "the reading agrees with the page"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(notes.is_empty(), "a symbol cell raises no note: {notes:?}");
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(ink(picture).is_some(), "the mapped character is ink");
+}
+
+#[test]
+fn a_word_run_naming_a_symbol_face_through_rfonts_maps_its_text() {
+    let directory = scratch();
+    let blocks = concat!(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr>"#,
+        r#"<w:t>ü</w:t></w:r></w:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "rfonts.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(blocks))]),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "rfonts.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{2713}')),
+        "the run maps its slot through the face it names: {lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        notes.is_empty(),
+        "a mapped symbol run raises no note: {notes:?}"
+    );
+}
+
+#[test]
+fn a_word_symbol_face_holding_the_mapped_character_draws_in_that_face() {
+    let directory = scratch();
+    let blocks = r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r></w:p>"#;
+    let path = write(
+        directory.path(),
+        "mapped.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(blocks))]),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Wingdings")
+            .glyph(1, 600, &SQUARE_OUTLINE)
+            .map('\u{2713}', 1)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "mapped.docx", &held)
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert!(
+        pages[0].faces.iter().any(|face| face == "Wingdings"),
+        "the face that holds the mapped character draws it: {:?}",
+        pages[0].faces
+    );
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{2713}')),
+        "{lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        notes.is_empty(),
+        "a mapped symbol run raises no note: {notes:?}"
+    );
+}
+
+#[test]
+fn a_word_symbol_without_a_code_reads_and_draws_as_unknown() {
+    let directory = scratch();
+    let blocks = r#"<w:p><w:r><w:sym w:font="Wingdings"/></w:r></w:p>"#;
+    let path = write(
+        directory.path(),
+        "missing-code.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(blocks))]),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "missing-code.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("[symbol Wingdings ?]")),
+        "a missing code prints the bracketed mark: {lines:?}"
+    );
+    let named = vocabulary().marks.format(
+        "render_symbol_unknown",
+        &[("face", "Wingdings"), ("code", "?")],
+    );
+    assert!(pages[0].notes.contains(&named), "{:?}", pages[0].notes);
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        !names_a_face_choice(&notes),
+        "no substitution note: {notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("missing-glyph box")),
+        "the symbol note is not also a missing-glyph note: {notes:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(ink(picture).is_some(), "the box is ink on the page");
+}
+
+#[test]
+fn a_pptx_symbol_without_a_face_draws_a_box_and_names_the_code() {
+    let directory = scratch();
+    let shapes = symbol_pptx_shape(
+        r#"<a:bodyPr/><a:p><a:r><a:rPr lang="en-US"><a:sym/></a:rPr><a:t>ü</a:t></a:r></a:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "no-face.pptx",
+        &common::pptx_shapes_package(&shapes),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "no-face.pptx", faces())
+    else {
+        panic!("the deck renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains("[symbol ? 00FC]")),
+        "a symbol with no face prints its mark: {lines:?}"
+    );
+    let named = vocabulary()
+        .marks
+        .format("render_symbol_unknown", &[("face", "?"), ("code", "00FC")]);
+    assert!(pages[0].notes.contains(&named), "{:?}", pages[0].notes);
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        !names_a_face_choice(&notes),
+        "no substitution note: {notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("missing-glyph box")),
+        "the symbol note is not also a missing-glyph note: {notes:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(ink(picture).is_some(), "the box is ink on the page");
+}
+
+#[test]
+fn a_pptx_paragraph_symbol_is_not_inherited_by_its_runs() {
+    let directory = scratch();
+    let shapes = symbol_pptx_shape(concat!(
+        r#"<a:bodyPr/><a:p><a:pPr><a:defRPr><a:sym typeface="Wingdings"/></a:defRPr></a:pPr>"#,
+        r#"<a:r><a:rPr lang="en-US"/><a:t>ü</a:t></a:r>"#,
+        r#"<a:endParaRPr><a:sym typeface="Wingdings"/></a:endParaRPr></a:p>"#,
+    ));
+    let path = write(
+        directory.path(),
+        "inherited.pptx",
+        &common::pptx_shapes_package(&shapes),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "inherited.pptx", faces()) else {
+        panic!("the deck renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('ü')),
+        "the run's own text is not a slot code: {lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains('\u{2713}')),
+        "the paragraph-level symbol is not inherited: {lines:?}"
+    );
+    assert!(all_notes(&pages, &notes).is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_pptx_normal_bullet_after_a_symbol_run_is_not_symbol_mapped() {
+    let directory = scratch();
+    let shapes = symbol_pptx_shape(concat!(
+        r#"<a:bodyPr/><a:p><a:pPr marL="342900" indent="-342900">"#,
+        r#"<a:buChar char="ü"/></a:pPr>"#,
+        r#"<a:r><a:rPr lang="en-US"><a:sym typeface="Wingdings"/></a:rPr><a:t>þ</a:t></a:r>"#,
+        r#"</a:p>"#,
+    ));
+    let path = write(
+        directory.path(),
+        "bullet-after.pptx",
+        &common::pptx_shapes_package(&shapes),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "bullet-after.pptx", faces()) else {
+        panic!("the deck renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        !lines.iter().any(|line| line.contains('\u{2713}')),
+        "the normal bullet is not mapped through the run's symbol face: {lines:?}"
+    );
+    assert!(all_notes(&pages, &notes).is_empty(), "{notes:?}");
+}
+
+#[test]
+fn every_symbol_table_target_is_drawable_by_the_carried_set() {
+    // The table's targets are the characters the crate promises to draw for a legacy symbol code;
+    // the carried set is the same on every machine, so this answer is exact.
+    let table = document_engine::vocabulary::symbols();
+    let mut text = String::new();
+    for face in table.faces() {
+        for code in 0x20..=0xFF {
+            if let Some(character) = table.map(face, code)
+                && !character.is_whitespace()
+            {
+                text.push(character);
+            }
+        }
+    }
+    let escaped = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let body = format!(
+        concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r"<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+            r"</w:body></w:document>",
+        ),
+        escaped
+    );
+    let directory = scratch();
+    let bytes = zip_parts(&[("word/document.xml", body.as_bytes())]);
+    let path = write(directory.path(), "targets.docx", &bytes);
+    let Rendered::Pages { unsupported, .. } = render(&path, "targets.docx", faces()) else {
+        panic!("the document renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "every mapped target is drawn by a carried face: {unsupported:?}"
+    );
+}
+
+#[test]
+fn a_word_symbol_face_named_by_a_style_is_resolved_as_a_symbol_run() {
+    let directory = scratch();
+    let styles = concat!(
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:style w:type="character" w:styleId="SymChar"><w:rPr>"#,
+        r#"<w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="SymPara"><w:rPr>"#,
+        r#"<w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr></w:style>"#,
+        r#"</w:styles>"#,
+    );
+    let blocks = concat!(
+        r#"<w:p><w:r><w:rPr><w:rStyle w:val="SymChar"/></w:rPr><w:t>ü</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:pStyle w:val="SymPara"/></w:pPr><w:r><w:t>ü</w:t></w:r></w:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "styled-symbol.docx",
+        &symbol_docx_styled(blocks, styles),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "styled-symbol.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["\u{2713}", "\u{2713}"],
+        "both style-inherited symbol runs draw their mapped check: {lines:?}"
+    );
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        !names_a_face_choice(&notes),
+        "a style-inherited symbol face is never a class stand-in: {notes:?}"
+    );
+    let text = reading_text(&path, "styled-symbol.docx", directory.path());
+    assert_eq!(
+        text.lines().collect::<Vec<_>>(),
+        ["\u{2713}", "\u{2713}"],
+        "the reading resolves both style-inherited symbol runs: {text:?}"
+    );
+}
+
+#[test]
+fn a_word_style_overriding_one_slot_clears_an_inherited_symbol_face_on_both_sides() {
+    let directory = scratch();
+    let styles = concat!(
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:style w:type="paragraph" w:styleId="SymBase"><w:rPr>"#,
+        r#"<w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="SymChild"><w:basedOn w:val="SymBase"/><w:rPr>"#,
+        r#"<w:rFonts w:eastAsia="Arial"/></w:rPr></w:style></w:styles>"#,
+    );
+    let blocks = r#"<w:p><w:pPr><w:pStyle w:val="SymChild"/></w:pPr><w:r><w:t>ü</w:t></w:r></w:p>"#;
+    let path = write(
+        directory.path(),
+        "style-slot.docx",
+        &symbol_docx_styled(blocks, styles),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "style-slot.docx", faces()) else {
+        panic!("the document renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["ü"],
+        "the child style's ordinary statement clears the inherited symbol face: {lines:?}"
+    );
+    let text = reading_text(&path, "style-slot.docx", directory.path());
+    assert_eq!(
+        text.trim(),
+        "ü",
+        "the reading and the page agree the run is ordinary: {text:?}"
+    );
+}
+
+#[test]
+fn a_word_no_break_hyphen_in_a_symbol_face_maps_on_both_sides() {
+    let directory = scratch();
+    let blocks = concat!(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr>"#,
+        r#"<w:noBreakHyphen/></w:r></w:p>"#,
+    );
+    let path = write(
+        directory.path(),
+        "no-break.docx",
+        &zip_parts(&[("word/document.xml", &symbol_docx(blocks))]),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "no-break.docx", faces()) else {
+        panic!("the document renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains('\u{1F4EB}')),
+        "the page maps the hyphen as the symbol slot: {lines:?}"
+    );
+    let text = reading_text(&path, "no-break.docx", directory.path());
+    assert!(
+        text.contains('\u{1F4EB}'),
+        "the reading maps the hyphen as the symbol slot: {text:?}"
+    );
+}
+
+#[test]
+fn an_unreadable_symbol_face_reaches_the_face_report() {
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "unreadable-symbol.docx",
+        &build::docx_unreadable_symbol_face(),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "unreadable-symbol.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("Wingdings") && note.contains("could not be read")),
+        "the unreadable symbol face is named in the face report: {notes:?}; {:?}",
+        pages[0].notes
+    );
+}
+
+#[test]
+fn a_malformed_xlsx_font_inheritance_does_not_symbol_map_on_one_side_only() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>ü</t></is></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let styles = wingdings_styles(concat!(
+        r#"<cellStyleXfs><xf numFmtId="0" fontId="bad"/></cellStyleXfs>"#,
+        r#"<cellXfs><xf numFmtId="0" fontId="0" xfId="0" applyFont="0"/></cellXfs>"#,
+    ));
+    let path = write(
+        directory.path(),
+        "malformed-font.xlsx",
+        &common::xlsx_package(sheet, Some(&styles)),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "malformed-font.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        !lines.iter().any(|line| line.contains('\u{2713}')),
+        "an unreadable font declaration does not symbol-map on the page: {lines:?}"
+    );
+    assert!(
+        !reading_text(&path, "malformed-font.xlsx", directory.path()).contains('\u{2713}'),
+        "an unreadable font declaration does not symbol-map in the reading"
+    );
+}
+
+#[test]
+fn a_malformed_xlsx_cell_style_does_not_symbol_map_on_one_side_only() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" s="oops" t="inlineStr"><is><t>ü</t></is></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let styles = wingdings_styles(r#"<cellXfs><xf numFmtId="0" fontId="0"/></cellXfs>"#);
+    let path = write(
+        directory.path(),
+        "malformed-cell.xlsx",
+        &common::xlsx_package(sheet, Some(&styles)),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "malformed-cell.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["ü"],
+        "an unreadable cell style draws ordinary text: {lines:?}"
+    );
+    let text = reading_text(&path, "malformed-cell.xlsx", directory.path());
+    assert!(
+        text.contains("A1: ü") && !text.contains('\u{2713}'),
+        "the reading agrees the unreadable cell style is ordinary: {text:?}"
+    );
+}
+
+#[test]
+fn an_xlsx_stylesheet_without_cell_formats_does_not_symbol_map_on_one_side_only() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>ü</t></is></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let styles = wingdings_styles(r#"<cellStyleXfs><xf numFmtId="0" fontId="0"/></cellStyleXfs>"#);
+    let path = write(
+        directory.path(),
+        "no-cell-formats.xlsx",
+        &common::xlsx_package(sheet, Some(&styles)),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "no-cell-formats.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["ü"],
+        "a stylesheet with no cell format draws ordinary text: {lines:?}"
+    );
+    let text = reading_text(&path, "no-cell-formats.xlsx", directory.path());
+    assert!(
+        text.contains("A1: ü") && !text.contains('\u{2713}'),
+        "the reading agrees the stylesheet is lost: {text:?}"
+    );
+}
+
+#[test]
+fn an_xlsx_underivable_number_format_shows_the_stored_value_on_both_sides() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" s="0"><v>45000.50</v></c></row>"#,
+        r#"<row r="2"><c r="A2" s="1"><v>45000.50</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let styles = xlsx_styles(concat!(
+        r#"<cellStyleXfs><xf numFmtId="14"/></cellStyleXfs>"#,
+        r#"<cellXfs><xf numFmtId="bad" fontId="0"/><xf numFmtId="0" xfId="bad" fontId="0"/></cellXfs>"#,
+    ));
+    let path = write(
+        directory.path(),
+        "underivable-format.xlsx",
+        &common::xlsx_package(sheet, Some(&styles)),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "underivable-format.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["45000.50", "45000.50"],
+        "an underivable format draws the stored value, not a General display: {lines:?}"
+    );
+    let text = reading_text(&path, "underivable-format.xlsx", directory.path());
+    assert!(
+        text.contains("A1: 45000.50 (stored number, format not shown)")
+            && text.contains("A2: 45000.50 (stored number, format not shown)"),
+        "the reading agrees both formats are underivable: {text:?}"
+    );
+}
+
+#[test]
+fn a_relocated_xlsx_styles_part_is_read_by_both_halves() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>ü</t></is></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let workbook = concat!(
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let relationships = concat!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" "#,
+        r#"Target="worksheets/sheet1.xml"/>"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" "#,
+        r#"Target="book/styles.xml"/></Relationships>"#,
+    );
+    let styles = wingdings_styles(r#"<cellXfs><xf numFmtId="0" fontId="0"/></cellXfs>"#);
+    let path = write(
+        directory.path(),
+        "relocated-styles.xlsx",
+        &zip_parts(&[
+            ("xl/workbook.xml", workbook.as_bytes()),
+            ("xl/_rels/workbook.xml.rels", relationships.as_bytes()),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/book/styles.xml", styles.as_bytes()),
+        ]),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "relocated-styles.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["\u{2713}"],
+        "the relocated stylesheet's symbol font is drawn: {lines:?}"
+    );
+    assert!(
+        reading_text(&path, "relocated-styles.xlsx", directory.path()).contains('\u{2713}'),
+        "the reading follows the styles relationship too"
+    );
+}
+
+#[test]
+fn the_first_styles_relationship_in_document_order_is_read_by_both_halves() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>ü</t></is></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let workbook = concat!(
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let relationships = concat!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" "#,
+        r#"Target="worksheets/sheet1.xml"/>"#,
+        r#"<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" "#,
+        r#"Target="first/styles.xml"/>"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" "#,
+        r#"Target="second/styles.xml"/></Relationships>"#,
+    );
+    let first = wingdings_styles(r#"<cellXfs><xf numFmtId="0" fontId="0"/></cellXfs>"#);
+    let second = xlsx_styles(
+        r#"<fonts><font><name val="Arial"/></font></fonts><cellXfs><xf numFmtId="0" fontId="0"/></cellXfs>"#,
+    );
+    let path = write(
+        directory.path(),
+        "two-styles.xlsx",
+        &zip_parts(&[
+            ("xl/workbook.xml", workbook.as_bytes()),
+            ("xl/_rels/workbook.xml.rels", relationships.as_bytes()),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/first/styles.xml", first.as_bytes()),
+            ("xl/second/styles.xml", second.as_bytes()),
+        ]),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "two-styles.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["\u{2713}"],
+        "the first styles relationship in document order is drawn: {lines:?}"
+    );
+    assert!(
+        reading_text(&path, "two-styles.xlsx", directory.path()).contains('\u{2713}'),
+        "the reading takes the same first styles relationship"
+    );
+}
+
+#[test]
+fn an_xlsx_styles_part_that_is_not_a_stylesheet_shows_stored_values_on_both_sides() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" s="0"><v>45000.50</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let path = write(
+        directory.path(),
+        "not-a-stylesheet.xlsx",
+        &common::xlsx_package(sheet, Some("<html/>")),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "not-a-stylesheet.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["45000.50"],
+        "a part that is no stylesheet draws the stored value: {lines:?}"
+    );
+    let text = reading_text(&path, "not-a-stylesheet.xlsx", directory.path());
+    assert!(
+        text.contains("A1: 45000.50 (stored number, format not shown)"),
+        "the reading agrees the formats are lost: {text:?}"
+    );
+}
+
+#[test]
+fn an_xlsx_symbol_font_inherited_from_a_row_or_column_maps_on_both_sides() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<cols><col min="1" max="1" style="1"/></cols><sheetData>"#,
+        r#"<row r="1" s="1" customFormat="1"><c r="A1" t="inlineStr"><is><t>ü</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>ü</t></is></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let styles = xlsx_styles(concat!(
+        r#"<fonts><font><name val="Calibri"/></font><font><name val="Wingdings"/></font></fonts>"#,
+        r#"<cellXfs><xf numFmtId="0" fontId="0"/><xf numFmtId="0" fontId="1"/></cellXfs>"#,
+    ));
+    let path = write(
+        directory.path(),
+        "row-col.xlsx",
+        &common::xlsx_package(sheet, Some(&styles)),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "row-col.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        ["\u{2713}", "\u{2713}"],
+        "row and column default symbol styles map on the page: {lines:?}"
+    );
+    let text = reading_text(&path, "row-col.xlsx", directory.path());
+    assert!(
+        text.contains("A1: \u{2713}") && text.contains("A2: \u{2713}"),
+        "the reading maps the row and column default symbol styles: {text:?}"
+    );
+}
+
+#[test]
+fn an_xlsx_hashed_symbol_cell_does_not_name_the_symbol_face_as_a_substitute() {
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" s="0"><v>12345678901234567890</v></c></row>"#,
+        r#"</sheetData><cols><col min="1" max="1" width="2" customWidth="1"/></cols></worksheet>"#,
+    );
+    let styles = wingdings_styles(r#"<cellXfs><xf numFmtId="0" fontId="0"/></cellXfs>"#);
+    let path = write(
+        directory.path(),
+        "hashed-symbol.xlsx",
+        &common::xlsx_package(sheet, Some(&styles)),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "hashed-symbol.xlsx", faces()) else {
+        panic!("the workbook renders");
+    };
+    let notes = all_notes(&pages, &notes);
+    assert!(
+        !names_a_face_choice(&notes),
+        "a hashed symbol-font cell names no substitute face: {notes:?}"
+    );
 }

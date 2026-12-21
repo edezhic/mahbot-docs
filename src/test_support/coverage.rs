@@ -1410,6 +1410,11 @@ pub const WITNESSES: &[Witness] = &[
         document: "undrawn.pdf",
         witness: "the document names FixtureShared; its pages are drawn in Liberation Sans instead",
     },
+    Witness {
+        mark: "symbol_unknown",
+        document: "symbols.docx",
+        witness: "[symbol Wingdings F0FF]",
+    },
 ];
 
 /// Why no corpus document names a part whose ZIP entry cannot be read.
@@ -3705,6 +3710,16 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         document: "endnote-story.docx",
         witness: "1 unreferenced endnote not drawn",
     },
+    Witness {
+        mark: "render_symbol_unknown",
+        document: "symbols.docx",
+        witness: "the page draws a box for the symbol Wingdings code F0FF",
+    },
+    Witness {
+        mark: "symbol_unknown",
+        document: "symbols.docx",
+        witness: "[symbol Wingdings F0FF]",
+    },
 ];
 
 /// The rendering marks no corpus document raises, and why.
@@ -3904,5 +3919,9 @@ pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
         reason: "no corpus document splits a table row across a column of a different width; the Word arm's own test builds one",
         marks: &["render_table_line_split"],
+    },
+    Unproducible {
+        reason: "no corpus document states more than the report cap of unknown symbol codes on one page; the render arm's own test builds one",
+        marks: &["render_symbol_more"],
     },
 ];

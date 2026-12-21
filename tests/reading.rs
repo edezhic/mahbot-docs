@@ -2,6 +2,11 @@
 //! detection; the one page-to-picture render; the pictures a reading writes; and the answers each
 //! failure takes.
 
+#[expect(
+    dead_code,
+    reason = "the shared helper module is larger than this target's use of it"
+)]
+mod common;
 use document_engine::reading::{Kind, Reading, RenderError, detect, read, render_page};
 use document_engine::test_support::{Document, Faces, build, documents};
 use document_engine::vocabulary::vocabulary;
@@ -1034,6 +1039,172 @@ fn reading_text_of(directory: &Path, document: Document) -> String {
         Reading::Unreadable { reason } => panic!("{}: {reason}", document.name),
         Reading::Unsupported => panic!("{}: unsupported", document.name),
     }
+}
+
+#[test]
+fn a_word_symbol_code_reads_through_the_legacy_table() {
+    let dir = scratch();
+    let body = concat!(
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FF"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:char="F0FE"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="2611"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Apple Symbols" w:char="F0FC"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:sym w:font="Wingdings"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr><w:t>ü</w:t></w:r></w:p>"#,
+    );
+    let path = write(dir.path(), "symbols.docx", &build::docx_fill_body(body));
+    let Reading::Text { text, .. } = read(&path, "symbols.docx", dir.path()) else {
+        panic!("a Word document with symbol runs reads");
+    };
+    assert!(
+        text.contains('\u{1F5F9}'),
+        "Wingdings F0FE draws its character: {text:?}"
+    );
+    assert!(
+        text.contains('\u{2713}'),
+        "Wingdings F0FC draws its character: {text:?}"
+    );
+    assert!(
+        text.contains("[symbol Wingdings F0FF]"),
+        "an unknown slot is bracketed: {text:?}"
+    );
+    assert!(
+        text.contains("[symbol ? F0FE]"),
+        "a symbol with no face names ?: {text:?}"
+    );
+    assert!(
+        text.contains('\u{2611}'),
+        "a code outside the slot domain is an ordinary character: {text:?}"
+    );
+    assert!(
+        text.contains("[symbol Apple Symbols F0FC]"),
+        "an unknown face is bracketed: {text:?}"
+    );
+    assert!(
+        text.contains("[symbol Wingdings ?]"),
+        "a missing code is bracketed with ?: {text:?}"
+    );
+    assert_eq!(
+        text.lines().rev().find(|line| !line.trim().is_empty()),
+        Some("\u{2713}"),
+        "a run naming a symbol face through rFonts maps its slot to the check: {text:?}"
+    );
+}
+
+#[test]
+fn a_long_symbol_face_name_is_bounded_in_the_mark() {
+    let dir = scratch();
+    let face = "W".repeat(400);
+    let body = format!(r#"<w:p><w:r><w:sym w:font="{face}" w:char="F0FE"/></w:r></w:p>"#);
+    let path = write(dir.path(), "long-face.docx", &build::docx_fill_body(&body));
+    let Reading::Text { text, .. } = read(&path, "long-face.docx", dir.path()) else {
+        panic!("a document with a long symbol face reads");
+    };
+    assert!(
+        text.contains('…') && text.contains("F0FE") && text.chars().count() < face.chars().count(),
+        "the unknown symbol mark bounds the document's face name: {text:?}"
+    );
+}
+
+#[test]
+fn an_excel_symbol_font_cell_with_a_matching_hyperlink_caption_names_no_caption() {
+    let dir = scratch();
+    let styles = concat!(
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<fonts><font><name val="Wingdings"/></font></fonts>"#,
+        r#"<cellXfs><xf numFmtId="0" fontId="0"/></cellXfs></styleSheet>"#,
+    );
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>ü</t></is></c></row>"#,
+        r#"</sheetData><hyperlinks><hyperlink ref="A1" location="Sheet2!A1" display="ü"/>"#,
+        r#"</hyperlinks></worksheet>"#,
+    );
+    let path = write(
+        dir.path(),
+        "symbol-link.xlsx",
+        &common::xlsx_package(sheet, Some(styles)),
+    );
+    let Reading::Text { text, .. } = read(&path, "symbol-link.xlsx", dir.path()) else {
+        panic!("a workbook with a symbol cell and a link reads");
+    };
+    assert!(
+        text.contains("A1: \u{2713}") && text.contains("Sheet2!A1"),
+        "the cell maps and its link names the target: {text:?}"
+    );
+    assert!(
+        !text.contains("ü -> Sheet2!A1"),
+        "a caption matching the cell's raw text is not named again: {text:?}"
+    );
+}
+
+#[test]
+fn a_powerpoint_symbol_run_reads_through_the_legacy_table() {
+    let dir = scratch();
+    let slide = format!(
+        concat!(
+            r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<p:cSld><p:spTree><p:sp><p:txBody>"#,
+            r#"<a:p><a:r><a:rPr><a:sym typeface="Wingdings"/></a:rPr><a:t>ü</a:t></a:r></a:p>"#,
+            r#"<a:p><a:r><a:rPr><a:sym typeface="Wingdings"/></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
+            r#"<a:p><a:r><a:rPr><a:sym/></a:rPr><a:t>ü</a:t></a:r></a:p>"#,
+            r#"</p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
+        ),
+        '\u{F0FF}'
+    );
+    let path = write(dir.path(), "symbols.pptx", &common::pptx_package(&slide));
+    let Reading::Text { text, .. } = read(&path, "symbols.pptx", dir.path()) else {
+        panic!("a deck with symbol runs reads");
+    };
+    assert!(
+        text.contains('\u{2713}'),
+        "a slot code maps through the face: {text:?}"
+    );
+    assert!(
+        text.contains("[symbol Wingdings F0FF]"),
+        "an unknown slot is bracketed: {text:?}"
+    );
+    assert!(
+        text.contains("[symbol ? 00FC]"),
+        "a symbol with no face names ?: {text:?}"
+    );
+}
+
+#[test]
+fn an_excel_symbol_font_maps_the_cells_text() {
+    let dir = scratch();
+    let styles = concat!(
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<fonts><font><name val="Calibri"/></font><font><name val="Wingdings"/></font></fonts>"#,
+        r#"<cellStyleXfs><xf numFmtId="0" fontId="1"/></cellStyleXfs>"#,
+        r#"<cellXfs><xf numFmtId="0" fontId="0" xfId="0" applyFont="0"/></cellXfs></styleSheet>"#,
+    );
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1">"#,
+        r#"<c r="A1" s="0" t="inlineStr"><is><t>ü</t></is></c>"#,
+        r#"<c r="B1" s="0"><f>CHAR(252)</f></c>"#,
+        r#"</row></sheetData></worksheet>"#,
+    );
+    let path = write(
+        dir.path(),
+        "symbols.xlsx",
+        &common::xlsx_package(sheet, Some(styles)),
+    );
+    let Reading::Text { text, .. } = read(&path, "symbols.xlsx", dir.path()) else {
+        panic!("a workbook with a symbol font reads");
+    };
+    assert!(
+        text.contains("A1: \u{2713}"),
+        "a stored inline string maps through the font: {text:?}"
+    );
+    assert!(
+        text.contains("B1: \u{2713}"),
+        "a computed formula display maps through the font: {text:?}"
+    );
 }
 
 #[test]

@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-efeedc56bc2c7bdce62e24dd7c3247e31ee5bee6e46a7f4bc065a87e6be7de9f",
+  "shape": "sha256-c44b5c14623a14ba8ad5c185ad0337e1a1a20ab3ef1a0ce3478712538b095916",
   "id": "xlsx/comment-cell",
   "format": "xlsx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "Item Value Notes",
+            "runs": [
+              {
+                "text": "Item Value Notes",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 65.906,
             "size_pt": 10.006,
@@ -47,6 +53,12 @@
           },
           {
             "text": "Legacy comment cell 42 quiet",
+            "runs": [
+              {
+                "text": "Legacy comment cell 42 quiet",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 80.901,
             "size_pt": 10.006,
@@ -60,6 +72,12 @@
           },
           {
             "text": "Threaded comment cel 7 loud",
+            "runs": [
+              {
+                "text": "Threaded comment cel 7 loud",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 95.896,
             "size_pt": 10.006,
@@ -73,6 +91,12 @@
           },
           {
             "text": "Total 49",
+            "runs": [
+              {
+                "text": "Total 49",
+                "face": "LiberationSans"
+              }
+            ],
             "x_pt": 51.392,
             "y_pt": 110.891,
             "size_pt": 10.006,

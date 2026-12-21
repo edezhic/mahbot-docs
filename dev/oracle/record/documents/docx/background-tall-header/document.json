@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-5afd0b2ab6e21c6fa61c2729225c99aeee9e448beadf4e7db651a13e1665d3b2",
+  "shape": "sha256-f464d2c5d544d13f8fa2929dc7e7374a2ddcddfac87cf0617fdd0b2355427a28",
   "id": "docx/background-tall-header",
   "format": "docx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "Tall header line 1",
+            "runs": [
+              {
+                "text": "Tall header line 1",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 43.701,
             "size_pt": 11.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "Tall header line 2",
+            "runs": [
+              {
+                "text": "Tall header line 2",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 57.151,
             "size_pt": 11.0,
@@ -60,6 +72,12 @@
           },
           {
             "text": "Tall header line 3",
+            "runs": [
+              {
+                "text": "Tall header line 3",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 70.601,
             "size_pt": 11.0,
@@ -73,6 +91,12 @@
           },
           {
             "text": "Tall header line 4",
+            "runs": [
+              {
+                "text": "Tall header line 4",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 84.051,
             "size_pt": 11.0,
@@ -86,6 +110,12 @@
           },
           {
             "text": "Alpha paragraph one",
+            "runs": [
+              {
+                "text": "Alpha paragraph one",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 97.501,
             "size_pt": 11.0,
@@ -99,6 +129,12 @@
           },
           {
             "text": "Beta paragraph two",
+            "runs": [
+              {
+                "text": "Beta paragraph two",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 110.951,
             "size_pt": 11.0,
@@ -112,6 +148,12 @@
           },
           {
             "text": "Gamma paragraph three",
+            "runs": [
+              {
+                "text": "Gamma paragraph three",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 124.401,
             "size_pt": 11.0,
@@ -125,6 +167,12 @@
           },
           {
             "text": "Footer text",
+            "runs": [
+              {
+                "text": "Footer text",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 71.0,
             "y_pt": 801.251,
             "size_pt": 11.0,

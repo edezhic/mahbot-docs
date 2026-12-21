@@ -496,6 +496,7 @@ fn every_asset_notice_is_present() {
         "docx-layout",
         "fonts",
         "shape-definitions",
+        "symbols",
     ] {
         let named = notices(directory);
         assert!(

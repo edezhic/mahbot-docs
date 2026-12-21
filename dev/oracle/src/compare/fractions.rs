@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::oracle::compare::Options;
-use crate::oracle::compare::metric::{Calibration, OfficeTolerances};
+use crate::oracle::compare::metric::{Calibration, OfficeTolerances, is_symbol_face};
 use crate::oracle::compare::paint::{self, OfficePixelClass, PixelError};
 use crate::oracle::corpus;
 use crate::oracle::record::{DocumentRecord, PageRecord, Record};
@@ -100,7 +100,7 @@ pub fn pixel_blocker(
         ));
     }
     if let Some(missing) = record_page.faces.iter().find(|face| {
-        !tolerances.symbol_faces.contains(face)
+        !is_symbol_face(face, tolerances)
             && !fonts
                 .get(face.as_str())
                 .is_some_and(|family| run_families.contains(family))

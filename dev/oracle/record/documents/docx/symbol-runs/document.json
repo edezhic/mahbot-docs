@@ -1,0 +1,184 @@
+{
+  "shape": "sha256-16b0ef42c4d5df3216f2ab5590bc5bf380b15092504b81118bbf4dc309b2844e",
+  "id": "docx/symbol-runs",
+  "format": "docx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-f88245bdecc4a312b0a93a2bd98c9e51e40b860a50feaeac46d7f4acc97b20d6",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-8b329367f343d5bcb402872b17d7b3c87347a7f0dfdb211c0bf132224253b82f"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito",
+          "Symbol",
+          "Wingdings-Regular"
+        ],
+        "lines": [
+          {
+            "text": " Task one",
+            "runs": [
+              {
+                "text": "",
+                "face": "Wingdings-Regular"
+              },
+              {
+                "text": " Task one",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 71.0,
+            "y_pt": 80.801,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 51.688,
+            "order": 0
+          },
+          {
+            "text": " Task two",
+            "runs": [
+              {
+                "text": "",
+                "face": "Wingdings-Regular"
+              },
+              {
+                "text": " Task two",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 71.0,
+            "y_pt": 95.901,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 50.807,
+            "order": 2
+          },
+          {
+            "text": " alpha",
+            "runs": [
+              {
+                "text": "",
+                "face": "Symbol"
+              },
+              {
+                "text": " alpha",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 71.0,
+            "y_pt": 109.351,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 33.949,
+            "order": 4
+          },
+          {
+            "text": " Symbol bullet",
+            "runs": [
+              {
+                "text": " ",
+                "face": "Wingdings-Regular"
+              },
+              {
+                "text": "Symbol bullet",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 71.0,
+            "y_pt": 124.451,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 96.511,
+            "order": 6
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's styles",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito",
+      "Symbol",
+      "Wingdings-Regular"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [
+      {
+        "face": "Symbol",
+        "reason": "the reference draws a symbol glyph in it; it substitutes nothing"
+      },
+      {
+        "face": "Wingdings",
+        "reason": "the reference draws a symbol glyph in it; it substitutes nothing"
+      }
+    ],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    },
+    {
+      "face": "Symbol",
+      "digest": "fbd16f271abb9bb55708a15c138e3a45924dec215541e95595f7a6918304d867"
+    },
+    {
+      "face": "Wingdings",
+      "digest": "709d5848799239f0c51c0544c471c8d02bcbf9f2bcdc49702ebca1691a4c760e"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}

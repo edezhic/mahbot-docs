@@ -1,5 +1,6 @@
 //! Helpers shared by the crate's integration tests: the crate root, a source walk, the references
-//! the crate must not contain, and where the paths a crate names land.
+//! the crate must not contain, where the paths a crate names land, and a ZIP package for a
+//! hand-built document.
 //!
 //! This module is not a test target: Cargo compiles only the top-level `.rs` files under `tests/`,
 //! so `tests/common/mod.rs` is reached through `mod common;` from a test that needs it.
@@ -174,4 +175,98 @@ pub fn reaching_outside(root: &Path, named: &[Named]) -> Vec<String> {
             })
         })
         .collect()
+}
+
+/// A ZIP package from the named parts, for a hand-built document.
+pub fn zip_parts(parts: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut buffer);
+        for (name, bytes) in parts {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .expect("a part");
+            zip.write_all(bytes).expect("part bytes");
+        }
+        zip.finish().expect("a package");
+    }
+    buffer.into_inner()
+}
+
+/// A one-slide deck whose slide part is `slide`, for a hand-built document.
+pub fn pptx_package(slide: &str) -> Vec<u8> {
+    pptx_package_with(slide, "")
+}
+
+/// A one-slide deck whose presentation part carries `extra` before its end.
+fn pptx_package_with(slide: &str, extra: &str) -> Vec<u8> {
+    let presentation = format!(
+        concat!(
+            r#"<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+            r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+            r#"<p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>"#,
+            r#"<p:sldSz cx="12192000" cy="6858000"/>{extra}</p:presentation>"#,
+        ),
+        extra = extra,
+    );
+    let relationships = concat!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" "#,
+        r#"Target="slides/slide1.xml"/></Relationships>"#,
+    );
+    zip_parts(&[
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", relationships.as_bytes()),
+        ("ppt/slides/slide1.xml", slide.as_bytes()),
+    ])
+}
+
+/// A one-slide deck whose shape tree holds `shapes`, for a hand-built symbol deck.
+pub fn pptx_shapes_package(shapes: &str) -> Vec<u8> {
+    pptx_shapes_package_with(shapes, "")
+}
+
+/// A one-slide deck whose shape tree holds `shapes` and whose presentation part carries `extra`.
+pub fn pptx_shapes_package_with(shapes: &str, extra: &str) -> Vec<u8> {
+    let slide = format!(
+        concat!(
+            r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+            r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+            r#"<p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>{shapes}</p:spTree></p:cSld></p:sld>"#,
+        ),
+        shapes = shapes,
+    );
+    pptx_package_with(&slide, extra)
+}
+
+/// A one-sheet workbook whose worksheet part is `sheet`, with `styles` beside it when stated.
+pub fn xlsx_package(sheet: &str, styles: Option<&str>) -> Vec<u8> {
+    let workbook = concat!(
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let mut relationships = String::from(concat!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" "#,
+        r#"Target="worksheets/sheet1.xml"/>"#,
+    ));
+    if styles.is_some() {
+        relationships.push_str(concat!(
+            r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" "#,
+            r#"Target="styles.xml"/>"#,
+        ));
+    }
+    relationships.push_str("</Relationships>");
+    let mut parts = vec![
+        ("xl/workbook.xml", workbook.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", relationships.as_bytes()),
+        ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+    ];
+    if let Some(styles) = styles {
+        parts.push(("xl/styles.xml", styles.as_bytes()));
+    }
+    zip_parts(&parts)
 }

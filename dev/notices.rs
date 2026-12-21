@@ -21,12 +21,15 @@ pub const SHAPE_NOTICES: &[&str] = &[
     "README.md",
     "sources.json",
 ];
+/// The notice beside the legacy symbol faces' mapping table.
+pub const SYMBOL_NOTICES: &[&str] = &["NOTICE"];
 /// The licence that sits beside the font programs the character data is drawn with, under
 /// `assets/fonts` and `assets`: a notice rather than data a shaper reads, so it stays out of the
 /// identity however the face beside it is spelled.
 pub const FONT_NOTICES: &[&str] = &[
     "NotoSans-LICENSE.txt",
     "NotoSansMath-LICENSE.txt",
+    "NotoSansSymbols-LICENSE.txt",
     "DejaVu-LICENSE.txt",
     "Liberation-LICENSE.txt",
     "Carlito-LICENSE.txt",
@@ -43,6 +46,7 @@ pub fn notices(directory: &str) -> &'static [&'static str] {
         "linebreak" => LINEBREAK_NOTICES,
         "fonts" => FONT_NOTICES,
         "shape-definitions" => SHAPE_NOTICES,
+        "symbols" => SYMBOL_NOTICES,
         _ => &[],
     }
 }
@@ -67,6 +71,14 @@ pub const FONT_PROGRAMS: &[(&str, &str)] = &[
     ("fonts/NotoSansGeorgian-Regular.ttf", "NotoSans-LICENSE.txt"),
     ("fonts/NotoSansHebrew-Regular.ttf", "NotoSans-LICENSE.txt"),
     ("fonts/NotoSansMath-Regular.ttf", "NotoSansMath-LICENSE.txt"),
+    (
+        "fonts/NotoSansSymbols-Regular.ttf",
+        "NotoSansSymbols-LICENSE.txt",
+    ),
+    (
+        "fonts/NotoSansSymbols2-Regular.ttf",
+        "NotoSansSymbols-LICENSE.txt",
+    ),
     ("fonts/NotoSansThai-Regular.ttf", "NotoSans-LICENSE.txt"),
     (
         "fonts/LiberationSerif-Regular.ttf",

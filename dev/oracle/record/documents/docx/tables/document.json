@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-6e73134a9257e646fb5a11652727b38d74104693d906302e12ed44fe57a5457b",
+  "shape": "sha256-6f03021fa6eff8de72bef124fc92525f991169850fdc3fa34480259d10d4b74f",
   "id": "docx/tables",
   "format": "docx",
   "direct": true,
@@ -35,6 +35,12 @@
         "lines": [
           {
             "text": "Styled tables",
+            "runs": [
+              {
+                "text": "Styled tables",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.901,
             "size_pt": 10.0,
@@ -48,6 +54,12 @@
           },
           {
             "text": "Head A Head B Head C",
+            "runs": [
+              {
+                "text": "Head A Head B Head C",
+                "face": "TimesNewRomanPS-BoldMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 94.951,
             "size_pt": 10.0,
@@ -61,6 +73,12 @@
           },
           {
             "text": "Double below Wave top",
+            "runs": [
+              {
+                "text": "Double below Wave top",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.9,
             "y_pt": 112.001,
             "size_pt": 10.0,
@@ -74,6 +92,12 @@
           },
           {
             "text": "Merged down",
+            "runs": [
+              {
+                "text": "Merged down",
+                "face": "TimesNewRomanPS-BoldMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 120.901,
             "size_pt": 10.0,
@@ -87,6 +111,12 @@
           },
           {
             "text": "Dashed above Second row",
+            "runs": [
+              {
+                "text": "Dashed above Second row",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.9,
             "y_pt": 129.801,
             "size_pt": 10.0,
@@ -100,6 +130,16 @@
           },
           {
             "text": "A row stated at least as tall as its Grows Tall",
+            "runs": [
+              {
+                "text": "A row stated at least as tall as its ",
+                "face": "TimesNewRomanPS-BoldMT"
+              },
+              {
+                "text": "Grows Tall",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 145.851,
             "size_pt": 10.0,
@@ -113,6 +153,12 @@
           },
           {
             "text": "content grows to fit the wrapped",
+            "runs": [
+              {
+                "text": "content grows to fit the wrapped",
+                "face": "TimesNewRomanPS-BoldMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 157.401,
             "size_pt": 10.0,
@@ -126,6 +172,12 @@
           },
           {
             "text": "lines its text needs",
+            "runs": [
+              {
+                "text": "lines its text needs",
+                "face": "TimesNewRomanPS-BoldMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 168.951,
             "size_pt": 10.0,
@@ -139,6 +191,16 @@
           },
           {
             "text": "This row states an exact height, Cell margin",
+            "runs": [
+              {
+                "text": "This row states an exact height, ",
+                "face": "TimesNewRomanPS-BoldMT"
+              },
+              {
+                "text": "Cell margin",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 185.001,
             "size_pt": 10.0,
@@ -152,6 +214,12 @@
           },
           {
             "text": "so every line past its bottom",
+            "runs": [
+              {
+                "text": "so every line past its bottom",
+                "face": "TimesNewRomanPS-BoldMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 196.551,
             "size_pt": 10.0,
@@ -165,6 +233,12 @@
           },
           {
             "text": "Bottom aligned",
+            "runs": [
+              {
+                "text": "Bottom aligned",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 378.35,
             "y_pt": 200.951,
             "size_pt": 10.0,
@@ -178,6 +252,12 @@
           },
           {
             "text": "edge is clipped and named on",
+            "runs": [
+              {
+                "text": "edge is clipped and named on",
+                "face": "TimesNewRomanPS-BoldMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 208.101,
             "size_pt": 10.0,
@@ -191,6 +271,12 @@
           },
           {
             "text": "Tables across pages",
+            "runs": [
+              {
+                "text": "Tables across pages",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 215.001,
             "size_pt": 10.0,
@@ -204,6 +290,12 @@
           },
           {
             "text": "Row Number Value",
+            "runs": [
+              {
+                "text": "Row Number Value",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.25,
             "y_pt": 227.051,
             "size_pt": 10.0,
@@ -217,6 +309,12 @@
           },
           {
             "text": "Merged across pages 1 Value 1",
+            "runs": [
+              {
+                "text": "Merged across pages 1 Value 1",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.25,
             "y_pt": 239.101,
             "size_pt": 10.0,
@@ -230,6 +328,12 @@
           },
           {
             "text": "2 Value 2",
+            "runs": [
+              {
+                "text": "2 Value 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 251.151,
             "size_pt": 10.0,
@@ -243,6 +347,12 @@
           },
           {
             "text": "3 Value 3",
+            "runs": [
+              {
+                "text": "3 Value 3",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 263.201,
             "size_pt": 10.0,
@@ -256,6 +366,12 @@
           },
           {
             "text": "4 Value 4",
+            "runs": [
+              {
+                "text": "4 Value 4",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 275.251,
             "size_pt": 10.0,
@@ -269,6 +385,12 @@
           },
           {
             "text": "5 Value 5",
+            "runs": [
+              {
+                "text": "5 Value 5",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 287.301,
             "size_pt": 10.0,
@@ -282,6 +404,12 @@
           },
           {
             "text": "6 Value 6",
+            "runs": [
+              {
+                "text": "6 Value 6",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 299.351,
             "size_pt": 10.0,
@@ -295,6 +423,12 @@
           },
           {
             "text": "7 Value 7",
+            "runs": [
+              {
+                "text": "7 Value 7",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 311.401,
             "size_pt": 10.0,
@@ -308,6 +442,12 @@
           },
           {
             "text": "8 Value 8",
+            "runs": [
+              {
+                "text": "8 Value 8",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 323.451,
             "size_pt": 10.0,
@@ -321,6 +461,12 @@
           },
           {
             "text": "9 Value 9",
+            "runs": [
+              {
+                "text": "9 Value 9",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 335.501,
             "size_pt": 10.0,
@@ -334,6 +480,12 @@
           },
           {
             "text": "10 Value 10",
+            "runs": [
+              {
+                "text": "10 Value 10",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 347.551,
             "size_pt": 10.0,
@@ -347,6 +499,12 @@
           },
           {
             "text": "11 Value 11",
+            "runs": [
+              {
+                "text": "11 Value 11",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 359.601,
             "size_pt": 10.0,
@@ -360,6 +518,12 @@
           },
           {
             "text": "12 Value 12",
+            "runs": [
+              {
+                "text": "12 Value 12",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 371.651,
             "size_pt": 10.0,
@@ -373,6 +537,12 @@
           },
           {
             "text": "13 Value 13",
+            "runs": [
+              {
+                "text": "13 Value 13",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 383.701,
             "size_pt": 10.0,
@@ -386,6 +556,12 @@
           },
           {
             "text": "14 Value 14",
+            "runs": [
+              {
+                "text": "14 Value 14",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 395.751,
             "size_pt": 10.0,
@@ -399,6 +575,12 @@
           },
           {
             "text": "15 Value 15",
+            "runs": [
+              {
+                "text": "15 Value 15",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 407.801,
             "size_pt": 10.0,
@@ -412,6 +594,12 @@
           },
           {
             "text": "16 Value 16",
+            "runs": [
+              {
+                "text": "16 Value 16",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 419.851,
             "size_pt": 10.0,
@@ -425,6 +613,12 @@
           },
           {
             "text": "17 Value 17",
+            "runs": [
+              {
+                "text": "17 Value 17",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 431.901,
             "size_pt": 10.0,
@@ -438,6 +632,12 @@
           },
           {
             "text": "18 Value 18",
+            "runs": [
+              {
+                "text": "18 Value 18",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 443.951,
             "size_pt": 10.0,
@@ -451,6 +651,12 @@
           },
           {
             "text": "19 Value 19",
+            "runs": [
+              {
+                "text": "19 Value 19",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 456.001,
             "size_pt": 10.0,
@@ -464,6 +670,12 @@
           },
           {
             "text": "20 Value 20",
+            "runs": [
+              {
+                "text": "20 Value 20",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 468.051,
             "size_pt": 10.0,
@@ -477,6 +689,12 @@
           },
           {
             "text": "21 Value 21",
+            "runs": [
+              {
+                "text": "21 Value 21",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 480.101,
             "size_pt": 10.0,
@@ -490,6 +708,12 @@
           },
           {
             "text": "22 Value 22",
+            "runs": [
+              {
+                "text": "22 Value 22",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 492.151,
             "size_pt": 10.0,
@@ -503,6 +727,12 @@
           },
           {
             "text": "23 Value 23",
+            "runs": [
+              {
+                "text": "23 Value 23",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 504.201,
             "size_pt": 10.0,
@@ -516,6 +746,12 @@
           },
           {
             "text": "24 Value 24",
+            "runs": [
+              {
+                "text": "24 Value 24",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 516.251,
             "size_pt": 10.0,
@@ -529,6 +765,12 @@
           },
           {
             "text": "25 Value 25",
+            "runs": [
+              {
+                "text": "25 Value 25",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 528.301,
             "size_pt": 10.0,
@@ -542,6 +784,12 @@
           },
           {
             "text": "26 Value 26",
+            "runs": [
+              {
+                "text": "26 Value 26",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 540.351,
             "size_pt": 10.0,
@@ -555,6 +803,12 @@
           },
           {
             "text": "27 Value 27",
+            "runs": [
+              {
+                "text": "27 Value 27",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 552.401,
             "size_pt": 10.0,
@@ -568,6 +822,12 @@
           },
           {
             "text": "28 Value 28",
+            "runs": [
+              {
+                "text": "28 Value 28",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 564.451,
             "size_pt": 10.0,
@@ -581,6 +841,12 @@
           },
           {
             "text": "29 Value 29",
+            "runs": [
+              {
+                "text": "29 Value 29",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 576.501,
             "size_pt": 10.0,
@@ -594,6 +860,12 @@
           },
           {
             "text": "30 Value 30",
+            "runs": [
+              {
+                "text": "30 Value 30",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 588.551,
             "size_pt": 10.0,
@@ -607,6 +879,12 @@
           },
           {
             "text": "31 Value 31",
+            "runs": [
+              {
+                "text": "31 Value 31",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 600.601,
             "size_pt": 10.0,
@@ -620,6 +898,12 @@
           },
           {
             "text": "32 Value 32",
+            "runs": [
+              {
+                "text": "32 Value 32",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 612.651,
             "size_pt": 10.0,
@@ -633,6 +917,12 @@
           },
           {
             "text": "33 Value 33",
+            "runs": [
+              {
+                "text": "33 Value 33",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 624.701,
             "size_pt": 10.0,
@@ -646,6 +936,12 @@
           },
           {
             "text": "34 Value 34",
+            "runs": [
+              {
+                "text": "34 Value 34",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 636.751,
             "size_pt": 10.0,
@@ -659,6 +955,12 @@
           },
           {
             "text": "35 Value 35",
+            "runs": [
+              {
+                "text": "35 Value 35",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 648.801,
             "size_pt": 10.0,
@@ -672,6 +974,12 @@
           },
           {
             "text": "36 Value 36",
+            "runs": [
+              {
+                "text": "36 Value 36",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 660.851,
             "size_pt": 10.0,
@@ -685,6 +993,12 @@
           },
           {
             "text": "37 Value 37",
+            "runs": [
+              {
+                "text": "37 Value 37",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 672.901,
             "size_pt": 10.0,
@@ -698,6 +1012,12 @@
           },
           {
             "text": "38 Value 38",
+            "runs": [
+              {
+                "text": "38 Value 38",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 684.951,
             "size_pt": 10.0,
@@ -711,6 +1031,12 @@
           },
           {
             "text": "39 Value 39",
+            "runs": [
+              {
+                "text": "39 Value 39",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 697.001,
             "size_pt": 10.0,
@@ -724,6 +1050,12 @@
           },
           {
             "text": "40 Value 40",
+            "runs": [
+              {
+                "text": "40 Value 40",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 709.051,
             "size_pt": 10.0,
@@ -737,6 +1069,12 @@
           },
           {
             "text": "41 Value 41",
+            "runs": [
+              {
+                "text": "41 Value 41",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 721.101,
             "size_pt": 10.0,
@@ -750,6 +1088,12 @@
           },
           {
             "text": "42 Value 42",
+            "runs": [
+              {
+                "text": "42 Value 42",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 733.151,
             "size_pt": 10.0,
@@ -763,6 +1107,12 @@
           },
           {
             "text": "43 Value 43",
+            "runs": [
+              {
+                "text": "43 Value 43",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 745.201,
             "size_pt": 10.0,
@@ -776,6 +1126,12 @@
           },
           {
             "text": "44 Value 44",
+            "runs": [
+              {
+                "text": "44 Value 44",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 757.251,
             "size_pt": 10.0,
@@ -3126,6 +3482,12 @@
         "lines": [
           {
             "text": "Row Number Value",
+            "runs": [
+              {
+                "text": "Row Number Value",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.25,
             "y_pt": 81.401,
             "size_pt": 10.0,
@@ -3139,6 +3501,12 @@
           },
           {
             "text": "45 Value 45",
+            "runs": [
+              {
+                "text": "45 Value 45",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 93.451,
             "size_pt": 10.0,
@@ -3152,6 +3520,12 @@
           },
           {
             "text": "Tall line 1",
+            "runs": [
+              {
+                "text": "Tall line 1",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 105.501,
             "size_pt": 10.0,
@@ -3165,6 +3539,12 @@
           },
           {
             "text": "Tall line 2",
+            "runs": [
+              {
+                "text": "Tall line 2",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 117.051,
             "size_pt": 10.0,
@@ -3178,6 +3558,12 @@
           },
           {
             "text": "Tall line 3",
+            "runs": [
+              {
+                "text": "Tall line 3",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 128.601,
             "size_pt": 10.0,
@@ -3191,6 +3577,12 @@
           },
           {
             "text": "Tall line 4",
+            "runs": [
+              {
+                "text": "Tall line 4",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 140.151,
             "size_pt": 10.0,
@@ -3204,6 +3596,12 @@
           },
           {
             "text": "Tall line 5",
+            "runs": [
+              {
+                "text": "Tall line 5",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 151.701,
             "size_pt": 10.0,
@@ -3217,6 +3615,12 @@
           },
           {
             "text": "Tall line 6",
+            "runs": [
+              {
+                "text": "Tall line 6",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 163.251,
             "size_pt": 10.0,
@@ -3230,6 +3634,12 @@
           },
           {
             "text": "Tall line 7",
+            "runs": [
+              {
+                "text": "Tall line 7",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 174.801,
             "size_pt": 10.0,
@@ -3243,6 +3653,12 @@
           },
           {
             "text": "Tall line 8",
+            "runs": [
+              {
+                "text": "Tall line 8",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 186.351,
             "size_pt": 10.0,
@@ -3256,6 +3672,12 @@
           },
           {
             "text": "Tall line 9",
+            "runs": [
+              {
+                "text": "Tall line 9",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 197.901,
             "size_pt": 10.0,
@@ -3269,6 +3691,12 @@
           },
           {
             "text": "Tall line 10",
+            "runs": [
+              {
+                "text": "Tall line 10",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 209.451,
             "size_pt": 10.0,
@@ -3282,6 +3710,12 @@
           },
           {
             "text": "Tall line 11",
+            "runs": [
+              {
+                "text": "Tall line 11",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 221.001,
             "size_pt": 10.0,
@@ -3295,6 +3729,12 @@
           },
           {
             "text": "Tall line 12",
+            "runs": [
+              {
+                "text": "Tall line 12",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 232.551,
             "size_pt": 10.0,
@@ -3308,6 +3748,12 @@
           },
           {
             "text": "Tall line 13",
+            "runs": [
+              {
+                "text": "Tall line 13",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 244.101,
             "size_pt": 10.0,
@@ -3321,6 +3767,12 @@
           },
           {
             "text": "Tall line 14",
+            "runs": [
+              {
+                "text": "Tall line 14",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 255.651,
             "size_pt": 10.0,
@@ -3334,6 +3786,12 @@
           },
           {
             "text": "Tall line 15",
+            "runs": [
+              {
+                "text": "Tall line 15",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 267.201,
             "size_pt": 10.0,
@@ -3347,6 +3805,12 @@
           },
           {
             "text": "Tall line 16",
+            "runs": [
+              {
+                "text": "Tall line 16",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 278.751,
             "size_pt": 10.0,
@@ -3360,6 +3824,12 @@
           },
           {
             "text": "Tall line 17",
+            "runs": [
+              {
+                "text": "Tall line 17",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 290.301,
             "size_pt": 10.0,
@@ -3373,6 +3843,12 @@
           },
           {
             "text": "Tall line 18",
+            "runs": [
+              {
+                "text": "Tall line 18",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 301.851,
             "size_pt": 10.0,
@@ -3386,6 +3862,12 @@
           },
           {
             "text": "Tall line 19",
+            "runs": [
+              {
+                "text": "Tall line 19",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 313.401,
             "size_pt": 10.0,
@@ -3399,6 +3881,12 @@
           },
           {
             "text": "Tall line 20",
+            "runs": [
+              {
+                "text": "Tall line 20",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 324.951,
             "size_pt": 10.0,
@@ -3412,6 +3900,12 @@
           },
           {
             "text": "Tall line 21",
+            "runs": [
+              {
+                "text": "Tall line 21",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 336.501,
             "size_pt": 10.0,
@@ -3425,6 +3919,12 @@
           },
           {
             "text": "Tall line 22",
+            "runs": [
+              {
+                "text": "Tall line 22",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 348.051,
             "size_pt": 10.0,
@@ -3438,6 +3938,12 @@
           },
           {
             "text": "Tall line 23",
+            "runs": [
+              {
+                "text": "Tall line 23",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 359.601,
             "size_pt": 10.0,
@@ -3451,6 +3957,12 @@
           },
           {
             "text": "Tall line 24",
+            "runs": [
+              {
+                "text": "Tall line 24",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 371.151,
             "size_pt": 10.0,
@@ -3464,6 +3976,12 @@
           },
           {
             "text": "Tall line 25",
+            "runs": [
+              {
+                "text": "Tall line 25",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 382.701,
             "size_pt": 10.0,
@@ -3477,6 +3995,12 @@
           },
           {
             "text": "Tall line 26",
+            "runs": [
+              {
+                "text": "Tall line 26",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 394.251,
             "size_pt": 10.0,
@@ -3490,6 +4014,12 @@
           },
           {
             "text": "Tall line 27",
+            "runs": [
+              {
+                "text": "Tall line 27",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 405.801,
             "size_pt": 10.0,
@@ -3503,6 +4033,12 @@
           },
           {
             "text": "Tall line 28",
+            "runs": [
+              {
+                "text": "Tall line 28",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 417.351,
             "size_pt": 10.0,
@@ -3516,6 +4052,12 @@
           },
           {
             "text": "Tall line 29",
+            "runs": [
+              {
+                "text": "Tall line 29",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 428.901,
             "size_pt": 10.0,
@@ -3529,6 +4071,12 @@
           },
           {
             "text": "Tall line 30",
+            "runs": [
+              {
+                "text": "Tall line 30",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 440.451,
             "size_pt": 10.0,
@@ -3542,6 +4090,12 @@
           },
           {
             "text": "Tall line 31",
+            "runs": [
+              {
+                "text": "Tall line 31",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 452.001,
             "size_pt": 10.0,
@@ -3555,6 +4109,12 @@
           },
           {
             "text": "Tall line 32",
+            "runs": [
+              {
+                "text": "Tall line 32",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 463.551,
             "size_pt": 10.0,
@@ -3568,6 +4128,12 @@
           },
           {
             "text": "Tall line 33",
+            "runs": [
+              {
+                "text": "Tall line 33",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 475.101,
             "size_pt": 10.0,
@@ -3581,6 +4147,12 @@
           },
           {
             "text": "Tall line 34",
+            "runs": [
+              {
+                "text": "Tall line 34",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 486.651,
             "size_pt": 10.0,
@@ -3594,6 +4166,12 @@
           },
           {
             "text": "Tall line 35",
+            "runs": [
+              {
+                "text": "Tall line 35",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 498.201,
             "size_pt": 10.0,
@@ -3607,6 +4185,12 @@
           },
           {
             "text": "Tall line 36",
+            "runs": [
+              {
+                "text": "Tall line 36",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 509.751,
             "size_pt": 10.0,
@@ -3620,6 +4204,12 @@
           },
           {
             "text": "Tall line 37",
+            "runs": [
+              {
+                "text": "Tall line 37",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 521.301,
             "size_pt": 10.0,
@@ -3633,6 +4223,12 @@
           },
           {
             "text": "Tall line 38",
+            "runs": [
+              {
+                "text": "Tall line 38",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 532.851,
             "size_pt": 10.0,
@@ -3646,6 +4242,12 @@
           },
           {
             "text": "Tall line 39",
+            "runs": [
+              {
+                "text": "Tall line 39",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 544.401,
             "size_pt": 10.0,
@@ -3659,6 +4261,12 @@
           },
           {
             "text": "Tall line 40",
+            "runs": [
+              {
+                "text": "Tall line 40",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 555.951,
             "size_pt": 10.0,
@@ -3672,6 +4280,12 @@
           },
           {
             "text": "Tall line 41",
+            "runs": [
+              {
+                "text": "Tall line 41",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 567.501,
             "size_pt": 10.0,
@@ -3685,6 +4299,12 @@
           },
           {
             "text": "Tall line 42",
+            "runs": [
+              {
+                "text": "Tall line 42",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 579.051,
             "size_pt": 10.0,
@@ -3698,6 +4318,12 @@
           },
           {
             "text": "Tall line 43",
+            "runs": [
+              {
+                "text": "Tall line 43",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 590.601,
             "size_pt": 10.0,
@@ -3711,6 +4337,12 @@
           },
           {
             "text": "Tall line 44",
+            "runs": [
+              {
+                "text": "Tall line 44",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 602.151,
             "size_pt": 10.0,
@@ -3724,6 +4356,12 @@
           },
           {
             "text": "Tall line 45",
+            "runs": [
+              {
+                "text": "Tall line 45",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 613.701,
             "size_pt": 10.0,
@@ -3737,6 +4375,12 @@
           },
           {
             "text": "Tall line 46",
+            "runs": [
+              {
+                "text": "Tall line 46",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 625.251,
             "size_pt": 10.0,
@@ -3750,6 +4394,12 @@
           },
           {
             "text": "Tall line 47",
+            "runs": [
+              {
+                "text": "Tall line 47",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 636.801,
             "size_pt": 10.0,
@@ -3763,6 +4413,12 @@
           },
           {
             "text": "Tall line 48",
+            "runs": [
+              {
+                "text": "Tall line 48",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 648.351,
             "size_pt": 10.0,
@@ -3776,6 +4432,12 @@
           },
           {
             "text": "Tall line 49",
+            "runs": [
+              {
+                "text": "Tall line 49",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 659.901,
             "size_pt": 10.0,
@@ -3789,6 +4451,12 @@
           },
           {
             "text": "Tall line 50",
+            "runs": [
+              {
+                "text": "Tall line 50",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 671.451,
             "size_pt": 10.0,
@@ -3802,6 +4470,12 @@
           },
           {
             "text": "Tall line 51",
+            "runs": [
+              {
+                "text": "Tall line 51",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 683.001,
             "size_pt": 10.0,
@@ -3815,6 +4489,12 @@
           },
           {
             "text": "Tall line 52",
+            "runs": [
+              {
+                "text": "Tall line 52",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 694.551,
             "size_pt": 10.0,
@@ -3828,6 +4508,12 @@
           },
           {
             "text": "Tall line 53",
+            "runs": [
+              {
+                "text": "Tall line 53",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 706.101,
             "size_pt": 10.0,
@@ -3841,6 +4527,12 @@
           },
           {
             "text": "Tall line 54",
+            "runs": [
+              {
+                "text": "Tall line 54",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 717.651,
             "size_pt": 10.0,
@@ -3854,6 +4546,12 @@
           },
           {
             "text": "Tall line 55",
+            "runs": [
+              {
+                "text": "Tall line 55",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 729.201,
             "size_pt": 10.0,
@@ -3867,6 +4565,12 @@
           },
           {
             "text": "Tall line 56",
+            "runs": [
+              {
+                "text": "Tall line 56",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 740.751,
             "size_pt": 10.0,
@@ -3880,6 +4584,12 @@
           },
           {
             "text": "Tall line 57",
+            "runs": [
+              {
+                "text": "Tall line 57",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 752.301,
             "size_pt": 10.0,
@@ -3893,6 +4603,12 @@
           },
           {
             "text": "Tall line 58",
+            "runs": [
+              {
+                "text": "Tall line 58",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 763.851,
             "size_pt": 10.0,
@@ -4136,6 +4852,12 @@
         "lines": [
           {
             "text": "Row Number Value",
+            "runs": [
+              {
+                "text": "Row Number Value",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.25,
             "y_pt": 81.401,
             "size_pt": 10.0,
@@ -4149,6 +4871,12 @@
           },
           {
             "text": "Tall line 59",
+            "runs": [
+              {
+                "text": "Tall line 59",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 93.451,
             "size_pt": 10.0,
@@ -4162,6 +4890,12 @@
           },
           {
             "text": "Tall line 60",
+            "runs": [
+              {
+                "text": "Tall line 60",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 105.001,
             "size_pt": 10.0,
@@ -4175,6 +4909,12 @@
           },
           {
             "text": "Tall line 61",
+            "runs": [
+              {
+                "text": "Tall line 61",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 116.551,
             "size_pt": 10.0,
@@ -4188,6 +4928,12 @@
           },
           {
             "text": "Tall line 62",
+            "runs": [
+              {
+                "text": "Tall line 62",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 128.101,
             "size_pt": 10.0,
@@ -4201,6 +4947,12 @@
           },
           {
             "text": "Tall line 63",
+            "runs": [
+              {
+                "text": "Tall line 63",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 139.651,
             "size_pt": 10.0,
@@ -4214,6 +4966,12 @@
           },
           {
             "text": "Tall line 64",
+            "runs": [
+              {
+                "text": "Tall line 64",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 151.201,
             "size_pt": 10.0,
@@ -4227,6 +4985,12 @@
           },
           {
             "text": "Tall line 65",
+            "runs": [
+              {
+                "text": "Tall line 65",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 162.751,
             "size_pt": 10.0,
@@ -4240,6 +5004,12 @@
           },
           {
             "text": "Tall line 66",
+            "runs": [
+              {
+                "text": "Tall line 66",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 174.301,
             "size_pt": 10.0,
@@ -4253,6 +5023,12 @@
           },
           {
             "text": "Tall line 67",
+            "runs": [
+              {
+                "text": "Tall line 67",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 185.851,
             "size_pt": 10.0,
@@ -4266,6 +5042,12 @@
           },
           {
             "text": "Tall line 68",
+            "runs": [
+              {
+                "text": "Tall line 68",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 197.401,
             "size_pt": 10.0,
@@ -4279,6 +5061,12 @@
           },
           {
             "text": "Tall line 69",
+            "runs": [
+              {
+                "text": "Tall line 69",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 208.951,
             "size_pt": 10.0,
@@ -4292,6 +5080,12 @@
           },
           {
             "text": "Tall line 70",
+            "runs": [
+              {
+                "text": "Tall line 70",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 220.501,
             "size_pt": 10.0,
@@ -4305,6 +5099,12 @@
           },
           {
             "text": "Tall line 71",
+            "runs": [
+              {
+                "text": "Tall line 71",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 232.051,
             "size_pt": 10.0,
@@ -4318,6 +5118,12 @@
           },
           {
             "text": "Tall line 72",
+            "runs": [
+              {
+                "text": "Tall line 72",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 243.601,
             "size_pt": 10.0,
@@ -4331,6 +5137,12 @@
           },
           {
             "text": "Tall line 73",
+            "runs": [
+              {
+                "text": "Tall line 73",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 255.151,
             "size_pt": 10.0,
@@ -4344,6 +5156,12 @@
           },
           {
             "text": "Tall line 74",
+            "runs": [
+              {
+                "text": "Tall line 74",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 266.701,
             "size_pt": 10.0,
@@ -4357,6 +5175,12 @@
           },
           {
             "text": "Tall line 75",
+            "runs": [
+              {
+                "text": "Tall line 75",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 278.251,
             "size_pt": 10.0,
@@ -4370,6 +5194,12 @@
           },
           {
             "text": "Tall line 76",
+            "runs": [
+              {
+                "text": "Tall line 76",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 289.801,
             "size_pt": 10.0,
@@ -4383,6 +5213,12 @@
           },
           {
             "text": "Tall line 77",
+            "runs": [
+              {
+                "text": "Tall line 77",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 301.351,
             "size_pt": 10.0,
@@ -4396,6 +5232,12 @@
           },
           {
             "text": "Tall line 78",
+            "runs": [
+              {
+                "text": "Tall line 78",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 312.901,
             "size_pt": 10.0,
@@ -4409,6 +5251,12 @@
           },
           {
             "text": "Tall line 79",
+            "runs": [
+              {
+                "text": "Tall line 79",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 324.451,
             "size_pt": 10.0,
@@ -4422,6 +5270,12 @@
           },
           {
             "text": "Tall line 80",
+            "runs": [
+              {
+                "text": "Tall line 80",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 336.001,
             "size_pt": 10.0,
@@ -4435,6 +5289,12 @@
           },
           {
             "text": "Tall line 81",
+            "runs": [
+              {
+                "text": "Tall line 81",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 347.551,
             "size_pt": 10.0,
@@ -4448,6 +5308,12 @@
           },
           {
             "text": "Tall line 82",
+            "runs": [
+              {
+                "text": "Tall line 82",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 359.101,
             "size_pt": 10.0,
@@ -4461,6 +5327,12 @@
           },
           {
             "text": "Tall line 83",
+            "runs": [
+              {
+                "text": "Tall line 83",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 370.651,
             "size_pt": 10.0,
@@ -4474,6 +5346,12 @@
           },
           {
             "text": "Tall line 84",
+            "runs": [
+              {
+                "text": "Tall line 84",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 382.201,
             "size_pt": 10.0,
@@ -4487,6 +5365,12 @@
           },
           {
             "text": "Tall line 85",
+            "runs": [
+              {
+                "text": "Tall line 85",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 393.751,
             "size_pt": 10.0,
@@ -4500,6 +5384,12 @@
           },
           {
             "text": "Tall line 86",
+            "runs": [
+              {
+                "text": "Tall line 86",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 405.301,
             "size_pt": 10.0,
@@ -4513,6 +5403,12 @@
           },
           {
             "text": "Tall line 87",
+            "runs": [
+              {
+                "text": "Tall line 87",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 416.851,
             "size_pt": 10.0,
@@ -4526,6 +5422,12 @@
           },
           {
             "text": "Tall line 88",
+            "runs": [
+              {
+                "text": "Tall line 88",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 428.401,
             "size_pt": 10.0,
@@ -4539,6 +5441,12 @@
           },
           {
             "text": "Tall line 89",
+            "runs": [
+              {
+                "text": "Tall line 89",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 439.951,
             "size_pt": 10.0,
@@ -4552,6 +5460,12 @@
           },
           {
             "text": "Tall line 90",
+            "runs": [
+              {
+                "text": "Tall line 90",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 227.65,
             "y_pt": 451.501,
             "size_pt": 10.0,
@@ -4565,6 +5479,12 @@
           },
           {
             "text": "A table naming a style the package does not carry",
+            "runs": [
+              {
+                "text": "A table naming a style the package does not carry",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 463.551,
             "size_pt": 10.0,
@@ -4578,6 +5498,12 @@
           },
           {
             "text": "Missing style",
+            "runs": [
+              {
+                "text": "Missing style",
+                "face": "TimesNewRomanPSMT"
+              }
+            ],
             "x_pt": 77.5,
             "y_pt": 475.601,
             "size_pt": 10.0,

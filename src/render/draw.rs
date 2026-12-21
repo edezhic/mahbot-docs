@@ -479,7 +479,9 @@ fn draw_page_ink(
                 );
                 continue;
             }
-            boxes += 1;
+            if !text.missing {
+                boxes += 1;
+            }
         }
     }
     boxes
@@ -1954,6 +1956,10 @@ mod tests {
             reported: None,
             clip_x: None,
             word: None,
+            symbols: Vec::new(),
+            quiet: false,
+            missing: false,
+            events: Vec::new(),
         })
     }
 
@@ -1986,6 +1992,10 @@ mod tests {
                 reported: None,
                 clip_x: None,
                 word: None,
+                symbols: Vec::new(),
+                quiet: false,
+                missing: false,
+                events: Vec::new(),
             },
         );
         page.push(Item::Rule(Rule {

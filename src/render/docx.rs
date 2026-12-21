@@ -143,6 +143,7 @@ use super::shape::{
     LineJoin, Orientation, Placement as GroupPlacement, ShapePaint, Stroke, Transform,
     apply_placement, fill_child, geometry, paint, truthy, unique_issues,
 };
+use super::symbol;
 use super::table::{
     self as shared_table, BorderForm, Edge, FallbackForm, HeightRule, VerticalAlign,
 };
@@ -151,6 +152,7 @@ use super::theme::{self, Theme};
 use super::xml::Node;
 use super::{Item, Laid, Page, PageSlice, Rule, Text, comment_note, parsed, rgb};
 use crate::numbering;
+use crate::symbols::FaceStatement;
 
 mod comments;
 mod notes;
@@ -1166,6 +1168,8 @@ struct RunStyle {
     character_spacing: Option<f64>,
     /// Whether the run states itself hidden (`w:vanish`).
     hidden: Option<bool>,
+    /// The legacy symbol-face statement its own `w:rFonts` makes.
+    symbol_face: Option<FaceStatement>,
     /// The character style this one is based on, when it is a style definition.
     based_on: Option<String>,
 }
@@ -1533,6 +1537,9 @@ fn merge_run_style(target: &mut RunStyle, source: &RunStyle) {
     }
     if source.hidden.is_some() {
         target.hidden = source.hidden;
+    }
+    if source.symbol_face.is_some() {
+        target.symbol_face.clone_from(&source.symbol_face);
     }
     if source.underline.is_some() {
         target.underline.clone_from(&source.underline);
@@ -1989,6 +1996,12 @@ struct Look {
     small_caps: bool,
     /// Whether the run is hidden and draws nothing.
     hidden: bool,
+    /// The legacy symbol face a `w:sym` or a symbol-face marker names, when it names one.
+    symbol: Option<String>,
+    /// The stored code a `w:sym` states, when its text is one code rather than slot characters.
+    symbol_code: symbol::Code,
+    /// Whether this look draws a placeholder box.
+    missing: bool,
 }
 
 impl Default for Look {
@@ -2011,6 +2024,9 @@ impl Default for Look {
             caps: false,
             small_caps: false,
             hidden: false,
+            symbol: None,
+            symbol_code: symbol::Code::Text,
+            missing: false,
         }
     }
 }
@@ -2081,6 +2097,56 @@ impl Look {
         self.caps || self.small_caps
     }
 
+    /// The pieces `text` is drawn as in this look: a symbol run resolves its codes through the
+    /// table and the set, and any other run keeps its case mapping.
+    fn pieces(&self, faces: &Faces, text: &str) -> Vec<symbol::DrawPiece> {
+        if let Some(symbol_face) = &self.symbol {
+            return symbol::resolve(
+                faces,
+                symbol_face,
+                &self.named,
+                text,
+                self.symbol_code,
+                self.font.bold,
+                self.font.italic,
+            );
+        }
+        self.drawn(text)
+            .views()
+            .map(|piece| symbol::DrawPiece {
+                draw: piece.text.to_owned(),
+                reported: self
+                    .maps_case()
+                    .then(|| piece.reported.unwrap_or(piece.text).to_owned()),
+                scale: piece.scale,
+                named: None,
+                unresolved: Vec::new(),
+                quiet: false,
+                missing: false,
+                events: Vec::new(),
+            })
+            .collect()
+    }
+
+    /// The look one resolved piece is measured and drawn in: a symbol piece clears the symbol run
+    /// and takes its own named face, and a cased piece takes the plain look at its scale.
+    fn piece_look(&self, piece: &symbol::DrawPiece) -> Self {
+        let mut look = if self.symbol.is_some() || self.maps_case() {
+            self.plain(piece.scale)
+        } else {
+            self.clone()
+        };
+        if self.symbol.is_some() {
+            look.symbol = None;
+            look.symbol_code = symbol::Code::Text;
+            look.missing = piece.missing;
+            if let Some(named) = &piece.named {
+                look.named.clone_from(named);
+            }
+        }
+        look
+    }
+
     /// What a run of `text` in this look asks the set for, in a paragraph running `direction`.
     fn run<'a>(&'a self, text: &'a str, direction: Direction) -> Run<'a> {
         Run {
@@ -2092,6 +2158,7 @@ impl Look {
             kerning: self.kerns(self.size()),
             ligatures: self.ligatures,
             letter_spacing_pt: self.font.character_spacing,
+            missing: self.missing,
         }
     }
 
@@ -2101,10 +2168,33 @@ impl Look {
         self.kerning.is_some_and(|smallest| size >= smallest)
     }
 
+    /// The width one resolved symbol piece is drawn at in this look.
+    fn measure_symbol_piece(
+        &self,
+        page: &Page,
+        faces: &Faces,
+        piece: &symbol::DrawPiece,
+        direction: Direction,
+    ) -> f64 {
+        let look = self.piece_look(piece);
+        page.measure(faces, &look.run(&piece.draw, direction), look.size())
+    }
+
+    /// The width `text` is drawn at as a symbol run in this look.
+    fn measure_symbol(&self, page: &Page, faces: &Faces, text: &str, direction: Direction) -> f64 {
+        self.pieces(faces, text)
+            .iter()
+            .map(|piece| self.measure_symbol_piece(page, faces, piece, direction))
+            .sum()
+    }
+
     /// The width `text` is drawn at in this look, in points.
     fn measure(&self, page: &Page, faces: &Faces, text: &str, direction: Direction) -> f64 {
         let displayed = drawn_text(text);
         let text = displayed.as_ref();
+        if self.symbol.is_some() {
+            return self.measure_symbol(page, faces, text, direction);
+        }
         if !self.maps_case() {
             return page.measure(faces, &self.run(text, direction), self.size());
         }
@@ -2127,6 +2217,21 @@ impl Look {
     ) -> Vec<f64> {
         let displayed = drawn_text(text);
         let text = displayed.as_ref();
+        if self.symbol.is_some() {
+            if !matches!(self.symbol_code, symbol::Code::Text) {
+                let total = self.measure_symbol(page, faces, text, direction);
+                let mut widths = vec![0.0; text.chars().count() + 1];
+                for entry in widths.iter_mut().skip(1) {
+                    *entry = total;
+                }
+                return widths;
+            }
+            let pieces = self.pieces(faces, text);
+            return symbol::prefix_widths_of(&pieces, |piece| {
+                let look = self.piece_look(piece);
+                page.measure_prefixes(faces, &look.run(&piece.draw, direction), look.size())
+            });
+        }
         if !self.maps_case() {
             return page.measure_prefixes(faces, &self.run(text, direction), self.size());
         }
@@ -2193,12 +2298,26 @@ fn apply_run(look: &mut Look, read: &RunStyle) {
     if let Some(hidden) = read.hidden {
         look.hidden = hidden;
     }
+    if let Some(statement) = &read.symbol_face {
+        match statement {
+            FaceStatement::Symbol(face) => look.symbol = Some(face.clone()),
+            FaceStatement::Ordinary => look.symbol = None,
+        }
+        look.symbol_code = symbol::Code::Text;
+    }
 }
 
 /// A run style's properties, from its `w:rPr`, with each face reference resolved through `theme`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one `w:rPr` read in a single match of its properties"
+)]
 fn read_run_style(properties: &Node, theme: &Theme) -> RunStyle {
     let fonts = properties.child("w:rFonts");
     RunStyle {
+        symbol_face: crate::symbols::rfonts_statement(|name| {
+            fonts.and_then(|fonts| fonts.attribute(name))
+        }),
         named: Named {
             latin: face(fonts, "w:ascii", "w:asciiTheme", theme)
                 .or_else(|| face(fonts, "w:hAnsi", "w:hAnsiTheme", theme)),
@@ -3662,6 +3781,10 @@ fn stray_paragraph(
 }
 
 /// One paragraph, with the marker a numbered paragraph carries.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one paragraph: its chain, marker, section and run children in one pass"
+)]
 fn read_paragraph(
     node: &Node,
     styles: &Styles,
@@ -3749,6 +3872,7 @@ fn read_paragraph(
         let (marker, fallbacks) = styles.numbering.marker(id, *at, counters);
         let mut marker_look = mark.clone();
         apply_run(&mut marker_look, &level.run);
+        symbol::clear_symbol_faces(&mut marker_look.named);
         paragraph.items.push(Piece::Marker(
             marker,
             marker_look.clone(),
@@ -3757,9 +3881,14 @@ fn read_paragraph(
         ));
         match level.suffix {
             Suffix::Tab => paragraph.items.push(Piece::MarkerTab(marker_look)),
-            Suffix::Space => paragraph
-                .items
-                .push(Piece::Text(" ".to_string(), marker_look)),
+            Suffix::Space => {
+                let mut space_look = marker_look;
+                space_look.symbol = None;
+                space_look.symbol_code = symbol::Code::Text;
+                paragraph
+                    .items
+                    .push(Piece::Text(" ".to_string(), space_look));
+            }
             Suffix::Nothing => {}
         }
     }
@@ -3957,6 +4086,7 @@ fn read_run(
 ) {
     let properties = node.child("w:rPr");
     let mut look = scripted_look(styles, base, node);
+    symbol::clear_symbol_faces(&mut look.named);
     if look.hidden {
         // Hidden text is not drawn, but a comment anchored in it still stands on the page: its
         // reference and range markers are read so the page names the comment it does not draw.
@@ -4002,6 +4132,10 @@ fn push_text(paragraph: &mut Paragraph, text: &str, look: &Look) {
 }
 
 /// Read one child of a run: its text, its breaks, its fields and its drawings.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run child: every element a run may hold in one match"
+)]
 fn read_run_child(
     child: &Node,
     styles: &Styles,
@@ -4054,6 +4188,21 @@ fn read_run_child(
         // A run's own text. A malformed part may nest another element inside it; the reading stops
         // that element's text at the nested tag, so the page draws what the reading reads.
         "w:t" | "w:delText" => push_text(paragraph, &child.text, look),
+        // A legacy symbol character: its face and stored code decide what it draws.
+        "w:sym" => {
+            let face = child
+                .attribute("w:font")
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let code = crate::symbols::parse_sym_code(child.attribute("w:char"));
+            let mut sym = look.clone();
+            sym.symbol = Some(face);
+            sym.symbol_code = code.map_or(symbol::Code::Missing, symbol::Code::Known);
+            paragraph
+                .items
+                .push(Piece::Text(symbol::MISSING_DRAW.to_string(), sym));
+        }
         // A hyphen that draws but never breaks, and a soft hyphen that is a break opportunity.
         "w:noBreakHyphen" => push_text(paragraph, "\u{2011}", look),
         "w:softHyphen" => push_text(paragraph, "\u{AD}", look),
@@ -11274,6 +11423,10 @@ impl<'a> Layout<'a> {
                         left_aligned,
                         tabbed,
                     }),
+                    symbols: Vec::new(),
+                    quiet: false,
+                    missing: false,
+                    events: Vec::new(),
                 };
                 self.page.shape_text(self.faces, &mut item);
                 runs.push(RunPaint {
@@ -11294,24 +11447,21 @@ impl<'a> Layout<'a> {
                 }
                 continue;
             }
-            let whole_width = if segment.look.maps_case() || right_to_left {
+            let symbol = segment.look.symbol.is_some();
+            let whole_width = if !symbol && (segment.look.maps_case() || right_to_left) {
                 line.measure(&self.page, &segment.look, &segment.text)
             } else {
                 0.0
             };
-            let rendered = segment.look.drawn(&segment.text);
+            let pieces = segment.look.pieces(self.faces, &segment.text);
             let mut offset = 0.0;
             let mut first = true;
-            let mut views = rendered.views().peekable();
+            let mut views = pieces.into_iter().peekable();
             while let Some(piece) = views.next() {
                 let last_piece = views.peek().is_none();
-                let look = if segment.look.maps_case() {
-                    segment.look.plain(piece.scale)
-                } else {
-                    segment.look.clone()
-                };
-                let width = if segment.look.maps_case() {
-                    line.measure(&self.page, &look, piece.text)
+                let look = segment.look.piece_look(&piece);
+                let width = if symbol || segment.look.maps_case() {
+                    line.measure(&self.page, &look, &piece.draw)
                 } else {
                     whole_width
                 };
@@ -11340,7 +11490,7 @@ impl<'a> Layout<'a> {
                     );
                 }
                 let mut item = Text {
-                    text: piece.text.to_owned(),
+                    text: piece.draw,
                     geometry: page::TextGeometry {
                         x_pt: x,
                         baseline_pt: 0.0,
@@ -11359,10 +11509,7 @@ impl<'a> Layout<'a> {
                         letter_spacing_pt: look.font.character_spacing,
                     },
                     shape: None,
-                    reported: segment
-                        .look
-                        .maps_case()
-                        .then(|| piece.reported.unwrap_or(piece.text).to_owned()),
+                    reported: piece.reported,
                     clip_x: segment.clip,
                     word: Some(word::WordText {
                         line_id: None,
@@ -11375,6 +11522,10 @@ impl<'a> Layout<'a> {
                         left_aligned,
                         tabbed,
                     }),
+                    symbols: piece.unresolved,
+                    quiet: piece.quiet,
+                    missing: piece.missing,
+                    events: piece.events,
                 };
                 self.page.shape_text(self.faces, &mut item);
                 runs.push(RunPaint {
@@ -13341,6 +13492,9 @@ fn union_faces(
                 segment.descent_pt,
                 segment.line_gap_pt,
                 || {
+                    if item.quiet {
+                        return None;
+                    }
                     faces.unnamed(
                         &item.style.named,
                         item.style.bold,

@@ -482,6 +482,14 @@
       "fraction": "0.000517"
     },
     {
+      "document": "docx/symbol-runs",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 3224,
+      "total_pixels": 1809600,
+      "fraction": "0.001782"
+    },
+    {
       "document": "docx/symbols",
       "page": 2,
       "class": "shapes",

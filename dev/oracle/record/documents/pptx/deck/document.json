@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-6cebddbd30e014ac96d873b2f8859ecb7b249785533f02b493241f6cede892ff",
+  "shape": "sha256-49ba6d9491e2f0c9488efc34e6ae17a7a5f45a27a7210e5d3e708aafc946d1a0",
   "id": "pptx/deck",
   "format": "pptx",
   "direct": false,
@@ -104,6 +104,12 @@
         "lines": [
           {
             "text": "Quarterly review",
+            "runs": [
+              {
+                "text": "Quarterly review",
+                "face": "Carlito-Bold"
+              }
+            ],
             "x_pt": 45.496,
             "y_pt": 78.378,
             "size_pt": 28.006,
@@ -117,6 +123,12 @@
           },
           {
             "text": "Three workstreams this quarter.",
+            "runs": [
+              {
+                "text": "Three workstreams this quarter.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 45.496,
             "y_pt": 179.206,
             "size_pt": 15.987,
@@ -130,6 +142,16 @@
           },
           {
             "text": "• engine",
+            "runs": [
+              {
+                "text": "• ",
+                "face": "OpenSymbol"
+              },
+              {
+                "text": "engine",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 45.496,
             "y_pt": 289.587,
             "size_pt": 15.987,
@@ -143,6 +165,16 @@
           },
           {
             "text": "• oracle",
+            "runs": [
+              {
+                "text": "• ",
+                "face": "OpenSymbol"
+              },
+              {
+                "text": "oracle",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 45.496,
             "y_pt": 308.778,
             "size_pt": 15.987,
@@ -156,6 +188,16 @@
           },
           {
             "text": "• renderer",
+            "runs": [
+              {
+                "text": "• ",
+                "face": "OpenSymbol"
+              },
+              {
+                "text": "renderer",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 45.496,
             "y_pt": 327.969,
             "size_pt": 15.987,
@@ -274,6 +316,12 @@
         "lines": [
           {
             "text": "Revenue by region",
+            "runs": [
+              {
+                "text": "Revenue by region",
+                "face": "Carlito-Bold"
+              }
+            ],
             "x_pt": 45.496,
             "y_pt": 78.378,
             "size_pt": 28.006,
@@ -287,6 +335,12 @@
           },
           {
             "text": "Region Revenue",
+            "runs": [
+              {
+                "text": "Region Revenue",
+                "face": "Carlito-Bold"
+              }
+            ],
             "x_pt": 45.609,
             "y_pt": 142.413,
             "size_pt": 14.003,
@@ -300,6 +354,12 @@
           },
           {
             "text": "North 1 200",
+            "runs": [
+              {
+                "text": "North 1 200",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 45.609,
             "y_pt": 166.45,
             "size_pt": 14.003,
@@ -313,6 +373,12 @@
           },
           {
             "text": "South 980",
+            "runs": [
+              {
+                "text": "South 980",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 45.609,
             "y_pt": 190.488,
             "size_pt": 14.003,
@@ -442,6 +508,12 @@
         "lines": [
           {
             "text": "What comes next",
+            "runs": [
+              {
+                "text": "What comes next",
+                "face": "Carlito-Bold"
+              }
+            ],
             "x_pt": 45.496,
             "y_pt": 78.378,
             "size_pt": 28.006,
@@ -455,6 +527,12 @@
           },
           {
             "text": "A renderer of our own, judged against this record.",
+            "runs": [
+              {
+                "text": "A renderer of our own, judged against this record.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 45.496,
             "y_pt": 179.206,
             "size_pt": 15.987,
@@ -592,7 +670,7 @@
     "not_metric_compatible": [
       {
         "face": "OpenSymbol",
-        "reason": "the reference draws its bullet glyphs in it; it substitutes nothing"
+        "reason": "the reference draws a symbol glyph in it; it substitutes nothing"
       }
     ],
     "without_metric_substitute": [

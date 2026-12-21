@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-4943b5fe0abde4637eac79639b97cc638a9d62ee01bf376ba4adf8607e3cc204",
+  "shape": "sha256-7d44d5876470c6862c809ff146915e84ea2318585bf690f3771dd99ee4cee86d",
   "id": "docx/comment-thread",
   "format": "docx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "The sentence under review stands on the first page.",
+            "runs": [
+              {
+                "text": "The sentence under review stands on the first page.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.25,
             "size_pt": 11.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "Ordinary body text follows.",
+            "runs": [
+              {
+                "text": "Ordinary body text follows.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 93.7,
             "size_pt": 11.0,

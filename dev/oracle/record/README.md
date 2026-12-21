@@ -46,10 +46,12 @@ identity states. `../README.md` shows the tree.
   and its font encoding left out (see `../src/canonical.rs` for exactly what, and why).
 - `pages.pages` is every page the reference laid the document out into, each with its size in
   points, its lines, its pictures, its filled areas and its stroked paths, and the faces it drew a
-  glyph in. Every line states its text, its `x_pt` and `y_pt`, its `size_pt`, its eight-bit
-  `colour`, its `width_pt` and its paint `order`: `x_pt` is the distance from the page's left edge
-  to the line's start, `y_pt` the distance from its top edge to the line's baseline, and `size_pt`
-  the size the line is drawn at. Every picture states its box the same way and its paint `order`.
+  glyph in. Every line states its text, its `runs` — each part with the face that drew it, in reading
+  order, whose texts concatenate to the line's text — its `x_pt` and `y_pt`, its `size_pt`, its
+  eight-bit `colour`, its `width_pt` and its paint `order`: `x_pt` is the distance from the page's
+  left edge to the line's start, `y_pt` the distance from its top edge to the line's baseline, and
+  `size_pt` the size the line is drawn at. Every picture states its box the same way and its paint
+  `order`.
   Every filled area states its extent, its eight-bit `colour` and `alpha`, and its `order`; every
   stroked path states its segments in page coordinates, its width, colour, alpha and `order`. Lines
   and pictures are in visual order — from the top of the page down, and from the left across — so a

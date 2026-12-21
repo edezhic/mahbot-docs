@@ -1460,6 +1460,13 @@
         "reading"
       ]
     },
+    "symbol_unknown": {
+      "text": "[symbol {face} {code}]",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
     "table_column_noun": {
       "text": "column",
       "printed_by": [
@@ -5010,6 +5017,18 @@
     },
     "render_script_unsegmented": {
       "text": "the {script} words were not segmented: this engine has no dictionary for {script}, so the page broke them where the document allows",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_symbol_unknown": {
+      "text": "the page draws a box for the symbol {face} code {code}, which neither a face nor the table knows",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_symbol_more": {
+      "text": "{count} more symbol code{s} on this page the answer does not name",
       "printed_by": [
         "rendering"
       ]

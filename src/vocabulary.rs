@@ -14,6 +14,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+pub use crate::symbols::Symbols;
+
 /// The one statement of the engine's vocabulary, embedded at build time.
 const VOCABULARY_JSON: &str = include_str!("../vocabulary.json");
 
@@ -57,6 +59,12 @@ pub fn vocabulary() -> &'static Vocabulary {
         }
         vocabulary
     })
+}
+
+/// The symbol table the legacy faces' code maps are read through.
+#[must_use]
+pub fn symbols() -> &'static Symbols {
+    crate::symbols::symbols()
 }
 
 /// The marks the `rules` section states, under this vocabulary's key and the section it derives

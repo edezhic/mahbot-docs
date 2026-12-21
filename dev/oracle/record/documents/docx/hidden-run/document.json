@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-29afb3c3b0088bba13856f22b21902a9b15026c706cc7a3cb5aefe92e47bba98",
+  "shape": "sha256-344efd4fd3b6199a494443f637546f75087582154f8768b2250e38db732b4cc9",
   "id": "docx/hidden-run",
   "format": "docx",
   "direct": true,
@@ -34,6 +34,12 @@
         "lines": [
           {
             "text": "Visible start  visible end. style hidden Shown again.",
+            "runs": [
+              {
+                "text": "Visible start  visible end. style hidden Shown again.",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 80.25,
             "size_pt": 11.0,
@@ -47,6 +53,12 @@
           },
           {
             "text": "hidden paragraph text",
+            "runs": [
+              {
+                "text": "hidden paragraph text",
+                "face": "Carlito"
+              }
+            ],
             "x_pt": 72.1,
             "y_pt": 93.7,
             "size_pt": 11.0,
