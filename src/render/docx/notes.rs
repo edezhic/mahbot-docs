@@ -104,11 +104,13 @@ pub(super) fn read_note_part(
         let context = Context {
             rels: &rels,
             package,
+            styles,
             faces,
             note: Some(id.clone()),
             note_kind: kind,
             table_depth: 0,
             revisions,
+            fallback_still: std::cell::RefCell::new(Vec::new()),
         };
         let mut blocks = read_blocks(
             note,

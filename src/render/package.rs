@@ -102,6 +102,13 @@ pub(crate) fn face_bytes(
     container.unwrap_or_else(|| bytes.to_vec())
 }
 
+/// One cached relationship list with the refused-part notes its first parse produced, replayed when
+/// the list is used again so a shared part's loss is not lost with its first reader.
+struct CachedRelationships {
+    list: Rc<BTreeMap<String, ResolvedRelationship>>,
+    refusals: Vec<(String, super::PartBound)>,
+}
+
 /// One relationship as the page view reads it: its type and its target resolved against the part's
 /// directory, with an external target — a link's own URL — carried as stated.
 #[derive(Clone, Debug)]
@@ -114,19 +121,46 @@ pub(crate) struct ResolvedRelationship {
     pub(crate) order: usize,
 }
 
+/// The bytes and format a picture part is decoded from, through a metafile's carried bitmap when it
+/// is a vector drawing, and whether it was reached through that bitmap.
+fn picture_source(bytes: &[u8]) -> Option<(std::borrow::Cow<'_, [u8]>, picture::Format, bool)> {
+    let format = picture::sniff(bytes);
+    if format.drawing() {
+        let bitmap = picture::metafile_bitmap(bytes, format)?;
+        let format = picture::sniff(&bitmap);
+        Some((std::borrow::Cow::Owned(bitmap), format, true))
+    } else if format.decodable() {
+        Some((std::borrow::Cow::Borrowed(bytes), format, false))
+    } else {
+        None
+    }
+}
+
+/// One picture part decoded once and charged to the budget: its decoded samples.
+#[derive(Clone)]
+struct CachedPicture {
+    picture: Rc<Embedded>,
+    bytes: u64,
+    previewed: bool,
+}
+
 /// The parts of a package, by their archive names.
 pub(crate) struct Package<'a> {
     parts: BTreeMap<&'a str, &'a [u8]>,
-    relationships: RefCell<BTreeMap<String, Rc<BTreeMap<String, ResolvedRelationship>>>>,
+    /// Each readable part's element tree, parsed once and shared by every reader of it.
+    trees: RefCell<BTreeMap<String, Rc<Node>>>,
+    relationships: RefCell<BTreeMap<String, Rc<CachedRelationships>>>,
     /// The same lists as the target each id names, built once per part: a part that reaches another
     /// part by id asks for this view rather than a fresh map every time.
     targets: RefCell<BTreeMap<String, Rc<BTreeMap<String, String>>>>,
     /// The census's own view of the folders under each root it was asked about, built once.
     folders: RefCell<BTreeMap<String, Rc<Folders>>>,
-    /// The decoded samples of the picture parts this render has read, against its picture budget.
+    /// The decoded samples of the picture parts this render has drawn, against its picture budget.
     picture_parts: Cell<u64>,
-    /// Each picture part, decoded once and shared by every placement of it.
-    picture_cache: RefCell<BTreeMap<String, Option<Rc<Embedded>>>>,
+    /// Each drawn picture part decoded once and charged to the budget.
+    picture_cache: RefCell<BTreeMap<String, CachedPicture>>,
+    /// The decoded sample bytes of each probed picture part, or `None` when it is not decodable.
+    picture_probes: RefCell<BTreeMap<String, Option<u64>>>,
     /// The media parts a page placed, drawn or not: the census counts only the parts no page places.
     placed: RefCell<BTreeSet<String>>,
     /// The media parts a page drew through the raster a metafile carries.
@@ -147,11 +181,13 @@ impl<'a> Package<'a> {
                 .iter()
                 .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
                 .collect(),
+            trees: RefCell::new(BTreeMap::new()),
             relationships: RefCell::new(BTreeMap::new()),
             targets: RefCell::new(BTreeMap::new()),
             folders: RefCell::new(BTreeMap::new()),
             picture_parts: Cell::new(0),
             picture_cache: RefCell::new(BTreeMap::new()),
+            picture_probes: RefCell::new(BTreeMap::new()),
             placed: RefCell::new(BTreeSet::new()),
             previewed: RefCell::new(BTreeSet::new()),
             drawing_parts: RefCell::new(BTreeMap::new()),
@@ -177,7 +213,10 @@ impl<'a> Package<'a> {
     /// the fault the reader found, so the arm names the part and what is wrong with it; a part cut
     /// short answers what it reached, and the cut is named with the part; a part holding a chunk that
     /// is not valid UTF-8 answers what it states around the hole, and the hole is named with the part.
-    pub(crate) fn tree(&self, name: &str) -> Option<Node> {
+    pub(crate) fn tree(&self, name: &str) -> Option<Rc<Node>> {
+        if let Some(cached) = self.trees.borrow().get(name) {
+            return Some(Rc::clone(cached));
+        }
         let bytes = self.part(name)?;
         match tree(bytes) {
             Ok((node, clipped)) => {
@@ -189,6 +228,12 @@ impl<'a> Package<'a> {
                 }
                 if clipped.lost_chunk {
                     self.reach(name, super::PartBound::LostChunk);
+                }
+                let node = Rc::new(node);
+                if !clipped.depth && !clipped.cut && !clipped.lost_chunk {
+                    self.trees
+                        .borrow_mut()
+                        .insert(name.to_string(), Rc::clone(&node));
                 }
                 Some(node)
             }
@@ -214,6 +259,24 @@ impl<'a> Package<'a> {
         {
             refused.push((name.to_string(), bound));
         }
+    }
+
+    /// The refused-part list as it stands, so a rejected alternate-content choice can give back
+    /// what reading it noted.
+    pub(crate) fn refused_mark(&self) -> usize {
+        self.refused.borrow().len()
+    }
+
+    /// Drop the refused-part notes added since `mark`.
+    pub(crate) fn refused_restore(&self, mark: usize) {
+        self.refused.borrow_mut().truncate(mark);
+    }
+
+    /// Drop and return the refused-part notes added since `mark`.
+    pub(crate) fn refused_take(&self, mark: usize) -> Vec<(String, super::PartBound)> {
+        let mut refused = self.refused.borrow_mut();
+        let mark = mark.min(refused.len());
+        refused.split_off(mark)
     }
 
     /// The first part this render refused for reaching one of its bounds, and which: the part whose
@@ -276,49 +339,74 @@ impl<'a> Package<'a> {
     pub(crate) fn picture(&self, part: &str) -> Option<Rc<Embedded>> {
         self.placed.borrow_mut().insert(part.to_string());
         if let Some(cached) = self.picture_cache.borrow().get(part) {
-            return cached.clone();
+            return Some(Rc::clone(&cached.picture));
         }
-        let resolved = self.resolve_picture(part);
+        let budget = self.remaining_picture_budget();
+        if let Some(probe) = self.picture_probes.borrow().get(part)
+            && probe.is_none_or(|bytes| bytes > budget)
+        {
+            return None;
+        }
+        let entry = self.resolve_picture(part, budget)?;
+        self.picture_parts
+            .set(self.picture_parts.get().saturating_add(entry.bytes));
+        if entry.previewed {
+            self.previewed.borrow_mut().insert(part.to_string());
+        }
+        let picture = Rc::clone(&entry.picture);
         self.picture_cache
             .borrow_mut()
-            .insert(part.to_string(), resolved.clone());
-        resolved
+            .insert(part.to_string(), entry);
+        Some(picture)
     }
 
-    /// Resolve one picture part, before it is cached.
-    fn resolve_picture(&self, part: &str) -> Option<Rc<Embedded>> {
-        let bytes = self.part(part)?;
-        let format = picture::sniff(bytes);
-        let previewed = format.drawing();
-        let (bytes, format) = if previewed {
-            let bitmap = picture::metafile_bitmap(bytes, format)?;
-            let format = picture::sniff(&bitmap);
-            (bitmap, format)
-        } else if format.decodable() {
-            (bytes.to_vec(), format)
-        } else {
-            return None;
-        };
-        let taken = self.picture_parts.get();
-        let remaining = vocabulary()
+    /// Whether the package holds a picture part the renderer could decode within the remaining
+    /// picture budget, without marking it placed, spending the budget or retaining its samples.
+    pub(crate) fn picture_drawable(&self, part: &str) -> bool {
+        if self.picture_cache.borrow().contains_key(part) {
+            return true;
+        }
+        let budget = self.remaining_picture_budget();
+        if let Some(probe) = self.picture_probes.borrow().get(part) {
+            return probe.is_some_and(|bytes| bytes <= budget);
+        }
+        let probe = self
+            .resolve_picture(part, budget)
+            .map(|picture| picture.bytes);
+        let drawable = probe.is_some_and(|bytes| bytes <= budget);
+        self.picture_probes
+            .borrow_mut()
+            .insert(part.to_string(), probe);
+        drawable
+    }
+
+    /// The bytes of picture samples the render may still draw.
+    fn remaining_picture_budget(&self) -> u64 {
+        vocabulary()
             .render
             .picture_part_bytes_max
-            .saturating_sub(taken);
-        let decoded = picture::decode_within(&bytes, remaining).ok()?;
+            .saturating_sub(self.picture_parts.get())
+    }
+
+    /// Resolve one picture part, decoding within `budget`.
+    fn resolve_picture(&self, part: &str, budget: u64) -> Option<CachedPicture> {
+        let bytes = self.part(part)?;
+        let (bytes, format, previewed) = picture_source(bytes)?;
+        let decoded = picture::decode_within(&bytes, budget).ok()?;
         let decoded_bytes = u64::from(decoded.image.width())
             .saturating_mul(u64::from(decoded.image.height()))
             .saturating_mul(4);
-        self.picture_parts.set(taken.saturating_add(decoded_bytes));
-        if previewed {
-            self.previewed.borrow_mut().insert(part.to_string());
-        }
-        Some(Rc::new(Embedded::new(
-            part.to_string(),
-            format,
-            bytes,
-            decoded.image,
-            decoded.images,
-        )))
+        Some(CachedPicture {
+            picture: Rc::new(Embedded::new(
+                part.to_string(),
+                format,
+                bytes.into_owned(),
+                decoded.image,
+                decoded.images,
+            )),
+            bytes: decoded_bytes,
+            previewed,
+        })
     }
 
     /// Whether a picture part was drawn through the bitmap record its metafile carries.
@@ -365,8 +453,11 @@ impl<'a> Package<'a> {
     /// pass that walks it draws the same pictures in the same order every run.
     pub(crate) fn relationships(&self, part: &str) -> Rc<BTreeMap<String, ResolvedRelationship>> {
         if let Some(cached) = self.relationships.borrow().get(part) {
-            return Rc::clone(cached);
+            let list = Rc::clone(&cached.list);
+            self.replay_refusals(part);
+            return list;
         }
+        let before = self.refused.borrow().len();
         let mut relationships = BTreeMap::new();
         let rels_part = rels_part_for(part);
         if let Some(xml) = self.part(&rels_part) {
@@ -408,11 +499,27 @@ impl<'a> Package<'a> {
                 }
             }
         }
-        let relationships = Rc::new(relationships);
+        let refusals = {
+            let refused = self.refused.borrow();
+            refused[before..].to_vec()
+        };
+        let cached = Rc::new(CachedRelationships {
+            list: Rc::new(relationships),
+            refusals,
+        });
         self.relationships
             .borrow_mut()
-            .insert(part.to_string(), Rc::clone(&relationships));
-        relationships
+            .insert(part.to_string(), Rc::clone(&cached));
+        Rc::clone(&cached.list)
+    }
+
+    /// Replay the refused-part notes the first parse of `part`'s relationship list produced.
+    fn replay_refusals(&self, part: &str) {
+        if let Some(cached) = self.relationships.borrow().get(part) {
+            for (name, bound) in &cached.refusals {
+                self.reach(name, bound.clone());
+            }
+        }
     }
 
     /// The target each relationship a part's own list states names, by id: what a part that reaches
@@ -420,6 +527,7 @@ impl<'a> Package<'a> {
     /// a part read for every header, footer and slide allocates nothing after the first.
     pub(crate) fn targets(&self, part: &str) -> Rc<BTreeMap<String, String>> {
         if let Some(cached) = self.targets.borrow().get(part) {
+            self.replay_refusals(part);
             return Rc::clone(cached);
         }
         let targets = Rc::new(
@@ -627,6 +735,7 @@ pub(crate) struct Folders {
     diagrams: String,
     charts: String,
     embeddings: String,
+    ink: String,
 }
 
 impl Folders {
@@ -636,6 +745,7 @@ impl Folders {
             diagrams: format!("{root}diagrams/"),
             charts: format!("{root}charts/"),
             embeddings: format!("{root}embeddings/"),
+            ink: format!("{root}ink/"),
         }
     }
 
@@ -646,6 +756,14 @@ impl Folders {
             return None;
         }
         if name.starts_with(&self.media) {
+            if std::path::Path::new(name)
+                .extension()
+                .is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("glb") || extension.eq_ignore_ascii_case("gltf")
+                })
+            {
+                return Some(UnshownKind::Model);
+            }
             if let Some(bytes) = package.part(name) {
                 match picture::sniff(bytes).kind() {
                     picture::Kind::Raster(_) => return None,
@@ -669,6 +787,9 @@ impl Folders {
         if name.starts_with(&self.embeddings) {
             return Some(UnshownKind::Object);
         }
+        if name.starts_with(&self.ink) {
+            return Some(UnshownKind::Ink);
+        }
         None
     }
 }
@@ -690,16 +811,15 @@ pub(crate) fn counted_by_census(package: &Package<'_>, root: &str, part: &str) -
 
 /// The parts of a package under `root` that no page draws, counted once each from the parts
 /// themselves rather than from where a body happens to reference them: the media that is not a
-/// raster this renderer draws (a vector drawing, video, audio, media of no kind), a diagram's
-/// numbered data parts, a chart part, and a part the package embeds as an object — a chart's own
-/// data workbook being the chart's, not an object of its own.
+/// raster this renderer draws (a vector drawing, video, audio, a three-dimensional model, media of
+/// no kind), a diagram's numbered data parts, a chart part, an ink part and a part the package
+/// embeds as an object — a chart's own data workbook being the chart's, not an object of its own.
 ///
 /// Every family keeps these under the same folder names beneath its own root — `word/`, `ppt/`,
 /// `xl/` — so one pass counts them for all three, through [`Folders`], the same walk
 /// [`counted_by_census`] answers from. `skip` names the parts another line of the report already
 /// accounts for: the preview image of an object whose frame the document names and whose own part
-/// the census counts, which is the object and not a drawing of its own, and a chart a chart sheet
-/// draws, which the chart sheet's own line names.
+/// the census counts, which is the object and not a drawing of its own.
 ///
 /// A raster is a page's content rather than a part of this census, so it is never named here; and a
 /// raster on a page the render does not draw is named by no line at all — the sheet or slide it
@@ -717,7 +837,20 @@ pub(crate) fn unopened(
         .names()
         .filter(|name| is_chart_part(name, &folders.charts))
     {
-        data.extend(package.targets(chart).values().cloned());
+        data.extend(
+            package
+                .relationships(chart)
+                .values()
+                .filter(|relationship| {
+                    relationship
+                        .kind
+                        .ends_with(crate::package::family::REL_PACKAGE)
+                        || relationship
+                            .kind
+                            .ends_with(crate::package::family::REL_OLE_OBJECT)
+                })
+                .map(|relationship| relationship.target.clone()),
+        );
     }
     let mut unshown = Unshown::default();
     for name in package.names() {

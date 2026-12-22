@@ -1076,14 +1076,12 @@ fn docx_rich_namespaces() -> String {
 
 /// One Word relationship: the spelling every part of a package's own list uses.
 fn docx_rel(id: &str, kind: &str, target: &str) -> String {
-    format!(
-        concat!(
-            r#"<Relationship Id="{}" "#,
-            r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{}" "#,
-            r#"Target="{}"/>"#,
-        ),
-        id, kind, target,
-    )
+    let url = if kind.contains("://") {
+        kind.to_owned()
+    } else {
+        format!("http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}")
+    };
+    format!(r#"<Relationship Id="{id}" Type="{url}" Target="{target}"/>"#)
 }
 
 /// A Word document's relationship list from `entries`, in the order given.
@@ -19906,6 +19904,788 @@ pub fn xlsx_print_options() -> Vec<u8> {
         &[
             ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
             ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+        ],
+    )
+}
+
+// ── chart, diagram, object, model, ink and media record fixtures ───────────────────────────────
+
+/// The namespaces of a Word body that draws a chart or another DrawingML frame, including the
+/// chart and markup-compatibility ones.
+const DOCX_GRAPHIC_NAMESPACES: &str = concat!(
+    r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
+    r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+    r#"xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" "#,
+    r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+    r#"xmlns:am3d="http://schemas.microsoft.com/office/drawing/2017/model3d" "#,
+    r#"xmlns:aink="http://schemas.microsoft.com/office/drawing/2016/ink" "#,
+    r#"xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main""#,
+);
+
+/// One inline Word drawing paragraph with the stated `extent` (EMU) around the stated `graphic`
+/// markup, with `dist` zero on every side.
+fn docx_inline_graphic(extent: (u32, u32), graphic: (&str, &str)) -> String {
+    format!(
+        concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">"#,
+            r#"<wp:extent cx="{}" cy="{}"/><wp:docPr id="1" name="Graphic"/>"#,
+            r#"<a:graphic><a:graphicData uri="{}">{}</a:graphicData></a:graphic>"#,
+            r#"</wp:inline></w:drawing></w:r></w:p>"#,
+        ),
+        extent.0, extent.1, graphic.0, graphic.1,
+    )
+}
+
+/// A classic column chart part for the record: a title, a right legend, a category axis title, a
+/// value axis with scaling and major gridlines, two named series with stated colours and data
+/// labels.
+fn chart_record_part() -> Vec<u8> {
+    let series = |name: &str, colour: &str, values: &[&str]| {
+        let mut vals = String::new();
+        for (index, value) in values.iter().enumerate() {
+            vals.push_str(&format!(r#"<c:pt idx="{index}"><c:v>{value}</c:v></c:pt>"#));
+        }
+        format!(
+            concat!(
+                "<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>",
+                "<c:tx><c:strRef><c:f>Data!$B$1</c:f><c:strCache><c:ptCount val=\"1\"/>",
+                "<c:pt idx=\"0\"><c:v>{name}</c:v></c:pt></c:strCache></c:strRef></c:tx>",
+                "<c:spPr><a:solidFill><a:srgbClr val=\"{colour}\"/></a:solidFill></c:spPr>",
+                "<c:cat><c:strRef><c:f>Data!$A$2:$A$4</c:f><c:strCache><c:ptCount val=\"3\"/>",
+                "<c:pt idx=\"0\"><c:v>Jan</c:v></c:pt><c:pt idx=\"1\"><c:v>Feb</c:v></c:pt>",
+                "<c:pt idx=\"2\"><c:v>Mar</c:v></c:pt></c:strCache></c:strRef></c:cat>",
+                "<c:val><c:numRef><c:f>Data!$B$2:$B$4</c:f><c:numCache>",
+                "<c:formatCode>General</c:formatCode><c:ptCount val=\"3\"/>{vals}",
+                "</c:numCache></c:numRef></c:val>",
+                "<c:trendline><c:trendlineType val=\"linear\"/></c:trendline></c:ser>",
+            ),
+            name = name,
+            colour = colour,
+            vals = vals,
+        )
+    };
+    let part = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>"#,
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r>",
+            r#"<a:rPr lang="en-US" sz="1400" b="1"/><a:t>Quarterly sales</a:t></a:r></a:p>"#,
+            "</c:rich></c:tx><c:overlay val=\"0\"/></c:title>",
+            "<c:autoTitleDeleted val=\"0\"/><c:plotArea><c:layout/>",
+            "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>",
+            "<c:varyColors val=\"0\"/>{first}{second}",
+            "<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/>",
+            "<c:showCatName val=\"0\"/><c:showSerName val=\"0\"/><c:showPercent val=\"0\"/>",
+            "</c:dLbls><c:gapWidth val=\"150\"/><c:axId val=\"111\"/><c:axId val=\"222\"/>",
+            "</c:barChart>",
+            "<c:catAx><c:axId val=\"111\"/><c:scaling><c:orientation val=\"minMax\"/>",
+            "</c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/>",
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r>",
+            r#"<a:rPr lang="en-US" sz="1000"/><a:t>Month</a:t></a:r></a:p></c:rich></c:tx>"#,
+            "</c:title><c:crossAx val=\"222\"/><c:crosses val=\"autoZero\"/>",
+            "<c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/>",
+            "<c:noMultiLvlLbl val=\"0\"/></c:catAx>",
+            "<c:valAx><c:axId val=\"222\"/><c:scaling><c:orientation val=\"minMax\"/>",
+            "<c:max val=\"40\"/><c:min val=\"0\"/></c:scaling><c:delete val=\"0\"/>",
+            "<c:axPos val=\"l\"/><c:majorGridlines><c:spPr><a:ln w=\"6350\">",
+            "<a:solidFill><a:srgbClr val=\"D9D9D9\"/></a:solidFill></a:ln></c:spPr>",
+            "</c:majorGridlines>",
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r>",
+            r#"<a:rPr lang="en-US" sz="1000"/><a:t>USD</a:t></a:r></a:p></c:rich></c:tx>"#,
+            "</c:title><c:crossAx val=\"111\"/><c:crosses val=\"autoZero\"/>",
+            "<c:crossBetween val=\"between\"/><c:majorUnit val=\"10\"/></c:valAx>",
+            "</c:plotArea><c:legend><c:legendPos val=\"r\"/><c:overlay val=\"0\"/></c:legend>",
+            "<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart></c:chartSpace>",
+        ),
+        first = series("Revenue", "4472C4", &["10", "20", "30"]),
+        second = series("Cost", "ED7D31", &["8", "12", "16"]),
+    );
+    part.into_bytes()
+}
+
+/// The one-inch margin every Word chart record document states, in twips.
+const DOCX_CHART_MARGIN_TWIPS: u32 = 1440;
+/// The inline chart extent every Word chart record document states, in EMU.
+const DOCX_CHART_RECORD_EXTENT_EMU: (u32, u32) = (3_810_000, 2_540_000);
+
+/// The section every Word chart record document states: A4 with the one-inch margins the engine's
+/// default page states.
+fn docx_chart_section() -> String {
+    format!(
+        concat!(
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="{margin}" w:right="{margin}" w:bottom="{margin}" w:left="{margin}" "#,
+            r#"w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#,
+        ),
+        margin = DOCX_CHART_MARGIN_TWIPS,
+    )
+}
+
+/// The frame the Word chart record document gives its inline chart, in points from the page's
+/// top-left corner.
+pub fn docx_chart_record_frame() -> (f64, f64, f64, f64) {
+    let margin = f64::from(DOCX_CHART_MARGIN_TWIPS) / 20.0;
+    (
+        margin,
+        margin,
+        f64::from(DOCX_CHART_RECORD_EXTENT_EMU.0) / 12_700.0,
+        f64::from(DOCX_CHART_RECORD_EXTENT_EMU.1) / 12_700.0,
+    )
+}
+
+/// The styles part the Word chart records share: Calibri at 11 points as the document default.
+fn docx_chart_styles() -> String {
+    concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:docDefaults><w:rPrDefault><w:rPr>"#,
+        r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>"#,
+        r#"<w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#,
+    )
+    .to_string()
+}
+
+/// A Word document whose body is one inline chart (300 by 200 points at the top-left margin)
+/// followed by a paragraph.
+#[must_use]
+#[expect(
+    clippy::format_in_format_args,
+    reason = "the inline frame and the paragraph after it are built as their own pieces"
+)]
+pub fn docx_chart_record() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        format!(
+            "{}{}",
+            docx_inline_graphic(
+                DOCX_CHART_RECORD_EXTENT_EMU,
+                (
+                    "http://schemas.openxmlformats.org/drawingml/2006/chart",
+                    r#"<c:chart r:id="rId6"/>"#,
+                ),
+            ),
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/></w:rPr><w:t>After the chart</w:t></w:r></w:p>"#,
+        ),
+        docx_chart_section()
+    );
+    let rels = docx_rels(&[
+        ("rId6", "chart", "charts/chart1.xml"),
+        ("rId1", "styles", "styles.xml"),
+    ]);
+    let types = docx_content_types(
+        &[],
+        &[
+            ("/word/charts/chart1.xml", DOCX_CHART_TYPE),
+            ("/word/styles.xml", DOCX_STYLES_TYPE),
+        ],
+    );
+    let styles = docx_chart_styles();
+    let chart = chart_record_part();
+    docx_package_around(
+        &body,
+        DOCX_GRAPHIC_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/charts/chart1.xml", &chart),
+            ("word/styles.xml", styles.as_bytes()),
+        ],
+    )
+}
+
+/// A Word document whose inline chart's values live only in an attached workbook: every series
+/// carries a reference and no cached point.
+#[must_use]
+pub fn docx_chart_workbook_record() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        docx_inline_graphic(
+            DOCX_CHART_RECORD_EXTENT_EMU,
+            (
+                "http://schemas.openxmlformats.org/drawingml/2006/chart",
+                r#"<c:chart r:id="rId6"/>"#,
+            ),
+        ),
+        docx_chart_section()
+    );
+    let chart = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<c:externalData r:id="rId1"/><c:chart><c:plotArea><c:barChart>"#,
+        r#"<c:barDir val="col"/><c:grouping val="clustered"/>"#,
+        r#"<c:ser><c:idx val="0"/><c:order val="0"/>"#,
+        r#"<c:tx><c:strRef><c:f>Data!$B$1</c:f></c:strRef></c:tx>"#,
+        r#"<c:cat><c:strRef><c:f>Data!$A$2:$A$4</c:f></c:strRef></c:cat>"#,
+        r#"<c:val><c:numRef><c:f>Data!$B$2:$B$4</c:f></c:numRef></c:val></c:ser>"#,
+        r#"<c:axId val="111"/><c:axId val="222"/></c:barChart>"#,
+        r#"<c:catAx><c:axId val="111"/><c:crossAx val="222"/></c:catAx>"#,
+        r#"<c:valAx><c:axId val="222"/><c:crossAx val="111"/></c:valAx>"#,
+        r#"</c:plotArea></c:chart></c:chartSpace>"#,
+    );
+    let chart_rels = docx_rels(&[(
+        "rId1",
+        "package",
+        "../embeddings/Microsoft_Excel_Worksheet1.xlsx",
+    )]);
+    let embedded = xlsx_rich();
+    let rels = docx_rels(&[
+        ("rId6", "chart", "charts/chart1.xml"),
+        ("rId1", "styles", "styles.xml"),
+    ]);
+    let types = docx_content_types(
+        &[(
+            "xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )],
+        &[
+            ("/word/charts/chart1.xml", DOCX_CHART_TYPE),
+            ("/word/styles.xml", DOCX_STYLES_TYPE),
+        ],
+    );
+    let styles = docx_chart_styles();
+    docx_package_around(
+        &body,
+        DOCX_GRAPHIC_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/charts/chart1.xml", chart.as_bytes()),
+            ("word/charts/_rels/chart1.xml.rels", chart_rels.as_bytes()),
+            ("word/embeddings/Microsoft_Excel_Worksheet1.xlsx", &embedded),
+            ("word/styles.xml", styles.as_bytes()),
+        ],
+    )
+}
+
+/// A Word document whose inline chart part cannot be read: the part is not a chart space.
+#[must_use]
+#[expect(
+    clippy::format_in_format_args,
+    reason = "the inline frame and the paragraph after it are built as their own pieces"
+)]
+pub fn docx_chart_unreadable_record() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        format!(
+            "{}{}",
+            docx_inline_graphic(
+                DOCX_CHART_RECORD_EXTENT_EMU,
+                (
+                    "http://schemas.openxmlformats.org/drawingml/2006/chart",
+                    r#"<c:chart r:id="rId6"/>"#,
+                ),
+            ),
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/></w:rPr><w:t>Unreadable chart</w:t></w:r></w:p>"#,
+        ),
+        docx_chart_section()
+    );
+    let rels = docx_rels(&[
+        ("rId6", "chart", "charts/chart1.xml"),
+        ("rId1", "styles", "styles.xml"),
+    ]);
+    let types = docx_content_types(
+        &[],
+        &[
+            ("/word/charts/chart1.xml", DOCX_CHART_TYPE),
+            ("/word/styles.xml", DOCX_STYLES_TYPE),
+        ],
+    );
+    let styles = docx_chart_styles();
+    docx_package_around(
+        &body,
+        DOCX_GRAPHIC_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/charts/chart1.xml", b"<chart/>"),
+            ("word/styles.xml", styles.as_bytes()),
+        ],
+    )
+}
+
+/// A Word document whose inline chart is an extended `chartEx` part.
+#[must_use]
+#[expect(
+    clippy::format_in_format_args,
+    reason = "the inline frame and the paragraph after it are built as their own pieces"
+)]
+pub fn docx_chart_extended_record() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        format!(
+            "{}{}",
+            docx_inline_graphic(
+                DOCX_CHART_RECORD_EXTENT_EMU,
+                (
+                    "http://schemas.microsoft.com/office/drawing/2014/chartex",
+                    r#"<cx:chart r:id="rId6"/>"#,
+                ),
+            ),
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/></w:rPr><w:t>Extended chart</w:t></w:r></w:p>"#,
+        ),
+        docx_chart_section()
+    );
+    let rels = docx_rels(&[
+        (
+            "rId6",
+            "http://schemas.microsoft.com/office/2014/relationships/chartEx",
+            "charts/chartEx1.xml",
+        ),
+        ("rId1", "styles", "styles.xml"),
+    ]);
+    let types = docx_content_types(
+        &[],
+        &[
+            (
+                "/word/charts/chartEx1.xml",
+                "application/vnd.ms-office.chartex+xml",
+            ),
+            ("/word/styles.xml", DOCX_STYLES_TYPE),
+        ],
+    );
+    let styles = docx_chart_styles();
+    let chart = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">"#,
+        r#"<cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:f>Data!$A$2:$A$4</cx:f>"#,
+        r#"</cx:strDim><cx:numDim type="val"><cx:f>Data!$B$2:$B$4</cx:f></cx:numDim></cx:data>"#,
+        r#"</cx:chartData></cx:chartSpace>"#,
+    );
+    docx_package_around(
+        &body,
+        DOCX_GRAPHIC_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/charts/chartEx1.xml", chart.as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+        ],
+    )
+}
+
+const XLSX_CHART_SHEET_MARGIN_IN: &str = "0.5";
+const XLSX_CHART_SHEET_PAPER_SIZE: &str = "9";
+const XLSX_CHART_SHEET_ORIENTATION: &str = "landscape";
+
+/// The frame the chart-sheet record document gives its chart, in points from the page's top-left
+/// corner: the stated paper less the stated margins.
+pub fn xlsx_chart_sheet_record_frame() -> (f64, f64, f64, f64) {
+    let page = &crate::vocabulary::vocabulary().page;
+    let margin = XLSX_CHART_SHEET_MARGIN_IN
+        .parse::<f64>()
+        .expect("the fixture states a numeric margin")
+        * 72.0;
+    let (width, height) = if XLSX_CHART_SHEET_ORIENTATION == "landscape" {
+        (page.height_pt, page.width_pt)
+    } else {
+        (page.width_pt, page.height_pt)
+    };
+    (margin, margin, width - 2.0 * margin, height - 2.0 * margin)
+}
+
+/// A workbook with one data sheet and one chart sheet: the chart sheet states A4 landscape with
+/// half-inch margins and draws a classic column chart over its printable area.
+#[must_use]
+pub fn xlsx_chart_sheet_record() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Chart1" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "chartsheet", "chartsheets/sheet1.xml"),
+        ("rId3", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/chartsheets/sheet1.xml", XLSX_CHARTSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/charts/chart1.xml", XLSX_CHART_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    let data = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Month</t></is></c>"#,
+        r#"<c r="B1" t="inlineStr"><is><t>Revenue</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>Jan</t></is></c><c r="B2"><v>10</v></c></row>"#,
+        r#"<row r="3"><c r="A3" t="inlineStr"><is><t>Feb</t></is></c><c r="B3"><v>20</v></c></row>"#,
+        r#"<row r="4"><c r="A4" t="inlineStr"><is><t>Mar</t></is></c><c r="B4"><v>30</v></c></row>"#,
+        r#"<row r="5"><c r="A5" t="inlineStr"><is><t>Total</t></is></c>"#,
+        r#"<c r="B5"><f>SUM(B2:B4)</f><v>60</v></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>"#,
+        r#"<pageSetup paperSize="9" orientation="portrait"/></worksheet>"#,
+    );
+    let chartsheet = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+            r#"<sheetPr/><sheetViews><sheetView workbookViewId="0"/></sheetViews>"#,
+            r#"<pageMargins left="{margin}" right="{margin}" top="{margin}" bottom="{margin}" header="0.3" footer="0.3"/>"#,
+            r#"<pageSetup paperSize="{paper}" orientation="{orientation}"/>"#,
+            r#"<drawing r:id="rId1"/></chartsheet>"#,
+        ),
+        margin = XLSX_CHART_SHEET_MARGIN_IN,
+        paper = XLSX_CHART_SHEET_PAPER_SIZE,
+        orientation = XLSX_CHART_SHEET_ORIENTATION,
+    );
+    let chartsheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let drawing = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="3600000" cy="2400000"/>"#,
+        r#"<xdr:graphicFrame><xdr:nvGraphicFramePr>"#,
+        r#"<xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>"#,
+        r#"<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="3600000" cy="2400000"/></xdr:xfrm>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">"#,
+        r#"<c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame>"#,
+        r#"<xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#,
+    );
+    let drawing_rels = xlsx_rels(&[("rId1", "chart", "../charts/chart1.xml")]);
+    let chart = chart_record_part();
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/chartsheets/sheet1.xml", chartsheet.as_bytes()),
+            (
+                "xl/chartsheets/_rels/sheet1.xml.rels",
+                chartsheet_rels.as_bytes(),
+            ),
+            ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing_rels.as_bytes(),
+            ),
+            ("xl/charts/chart1.xml", &chart),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A plain filled rectangle the record fixtures draw beside their graphic: a mark both the reference
+/// and the engine draw alike, so the page carries ink even where the reference does not draw the
+/// graphic itself.
+const PPTX_RECORD_BAR: &str = concat!(
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Bar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="1270000" y="3175000"/><a:ext cx="2540000" cy="635000"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+    r#"<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></p:spPr></p:sp>"#,
+);
+
+/// The cached drawing part of a SmartArt diagram: two rounded rectangles with their labels.
+const PPTX_DIAGRAM_DRAWING: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" "#,
+    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree>"#,
+    r#"<dsp:sp modelId="{1}"><dsp:nvSpPr><dsp:cNvPr id="1" name="Shape 1"/>"#,
+    r#"<dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>"#,
+    r#"<a:xfrm><a:off x="127000" y="127000"/><a:ext cx="1524000" cy="889000"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>"#,
+    r#"<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>"#,
+    r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="2F5597"/></a:solidFill></a:ln>"#,
+    r#"</dsp:spPr><dsp:style><a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef>"#,
+    r#"<a:fillRef idx="2"><a:schemeClr val="accent1"/></a:fillRef>"#,
+    r#"<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>"#,
+    r#"<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></dsp:style>"#,
+    r#"<dsp:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/>"#,
+    r#"<a:r><a:rPr lang="en-US" sz="1400" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/>"#,
+    r#"</a:solidFill></a:rPr><a:t>North</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#,
+    r#"<dsp:sp modelId="{2}"><dsp:nvSpPr><dsp:cNvPr id="2" name="Shape 2"/>"#,
+    r#"<dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>"#,
+    r#"<a:xfrm><a:off x="1905000" y="127000"/><a:ext cx="1524000" cy="889000"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>"#,
+    r#"<a:solidFill><a:srgbClr val="ED7D31"/></a:solidFill>"#,
+    r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="AE5A21"/></a:solidFill></a:ln>"#,
+    r#"</dsp:spPr><dsp:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/>"#,
+    r#"<a:r><a:rPr lang="en-US" sz="1400" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/>"#,
+    r#"</a:solidFill></a:rPr><a:t>South</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#,
+    r#"</dsp:spTree></dsp:drawing>"#,
+);
+
+/// A deck whose one slide holds a SmartArt diagram whose data part names the cached drawing, or
+/// whose data part carries no drawing when `cached` is false.
+fn pptx_diagram_record_deck(cached: bool) -> Vec<u8> {
+    let slide = PptxSlide::new(pptx_slide(&format!(
+        "{}{}",
+        PPTX_RECORD_BAR,
+        pptx_diagram_frame("rId3"),
+    )))
+    .with_rels(pptx_rel("rId3", "diagramData", "../diagrams/data1.xml"));
+    let data = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<dgm:ptLst><dgm:pt modelId="{1}" type="node"><dgm:t><a:p><a:r><a:t>North</a:t>"#,
+        r#"</a:r></a:p></dgm:t></dgm:pt><dgm:pt modelId="{2}" type="node"><dgm:t><a:p><a:r>"#,
+        r#"<a:t>South</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
+    );
+    let data_rels = pptx_rels_of(&[(
+        "rId1",
+        "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing",
+        "drawing1.xml",
+    )]);
+    let drawing = PPTX_DIAGRAM_DRAWING;
+    let mut types = String::from(
+        r#"<Override PartName="/ppt/diagrams/data1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml"/>"#,
+    );
+    let mut parts: Vec<(&str, &[u8])> = vec![("ppt/diagrams/data1.xml", data.as_bytes())];
+    if cached {
+        types.push_str(
+            r#"<Override PartName="/ppt/diagrams/drawing1.xml" ContentType="application/vnd.ms-office.drawingml.diagramDrawing+xml"/>"#,
+        );
+        parts.push(("ppt/diagrams/_rels/data1.xml.rels", data_rels.as_bytes()));
+        parts.push(("ppt/diagrams/drawing1.xml", drawing.as_bytes()));
+    }
+    pptx_deck(&[slide], "", &types, &parts)
+}
+
+/// A deck whose one slide holds a SmartArt diagram with a cached drawing.
+#[must_use]
+pub fn pptx_diagram_record() -> Vec<u8> {
+    pptx_diagram_record_deck(true)
+}
+
+/// A deck whose one slide holds a SmartArt diagram with no cached drawing.
+#[must_use]
+pub fn pptx_diagram_no_cache_record() -> Vec<u8> {
+    pptx_diagram_record_deck(false)
+}
+
+/// A deck whose one slide holds a 3-D model wrapped in alternate content: the choice names the
+/// model and its raster poster, the fallback a picture of the model's rendering.
+#[must_use]
+pub fn pptx_model_record() -> Vec<u8> {
+    let model = concat!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+        r#"xmlns:am3d="http://schemas.microsoft.com/office/drawing/2017/model3d">"#,
+        r#"<mc:Choice Requires="am3d"><p:graphicFrame>"#,
+        r#"<p:nvGraphicFramePr><p:cNvPr id="10" name="3D Model 1"/>"#,
+        r#"<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>"#,
+        r#"<p:xfrm><a:off x="1270000" y="635000"/><a:ext cx="2540000" cy="1905000"/></p:xfrm>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2017/model3d">"#,
+        r#"<am3d:model3d r:embed="rIdModel"><am3d:raster rName="Office3DRenderer" rVer="16.0">"#,
+        r#"<am3d:blip r:embed="rIdPoster"/></am3d:raster></am3d:model3d>"#,
+        r#"</a:graphicData></a:graphic></p:graphicFrame></mc:Choice>"#,
+        r#"<mc:Fallback><p:pic>"#,
+        r#"<p:nvPicPr><p:cNvPr id="11" name="3D Model Fallback"/>"#,
+        r#"<p:cNvPicPr/><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rIdFallback"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="1270000" y="635000"/>"#,
+        r#"<a:ext cx="2540000" cy="1905000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+        r#"</mc:Fallback></mc:AlternateContent>"#,
+    );
+    let slide = PptxSlide::new(pptx_slide(model)).with_rels(format!(
+        "{}{}{}",
+        pptx_rel(
+            "rIdModel",
+            "http://schemas.microsoft.com/office/2017/06/relationships/model3d",
+            "../media/model1.glb",
+        ),
+        pptx_rel("rIdPoster", "image", "../media/poster.png"),
+        pptx_rel("rIdFallback", "image", "../media/fallback.png"),
+    ));
+    let types = concat!(
+        r#"<Override PartName="/ppt/media/model1.glb" ContentType="model/gltf-binary"/>"#,
+        r#"<Override PartName="/ppt/media/poster.png" ContentType="image/png"/>"#,
+        r#"<Override PartName="/ppt/media/fallback.png" ContentType="image/png"/>"#,
+    );
+    pptx_deck(
+        &[slide],
+        "",
+        types,
+        &[
+            ("ppt/media/model1.glb", b"glTF model bytes"),
+            ("ppt/media/poster.png", &png()),
+            ("ppt/media/fallback.png", &png()),
+        ],
+    )
+}
+
+/// A deck whose one slide holds an embedded object whose preview is a picture.
+#[must_use]
+pub fn pptx_object_preview_record() -> Vec<u8> {
+    let frame = concat!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr>"#,
+        r#"<p:cNvPr id="10" name="Object 1"/><p:cNvGraphicFramePr/><p:nvPr/>"#,
+        r#"</p:nvGraphicFramePr><p:xfrm><a:off x="1270000" y="635000"/>"#,
+        r#"<a:ext cx="2540000" cy="1905000"/></p:xfrm>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">"#,
+        r#"<p:oleObj r:id="rIdObj" progId="Excel.Sheet.12" name="Sheet1"><p:embed/>"#,
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="11" name="Object Preview"/>"#,
+        r#"<p:cNvPicPr/><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rIdImg"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="1270000" y="635000"/>"#,
+        r#"<a:ext cx="2540000" cy="1905000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+        r#"</p:oleObj></a:graphicData></a:graphic></p:graphicFrame>"#,
+    );
+    let slide = PptxSlide::new(pptx_slide(frame)).with_rels(format!(
+        "{}{}",
+        pptx_rel("rIdObj", "oleObject", "../embeddings/oleObject1.bin"),
+        pptx_rel("rIdImg", "image", "../media/preview.png"),
+    ));
+    let types = concat!(
+        r#"<Override PartName="/ppt/embeddings/oleObject1.bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>"#,
+        r#"<Override PartName="/ppt/media/preview.png" ContentType="image/png"/>"#,
+    );
+    pptx_deck(
+        &[slide],
+        "",
+        types,
+        &[
+            (
+                "ppt/embeddings/oleObject1.bin",
+                b"an embedded object's bytes",
+            ),
+            ("ppt/media/preview.png", &png()),
+        ],
+    )
+}
+
+/// A deck whose one slide holds an ink drawing wrapped in alternate content: the choice names the
+/// ink content part, the fallback a still picture of it.
+#[must_use]
+pub fn pptx_ink_record() -> Vec<u8> {
+    let ink = concat!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">"#,
+        r#"<mc:Choice Requires="p14"><p:contentPart "#,
+        r#"xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" "#,
+        r#"r:id="rIdInk" p14:bwMode="auto"/></mc:Choice>"#,
+        r#"<mc:Fallback><p:pic><p:nvPicPr>"#,
+        r#"<p:cNvPr id="10" name="Ink 1"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rIdStill"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="1270000" y="635000"/>"#,
+        r#"<a:ext cx="2540000" cy="1905000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+        r#"</mc:Fallback></mc:AlternateContent>"#,
+    );
+    let slide = PptxSlide::new(pptx_slide(&format!("{PPTX_RECORD_BAR}{ink}"))).with_rels(format!(
+        "{}{}",
+        pptx_rel(
+            "rIdInk",
+            "http://schemas.microsoft.com/office/2016/09/relationships/ink",
+            "../ink/ink1.xml",
+        ),
+        pptx_rel("rIdStill", "image", "../media/ink.png"),
+    ));
+    let types = concat!(
+        r#"<Override PartName="/ppt/ink/ink1.xml" ContentType="application/inkml+xml"/>"#,
+        r#"<Override PartName="/ppt/media/ink.png" ContentType="image/png"/>"#,
+    );
+    let inkml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<inkml:ink xmlns:inkml="http://www.w3.org/2003/InkML"><inkml:traceGroup/></inkml:ink>"#,
+    );
+    pptx_deck(
+        &[slide],
+        "",
+        types,
+        &[
+            ("ppt/ink/ink1.xml", inkml.as_bytes()),
+            ("ppt/media/ink.png", &png()),
+        ],
+    )
+}
+
+/// A deck whose one slide holds an embedded media frame whose still picture is a picture.
+#[must_use]
+pub fn pptx_media_frame_record() -> Vec<u8> {
+    let picture = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="10" name="Media 1"/>"#,
+        r#"<p:cNvPicPr/><p:nvPr><p14:media "#,
+        r#"xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" "#,
+        r#"r:embed="rIdMedia"/></p:nvPr></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rIdStill"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="1270000" y="635000"/>"#,
+        r#"<a:ext cx="2540000" cy="1905000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    let slide = PptxSlide::new(pptx_slide(picture)).with_rels(format!(
+        "{}{}",
+        pptx_rel("rIdMedia", "video", "../media/video1.mp4"),
+        pptx_rel("rIdStill", "image", "../media/still.png"),
+    ));
+    let types = concat!(
+        r#"<Override PartName="/ppt/media/video1.mp4" ContentType="video/mp4"/>"#,
+        r#"<Override PartName="/ppt/media/still.png" ContentType="image/png"/>"#,
+    );
+    pptx_deck(
+        &[slide],
+        "",
+        types,
+        &[
+            ("ppt/media/video1.mp4", b"video bytes"),
+            ("ppt/media/still.png", &png()),
+        ],
+    )
+}
+
+/// A deck with two embedded objects carrying no preview picture: one states its kind, the other
+/// states none.
+#[must_use]
+pub fn pptx_objects_named_record() -> Vec<u8> {
+    let frame = |id: u32, rel: &str, kind: &str, y: u32| {
+        format!(
+            concat!(
+                r#"<p:graphicFrame><p:nvGraphicFramePr>"#,
+                r#"<p:cNvPr id="{id}" name="Object {id}"/><p:cNvGraphicFramePr/><p:nvPr/>"#,
+                r#"</p:nvGraphicFramePr><p:xfrm><a:off x="1270000" y="{y}"/>"#,
+                r#"<a:ext cx="2540000" cy="1270000"/></p:xfrm>"#,
+                r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">"#,
+                r#"<p:oleObj r:id="{rel}" {kind} name="Object {id}"><p:embed/></p:oleObj>"#,
+                r#"</a:graphicData></a:graphic></p:graphicFrame>"#,
+            ),
+            id = id,
+            y = y,
+            rel = rel,
+            kind = kind,
+        )
+    };
+    let shapes = format!(
+        "{}{}",
+        frame(10, "rIdObj1", r#"progId="Excel.Sheet.12""#, 635_000),
+        frame(11, "rIdObj2", "", 2_540_000),
+    );
+    let slide = PptxSlide::new(pptx_slide(&shapes)).with_rels(format!(
+        "{}{}",
+        pptx_rel("rIdObj1", "oleObject", "../embeddings/oleObject1.bin"),
+        pptx_rel("rIdObj2", "oleObject", "../embeddings/oleObject2.bin"),
+    ));
+    let types = concat!(
+        r#"<Override PartName="/ppt/embeddings/oleObject1.bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>"#,
+        r#"<Override PartName="/ppt/embeddings/oleObject2.bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>"#,
+    );
+    pptx_deck(
+        &[slide],
+        "",
+        types,
+        &[
+            ("ppt/embeddings/oleObject1.bin", b"first object's bytes"),
+            ("ppt/embeddings/oleObject2.bin", b"second object's bytes"),
         ],
     )
 }

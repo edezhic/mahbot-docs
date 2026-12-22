@@ -885,6 +885,8 @@ fn own_entry(id: &str) -> crate::oracle::record::DocumentRecord {
                 page: u32::try_from(page.number).expect("a page number"),
                 width_pt: page.width_pt,
                 height_pt: page.height_pt,
+                kind: None,
+                chart_frame: None,
                 faces: page.faces,
                 lines: page_marks
                     .lines

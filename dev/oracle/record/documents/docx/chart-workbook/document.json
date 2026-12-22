@@ -1,0 +1,248 @@
+{
+  "shape": "sha256-39f83ba38d1f7ed74de7b4f365f8011c66a654caad9a8404ce9e0af2f1495a2e",
+  "id": "docx/chart-workbook",
+  "format": "docx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-77413b2e51c3cbc1d9d93bc17eace8d624153d6aaaef4e786727fc423f6d66f9",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-197a0912c1f084dd368714975377592f714ca0713e5a62fd3955f30e664c471f"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "LiberationSans"
+        ],
+        "lines": [
+          {
+            "text": "12",
+            "runs": [
+              {
+                "text": "12",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 78.36,
+            "y_pt": 85.342,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 10.958,
+            "order": 7
+          },
+          {
+            "text": "10",
+            "runs": [
+              {
+                "text": "10",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 78.36,
+            "y_pt": 115.322,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 10.958,
+            "order": 6
+          },
+          {
+            "text": "8",
+            "runs": [
+              {
+                "text": "8",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 83.788,
+            "y_pt": 145.331,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 5.564,
+            "order": 5
+          },
+          {
+            "text": "6",
+            "runs": [
+              {
+                "text": "6",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 83.788,
+            "y_pt": 175.312,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 5.564,
+            "order": 4
+          },
+          {
+            "text": "4",
+            "runs": [
+              {
+                "text": "4",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 83.788,
+            "y_pt": 205.321,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 5.564,
+            "order": 3
+          },
+          {
+            "text": "2",
+            "runs": [
+              {
+                "text": "2",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 83.788,
+            "y_pt": 235.302,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 5.564,
+            "order": 2
+          },
+          {
+            "text": "0",
+            "runs": [
+              {
+                "text": "0",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 83.788,
+            "y_pt": 265.311,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 5.564,
+            "order": 1
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 221.95,
+                  "y_pt": 271.551
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.35,
+                  "y_pt": 271.551
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.35,
+                  "y_pt": 72.351
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 371.55,
+                  "y_pt": 72.351
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 371.55,
+                  "y_pt": 271.551
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 221.95,
+                  "y_pt": 271.551
+                }
+              }
+            ],
+            "width_pt": 0.735,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 0
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's styles",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "LiberationSans"
+    ],
+    "metric_compatible": [],
+    "not_metric_compatible": [
+      {
+        "face": "Liberation Sans",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      }
+    ],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [],
+  "engine_computed": [],
+  "not_shown": []
+}

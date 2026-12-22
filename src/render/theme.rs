@@ -166,7 +166,7 @@ impl Theme {
 /// A deck rarely states a colour of its own: a shape states `a:schemeClr val="tx1"` and the scheme —
 /// through the master's colour map — decides what that is. A slot the theme states no colour for is
 /// absent, so a colour the deck cannot resolve stays unresolved rather than becoming an invented one.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Palette {
     scheme: colour::Scheme,
 }

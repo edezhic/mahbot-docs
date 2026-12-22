@@ -2600,6 +2600,68 @@ pub const DOCX_SCRIPT_FACE: Document = Document {
     build: build::docx_script_face,
 };
 
+/// A Word document drawing a classic column chart with a title, legend, axes, gridlines, data
+/// labels and two named series, in an inline frame that takes its stated space in the flow.
+pub const CHART_FRAME_DOCX: Document = Document {
+    name: "chart-frame.docx",
+    build: build::docx_chart_record,
+};
+/// A Word document whose inline chart's values live only in its attached workbook.
+pub const CHART_WORKBOOK_DOCX: Document = Document {
+    name: "chart-workbook.docx",
+    build: build::docx_chart_workbook_record,
+};
+/// A Word document whose inline chart part cannot be read.
+pub const CHART_UNREADABLE_DOCX: Document = Document {
+    name: "chart-unreadable.docx",
+    build: build::docx_chart_unreadable_record,
+};
+/// A Word document whose inline chart is an extended `chartEx` kind.
+pub const CHART_EXTENDED_DOCX: Document = Document {
+    name: "chart-extended.docx",
+    build: build::docx_chart_extended_record,
+};
+/// A workbook whose chart sheet is a page drawing a classic column chart.
+pub const CHART_SHEET_XLSX: Document = Document {
+    name: "chart-sheet.xlsx",
+    build: build::xlsx_chart_sheet_record,
+};
+/// A deck whose SmartArt diagram carries a cached drawing.
+pub const DIAGRAM_CACHED_PPTX: Document = Document {
+    name: "diagram-cached.pptx",
+    build: build::pptx_diagram_record,
+};
+/// A deck whose SmartArt diagram carries no cached drawing.
+pub const DIAGRAM_NO_CACHE_PPTX: Document = Document {
+    name: "diagram-no-cache.pptx",
+    build: build::pptx_diagram_no_cache_record,
+};
+/// A deck holding a 3-D model with a fallback picture.
+pub const MODEL_PPTX: Document = Document {
+    name: "model.pptx",
+    build: build::pptx_model_record,
+};
+/// A deck holding an embedded object with a preview picture.
+pub const OBJECT_PREVIEW_PPTX: Document = Document {
+    name: "object-preview.pptx",
+    build: build::pptx_object_preview_record,
+};
+/// A deck holding an ink drawing with a still picture.
+pub const INK_PPTX: Document = Document {
+    name: "ink.pptx",
+    build: build::pptx_ink_record,
+};
+/// A deck holding an embedded media frame with a still picture.
+pub const MEDIA_FRAME_PPTX: Document = Document {
+    name: "media-frame.pptx",
+    build: build::pptx_media_frame_record,
+};
+/// A deck holding two embedded objects with no preview: one states its kind, the other none.
+pub const OBJECTS_NAMED_PPTX: Document = Document {
+    name: "objects-named.pptx",
+    build: build::pptx_objects_named_record,
+};
+
 /// The documents the rendering tests render.
 #[must_use]
 pub fn render_documents() -> Vec<Document> {
@@ -2720,6 +2782,18 @@ pub fn render_documents() -> Vec<Document> {
         COMMENT_THREAD_DOCX,
         COMMENT_CELL_XLSX,
         COMMENT_SLIDE_PPTX,
+        CHART_FRAME_DOCX,
+        CHART_WORKBOOK_DOCX,
+        CHART_UNREADABLE_DOCX,
+        CHART_EXTENDED_DOCX,
+        CHART_SHEET_XLSX,
+        DIAGRAM_CACHED_PPTX,
+        DIAGRAM_NO_CACHE_PPTX,
+        MODEL_PPTX,
+        OBJECT_PREVIEW_PPTX,
+        INK_PPTX,
+        MEDIA_FRAME_PPTX,
+        OBJECTS_NAMED_PPTX,
     ]
 }
 

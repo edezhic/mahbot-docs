@@ -653,9 +653,15 @@ pub(crate) struct ShapePaint {
 }
 
 impl ShapePaint {
-    /// Whether the shape states any paint at all: a fill, an outline or an effect.
+    /// Whether the shape states any paint at all: a fill, an outline or an effect. This is the
+    /// loss-naming test — an effect-only shape draws no path but is still named as not drawn.
     pub(crate) fn paints(&self) -> bool {
         !matches!(self.fill, Fill::None) || self.stroke.is_some() || !self.effects.is_empty()
+    }
+    /// Whether the shape states a fill or an outline a page draws; an effect alone draws no path,
+    /// so it does not make a branch drawable.
+    pub(crate) fn draws_path(&self) -> bool {
+        !matches!(self.fill, Fill::None) || self.stroke.is_some()
     }
 }
 

@@ -15,17 +15,25 @@ use strum::{EnumCount, EnumIter, IntoEnumIterator};
 
 /// One kind of content a document holds and an engine half did not show. The variants' order is the
 /// report's order — structure first, embedded media after it, undelivered pages last.
-#[derive(Clone, Copy, Debug, EnumCount, EnumIter)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumCount, EnumIter)]
 pub(crate) enum UnshownKind {
-    /// A chart part the package holds, counted once from the part at document level.
+    /// A chart the half did not show or draw: a reading counts the part at document level, a
+    /// renderer names it on the page that holds it or at document level when no page places it.
     Chart,
     /// A sheet that is one chart over a whole tab, whose chart the reading did not describe.
     ChartSheet,
-    /// A SmartArt diagram the document holds, counted once at document level.
+    /// A SmartArt diagram the half did not show or draw: a reading counts the part at document
+    /// level, a renderer names it on the page that holds it.
     Diagram,
-    /// A part a package embeds as an object, counted once from the part: the object is the loss, not
-    /// the preview its frame carries.
+    /// A part a package embeds as an object: a reading counts the part at document level, a
+    /// renderer names the object on the page that holds its frame.
     Object,
+    /// A three-dimensional model the document holds, named once while its still picture is drawn.
+    Model,
+    /// An ink drawing the document holds, named once while its still picture is drawn.
+    Ink,
+    /// An embedded media frame the document holds, named once while its still picture is drawn.
+    MediaFrame,
     /// An embedded vector drawing among a package's media or pictures, counted once from the part at
     /// document level.
     Drawing,
@@ -100,12 +108,12 @@ impl UnshownKind {
         let marks = &crate::vocabulary::vocabulary().marks;
         match self {
             Self::Chart => Words::Both(marks.get("unshown_chart"), "render_unshown_chart"),
-            Self::ChartSheet => Words::Both(
-                marks.get("unshown_chart_sheet"),
-                "render_unshown_chart_sheet",
-            ),
+            Self::ChartSheet => Words::Reading(marks.get("unshown_chart_sheet")),
             Self::Diagram => Words::Both(marks.get("unshown_diagram"), "render_unshown_diagram"),
             Self::Object => Words::Both(marks.get("unshown_object"), "render_unshown_object"),
+            Self::Model => Words::Render("render_unshown_model"),
+            Self::Ink => Words::Render("render_unshown_ink"),
+            Self::MediaFrame => Words::Render("render_unshown_media_frame"),
             Self::Drawing => Words::Both(marks.get("unshown_drawing"), "render_unshown_drawing"),
             Self::MissingPart => Words::Render("render_unshown_missing_part"),
             Self::Video => Words::Both(marks.get("unshown_video"), "render_unshown_video"),

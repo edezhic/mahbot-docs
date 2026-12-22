@@ -1,0 +1,1069 @@
+{
+  "shape": "sha256-d675dc30d4c57b04208f5686427989387d81a2cfc47bdce927a1acff03778d7b",
+  "id": "xlsx/chart-sheet",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-6577145381d87bb96ea19b24a3327ca6649391ba63585726b973fde63f901922",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-c57217a326232af00aa6533a3ef1c485643b68747f58fc6b1b36205e799cb125"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "Month Revenue",
+            "runs": [
+              {
+                "text": "Month Revenue",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 36.992,
+            "y_pt": 45.979,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 86.064,
+            "order": 0
+          },
+          {
+            "text": "Jan 10",
+            "runs": [
+              {
+                "text": "Jan 10",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 36.992,
+            "y_pt": 59.755,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 92.371,
+            "order": 2
+          },
+          {
+            "text": "Feb 20",
+            "runs": [
+              {
+                "text": "Feb 20",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 36.992,
+            "y_pt": 73.532,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 92.371,
+            "order": 4
+          },
+          {
+            "text": "Mar 30",
+            "runs": [
+              {
+                "text": "Mar 30",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 36.992,
+            "y_pt": 87.308,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 92.371,
+            "order": 6
+          },
+          {
+            "text": "Total 60",
+            "runs": [
+              {
+                "text": "Total 60",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 36.992,
+            "y_pt": 101.084,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 92.371,
+            "order": 8
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": []
+      },
+      {
+        "page": 2,
+        "width_pt": 841.89,
+        "height_pt": 595.304,
+        "kind": "chart",
+        "chart_frame": {
+          "x_pt": 36.0,
+          "y_pt": 36.0,
+          "width_pt": 769.89,
+          "height_pt": 523.28
+        },
+        "faces": [
+          "LiberationSans",
+          "LiberationSans-Bold"
+        ],
+        "lines": [
+          {
+            "text": "Quarterly sales",
+            "runs": [
+              {
+                "text": "Quarterly sales",
+                "face": "LiberationSans-Bold"
+              }
+            ],
+            "x_pt": 126.367,
+            "y_pt": 60.248,
+            "size_pt": 13.89,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 102.271,
+            "order": 30
+          },
+          {
+            "text": "40",
+            "runs": [
+              {
+                "text": "40",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 73.191,
+            "y_pt": 79.587,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 10.958,
+            "order": 19
+          },
+          {
+            "text": "3030",
+            "runs": [
+              {
+                "text": "3030",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 171.458,
+            "y_pt": 95.171,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 21.362,
+            "order": 22
+          },
+          {
+            "text": "30",
+            "runs": [
+              {
+                "text": "30",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 73.191,
+            "y_pt": 103.613,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 10.958,
+            "order": 18
+          },
+          {
+            "text": "f(x) = 10 xf(x) = 10 x Revenue",
+            "runs": [
+              {
+                "text": "f(x) = 10 xf(x) = 10 x Revenue",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 116.36,
+            "y_pt": 112.732,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 157.321,
+            "order": 26
+          },
+          {
+            "text": "2020",
+            "runs": [
+              {
+                "text": "2020",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 135.075,
+            "y_pt": 119.197,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 21.333,
+            "order": 21
+          },
+          {
+            "text": "D 20 R² = 1R² = 1 Linear (Revenue)",
+            "runs": [
+              {
+                "text": "D ",
+                "face": "LiberationSans-Bold"
+              },
+              {
+                "text": "20 R² = 1R² = 1 Linear (Revenue)",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 61.714,
+            "y_pt": 126.791,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 248.104,
+            "order": 17
+          },
+          {
+            "text": "S",
+            "runs": [
+              {
+                "text": "S",
+                "face": "LiberationSans-Bold"
+              }
+            ],
+            "x_pt": 61.714,
+            "y_pt": 133.821,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 0.0,
+            "order": 39
+          },
+          {
+            "text": "U 1010 Revenue",
+            "runs": [
+              {
+                "text": "U ",
+                "face": "LiberationSans-Bold"
+              },
+              {
+                "text": "1010 Revenue",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 61.714,
+            "y_pt": 140.851,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 211.967,
+            "order": 20
+          },
+          {
+            "text": "10 Linear (Revenue)",
+            "runs": [
+              {
+                "text": "10 Linear (Revenue)",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 73.191,
+            "y_pt": 154.911,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 236.627,
+            "order": 16
+          },
+          {
+            "text": "0",
+            "runs": [
+              {
+                "text": "0",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 78.619,
+            "y_pt": 175.689,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 5.564,
+            "order": 15
+          },
+          {
+            "text": "Jan Feb Mar",
+            "runs": [
+              {
+                "text": "Jan Feb Mar",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 101.433,
+            "y_pt": 188.309,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 89.09,
+            "order": 12
+          },
+          {
+            "text": "Month",
+            "runs": [
+              {
+                "text": "Month",
+                "face": "LiberationSans-Bold"
+              }
+            ],
+            "x_pt": 122.155,
+            "y_pt": 206.942,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 29.302,
+            "order": 37
+          }
+        ],
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 98.872,
+            "y_pt": 148.253,
+            "width_pt": 10.404,
+            "height_pt": 24.038,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 98.872,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 109.276,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 109.276,
+                  "y_pt": 148.253
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 98.872,
+                  "y_pt": 148.253
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 98.872,
+                  "y_pt": 172.291
+                }
+              }
+            ],
+            "order": 6
+          },
+          {
+            "x_pt": 135.298,
+            "y_pt": 124.215,
+            "width_pt": 10.403,
+            "height_pt": 48.076,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 135.298,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 145.701,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 145.701,
+                  "y_pt": 124.215
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 135.298,
+                  "y_pt": 124.215
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 135.298,
+                  "y_pt": 172.291
+                }
+              }
+            ],
+            "order": 7
+          },
+          {
+            "x_pt": 171.666,
+            "y_pt": 100.206,
+            "width_pt": 10.403,
+            "height_pt": 72.085,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 171.666,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 182.069,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 182.069,
+                  "y_pt": 100.206
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 171.666,
+                  "y_pt": 100.206
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 171.666,
+                  "y_pt": 172.291
+                }
+              }
+            ],
+            "order": 8
+          },
+          {
+            "x_pt": 109.276,
+            "y_pt": 148.253,
+            "width_pt": 10.403,
+            "height_pt": 24.038,
+            "colour": [
+              237,
+              125,
+              49
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 109.276,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 119.679,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 119.679,
+                  "y_pt": 148.253
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 109.276,
+                  "y_pt": 148.253
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 109.276,
+                  "y_pt": 172.291
+                }
+              }
+            ],
+            "order": 9
+          },
+          {
+            "x_pt": 145.701,
+            "y_pt": 124.215,
+            "width_pt": 10.375,
+            "height_pt": 48.076,
+            "colour": [
+              237,
+              125,
+              49
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 145.701,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 156.076,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 156.076,
+                  "y_pt": 124.215
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 145.701,
+                  "y_pt": 124.215
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 145.701,
+                  "y_pt": 172.291
+                }
+              }
+            ],
+            "order": 10
+          },
+          {
+            "x_pt": 182.069,
+            "y_pt": 100.206,
+            "width_pt": 10.403,
+            "height_pt": 72.085,
+            "colour": [
+              237,
+              125,
+              49
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 182.069,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 192.472,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 192.472,
+                  "y_pt": 100.206
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 182.069,
+                  "y_pt": 100.206
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 182.069,
+                  "y_pt": 172.291
+                }
+              }
+            ],
+            "order": 11
+          },
+          {
+            "x_pt": 209.225,
+            "y_pt": 106.385,
+            "width_pt": 22.592,
+            "height_pt": 5.953,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 220.507,
+                  "y_pt": 112.338
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 209.225,
+                  "y_pt": 112.338
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 209.225,
+                  "y_pt": 106.385
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 231.817,
+                  "y_pt": 106.385
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 231.817,
+                  "y_pt": 112.338
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 220.507,
+                  "y_pt": 112.338
+                }
+              }
+            ],
+            "order": 31
+          },
+          {
+            "x_pt": 209.225,
+            "y_pt": 134.505,
+            "width_pt": 22.592,
+            "height_pt": 5.953,
+            "colour": [
+              237,
+              125,
+              49
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 220.507,
+                  "y_pt": 140.458
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 209.225,
+                  "y_pt": 140.458
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 209.225,
+                  "y_pt": 134.505
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 231.817,
+                  "y_pt": 134.505
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 231.817,
+                  "y_pt": 140.458
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 220.507,
+                  "y_pt": 140.458
+                }
+              }
+            ],
+            "order": 32
+          }
+        ],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 177.732,
+                  "y_pt": 224.59
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 36.369,
+                  "y_pt": 224.59
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 36.369,
+                  "y_pt": 36.37
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 319.068,
+                  "y_pt": 36.37
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 319.068,
+                  "y_pt": 224.59
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 177.732,
+                  "y_pt": 224.59
+                }
+              }
+            ],
+            "width_pt": 0.735,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 0
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 200.268,
+                  "y_pt": 172.291
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 91.106,
+                  "y_pt": 172.291
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 1
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 200.268,
+                  "y_pt": 148.253
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 91.106,
+                  "y_pt": 148.253
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 2
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 200.268,
+                  "y_pt": 124.215
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 91.106,
+                  "y_pt": 124.215
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 3
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 200.268,
+                  "y_pt": 100.206
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 91.106,
+                  "y_pt": 100.206
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 4
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 200.268,
+                  "y_pt": 76.168
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 91.106,
+                  "y_pt": 76.168
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 5
+          }
+        ]
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Data",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "text": "Month"
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "text": "Revenue"
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "text": "Jan"
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "number": 10.0
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "text": "Feb"
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "number": 20.0
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "text": "Mar"
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "number": 30.0
+            }
+          },
+          {
+            "cell": "A5",
+            "value": {
+              "text": "Total"
+            }
+          },
+          {
+            "cell": "B5",
+            "value": {
+              "number": 60.0
+            }
+          }
+        ]
+      },
+      {
+        "name": "Chart1",
+        "cells": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito",
+      "LiberationSans",
+      "LiberationSans-Bold"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [
+      {
+        "face": "Liberation Sans",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      }
+    ],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}

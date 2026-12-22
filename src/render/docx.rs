@@ -30,8 +30,10 @@
 //! their stated size, inline or anchored where the document places them, the content of an inline
 //! content control, a text box's own blocks drawn in the box its shape states, an equation's own
 //! construct — its fractions, scripts, radicals, limits, matrices and delimiters, laid out as its
-//! markup states them — and the branch an `mc:AlternateContent` selects — one branch, never both,
-//! so the text a producer wrote twice is drawn once. A page whose kind the document states draws the
+//! markup states them — and the branch an `mc:AlternateContent` selects, the first it can draw,
+//! never both, so the content a producer wrote twice is drawn once; a chart, diagram, embedded
+//! object, three-dimensional model, ink drawing or media frame occupies its frame in the flow and is
+//! drawn on its page, named there where it cannot be. A page whose kind the document states draws the
 //! part the section references for that kind rather than the body's, so a stated first page with no
 //! first-page header draws none. The document's `w:background` is drawn as a full-page fill behind
 //! every page when the document displays it, and named where it is not displayed or cannot be
@@ -232,11 +234,13 @@ pub(crate) fn render(
     let context = Context {
         rels: &body_rels,
         package: &package,
+        styles: &styles,
         faces,
         note: None,
         note_kind: NoteKind::Footnote,
         table_depth: 0,
         revisions: &revisions,
+        fallback_still: RefCell::new(Vec::new()),
     };
     let mut blocks = read_blocks(
         body,
@@ -727,7 +731,11 @@ fn read_background(document: &Node, styles: &Styles, displayed: bool) -> Option<
 const OBJECTS: super::package::Objects<'_> = super::package::Objects {
     owners: &[("w", "drawing"), ("w", "pict"), ("w", "object")],
     object: ("o", "OLEObject", "r:id"),
-    preview: &[("v", "imagedata", "r:id"), ("a", "blip", "r:embed")],
+    preview: &[
+        ("v", "imagedata", "r:id"),
+        ("v", "imagedata", "o:relid"),
+        ("a", "blip", "r:embed"),
+    ],
 };
 
 /// Whether the section states a page size this arm cannot draw: one whose stated length is no finite
@@ -807,11 +815,13 @@ fn read_part(
     let context = Context {
         rels: &rels,
         package,
+        styles,
         faces,
         note: None,
         note_kind: NoteKind::Footnote,
         table_depth: 0,
         revisions,
+        fallback_still: RefCell::new(Vec::new()),
     };
     let blocks = read_blocks(
         &root,
@@ -1004,6 +1014,8 @@ struct Context<'a> {
     rels: &'a BTreeMap<String, String>,
     /// The package, so a drawing can ask whether it holds the part the drawing names.
     package: &'a Package<'a>,
+    /// The document's styles, theme and colour map, so a branch decision reads what drawing reads.
+    styles: &'a Styles,
     /// The faces the document draws with, so an equation is laid out against the glyphs it is drawn
     /// with while its paragraph is read.
     faces: &'a Faces,
@@ -1016,6 +1028,9 @@ struct Context<'a> {
     table_depth: usize,
     /// The document's revision colours and open revision containers.
     revisions: &'a RefCell<RevisionState>,
+    /// The still pictures enclosing `mc:AlternateContent` fallbacks hold for a model or ink frame
+    /// in the branch being read.
+    fallback_still: RefCell<Vec<String>>,
 }
 
 /// One axis of an anchor as a position, in points: its offset from what it is measured from, or its
@@ -3396,7 +3411,41 @@ struct Drawing {
     alt: Option<String>,
     /// Where the drawing states it stands, when it is anchored rather than inline.
     anchor: Option<Anchor>,
+    /// What the frame holds: a picture, or something the page draws or names.
+    content: DrawingContent,
 }
+
+/// What a drawing frame holds.
+enum DrawingContent {
+    /// A picture, drawn through the picture path.
+    Picture,
+    /// A chart part, drawn by the chart renderer or named on the page.
+    Chart { part: Option<String> },
+    /// A diagram's data part, drawn from its cached drawing or named on the page.
+    Diagram { data: Option<String> },
+    /// An embedded object's frame: its preview, kind and object part.
+    Object {
+        part: Option<String>,
+        kind: Option<String>,
+        preview: Option<String>,
+    },
+    /// A model, ink drawing or media frame: the part it names and the still picture it carries.
+    Still {
+        kind: UnshownKind,
+        part: Option<String>,
+        still: Option<String>,
+    },
+}
+
+/// Which graphic a drawing frame holds.
+#[derive(Clone, Copy)]
+enum ChartOrDiagram {
+    Chart,
+    Diagram,
+}
+
+/// The size a non-picture drawing occupies when it states no extent, in points.
+const DEFAULT_FRAME_SIZE: (f64, f64) = (320.0, 200.0);
 
 /// Which side of a square wrap text may stand on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3728,17 +3777,30 @@ fn read_blocks(
             }
             // The newer markup and the older beside it: one branch is read, never both.
             "mc:AlternateContent" => {
-                alternate(child, &mut blocks, |branch, drawn: &mut Vec<Block>| {
-                    drawn.extend(read_blocks(
-                        branch,
-                        styles,
-                        counters,
-                        fields,
-                        default_style,
-                        cell_style,
+                alternate(
+                    child,
+                    &mut blocks,
+                    &mut Shared {
+                        counters: Some(&mut *counters),
+                        fields: Some(&mut *fields),
                         context,
-                    ));
-                });
+                    },
+                    |branch, drawn: &mut Vec<Block>, shared| {
+                        if let (Some(counters), Some(fields)) =
+                            (shared.counters.as_deref_mut(), shared.fields.as_deref_mut())
+                        {
+                            drawn.extend(read_blocks(
+                                branch,
+                                styles,
+                                counters,
+                                fields,
+                                default_style,
+                                cell_style,
+                                shared.context,
+                            ));
+                        }
+                    },
+                );
             }
             // The text a document marks as inserted or moved here is page text, and so is anything
             // a producer wrapped in a container this arm does not know.
@@ -3973,11 +4035,22 @@ fn read_inline(
         }
         // The newer markup and the older beside it: the branch this arm reads is drawn once, so the
         // text a producer wrote twice is not drawn twice.
-        "mc:AlternateContent" => alternate(node, paragraph, |branch, paragraph| {
-            for child in &branch.children {
-                read_inline(child, styles, look, paragraph, fields, context);
-            }
-        }),
+        "mc:AlternateContent" => alternate(
+            node,
+            paragraph,
+            &mut Shared {
+                counters: None,
+                fields: Some(&mut *fields),
+                context,
+            },
+            |branch, paragraph, shared| {
+                if let Some(fields) = shared.fields.as_deref_mut() {
+                    for child in &branch.children {
+                        read_inline(child, styles, look, paragraph, fields, shared.context);
+                    }
+                }
+            },
+        ),
         // A revision wrapper is read as the content it holds, in the revision's own mark.
         "w:ins" | "w:del" | "w:moveTo" | "w:moveFrom" => {
             let kind = revision_kind(&node.name);
@@ -4005,41 +4078,249 @@ fn read_inline(
     }
 }
 
-/// The branch of an `mc:AlternateContent` this arm reads: the first `mc:Choice` — the markup a
-/// newer producer writes — and, when that branch drew nothing, the `mc:Fallback` beside it. One
-/// branch is drawn, never both, so the content a document states twice is drawn once, and a choice
-/// this arm cannot render falls back to the markup an older reader would draw.
-fn alternate<'a, A: Drawn>(node: &'a Node, into: &mut A, mut read: impl FnMut(&'a Node, &mut A)) {
-    let Some(choice) = node.child("mc:Choice") else {
-        if let Some(fallback) = node.child("mc:Fallback") {
-            read(fallback, into);
+/// The still picture an enclosing `mc:AlternateContent` fallback holds, when one is being read.
+fn preferred_still(context: &Context<'_>) -> Option<String> {
+    context.fallback_still.borrow().last().cloned()
+}
+
+/// The state a branch of `mc:AlternateContent` can change beside the output it draws into: the list
+/// counters and open fields it reads, and the context it reads with. A rejected choice restores
+/// all of it.
+struct Shared<'a, 'c> {
+    counters: Option<&'a mut Counters>,
+    fields: Option<&'a mut Fields>,
+    context: &'a Context<'c>,
+}
+
+/// The branch of an `mc:AlternateContent` this arm reads: the first `mc:Choice` that draws
+/// something, the `mc:Fallback` beside it when none does, or the last choice when there is no
+/// fallback so nothing is silently dropped. One branch is drawn, never both, so
+/// the content a document states twice is drawn once, and a choice this arm cannot render falls
+/// back to the markup an older reader would draw. A rejected choice is rolled back: the output it
+/// added and the counters, fields and revision state it changed return to what they were before the
+/// choice was read. A choice draws something when it produced content that draws — a chart or a
+/// diagram whose part the package does not hold or cannot read draws nothing — so such a branch
+/// falls through to the next choice or the fallback.
+fn alternate<'a, A: Drawn>(
+    node: &'a Node,
+    into: &mut A,
+    shared: &mut Shared<'_, '_>,
+    mut read: impl FnMut(&'a Node, &mut A, &mut Shared<'_, '_>),
+) {
+    let fallback = node.child("mc:Fallback");
+    let choices: Vec<&'a Node> = node.children_named("mc:Choice").collect();
+    if choices.is_empty() {
+        if let Some(fallback) = fallback {
+            read(fallback, into, shared);
         }
         return;
-    };
-    let before = into.drawn();
-    read(choice, into);
-    if into.drawn() == before
-        && let Some(fallback) = node.child("mc:Fallback")
-    {
-        read(fallback, into);
+    }
+    let last = choices.last().copied();
+    for choice in choices {
+        let checkpoint = into.checkpoint();
+        let fields = shared.fields.as_deref().cloned();
+        let counters = shared.counters.as_deref().cloned();
+        let revisions = shared.context.revisions.borrow().clone();
+        let refused = shared.context.package.refused_mark();
+        let still = fallback
+            .filter(|_| {
+                matches!(
+                    super::frame::content_of(choice),
+                    super::frame::Content::Model
+                        | super::frame::Content::Ink
+                        | super::frame::Content::MediaFrame
+                ) || frame_find(choice, "o:OLEObject").is_some()
+            })
+            .and_then(|fallback| fallback_picture_part(fallback, shared.context));
+        if let Some(still) = &still {
+            shared
+                .context
+                .fallback_still
+                .borrow_mut()
+                .push(still.clone());
+        }
+        read(choice, into, shared);
+        if still.is_some() {
+            shared.context.fallback_still.borrow_mut().pop();
+        }
+        if into.drawn_since(&checkpoint, shared.context) {
+            return;
+        }
+        into.restore(checkpoint);
+        shared.context.package.refused_restore(refused);
+        if let (Some(field), Some(before)) = (shared.fields.as_deref_mut(), fields) {
+            *field = before;
+        }
+        if let (Some(counter), Some(before)) = (shared.counters.as_deref_mut(), counters) {
+            *counter = before;
+        }
+        *shared.context.revisions.borrow_mut() = revisions;
+    }
+    if let Some(fallback) = fallback {
+        read(fallback, into, shared);
+    } else if let Some(last) = last {
+        read(last, into, shared);
     }
 }
 
-/// How much a walk has drawn into what it draws into, so an `mc:Choice` that drew nothing can be
-/// told from one that drew something.
+/// The picture part an `mc:Fallback` sibling holds, resolved through the enclosing part's
+/// relationships.
+fn fallback_picture_part(fallback: &Node, context: &Context<'_>) -> Option<String> {
+    let embed = frame_find(fallback, "a:blip")
+        .and_then(|blip| blip.attribute("r:embed"))
+        .or_else(|| {
+            frame_find(fallback, "v:imagedata")
+                .and_then(|data| data.attribute("r:id").or_else(|| data.attribute("o:relid")))
+        })?;
+    context.rels.get(embed).cloned()
+}
+
+/// The fallback picture a drawing node's own `mc:AlternateContent` carries, when one is inside it.
+fn own_fallback_still(node: &Node, context: &Context<'_>) -> Option<String> {
+    frame_find(node, "mc:Fallback").and_then(|fallback| fallback_picture_part(fallback, context))
+}
+
+/// What a branch of `mc:AlternateContent` draws into, so a rejected choice's additions can be rolled
+/// back and a choice that produced nothing that draws can be told from one that did.
 trait Drawn {
-    fn drawn(&self) -> usize;
+    type Checkpoint;
+    fn checkpoint(&self) -> Self::Checkpoint;
+    fn restore(&mut self, checkpoint: Self::Checkpoint);
+    fn drawn_since(&self, checkpoint: &Self::Checkpoint, context: &Context<'_>) -> bool;
 }
 
 impl Drawn for Vec<Block> {
-    fn drawn(&self) -> usize {
+    type Checkpoint = usize;
+    fn checkpoint(&self) -> usize {
         self.len()
+    }
+    fn restore(&mut self, checkpoint: usize) {
+        self.truncate(checkpoint);
+    }
+    fn drawn_since(&self, checkpoint: &usize, context: &Context<'_>) -> bool {
+        blocks_draw(&self[*checkpoint..], context)
     }
 }
 
 impl Drawn for Paragraph {
-    fn drawn(&self) -> usize {
-        self.items.len()
+    type Checkpoint = (usize, usize, usize);
+    fn checkpoint(&self) -> (usize, usize, usize) {
+        (
+            self.items.len(),
+            self.format_revisions.len(),
+            self.unshown_revisions.len(),
+        )
+    }
+    fn restore(&mut self, checkpoint: (usize, usize, usize)) {
+        self.items.truncate(checkpoint.0);
+        self.format_revisions.truncate(checkpoint.1);
+        self.unshown_revisions.truncate(checkpoint.2);
+    }
+    fn drawn_since(&self, checkpoint: &(usize, usize, usize), context: &Context<'_>) -> bool {
+        self.items[checkpoint.0..]
+            .iter()
+            .any(|piece| piece_draws(piece, context))
+    }
+}
+
+/// Whether a piece a branch produced actually draws.
+fn piece_draws(piece: &Piece, context: &Context<'_>) -> bool {
+    match piece {
+        Piece::Picture(drawing) => drawing_draws(drawing, context),
+        Piece::Shape(shape) => {
+            super::page::Frame {
+                x: 0.0,
+                y: 0.0,
+                width: shape.width,
+                height: shape.height,
+            }
+            .draws()
+                && shape
+                    .parts
+                    .iter()
+                    .any(|part| shape_part_draws(part, context))
+        }
+        Piece::Text(text, _) => !text.is_empty(),
+        Piece::Unshown(_) => false,
+        _ => true,
+    }
+}
+
+/// Whether one part of a shape draws: paint, text, or a picture the package decodes.
+fn shape_part_draws(part: &ShapePart, context: &Context<'_>) -> bool {
+    if part.paint.draws_path()
+        || part
+            .text
+            .as_deref()
+            .is_some_and(|blocks| blocks_draw(blocks, context))
+    {
+        return true;
+    }
+    part.picture.as_ref().is_some_and(|note| {
+        let drawable =
+            |part: Option<&str>| part.is_some_and(|part| context.package.picture_drawable(part));
+        drawable(note.fill.part.as_deref()) || drawable(note.fill.svg_part.as_deref())
+    })
+}
+
+/// Whether any of `blocks` holds something that draws.
+fn blocks_draw(blocks: &[Block], context: &Context<'_>) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Paragraph(paragraph) => paragraph
+            .items
+            .iter()
+            .any(|piece| piece_draws(piece, context)),
+        Block::Table(_) => true,
+    })
+}
+
+/// Whether a drawing a branch produced actually draws: a chart or a diagram whose part the package
+/// does not hold or cannot read draws nothing, and a picture whose part cannot be decoded or that
+/// states no extent draws nothing, so its branch falls through.
+fn drawing_draws(drawing: &Drawing, context: &Context<'_>) -> bool {
+    let frame = super::page::Frame {
+        x: 0.0,
+        y: 0.0,
+        width: drawing.width,
+        height: drawing.height,
+    };
+    if !frame.draws() {
+        return false;
+    }
+    let paint = paint_context(context.styles, context);
+    match &drawing.content {
+        DrawingContent::Chart { part } => super::chart::drawable(
+            context.package,
+            part.as_deref(),
+            &paint,
+            Some(frame),
+            context.faces,
+        ),
+        DrawingContent::Diagram { data } => super::diagram::drawable(
+            context.package,
+            data.as_deref(),
+            &paint,
+            Some(frame),
+            context.faces,
+        ),
+        DrawingContent::Picture => {
+            let drawable = |part: Option<&str>| {
+                part.is_some_and(|part| context.package.picture_drawable(part))
+            };
+            drawable(drawing.fill.part.as_deref()) || drawable(drawing.fill.svg_part.as_deref())
+        }
+        DrawingContent::Object { preview, .. } => {
+            let drawable = |part: Option<&str>| {
+                part.is_some_and(|part| context.package.picture_drawable(part))
+            };
+            drawable(preview.as_deref()) || drawable(drawing.fill.svg_part.as_deref())
+        }
+        DrawingContent::Still { still, .. } => {
+            let drawable = |part: Option<&str>| {
+                part.is_some_and(|part| context.package.picture_drawable(part))
+            };
+            drawable(still.as_deref()) || drawable(drawing.fill.svg_part.as_deref())
+        }
     }
 }
 
@@ -4059,18 +4340,27 @@ fn comment_piece(node: &Node) -> Option<Piece> {
 
 /// Collect the comment anchors a hidden run holds, including those inside nested markup and an
 /// `mc:AlternateContent` branch.
-fn hidden_comment_markers(node: &Node, paragraph: &mut Paragraph) {
+fn hidden_comment_markers(node: &Node, paragraph: &mut Paragraph, context: &Context<'_>) {
     for child in &node.children {
         if child.name == "mc:AlternateContent" {
-            alternate(child, paragraph, |branch, paragraph| {
-                hidden_comment_markers(branch, paragraph);
-            });
+            alternate(
+                child,
+                paragraph,
+                &mut Shared {
+                    counters: None,
+                    fields: None,
+                    context,
+                },
+                |branch, paragraph, shared| {
+                    hidden_comment_markers(branch, paragraph, shared.context);
+                },
+            );
             continue;
         }
         if let Some(piece) = comment_piece(child) {
             paragraph.items.push(piece);
         } else {
-            hidden_comment_markers(child, paragraph);
+            hidden_comment_markers(child, paragraph, context);
         }
     }
 }
@@ -4090,7 +4380,7 @@ fn read_run(
     if look.hidden {
         // Hidden text is not drawn, but a comment anchored in it still stands on the page: its
         // reference and range markers are read so the page names the comment it does not draw.
-        hidden_comment_markers(node, paragraph);
+        hidden_comment_markers(node, paragraph, context);
         return;
     }
     if let Some(change) = properties.and_then(|properties| properties.child("w:rPrChange")) {
@@ -4106,11 +4396,22 @@ fn read_run(
     }
     for child in &node.children {
         if child.name == "mc:AlternateContent" {
-            alternate(child, paragraph, |branch, paragraph| {
-                for inner in &branch.children {
-                    read_run_child(inner, styles, &look, paragraph, fields, context);
-                }
-            });
+            alternate(
+                child,
+                paragraph,
+                &mut Shared {
+                    counters: None,
+                    fields: Some(&mut *fields),
+                    context,
+                },
+                |branch, paragraph, shared| {
+                    if let Some(fields) = shared.fields.as_deref_mut() {
+                        for inner in &branch.children {
+                            read_run_child(inner, styles, &look, paragraph, fields, shared.context);
+                        }
+                    }
+                },
+            );
             continue;
         }
         read_run_child(child, styles, &look, paragraph, fields, context);
@@ -4373,6 +4674,10 @@ fn vml_frame_shape(node: &Node) -> Option<&Node> {
 /// thing it is that this arm does not draw — and nothing at all for what the document's report counts
 /// from the package. Two pieces for the one frame that holds two things: a video or an audio link,
 /// named, beside the still picture the same frame carries.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one drawing frame: every shape, text box, equation and content kind it may hold"
+)]
 fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) -> Vec<Piece> {
     // Word's own shape markup: a DrawingML `wps:wsp`/`wpg:wgp`, or the older VML vector element.
     if let Some(shape) = word_shape_element(node)
@@ -4453,7 +4758,9 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
             .and_then(|data| data.attribute("r:id").or_else(|| data.attribute("o:relid")))
     });
     let preview = embed.and_then(|id| context.rels.get(id));
-    let svg_part = blip.and_then(|blip| paint::svg_part_of(blip, context.rels));
+    let svg_part = blip
+        .or_else(|| frame_find(node, "am3d:blip"))
+        .and_then(|blip| paint::svg_part_of(blip, context.rels));
     let part = preview.map(String::as_str).or(svg_part.as_deref());
     let stated = Stated {
         content: super::frame::content_of(node),
@@ -4468,10 +4775,115 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
     };
     let place_picture =
         |anchor| placed_picture(node, vml_size, part, styles, context, vml.as_ref(), anchor);
+    let paint_ctx = paint_context(styles, context);
+    let shapetype = vml_frame_shape(node).and_then(|shape| vml_shapetype(node, shape));
+    let size = || size_of(node, vml_size).unwrap_or(DEFAULT_FRAME_SIZE);
+    let frame_of = |(width, height): (f64, f64)| page::Frame {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+    };
+    let drawn = |size: (f64, f64), parts: PictureParts, content: DrawingContent| {
+        frame_drawing(size, parts, anchor.clone(), content)
+    };
+    let sized = |still: Option<&str>, content: DrawingContent| {
+        let size = size();
+        let parts = frame_parts(node, frame_of(size), still, None, &paint_ctx);
+        drawn(size, parts, content)
+    };
+    let still_drawn = |kind: UnshownKind, part: Option<String>, still: Option<String>| {
+        let size = size();
+        let parts = frame_parts(
+            node,
+            frame_of(size),
+            still.as_deref(),
+            svg_part.as_deref(),
+            &paint_ctx,
+        );
+        drawn(size, parts, DrawingContent::Still { kind, part, still })
+    };
     let mut pieces = match stated.holds(context.package, DOCX_BASE, context.rels) {
         // The document's report counts the frame — from the object's own part, or from the part the
         // frame names — so nothing of it is the page's.
-        Holds::Counted | Holds::Object => Vec::new(),
+        Holds::Counted => Vec::new(),
+        Holds::Chart => {
+            let id = match &stated.content {
+                super::frame::Content::Chart(id) => *id,
+                _ => None,
+            };
+            let part = super::graphic::resolved(context.rels, id).map(str::to_owned);
+            vec![sized(None, DrawingContent::Chart { part })]
+        }
+        Holds::Diagram => {
+            let id = match &stated.content {
+                super::frame::Content::Diagram(id) => *id,
+                _ => None,
+            };
+            let data = super::graphic::resolved(context.rels, id).map(str::to_owned);
+            vec![sized(None, DrawingContent::Diagram { data })]
+        }
+        Holds::Object => {
+            let fallback = preferred_still(context).or_else(|| own_fallback_still(node, context));
+            let preview = part.map(str::to_owned).or(fallback);
+            let size = size();
+            let frame = frame_of(size);
+            let parts = if preview.is_some() {
+                picture_parts(
+                    node,
+                    frame,
+                    preview.as_deref(),
+                    vml.as_ref(),
+                    shapetype,
+                    &paint_ctx,
+                )
+            } else {
+                frame_parts(node, frame, None, None, &paint_ctx)
+            };
+            vec![drawn(
+                size,
+                parts,
+                DrawingContent::Object {
+                    part: stated.object.map(str::to_owned),
+                    kind: super::frame::object_kind(node),
+                    preview,
+                },
+            )]
+        }
+        Holds::Model => {
+            let model = frame_find(node, "am3d:model3d");
+            let model_part = model
+                .and_then(|model| model.attribute("r:embed"))
+                .and_then(|id| context.rels.get(id))
+                .cloned();
+            let poster = model
+                .and_then(|model| model.child("am3d:raster"))
+                .and_then(|raster| raster.child("am3d:blip"))
+                .and_then(|blip| blip.attribute("r:embed"))
+                .and_then(|id| context.rels.get(id))
+                .cloned();
+            let still = preferred_still(context)
+                .or_else(|| own_fallback_still(node, context))
+                .or(poster);
+            vec![still_drawn(UnshownKind::Model, model_part, still)]
+        }
+        Holds::Ink => {
+            let ink_part = super::graphic::ink_part(node, context.rels);
+            let still = preferred_still(context)
+                .or_else(|| own_fallback_still(node, context))
+                .or_else(|| part.map(str::to_owned));
+            vec![still_drawn(UnshownKind::Ink, ink_part, still)]
+        }
+        Holds::MediaFrame => {
+            let embedded = frame_find(node, "p14:media")
+                .and_then(|media| media.attribute("r:embed"))
+                .and_then(|id| context.rels.get(id))
+                .cloned();
+            let still = part
+                .map(str::to_owned)
+                .or_else(|| preferred_still(context).or_else(|| own_fallback_still(node, context)));
+            vec![still_drawn(UnshownKind::MediaFrame, embedded, still)]
+        }
         // A video or an audio link is not played, so the page names it; the still picture the same
         // frame carries is a part of its own, drawn as the picture it is.
         Holds::Link => vec![
@@ -4518,6 +4930,7 @@ fn placed_picture(
         issues: parts.issues,
         alt: parts.alt,
         anchor,
+        content: DrawingContent::Picture,
     }))
 }
 
@@ -4562,6 +4975,51 @@ fn picture_parts(
         alt: picture_alt(node),
         issues,
     }
+}
+
+/// The paint and fill of a frame that draws or names something other than a picture: a rectangle in
+/// its own frame, with a picture fill only when it names a still or preview part.
+fn frame_parts(
+    node: &Node,
+    frame: page::Frame,
+    still: Option<&str>,
+    still_svg: Option<&str>,
+    context: &paint::Context<'_>,
+) -> PictureParts {
+    let painted = paint::picture_shape(None, frame, context);
+    PictureParts {
+        paint: painted.paint,
+        fill: if still.is_some() || still_svg.is_some() {
+            paint::PictureFill {
+                part: still.map(str::to_string),
+                svg_part: still_svg.map(str::to_string),
+                ..paint::PictureFill::default()
+            }
+        } else {
+            paint::PictureFill::default()
+        },
+        alt: picture_alt(node),
+        issues: Vec::new(),
+    }
+}
+
+/// A drawing piece for a frame of the stated size.
+fn frame_drawing(
+    size: (f64, f64),
+    parts: PictureParts,
+    anchor: Option<Anchor>,
+    content: DrawingContent,
+) -> Piece {
+    Piece::Picture(Box::new(Drawing {
+        width: size.0,
+        height: size.1,
+        paint: parts.paint,
+        fill: parts.fill,
+        issues: parts.issues,
+        alt: parts.alt,
+        anchor,
+        content,
+    }))
 }
 
 /// The fill a VML picture states: its crop, treatment and opacity.
@@ -6555,13 +7013,13 @@ fn worked_out(instruction: &str) -> Option<Field> {
 }
 
 /// The fields the reader is inside, as it walks a part.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Fields {
     open: Vec<Open>,
 }
 
 /// One field the reader is inside.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Open {
     /// The field's instruction, joined from however many `w:instrText` elements spell it.
     instruction: String,
@@ -6934,11 +7392,13 @@ fn read_table(
         let child_context = Context {
             rels: context.rels,
             package: context.package,
+            styles: context.styles,
             faces: context.faces,
             note: context.note.clone(),
             note_kind: context.note_kind,
             table_depth: context.table_depth + 1,
             revisions: context.revisions,
+            fallback_still: RefCell::new(context.fallback_still.borrow().clone()),
         };
         let blocks = read_blocks(
             item.node,
@@ -9663,13 +10123,13 @@ impl<'a> Layout<'a> {
     }
 
     /// Place one picture at `(x, y)`, resolving its part and reporting what it states.
-    fn picture_item(&mut self, drawing: &Drawing, x: f64, y: f64) -> Option<Item> {
-        let frame = page::Frame {
-            x,
-            y,
-            width: drawing.width,
-            height: drawing.height,
-        };
+    fn place_picture_item(
+        &mut self,
+        drawing: &Drawing,
+        frame: page::Frame,
+        x: f64,
+        y: f64,
+    ) -> Option<Item> {
         super::picture::place(
             &mut self.page,
             self.package,
@@ -9682,9 +10142,141 @@ impl<'a> Layout<'a> {
         .0
     }
 
+    /// Place one drawing frame at `(x, y)`: its picture, chart, diagram or named frame.
+    fn picture_item(&mut self, drawing: &Drawing, x: f64, y: f64) -> ShapeItems {
+        if self.page.budget.measuring {
+            return ShapeItems::default();
+        }
+        let frame = page::Frame {
+            x,
+            y,
+            width: drawing.width,
+            height: drawing.height,
+        };
+        match &drawing.content {
+            DrawingContent::Picture => ShapeItems {
+                items: self
+                    .place_picture_item(drawing, frame, x, y)
+                    .into_iter()
+                    .collect(),
+                inlines: Vec::new(),
+            },
+            DrawingContent::Chart { part } => {
+                self.chart_or_diagram_item(frame, part.as_deref(), ChartOrDiagram::Chart)
+            }
+            DrawingContent::Diagram { data } => {
+                self.chart_or_diagram_item(frame, data.as_deref(), ChartOrDiagram::Diagram)
+            }
+            DrawingContent::Object {
+                part,
+                kind,
+                preview,
+            } => {
+                let drawable = |part: Option<&str>| {
+                    part.is_some_and(|part| self.package.picture_drawable(part))
+                };
+                if drawable(preview.as_deref()) || drawable(drawing.fill.svg_part.as_deref()) {
+                    let item = self.place_picture_item(drawing, frame, x, y);
+                    if let Some(part) = part.as_deref()
+                        && self.package.part(part).is_some()
+                    {
+                        self.package.mark_placed(part);
+                    }
+                    ShapeItems {
+                        items: item.into_iter().collect(),
+                        inlines: Vec::new(),
+                    }
+                } else {
+                    super::graphic::name_object(
+                        &mut self.page,
+                        part.as_deref(),
+                        kind.as_deref(),
+                        preview.is_some(),
+                    );
+                    if let Some(part) = part.as_deref()
+                        && self.package.part(part).is_some()
+                    {
+                        self.package.mark_placed(part);
+                    }
+                    if let Some(preview) = preview.as_deref() {
+                        self.package.mark_placed(preview);
+                    }
+                    ShapeItems::default()
+                }
+            }
+            DrawingContent::Still { kind, part, still } => {
+                let mut items = Vec::new();
+                let decodable = still
+                    .as_deref()
+                    .is_some_and(|still| self.package.picture(still).is_some())
+                    || drawing
+                        .fill
+                        .svg_part
+                        .as_deref()
+                        .is_some_and(|svg| self.package.picture(svg).is_some());
+                if let Some(still) = still.as_deref() {
+                    self.package.mark_placed(still);
+                }
+                if decodable && let Some(item) = self.place_picture_item(drawing, frame, x, y) {
+                    items.push(item);
+                }
+                if let Some(part) = part.as_deref() {
+                    self.page.add_part_unshown(*kind, part);
+                } else {
+                    self.page.add_unshown(*kind, 1);
+                }
+                if let Some(part) = part.as_deref()
+                    && self.package.part(part).is_some()
+                {
+                    self.package.mark_placed(part);
+                }
+                ShapeItems {
+                    items,
+                    inlines: Vec::new(),
+                }
+            }
+        }
+    }
+
+    /// Draw a chart or a diagram at `frame`, returning the items it added.
+    fn chart_or_diagram_item(
+        &mut self,
+        frame: page::Frame,
+        part: Option<&str>,
+        graphic: ChartOrDiagram,
+    ) -> ShapeItems {
+        let context = paint::Context::plain(&self.styles.formats, &self.styles.scheme_map);
+        let first = self.page.items.len();
+        match graphic {
+            ChartOrDiagram::Chart => super::chart::draw(
+                self.package,
+                &mut self.page,
+                self.faces,
+                frame,
+                part,
+                &context,
+            ),
+            ChartOrDiagram::Diagram => super::diagram::draw(
+                self.package,
+                &mut self.page,
+                self.faces,
+                frame,
+                part,
+                &context,
+            ),
+        }
+        ShapeItems {
+            items: self.page.items.split_off(first),
+            inlines: Vec::new(),
+        }
+    }
+
     /// The items a shape draws at `(x, y)`: each part's shape before its text, with the shape's
     /// issues counted on the page.
     fn shape_items(&mut self, piece: &ShapePiece, x: f64, y: f64) -> ShapeItems {
+        if self.page.budget.measuring {
+            return ShapeItems::default();
+        }
         super::shape::note_issues(&mut self.page, piece.issues.iter().copied());
         let mut out = ShapeItems::default();
         for part in &piece.parts {
@@ -9788,20 +10380,14 @@ impl<'a> Layout<'a> {
                 top_and_bottom,
             });
         }
-        let Some(item) = self.picture_item(drawing, x, y) else {
+        let items = self.picture_item(drawing, x, y);
+        if items.items.is_empty() && items.inlines.is_empty() {
             return;
-        };
+        }
         let wrapped = wrap.is_some();
         let sequence = self.shapes_seen;
         self.shapes_seen += 1;
-        let entry = (
-            anchor.order,
-            sequence,
-            ShapeItems {
-                items: vec![item],
-                inlines: Vec::new(),
-            },
-        );
+        let entry = (anchor.order, sequence, items);
         if !wrapped && anchor.behind {
             self.behind.push(entry);
         } else {
@@ -12028,13 +12614,15 @@ impl<'a> Layout<'a> {
                 drawing.width,
             );
             let first = self.page.items.len();
-            if let Some(item) = self.picture_item(drawing, x, line.top) {
+            let items = self.picture_item(drawing, x, line.top);
+            for item in items.items {
                 self.page.push(item);
             }
             if self.page.items.len() > first {
                 let at = self.page.inline(first, baseline);
                 self.page.inline_line(at, line_id, Some(order), spaces);
             }
+            self.page.add_inlines(items.inlines, first);
         }
         for (x, shape, order, spaces) in std::mem::take(&mut line.shapes) {
             let x = run_x(
@@ -13546,6 +14134,12 @@ fn line_reach(
         (ascent, descent),
         (line.math_ascent, line.math_descent),
     );
+    // An inline picture or shape sits on the baseline: its height raises the line's ascent without
+    // growing the height the following line starts from.
+    if line.tallest > ascent {
+        ascent = line.tallest;
+        descent = (height - ascent).max(line.math_descent).max(0.0);
+    }
     if matches!(format.line_spacing, Some(LineSpacing::Exact(_)))
         && ascent + descent > height + page::FIT
     {
@@ -13811,6 +14405,26 @@ mod tests {
         (
             "mc",
             "http://schemas.openxmlformats.org/markup-compatibility/2006",
+        ),
+        (
+            "dgm",
+            "http://schemas.openxmlformats.org/drawingml/2006/diagram",
+        ),
+        (
+            "dsp",
+            "http://schemas.microsoft.com/office/drawing/2008/diagram",
+        ),
+        (
+            "am3d",
+            "http://schemas.microsoft.com/office/drawing/2017/model3d",
+        ),
+        (
+            "aink",
+            "http://schemas.microsoft.com/office/drawing/2016/ink",
+        ),
+        (
+            "p14",
+            "http://schemas.microsoft.com/office/powerpoint/2010/main",
         ),
     ];
 
@@ -14426,6 +15040,28 @@ mod tests {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(left, right), x| {
                 (left.min(x), right.max(x))
             })
+    }
+
+    /// The bounds of a path's points, as left, top, right and bottom.
+    fn path_bounds(path: &page::ShapePath) -> (f64, f64, f64, f64) {
+        let mut bounds = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for segment in &path.segments {
+            let (x, y) = match *segment {
+                page::PathSegment::Move(x, y)
+                | page::PathSegment::Line(x, y)
+                | page::PathSegment::Curve(_, _, _, _, x, y) => (x, y),
+            };
+            bounds.0 = bounds.0.min(x);
+            bounds.1 = bounds.1.min(y);
+            bounds.2 = bounds.2.max(x);
+            bounds.3 = bounds.3.max(y);
+        }
+        bounds
     }
 
     #[test]
@@ -16363,15 +16999,24 @@ mod tests {
 
     /// A paragraph holding a drawing that anchors the chart part `embed` names.
     fn chart(embed: &str) -> String {
+        chart_drawing(Some(("914400", "457200")), embed)
+    }
+
+    /// A paragraph holding an inline chart drawing with the stated extent, or none.
+    fn chart_drawing(extent: Option<(&str, &str)>, embed: &str) -> String {
+        let extent = extent.map_or_else(String::new, |(cx, cy)| {
+            format!(r#"<wp:extent cx="{cx}" cy="{cy}"/>"#)
+        });
         format!(
             concat!(
-                r#"<w:p><w:r><w:drawing><wp:inline>"#,
-                r#"<wp:extent cx="914400" cy="457200"/><a:graphic><a:graphicData "#,
+                r#"<w:p><w:r><w:drawing><wp:inline>{extent}"#,
+                r#"<a:graphic><a:graphicData "#,
                 r#"uri="http://schemas.openxmlformats.org/drawingml/2006/chart">"#,
-                r#"<c:chart r:id="{}"/></a:graphicData></a:graphic>"#,
+                r#"<c:chart r:id="{embed}"/></a:graphicData></a:graphic>"#,
                 r"</wp:inline></w:drawing></w:r></w:p>",
             ),
-            embed
+            extent = extent,
+            embed = embed
         )
     }
 
@@ -16916,6 +17561,36 @@ mod tests {
             "the SVG part drawn through its preview is not also a document-level drawing: {:?}",
             laid.unshown
         );
+    }
+
+    #[test]
+    fn a_picture_whose_raster_fails_is_drawn_from_its_decodable_svg_part() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<wp:docPr id="1" name="Picture 1"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMissing">"#,
+            r#"<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">"#,
+            r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/>"#,
+            r#"</a:ext></a:extLst></a:blip></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[
+                    ("rIdMissing", "media/missing.png"),
+                    ("rIdSvg", "media/picture.svg"),
+                ])
+                .as_bytes(),
+            ),
+            ("word/media/picture.svg", &crate::test_support::build::png()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
@@ -19515,9 +20190,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chart_is_counted_at_document_level_rather_than_on_its_page() {
-        // The chart part is the loss, counted once by the document census: the page that names it
-        // reports nothing of its own.
+    fn a_chart_part_that_cannot_be_drawn_is_named_on_its_page() {
         let mut parts = alone(&chart("rIdChart"));
         parts.push(chart_rels("charts/chart1.xml"));
         parts.push((
@@ -19526,36 +20199,43 @@ mod tests {
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.report.unshown.drawn(), Vec::<String>::new());
-        assert_eq!(
-            laid.unshown,
-            vec![
-                vocabulary()
-                    .marks
-                    .format("render_unshown_chart", &[("count", "1"), ("s", "")])
-            ]
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 1);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note.contains("is missing or unreadable")),
+            "{:?}",
+            page.report.notes
         );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         assert_eq!(pictures_of(&page.items), Vec::new());
     }
 
     #[test]
     fn a_chart_part_the_package_does_not_hold_is_named_on_its_page() {
-        // The drawing names a chart the package does not hold: there is no part for the census to
-        // count, so the frame itself is the page's loss.
         let mut parts = alone(&chart("rIdChart"));
         parts.push(chart_rels("charts/gone.xml"));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Chart), 1);
         assert_eq!(
             laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
-            1
+            0
+        );
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("gone.xml")),
+            "{:?}",
+            laid.pages[0].report.notes
         );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
-    fn a_chart_named_by_two_drawings_is_one_document_level_loss() {
-        // Two drawings name the same chart part, and the part is what the report counts: one chart,
-        // at document level, and no page names it a second time.
+    fn a_chart_named_by_two_drawings_is_named_once_on_its_page() {
         let blocks = format!("{}{}", chart("rIdChart"), chart("rIdChart"));
         let mut parts = alone(&blocks);
         parts.push(chart_rels("charts/chart1.xml"));
@@ -19564,14 +20244,85 @@ mod tests {
             b"<c:chartSpace/>".to_vec(),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
-        assert_eq!(
-            laid.unshown,
-            vec![
-                vocabulary()
-                    .marks
-                    .format("render_unshown_chart", &[("count", "1"), ("s", "")])
-            ]
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Chart), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    /// A chart part whose chart area is an opaque red fill and whose plot area is empty.
+    const FILLED_CHART: &str = concat!(
+        r#"<c:chartSpace><c:spPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></c:spPr>"#,
+        r"<c:chart><c:plotArea/></c:chart></c:chartSpace>"
+    );
+
+    #[test]
+    fn an_inline_chart_occupies_its_stated_height_and_paints_its_area() {
+        let blocks = format!(
+            "{}{}",
+            chart_drawing(Some(("914400", "914400")), "rIdChart"),
+            r"<w:p><w:r><w:t>After</w:t></w:r></w:p>"
+        );
+        let mut parts = alone(&blocks);
+        parts.push(chart_rels("charts/chart1.xml"));
+        parts.push((
+            "word/charts/chart1.xml".to_string(),
+            declared(FILLED_CHART.as_bytes()),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let after = lines_of(&page.items)
+            .into_iter()
+            .find(|line| line.text == "After")
+            .expect("the text after the chart is drawn");
+        let plain = laid_out(
+            &alone(r"<w:p><w:r><w:t>After</w:t></w:r></w:p>"),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let plain_after = lines_of(&plain.pages[0].items)[0].y_pt;
+        assert!(
+            after.y_pt > plain_after + 60.0,
+            "the chart pushes the following text down: {} vs {plain_after}",
+            after.y_pt
+        );
+        assert!(
+            shapes_of(&page.items).iter().any(|shape| {
+                shape.paths.iter().any(|path| {
+                    matches!(path.fill, Fill::Solid(_)) && {
+                        let (left, top, right, bottom) = path_bounds(path);
+                        (left - 72.0).abs() < 0.5
+                            && (top - 72.0).abs() < 0.5
+                            && (right - 144.0).abs() < 0.5
+                            && (bottom - 144.0).abs() < 0.5
+                    }
+                })
+            }),
+            "the chart area covers its frame"
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_chart_stating_no_extent_uses_the_default_frame() {
+        let mut parts = alone(&chart_drawing(None, "rIdChart"));
+        parts.push(chart_rels("charts/chart1.xml"));
+        parts.push((
+            "word/charts/chart1.xml".to_string(),
+            declared(FILLED_CHART.as_bytes()),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            shapes_of(&page.items).iter().any(|shape| {
+                shape.paths.iter().any(|path| {
+                    let (left, top, right, bottom) = path_bounds(path);
+                    (left - 72.0).abs() < 0.5
+                        && (top - 72.0).abs() < 0.5
+                        && (right - 392.0).abs() < 0.5
+                        && (bottom - 272.0).abs() < 0.5
+                })
+            }),
+            "the default frame is 320 by 200 points"
         );
     }
 
@@ -20061,11 +20812,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_in_a_header_no_page_draws_is_still_one_object_loss() {
-        // The body ends with a section that references no header of its own, and the section before it
-        // references one holding an embedded object. No page draws that header, and the package still
-        // holds the object: it is one document-level object, never an object and a drawing of its
-        // preview.
+    fn an_object_in_a_header_is_named_on_its_page_once() {
         let earlier = concat!(
             r"<w:p><w:pPr><w:sectPr>",
             r#"<w:headerReference w:type="default" r:id="rIdEarlier"/>"#,
@@ -20103,17 +20850,13 @@ mod tests {
             ("word/embeddings/oleObject1.bin", b"x"),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("1 embedded object part not drawn")),
-            "{lines:?}"
-        );
-        assert!(
-            !lines.iter().any(|line| line.contains("embedded drawing")),
-            "the object's preview is not a drawing of its own: {lines:?}"
-        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let objects: usize = laid
+            .pages
+            .iter()
+            .map(|page| page.report.unshown.count(UnshownKind::Object))
+            .sum();
+        assert_eq!(objects, 1);
     }
 
     #[test]
@@ -20150,10 +20893,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_reference_that_resolves_nowhere_is_the_missing_part() {
-        // The document names the frame as an object's and the reference it names resolves to no part
-        // at all: the frame holds nothing, so the page names the missing part rather than an
-        // unsupported shape.
+    fn an_object_reference_that_resolves_nowhere_is_named_on_its_page() {
         let blocks = concat!(
             r#"<w:p><w:r><w:object><v:shape style="width:72pt;height:72pt">"#,
             r#"<o:OLEObject r:id="rIdNowhere"/>"#,
@@ -20167,11 +20907,21 @@ mod tests {
             ),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 1);
         assert_eq!(
             laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
-            1
+            0
         );
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note == vocabulary().marks.get("render_object_plain")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -20220,13 +20970,7 @@ mod tests {
         // nested frame's, against the object's part.
         let raster = crate::test_support::build::png();
         let dropped = nested_frames(("preview.png", &raster), ("inner.emf", b"EMF bytes"));
-        let lines: Vec<&str> = dropped.unshown.iter().map(String::as_str).collect();
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("1 embedded object part not drawn")),
-            "{lines:?}"
-        );
+        assert!(dropped.unshown.is_empty(), "{:?}", dropped.unshown);
         assert_eq!(
             dropped.pages[0].report.unshown.count(UnshownKind::Picture),
             1,
@@ -20243,19 +20987,8 @@ mod tests {
         // leaves an owner rather than when it enters one loses the enclosing preview to the nested
         // owner and counts it as a drawing.
         let taken = nested_frames(("preview.emf", b"EMF bytes"), ("inner.png", &raster));
-        let lines: Vec<&str> = taken.unshown.iter().map(String::as_str).collect();
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("1 embedded object part not drawn")),
-            "{lines:?}"
-        );
-        assert!(
-            !lines
-                .iter()
-                .any(|line| line.contains("embedded drawing not drawn")),
-            "the enclosing preview is the object's: {lines:?}"
-        );
+        assert!(taken.unshown.is_empty(), "{:?}", taken.unshown);
+        assert_eq!(taken.pages[0].report.unshown.count(UnshownKind::Object), 1);
         assert_eq!(
             taken.pages[0].report.unshown.count(UnshownKind::Picture),
             0,
@@ -20530,10 +21263,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_written_in_the_older_markup_is_still_one_object_loss() {
-        // A `w:pict` states the object as a `w:object` does: the census reads the same elements the
-        // arm classifies its frames by, so the object is one loss and its EMF preview is not also a
-        // drawing of its own.
+    fn an_object_written_in_the_older_markup_is_named_on_its_page_once() {
         let blocks = concat!(
             r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt">"#,
             r#"<v:imagedata r:id="rIdPreview"/><o:OLEObject r:id="rIdObject"/>"#,
@@ -20554,16 +21284,546 @@ mod tests {
             ("word/embeddings/oleObject1.bin", b"OLE bytes"),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(
-            laid.unshown,
-            vec![
-                vocabulary()
-                    .marks
-                    .format("render_unshown_object", &[("count", "1"), ("s", "")])
-            ],
-            "one object, and its preview is not a drawing of its own"
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Drawing), 0);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note == vocabulary().marks.get("render_object_preview_undecodable")),
+            "{:?}",
+            page.report.notes
         );
-        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note == vocabulary().marks.get("render_object_plain")),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn an_object_with_a_decodable_preview_draws_it_and_is_not_named() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:object>"#,
+            r#"<v:shape style="width:72pt;height:72pt"><v:imagedata r:id="rIdPreview"/></v:shape>"#,
+            r#"<o:OLEObject r:id="rIdObject" ProgID="Package"/>"#,
+            r"</w:object></w:r></w:p>",
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdPreview" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/preview.png"/>"#,
+            r#"<Relationship Id="rIdObject" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>"#,
+            r"</Relationships>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/preview.png", &crate::test_support::build::png()),
+            ("word/embeddings/oleObject1.bin", b"OLE bytes"),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report.unshown.drawn().is_empty(),
+            "{:?}",
+            page.report.unshown.drawn()
+        );
+        assert!(page.report.notes.is_empty(), "{:?}", page.report.notes);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_object_without_a_drawable_preview_is_named_by_its_kind_on_its_page_once() {
+        let cases = [
+            ("", false),
+            (
+                r#"<v:shape style="width:72pt;height:72pt"><v:imagedata r:id="rIdPreview"/></v:shape>"#,
+                true,
+            ),
+        ];
+        for (preview, emf) in cases {
+            let blocks = format!(
+                r#"<w:p><w:r><w:object>{preview}<o:OLEObject r:id="rIdObject" ProgID="Package"/></w:object></w:r></w:p>"#,
+            );
+            let rels = concat!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+                r#"<Relationship Id="rIdPreview" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/preview.emf"/>"#,
+                r#"<Relationship Id="rIdObject" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>"#,
+                r"</Relationships>",
+            );
+            let mut parts = package(&[
+                ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+                ("word/_rels/document.xml.rels", rels.as_bytes()),
+                ("word/embeddings/oleObject1.bin", b"OLE bytes"),
+            ]);
+            if emf {
+                parts.push(("word/media/preview.emf".to_string(), b"EMF bytes".to_vec()));
+            }
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+            assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+            let kind = vocabulary()
+                .marks
+                .format("render_object_kind", &[("kind", "Package")]);
+            assert!(
+                page.report.notes.iter().any(|note| note == &kind),
+                "{:?}",
+                page.report.notes
+            );
+            assert_eq!(
+                page.report.notes.iter().any(|note| {
+                    note == vocabulary().marks.get("render_object_preview_undecodable")
+                }),
+                emf
+            );
+            assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        }
+    }
+
+    /// A package holding a diagram frame, with its cached drawing when `cached`.
+    fn diagram_package(cached: bool) -> Vec<(String, Vec<u8>)> {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">"#,
+            r#"<dgm:relIds r:dm="rIdData"/></a:graphicData></a:graphic>"#,
+            r"</wp:inline></w:drawing></w:r></w:p>",
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdData" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="diagrams/data1.xml"/>"#,
+            r"</Relationships>",
+        );
+        let mut parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/diagrams/data1.xml", b"<dgm:dataModel/>"),
+        ]);
+        if cached {
+            let drawing_rels = concat!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+                r#"<Relationship Id="rIdDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramDrawing" Target="drawing1.xml"/>"#,
+                r"</Relationships>",
+            );
+            let drawing = concat!(
+                r#"<dsp:drawing><dsp:spTree><dsp:sp>"#,
+                r#"<dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+                r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></dsp:spPr>"#,
+                r"</dsp:sp></dsp:spTree></dsp:drawing>",
+            );
+            parts.push((
+                "word/diagrams/_rels/data1.xml.rels".to_string(),
+                drawing_rels.as_bytes().to_vec(),
+            ));
+            parts.push((
+                "word/diagrams/drawing1.xml".to_string(),
+                declared(drawing.as_bytes()),
+            ));
+        }
+        parts
+    }
+
+    #[test]
+    fn a_diagram_with_a_cached_drawing_draws_it() {
+        let laid = laid_out(&diagram_package(true), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(!shapes_of(&page.items).is_empty());
+        assert_eq!(page.report.unshown.count(UnshownKind::Diagram), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_diagram_without_a_cached_drawing_is_named_on_its_page_once() {
+        let laid = laid_out(&diagram_package(false), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Diagram), 1);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note == vocabulary().marks.get("render_diagram_no_cache")),
+            "{:?}",
+            page.report.notes
+        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_model_with_a_fallback_picture_draws_the_fallback_and_names_the_model_once() {
+        let blocks = concat!(
+            r#"<w:p><w:r><mc:AlternateContent><mc:Choice Requires="w14"><w:drawing>"#,
+            r#"<wp:inline><wp:extent cx="914400" cy="457200"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.microsoft.com/office/drawing/2017/model3d">"#,
+            r#"<am3d:model3d r:embed="rIdModel"><am3d:raster>"#,
+            r#"<am3d:blip r:embed="rIdPoster"/></am3d:raster></am3d:model3d>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"#,
+            r#"<mc:Fallback><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdFallback"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Fallback>"#,
+            r"</mc:AlternateContent></w:r></w:p>",
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdModel" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/model3d" Target="media/model.glb"/>"#,
+            r#"<Relationship Id="rIdPoster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/poster.png"/>"#,
+            r#"<Relationship Id="rIdFallback" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/fallback.png"/>"#,
+            r"</Relationships>",
+        );
+        let png = crate::test_support::build::png();
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/model.glb", b"glb"),
+            ("word/media/poster.png", &png),
+            ("word/media/fallback.png", &png),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report
+                .drawn_pictures
+                .contains("word/media/fallback.png"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+        assert!(!page.report.drawn_pictures.contains("word/media/poster.png"));
+        assert_eq!(page.report.unshown.count(UnshownKind::Model), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_model_with_only_a_poster_draws_the_poster() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2017/model3d">"#,
+            r#"<am3d:model3d r:embed="rIdModel"><am3d:raster>"#,
+            r#"<am3d:blip r:embed="rIdPoster"/></am3d:raster></am3d:model3d>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdModel" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/model3d" Target="media/model.glb"/>"#,
+            r#"<Relationship Id="rIdPoster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/poster.png"/>"#,
+            r"</Relationships>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/model.glb", b"glb"),
+            ("word/media/poster.png", &crate::test_support::build::png()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report.drawn_pictures.contains("word/media/poster.png"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::Model), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_model_poster_whose_raster_fails_draws_its_svg_part() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2017/model3d">"#,
+            r#"<am3d:model3d r:embed="rIdModel"><am3d:raster>"#,
+            r#"<am3d:blip r:embed="rIdPoster"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">"#,
+            r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/>"#,
+            r#"</a:ext></a:extLst></am3d:blip></am3d:raster></am3d:model3d>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdModel" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/model3d" Target="media/model.glb"/>"#,
+            r#"<Relationship Id="rIdPoster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/poster.png"/>"#,
+            r#"<Relationship Id="rIdSvg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/still.svg"/>"#,
+            r"</Relationships>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/model.glb", b"glb"),
+            ("word/media/poster.png", b"not a picture"),
+            ("word/media/still.svg", &crate::test_support::build::png()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report.drawn_pictures.contains("word/media/still.svg"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::Model), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn an_object_preview_whose_raster_fails_draws_its_svg_part() {
+        let blocks = concat!(
+            r#"<w:p><w:r><mc:AlternateContent><mc:Choice Requires="w14"><w:drawing>"#,
+            r#"<wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdBroken"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">"#,
+            r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/>"#,
+            r#"</a:ext></a:extLst></a:blip></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/>"#,
+            r#"<a:ext cx="914400" cy="457200"/></a:xfrm></pic:spPr></pic:pic>"#,
+            r#"</a:graphicData></a:graphic><o:OLEObject r:id="rIdObject" ProgID="Package"/>"#,
+            r#"</wp:inline></w:drawing></mc:Choice><mc:Fallback><w:drawing>"#,
+            r#"<wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdFallback"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Fallback>"#,
+            r"</mc:AlternateContent></w:r></w:p>",
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdBroken" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/broken.png"/>"#,
+            r#"<Relationship Id="rIdSvg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/still.svg"/>"#,
+            r#"<Relationship Id="rIdFallback" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/fallback.png"/>"#,
+            r#"<Relationship Id="rIdObject" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>"#,
+            r"</Relationships>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/broken.png", b"not a picture"),
+            ("word/media/still.svg", &crate::test_support::build::png()),
+            (
+                "word/media/fallback.png",
+                &crate::test_support::build::png(),
+            ),
+            ("word/embeddings/oleObject1.bin", b"OLE bytes"),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report.drawn_pictures.contains("word/media/still.svg"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+        assert!(
+            !page
+                .report
+                .drawn_pictures
+                .contains("word/media/fallback.png"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+    }
+
+    #[test]
+    fn an_ink_drawing_draws_its_still_and_names_ink_once() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2016/ink">"#,
+            r#"<aink:ink r:embed="rIdInk"><a:blip r:embed="rIdStill"/></aink:ink>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdStill" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/still.png"/>"#,
+            r#"<Relationship Id="rIdInk" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/ink" Target="ink/ink1.xml"/>"#,
+            r"</Relationships>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/still.png", &crate::test_support::build::png()),
+            ("word/ink/ink1.xml", b"<aink:ink/>"),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report.drawn_pictures.contains("word/media/still.png"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::Ink), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_media_frame_draws_its_still_and_names_the_frame_once() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/powerpoint/2010/main">"#,
+            r#"<p14:media r:embed="rIdMedia"><a:blip r:embed="rIdStill"/></p14:media>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdStill" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/still.png"/>"#,
+            r#"<Relationship Id="rIdMedia" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video" Target="media/clip.mp4"/>"#,
+            r"</Relationships>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/still.png", &crate::test_support::build::png()),
+            ("word/media/clip.mp4", b"mp4"),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report.drawn_pictures.contains("word/media/still.png"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::MediaFrame), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn alternate_content_with_a_picture_in_each_branch_draws_one_picture() {
+        let blocks = concat!(
+            r#"<w:p><w:r><mc:AlternateContent>"#,
+            r#"<mc:Choice Requires="w14"><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdChoice"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"#,
+            r#"<mc:Fallback><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdFallback"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Fallback>"#,
+            r"</mc:AlternateContent></w:r></w:p>",
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdChoice" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/choice.png"/>"#,
+            r#"<Relationship Id="rIdFallback" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/fallback.png"/>"#,
+            r"</Relationships>",
+        );
+        let png = crate::test_support::build::png();
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/choice.png", &png),
+            ("word/media/fallback.png", &png),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report.drawn_pictures.contains("word/media/choice.png"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+        assert!(
+            !page
+                .report
+                .drawn_pictures
+                .contains("word/media/fallback.png")
+        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_rejected_choice_rolls_back_the_field_it_opened() {
+        let blocks = concat!(
+            r"<w:p><w:r><mc:AlternateContent>",
+            r#"<mc:Choice Requires="w14"><w:fldChar w:fldCharType="begin"/></mc:Choice>"#,
+            r"<mc:Fallback><w:t>Fallback text</w:t></mc:Fallback>",
+            r"</mc:AlternateContent></w:r></w:p>",
+        );
+        let parts = package(&[("word/document.xml", body(blocks, SECTION).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let lines: Vec<String> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                page::Item::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(lines.join(" ").contains("Fallback text"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_chart_branch_whose_part_is_missing_falls_back_to_the_picture_beside_it() {
+        let blocks = concat!(
+            r"<w:p><w:r><mc:AlternateContent>",
+            r#"<mc:Choice Requires="w14"><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">"#,
+            r#"<c:chart r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"#,
+            r#"<mc:Fallback><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdFallback"/></pic:blipFill></pic:pic>"#,
+            r"</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Fallback>",
+            r"</mc:AlternateContent></w:r></w:p>",
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>"#,
+            r#"<Relationship Id="rIdFallback" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/fallback.png"/>"#,
+            r"</Relationships>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            (
+                "word/media/fallback.png",
+                &crate::test_support::build::png(),
+            ),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.report
+                .drawn_pictures
+                .contains("word/media/fallback.png"),
+            "{:?}",
+            page.report.drawn_pictures
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+    }
+
+    #[test]
+    fn a_chart_branch_with_no_fallback_is_named_on_the_page() {
+        let blocks = concat!(
+            r"<w:p><w:r><mc:AlternateContent>",
+            r#"<mc:Choice Requires="w14"><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">"#,
+            r#"<c:chart r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"#,
+            r"</mc:AlternateContent></w:r></w:p>",
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>"#,
+            r"</Relationships>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 1);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note.contains("the chart part chart1.xml is missing or unreadable")),
+            "{:?}",
+            page.report.notes
+        );
     }
 
     #[test]

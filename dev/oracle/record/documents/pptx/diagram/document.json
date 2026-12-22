@@ -1,0 +1,168 @@
+{
+  "shape": "sha256-560371c3baa53c2b1ecd677e0250cbd21a8976128db42b609083ab82f7a5c1ab",
+  "id": "pptx/diagram",
+  "format": "pptx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-75079f60060f9117ef976acf227e0ef57d26dac1bf7f3a24c7bce37144cb5cbe",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "impress_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-18d422753eded390618feb6dbc1d15799093e247512f8aef0610dfe354fa8500"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 720.0,
+        "height_pt": 405.014,
+        "faces": [],
+        "lines": [],
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 0.0,
+            "y_pt": -0.0,
+            "width_pt": 719.972,
+            "height_pt": 404.986,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 0.0,
+                  "y_pt": -0.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 719.972,
+                  "y_pt": -0.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 719.972,
+                  "y_pt": 404.986
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 0.0,
+                  "y_pt": 404.986
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 0.0,
+                  "y_pt": -0.0
+                }
+              }
+            ],
+            "order": 0
+          },
+          {
+            "x_pt": 99.978,
+            "y_pt": 249.959,
+            "width_pt": 199.984,
+            "height_pt": 49.975,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 199.984,
+                  "y_pt": 299.934
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 99.978,
+                  "y_pt": 299.934
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 99.978,
+                  "y_pt": 249.959
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 299.962,
+                  "y_pt": 249.959
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 299.962,
+                  "y_pt": 299.934
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 199.984,
+                  "y_pt": 299.934
+                }
+              }
+            ],
+            "order": 1
+          }
+        ],
+        "paths": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's theme minor font",
+        "metric_substitute": "Carlito"
+      },
+      {
+        "face": "Calibri Light",
+        "source": "the document's theme major font",
+        "metric_substitute": null
+      }
+    ],
+    "default": null,
+    "used": [],
+    "metric_compatible": [],
+    "not_metric_compatible": [],
+    "without_metric_substitute": [
+      {
+        "face": "Calibri Light",
+        "measured_in": []
+      }
+    ]
+  },
+  "engine_faces": [
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}

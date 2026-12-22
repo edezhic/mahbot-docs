@@ -187,10 +187,10 @@ pub(crate) fn place(
         crate::render::shape::ShapePaint,
     ) -> (super::page::Item, Option<Frame>, Option<Transform>),
 ) -> (Option<super::page::Item>, Option<Frame>, Option<Transform>) {
-    let resolved = fill
-        .part
-        .as_deref()
-        .and_then(|part| package.picture(part).map(|picture| (part, picture)));
+    let resolved = [fill.part.as_deref(), fill.svg_part.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(|part| package.picture(part).map(|picture| (part, picture)));
     if let Some((_, picture)) = &resolved {
         paint.fill = fill.fill_with(Rc::clone(picture));
         crate::render::shape::note_picture_issues(page, issues);

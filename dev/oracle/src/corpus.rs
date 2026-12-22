@@ -198,6 +198,57 @@ impl Document {
     }
 }
 
+/// One page whose content is a chart, and the frame the document gives its chart in points from the
+/// page's top-left corner.
+#[derive(Clone, Copy, Debug)]
+pub struct ChartPage {
+    pub page: u32,
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub width_pt: f64,
+    pub height_pt: f64,
+}
+
+/// The chart pages the corpus declares for the document `id`: the page is a chart page and its chart
+/// occupies the frame the fixture gives it.
+pub fn chart_pages(id: &str) -> Vec<ChartPage> {
+    let frame = |(x_pt, y_pt, width_pt, height_pt): (f64, f64, f64, f64)| ChartPage {
+        page: 0,
+        x_pt,
+        y_pt,
+        width_pt,
+        height_pt,
+    };
+    match id {
+        "docx/chart" => vec![ChartPage {
+            page: 1,
+            ..frame(document_engine::test_support::build::docx_chart_record_frame())
+        }],
+        "xlsx/chart-sheet" => vec![ChartPage {
+            page: 2,
+            ..frame(document_engine::test_support::build::xlsx_chart_sheet_record_frame())
+        }],
+        _ => Vec::new(),
+    }
+}
+
+/// Stamp the corpus's chart-page declaration onto the described pages of `id`.
+pub fn apply_chart_pages(id: &str, pages: &mut [crate::oracle::record::PageRecord]) {
+    let declared = chart_pages(id);
+    for page in pages {
+        let Some(declared) = declared.iter().find(|declared| declared.page == page.page) else {
+            continue;
+        };
+        page.kind = Some("chart".to_string());
+        page.chart_frame = Some(crate::oracle::record::FrameRecord {
+            x_pt: declared.x_pt,
+            y_pt: declared.y_pt,
+            width_pt: declared.width_pt,
+            height_pt: declared.height_pt,
+        });
+    }
+}
+
 /// A Word document naming Calibri: the page is drawn in the counterpart the crate carries, at the
 /// family's own advances, so it is the witness that a named family keeps its lines.
 pub const NAMED_CALIBRI: Document = Document {
@@ -384,6 +435,17 @@ pub fn documents() -> &'static [Document] {
         FORMULAS_ARRAYS,
         FORMULAS_WITNESSES,
         FORMULAS_WRITTEN,
+        DOCX_CHART,
+        DOCX_CHART_WORKBOOK,
+        DOCX_CHART_UNREADABLE,
+        DOCX_CHART_EXTENDED,
+        XLSX_CHART_SHEET,
+        PPTX_DIAGRAM,
+        PPTX_DIAGRAM_NO_CACHE,
+        PPTX_MODEL,
+        PPTX_OBJECT_PREVIEW,
+        PPTX_INK,
+        PPTX_MEDIA_FRAME,
     ]
 }
 
@@ -1854,5 +1916,159 @@ pub const FORMULAS_WRITTEN: Document = Document {
         "the cell the errored array's declaration covers and no result reaches: the file states a value of its own there, and the export states `#NAME?` because it reads the declaration as one array over both cells",
         "a legacy array's surplus cell: the writer states the `#N/A` the rectangle's own extent leaves, and the export states the value the reference computed for that cell",
     ],
+    engine_computed: &[],
+};
+
+/// A Word document drawing a classic column chart in an inline frame.
+pub const DOCX_CHART: Document = Document {
+    id: "docx/chart",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_chart_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document whose inline chart's values live only in its attached workbook.
+pub const DOCX_CHART_WORKBOOK: Document = Document {
+    id: "docx/chart-workbook",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_chart_workbook_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document whose inline chart part cannot be read.
+pub const DOCX_CHART_UNREADABLE: Document = Document {
+    id: "docx/chart-unreadable",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_chart_unreadable_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document whose inline chart is an extended `chartEx` kind.
+pub const DOCX_CHART_EXTENDED: Document = Document {
+    id: "docx/chart-extended",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_chart_extended_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A workbook whose chart sheet is a page drawing a classic column chart.
+pub const XLSX_CHART_SHEET: Document = Document {
+    id: "xlsx/chart-sheet",
+    format: Format::Xlsx,
+    source: Source::Direct(document_engine::test_support::build::xlsx_chart_sheet_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck whose SmartArt diagram carries a cached drawing.
+pub const PPTX_DIAGRAM: Document = Document {
+    id: "pptx/diagram",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_diagram_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck whose SmartArt diagram carries no cached drawing.
+pub const PPTX_DIAGRAM_NO_CACHE: Document = Document {
+    id: "pptx/diagram-no-cache",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_diagram_no_cache_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck holding a 3-D model with a fallback picture.
+pub const PPTX_MODEL: Document = Document {
+    id: "pptx/model",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_model_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck holding an embedded object with a preview picture.
+pub const PPTX_OBJECT_PREVIEW: Document = Document {
+    id: "pptx/object-preview",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_object_preview_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck holding an ink drawing with a still picture.
+pub const PPTX_INK: Document = Document {
+    id: "pptx/ink",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_ink_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck holding an embedded media frame with a still picture.
+pub const PPTX_MEDIA_FRAME: Document = Document {
+    id: "pptx/media-frame",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_media_frame_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
     engine_computed: &[],
 };

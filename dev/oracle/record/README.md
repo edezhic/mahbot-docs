@@ -59,7 +59,9 @@ identity states. `../README.md` shows the tree.
   `order` field carries the paint order the pages show. A run on another baseline is another line,
   which is why a superscript marker stands beside the line it marks. `pages.blank` names every page
   that carries no ink, with the reason it is empty. A page that draws nothing lists no face and no
-  line, and a page whose only ink is a running header or footer is not blank.
+  line, and a page whose only ink is a running header or footer is not blank. A page the corpus
+  declares a chart page carries `kind: "chart"` and its declared `chart_frame` in points; both are
+  absent from a page the corpus does not declare.
 - `faces.named` is what the document itself asks for, and where it says so. `faces.default` is the
   family the pages were actually drawn in when the document names nothing at all — a created Word
   document names nothing, so this is what the reference laid it out in: its own default when the

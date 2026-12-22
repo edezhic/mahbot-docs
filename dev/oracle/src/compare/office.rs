@@ -300,10 +300,52 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
             "the record states the set the engine drew with and the digest of every face its pages drew text in and of each of those faces' files; a run whose set differs, or whose copy of a drawn face is another file, reports the Office cases as not compared, so a picture is only compared under the set it was drawn with",
         ),
     ),
+    ("a classic chart drawn as a chart", Some("docx/chart"), None),
     (
-        "charts, diagrams and OLE objects",
+        "a chart whose values live only in an attached workbook",
+        Some("docx/chart-workbook"),
         None,
-        Some("the writer emits none, so no recorded page carries one"),
+    ),
+    (
+        "an unreadable chart part",
+        Some("docx/chart-unreadable"),
+        None,
+    ),
+    ("an extended chart kind", Some("docx/chart-extended"), None),
+    (
+        "a workbook's chart sheet as a page",
+        Some("xlsx/chart-sheet"),
+        None,
+    ),
+    (
+        "a SmartArt diagram drawn from its cached drawing",
+        Some("pptx/diagram"),
+        None,
+    ),
+    (
+        "a SmartArt diagram with no cached drawing",
+        Some("pptx/diagram-no-cache"),
+        None,
+    ),
+    (
+        "a 3-D model drawn from its fallback picture",
+        Some("pptx/model"),
+        None,
+    ),
+    (
+        "an embedded object drawn from its preview",
+        Some("pptx/object-preview"),
+        None,
+    ),
+    (
+        "an ink drawing drawn from its still picture",
+        Some("pptx/ink"),
+        None,
+    ),
+    (
+        "an embedded media frame drawn from its still picture",
+        Some("pptx/media-frame"),
+        None,
     ),
     (
         "legacy .doc, .xls and .ppt",
@@ -822,6 +864,23 @@ struct Matched {
     engine_order: u32,
 }
 
+/// The overlap of two boxes, or `None` when they do not overlap.
+fn intersect(one: PaintBox, other: PaintBox) -> Option<PaintBox> {
+    if !one.overlaps(other) {
+        return None;
+    }
+    let left = one.x.max(other.x);
+    let top = one.y.max(other.y);
+    let right = (one.x + one.width).min(other.x + other.width);
+    let bottom = (one.y + one.height).min(other.y + other.height);
+    Some(PaintBox {
+        x: left,
+        y: top,
+        width: (right - left).max(0.0),
+        height: (bottom - top).max(0.0),
+    })
+}
+
 /// One page's comparison: its size, its lines, its pictures, its painted areas and strokes, their
 /// order, and whether it drew text.
 fn compare_page(
@@ -908,7 +967,9 @@ fn compare_page(
     matched.extend(picture_matched);
     let (record_areas, record_paths) = paint::record_paint(record);
     let page_area = record.width_pt * record.height_pt;
-    let (engine_areas, engine_paths) = paint::engine_paint(engine_fills, engine_paths, page_area);
+    let chart_page = record.kind.as_deref() == Some("chart");
+    let (engine_areas, engine_paths) =
+        paint::engine_paint(engine_fills, engine_paths, page_area, chart_page);
     let (area_divergences, area_matched) =
         compare_areas(number, &record_areas, &engine_areas, tolerances);
     divergences.extend(area_divergences);
@@ -932,6 +993,123 @@ fn compare_page(
             Attribution::Undetermined,
             detail.to_string(),
         ));
+    }
+    if chart_page && engine.picture.is_some() {
+        let frame = record.chart_frame.as_ref();
+        let position = tolerances.fill_position_tolerance_pt;
+        let extent = tolerances.fill_extent_tolerance_pt;
+        let covers_frame = |fill: &Area, frame: &crate::oracle::record::FrameRecord| {
+            (fill.x - frame.x_pt).abs() <= position
+                && (fill.y - frame.y_pt).abs() <= position
+                && (fill.width - frame.width_pt).abs() <= extent
+                && (fill.height - frame.height_pt).abs() <= extent
+        };
+        let full_page = |area: &Area| {
+            page_area > 0.0
+                && area.width * area.height >= crate::oracle::ink::BACKGROUND_FRACTION * page_area
+        };
+        let other_paint = !engine_lines.is_empty()
+            || !engine_pictures.is_empty()
+            || !engine_paths.is_empty()
+            || engine_areas.iter().any(|area| !full_page(area));
+        let background = |area: &Area| {
+            full_page(area)
+                && !(other_paint && frame.is_some_and(|frame| covers_frame(area, frame)))
+        };
+        let content_areas: Vec<&Area> = engine_areas
+            .iter()
+            .filter(|area| !background(area))
+            .collect();
+        if let Some(frame) = frame {
+            let area = PaintBox {
+                x: frame.x_pt,
+                y: frame.y_pt,
+                width: frame.width_pt,
+                height: frame.height_pt,
+            };
+            let covers = content_areas.iter().any(|fill| covers_frame(fill, frame));
+            let mut union: Option<(f64, f64, f64, f64)> = None;
+            let mut include = |candidate: PaintBox| {
+                let Some(clipped) = intersect(candidate, area) else {
+                    return;
+                };
+                union = Some(match union {
+                    Some((left, top, right, bottom)) => (
+                        left.min(clipped.x),
+                        top.min(clipped.y),
+                        right.max(clipped.x + clipped.width),
+                        bottom.max(clipped.y + clipped.height),
+                    ),
+                    None => (
+                        clipped.x,
+                        clipped.y,
+                        clipped.x + clipped.width,
+                        clipped.y + clipped.height,
+                    ),
+                });
+            };
+            for fill in &content_areas {
+                include(PaintBox {
+                    x: fill.x,
+                    y: fill.y,
+                    width: fill.width,
+                    height: fill.height,
+                });
+            }
+            for line in engine_lines {
+                let text = paint::line_box(line.x_pt, line.y_pt, line.size_pt, line.width_pt);
+                include(PaintBox {
+                    x: text.x,
+                    y: text.y,
+                    width: text.width,
+                    height: text.height,
+                });
+            }
+            for picture in engine_pictures {
+                include(PaintBox {
+                    x: picture.x_pt,
+                    y: picture.y_pt,
+                    width: picture.width_pt,
+                    height: picture.height_pt,
+                });
+            }
+            for path in &engine_paths {
+                if let Some((left, top, right, bottom)) = paint::geometry_bounds(&path.segments) {
+                    include(PaintBox {
+                        x: left,
+                        y: top,
+                        width: (right - left).max(0.0),
+                        height: (bottom - top).max(0.0),
+                    });
+                }
+            }
+            let occupies = union.is_some_and(|(left, top, right, bottom)| {
+                right - left >= area.width * 0.5 && bottom - top >= area.height * 0.5
+            });
+            if !covers && !occupies {
+                divergences.push(Divergence::new(
+                    Some(number),
+                    DivergenceKind::ChartFrame,
+                    Attribution::Engine,
+                    format!(
+                        "the chart page's declared frame ({:.1}, {:.1}, {:.1} by {:.1} pt) holds no chart drawing",
+                        frame.x_pt, frame.y_pt, frame.width_pt, frame.height_pt
+                    ),
+                ));
+            }
+        }
+        let blank = engine_lines.is_empty()
+            && content_areas.is_empty()
+            && engine_paths.is_empty()
+            && engine_pictures.is_empty();
+        if blank {
+            divergences.push(Divergence::new(
+                Some(number),
+                DivergenceKind::ChartBlank,
+                Attribution::Engine,
+                "a declared chart page draws nothing".to_string(),
+            ));
+        }
     }
     let outcome = PageOutcome {
         page: number,
@@ -2590,6 +2768,8 @@ mod tests {
             page: 1,
             width_pt: 100.0,
             height_pt: 100.0,
+            kind: None,
+            chart_frame: None,
             faces: Vec::new(),
             lines: Vec::new(),
             pictures: Vec::new(),
@@ -3350,5 +3530,191 @@ mod tests {
         assert!(is_symbol_face("ABCDEF+Wingdings 2", &tolerances));
         assert!(is_symbol_face("OpenSymbol-Regular", &tolerances));
         assert!(!is_symbol_face("Wingdings-Regular", &tolerances));
+    }
+
+    fn chart_page(marks: &PageMarks) -> Vec<DivergenceKind> {
+        let page = PageRecord {
+            page: 1,
+            width_pt: 100.0,
+            height_pt: 100.0,
+            kind: Some("chart".to_string()),
+            chart_frame: Some(crate::oracle::record::FrameRecord {
+                x_pt: 0.0,
+                y_pt: 0.0,
+                width_pt: 100.0,
+                height_pt: 100.0,
+            }),
+            faces: Vec::new(),
+            lines: Vec::new(),
+            pictures: Vec::new(),
+            fills: Vec::new(),
+            paths: Vec::new(),
+        };
+        let engine = RenderedPage {
+            number: 1,
+            source: None,
+            width_pt: 100.0,
+            height_pt: 100.0,
+            picture: Some(Picture {
+                width: 1,
+                height: 1,
+                rgba: vec![0; 4],
+            }),
+            lines: Vec::new(),
+            pictures: Vec::new(),
+            faces: Vec::new(),
+            notes: Vec::new(),
+            unshown: Vec::new(),
+        };
+        let (_, divergences) = compare_page(1, &page, &engine, marks, &tolerances());
+        divergences
+            .into_iter()
+            .map(|divergence| divergence.kind)
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    DivergenceKind::ChartFrame | DivergenceKind::ChartBlank
+                )
+            })
+            .collect()
+    }
+
+    fn empty_marks() -> PageMarks {
+        PageMarks {
+            number: 1,
+            lines: Vec::new(),
+            pictures: Vec::new(),
+            fills: Vec::new(),
+            paths: Vec::new(),
+            picture_over_budget: false,
+        }
+    }
+
+    #[test]
+    fn a_transparent_chart_page_is_judged_by_its_paint_inside_the_frame() {
+        let mut marks = empty_marks();
+        marks
+            .paths
+            .push(document_engine::test_support::drawn::MarkedPath {
+                x_pt: 0.0,
+                y_pt: 0.0,
+                width_pt: 1.0,
+                colour: [0.0, 0.0, 0.0],
+                alpha: 1.0,
+                segments: vec![
+                    document_engine::test_support::drawn::MarkedSegment::Move(10.0, 10.0),
+                    document_engine::test_support::drawn::MarkedSegment::Line(90.0, 90.0),
+                ],
+                order: 0,
+            });
+        assert!(chart_page(&marks).is_empty());
+    }
+
+    #[test]
+    fn a_chart_page_with_only_a_background_fill_is_blank_and_unoccupied() {
+        let mut marks = empty_marks();
+        marks
+            .fills
+            .push(document_engine::test_support::drawn::MarkedFill {
+                x_pt: 0.0,
+                y_pt: 0.0,
+                width_pt: 100.0,
+                height_pt: 100.0,
+                colour: [0.5, 0.5, 0.5],
+                alpha: 1.0,
+                segments: Vec::new(),
+                order: 0,
+            });
+        let kinds = chart_page(&marks);
+        assert!(kinds.contains(&DivergenceKind::ChartBlank), "{kinds:?}");
+        assert!(kinds.contains(&DivergenceKind::ChartFrame), "{kinds:?}");
+    }
+
+    #[test]
+    fn a_full_bleed_chart_fill_is_not_a_background() {
+        let mut marks = empty_marks();
+        marks
+            .fills
+            .push(document_engine::test_support::drawn::MarkedFill {
+                x_pt: 0.0,
+                y_pt: 0.0,
+                width_pt: 100.0,
+                height_pt: 100.0,
+                colour: [1.0, 1.0, 1.0],
+                alpha: 1.0,
+                segments: Vec::new(),
+                order: 0,
+            });
+        marks
+            .paths
+            .push(document_engine::test_support::drawn::MarkedPath {
+                x_pt: 0.0,
+                y_pt: 0.0,
+                width_pt: 1.0,
+                colour: [0.0, 0.0, 0.0],
+                alpha: 1.0,
+                segments: vec![
+                    document_engine::test_support::drawn::MarkedSegment::Move(10.0, 10.0),
+                    document_engine::test_support::drawn::MarkedSegment::Line(90.0, 90.0),
+                ],
+                order: 0,
+            });
+        assert!(chart_page(&marks).is_empty());
+    }
+
+    #[test]
+    fn a_shrunk_chart_does_not_occupy_its_frame() {
+        let mut marks = empty_marks();
+        marks
+            .paths
+            .push(document_engine::test_support::drawn::MarkedPath {
+                x_pt: 0.0,
+                y_pt: 0.0,
+                width_pt: 1.0,
+                colour: [0.0, 0.0, 0.0],
+                alpha: 1.0,
+                segments: vec![
+                    document_engine::test_support::drawn::MarkedSegment::Move(40.0, 40.0),
+                    document_engine::test_support::drawn::MarkedSegment::Line(60.0, 60.0),
+                ],
+                order: 0,
+            });
+        let kinds = chart_page(&marks);
+        assert_eq!(kinds, vec![DivergenceKind::ChartFrame]);
+    }
+
+    #[test]
+    fn a_text_only_transparent_chart_page_is_not_blank() {
+        let mut marks = empty_marks();
+        marks.lines.push(MarkedLine {
+            text: "Title".to_string(),
+            x_pt: 10.0,
+            y_pt: 20.0,
+            size_pt: 10.0,
+            width_pt: 30.0,
+            colour: [0.0, 0.0, 0.0],
+            order: 0,
+            symbol_marks: Vec::new(),
+        });
+        let kinds = chart_page(&marks);
+        assert!(!kinds.contains(&DivergenceKind::ChartBlank), "{kinds:?}");
+    }
+
+    #[test]
+    fn a_transparent_chart_pages_title_and_labels_occupy_its_frame() {
+        let mut marks = empty_marks();
+        for (text, y_pt) in [("Title", 10.0), ("Labels", 90.0)] {
+            marks.lines.push(MarkedLine {
+                text: text.to_string(),
+                x_pt: 10.0,
+                y_pt,
+                size_pt: 10.0,
+                width_pt: 60.0,
+                colour: [0.0, 0.0, 0.0],
+                order: 0,
+                symbol_marks: Vec::new(),
+            });
+        }
+        assert!(chart_page(&marks).is_empty());
     }
 }

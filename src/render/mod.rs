@@ -70,6 +70,14 @@
 //! the sheet names it among what it did not draw. A value that is nothing — an empty cell, an empty
 //! string — draws nothing and is no loss: the cell is blank, which is what the workbook states.
 //!
+//! A chart is drawn as the chart its part states (`chart`): its plot area, axes, series in their
+//! stated kind and stacking, legend, title and data labels, with an opaque chart area where the
+//! document states none and a transparent one where it states no fill. A SmartArt diagram is drawn
+//! from the cached drawing its data part names (`diagram`), an embedded object from the preview
+//! picture the document carries, and a three-dimensional model, an ink drawing and an embedded
+//! media frame from their still pictures; what cannot be drawn is named on the page that holds it,
+//! and a part no page places stays a document-level line.
+//!
 //! # The report's one rule
 //!
 //! A loss is counted once, at the level that owns it: a part of the package that no page draws is
@@ -77,7 +85,8 @@
 //! to draw; content that sits on a page is named on that page; a frame is named by what it holds; and
 //! nothing the document states is left undrawn without being named. What a frame holds is one
 //! decision for all three Office families (`frame`): the element names, the relationship kinds and
-//! the folder each family keeps its parts in are its data, not its rule.
+//! the folder each family keeps its parts in are its data, not its rule. A chart, diagram or object
+//! placed on a page is named there — on each page that holds it — and not also at document level.
 //!
 //! The cases are not listed here. The kinds state what each is for (`UnshownKind`), and the sentence
 //! and the mark each prints are stated once, as data, in `vocabulary.json`: that data is the list of
@@ -93,11 +102,14 @@
 //! paragraph may state, and the one canvas a document stating none is drawn on — are read from
 //! [`crate::vocabulary`], never restated here.
 
+mod chart;
 pub(crate) mod colour;
+mod diagram;
 mod docx;
 mod draw;
 mod finish;
 mod frame;
+mod graphic;
 mod math;
 mod package;
 mod page;
@@ -319,6 +331,16 @@ fn render_inner(
 /// Lay out an Office document or render any other kind, handing back the pages and the set they
 /// were drawn with when it is an Office package.
 fn laid_office_document(
+    path: &Path,
+    file_name: &str,
+    faces: &Faces,
+    formula: &crate::FormulaInput,
+) -> Result<(Family, Laid, Faces), Rendered> {
+    chart::with_cache(|| laid_office_document_inner(path, file_name, faces, formula))
+}
+
+/// [`laid_office_document`] with the render's chart cache in scope.
+fn laid_office_document_inner(
     path: &Path,
     file_name: &str,
     faces: &Faces,

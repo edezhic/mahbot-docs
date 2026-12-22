@@ -34,7 +34,7 @@ const REFLECTION_START: f64 = 0.5;
 const REFLECTION_FADE_DIRECTION: f64 = 90.0 * ANGLE_UNITS;
 
 /// The theme's colour scheme, plus the format scheme's fill, line and effect style lists.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct ThemeScheme {
     pub(crate) colours: Rc<Palette>,
     fills: Vec<Node>,
@@ -117,7 +117,65 @@ pub(crate) struct Context<'a> {
     pub(crate) group_picture: Option<&'a PictureFill>,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    /// A context over `theme` and `map` with no relationships and no group paint.
+    pub(crate) fn plain(theme: &'a ThemeScheme, map: &'a BTreeMap<String, String>) -> Self {
+        Self {
+            theme,
+            map,
+            rels: None,
+            group_fill: None,
+            group_picture: None,
+        }
+    }
+
+    /// A context over `theme`, `map` and `rels` with no group paint.
+    pub(crate) fn with_rels(
+        theme: &'a ThemeScheme,
+        map: &'a BTreeMap<String, String>,
+        rels: &'a BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            theme,
+            map,
+            rels: Some(rels),
+            group_fill: None,
+            group_picture: None,
+        }
+    }
+
+    /// The same context over `rels`, keeping its group paint.
+    pub(crate) fn over_rels<'b>(&self, rels: &'b BTreeMap<String, String>) -> Context<'b>
+    where
+        'a: 'b,
+    {
+        Context {
+            theme: self.theme,
+            map: self.map,
+            rels: Some(rels),
+            group_fill: self.group_fill,
+            group_picture: self.group_picture,
+        }
+    }
+
+    /// The same context with `group_fill` and `group_picture` as the group paint.
+    pub(crate) fn with_group_paint<'b>(
+        &self,
+        group_fill: Option<&'b Fill>,
+        group_picture: Option<&'b PictureFill>,
+    ) -> Context<'b>
+    where
+        'a: 'b,
+    {
+        Context {
+            theme: self.theme,
+            map: self.map,
+            rels: self.rels,
+            group_fill,
+            group_picture,
+        }
+    }
+
     /// The ink `element` states, through the theme and its colour map, with `placeholder` for
     /// `phClr`.
     fn ink(&self, element: &Node, placeholder: Option<Ink>) -> Option<Ink> {
@@ -340,6 +398,14 @@ pub(crate) fn fill_element(
     issues: &mut Vec<Issue>,
 ) -> ReadFill {
     fill_of(node, context, None, issues)
+}
+
+/// The solid colour a pattern fill's background gives when the pattern itself cannot be painted:
+/// white, the format's default background, when it states none.
+pub(crate) fn pattern_colour(node: &Node, context: &Context<'_>) -> Ink {
+    node.child("a:bgClr")
+        .and_then(|colour| context.ink_in(colour, None))
+        .unwrap_or(Ink::opaque([1.0, 1.0, 1.0]))
 }
 
 /// Read one fill element with `placeholder` for `phClr`, as a background reference's colour states.

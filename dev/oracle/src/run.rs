@@ -1622,7 +1622,8 @@ fn document_record(
     cells: Option<CellTable>,
     set: &FontSet,
 ) -> Result<DocumentRecord, String> {
-    let described = pages::describe(pdf)?;
+    let mut described = pages::describe(pdf)?;
+    corpus::apply_chart_pages(document.id, &mut described.pages);
     let declared: Vec<u32> = document.blank.iter().map(|blank| blank.page).collect();
     if described.blank != declared {
         return Err(format!(
@@ -1724,6 +1725,8 @@ mod tests {
                     page: 1,
                     width_pt: 595.0,
                     height_pt: 842.0,
+                    kind: None,
+                    chart_frame: None,
                     faces: Vec::new(),
                     lines: vec![LineRecord {
                         text: text.to_string(),

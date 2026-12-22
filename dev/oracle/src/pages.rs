@@ -86,6 +86,8 @@ fn page(document: &Document, number: u32, id: ObjectId) -> Result<(PageRecord, b
             page: number,
             width_pt,
             height_pt,
+            kind: None,
+            chart_frame: None,
             faces: drawn.faces,
             lines: positions.lines,
             pictures: positions.pictures,

@@ -185,6 +185,36 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "comment",
                 "the `<comment>` element's local name, format knowledge rather than a printed word",
             ),
+            (
+                "ink",
+                "the folder an ink part is kept in, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/render/chart/draw.rs",
+        &[
+            (
+                "line",
+                "the `ST_ScatterStyle` value that joins points, format knowledge rather than a printed word",
+            ),
+            (
+                "none",
+                "the `ST_ScatterStyle` and `ST_MarkerStyle` value that draws no marker, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/render/chart/read.rs",
+        &[
+            (
+                "none",
+                "the `ST_MarkerStyle` value that draws no marker, format knowledge rather than a printed word",
+            ),
+            (
+                "square",
+                "the `ST_MarkerStyle` value that draws a square marker, format knowledge rather than a printed word",
+            ),
         ],
     ),
     (

@@ -54,8 +54,11 @@
 //! names its face once is drawn in that face, and the answer says which face the deck names rather
 //! than that it names none.
 //!
-//! A chart, a SmartArt diagram and an embedded object are never drawn; which level names each loss,
-//! and how a frame is named, is [`crate::render`]'s one rule.
+//! A chart, a SmartArt diagram, an embedded object, a three-dimensional model, an ink drawing and a
+//! media frame are drawn on the page that holds them — the chart by `chart`, the diagram from its
+//! cached drawing by `diagram`, the object from its preview and the rest from their still pictures —
+//! and what cannot be drawn is named there. The branch an `mc:AlternateContent` takes is the first
+//! this arm understands, never both; the frame rule is [`crate::render`]'s one rule.
 //!
 //! A shape that states no frame of its own inherits it from the placeholder it names, through the
 //! slide's layout and then its master; a placeholder no part gives a frame is drawn in its kind's
@@ -114,7 +117,8 @@ use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::on;
 
-use super::frame::{Holds, Media, Stated};
+use super::frame::{Content as FrameContent, Holds, Media, Stated};
+use super::graphic;
 use super::package::Package;
 use super::page::{self, Colour, Frame, Size, Transform};
 use super::shape::{Fill, Issue, Orientation, Placement, ShapePaint, apply_placement, paint};
@@ -441,6 +445,7 @@ fn embedded(package: &Package<'_>, presentation: &Node) -> Vec<Embedded> {
     }
     faces
 }
+
 /// The page a deck stating no slide size is drawn at: the format's assumed 720 by 540 points.
 fn default_slide_size() -> Size {
     Size {
@@ -608,7 +613,10 @@ fn draw_slide(
     let (overridden_layout, overridden_master) =
         overridden_placeholders(placeholders, &slide_placeholders);
     let slide_shows_master = shows_master(slide);
-    let layout_shows_master = placeholders.layout_tree.as_ref().is_none_or(shows_master);
+    let layout_shows_master = placeholders
+        .layout_tree
+        .as_ref()
+        .is_none_or(|layout| shows_master(layout));
     if slide_shows_master
         && layout_shows_master
         && let Some(master) = &placeholders.master_tree
@@ -649,6 +657,7 @@ fn draw_slide(
             None,
             None,
             0,
+            &[],
         );
     }
     if deck.missing_moment.get() {
@@ -736,7 +745,7 @@ fn draw_inherited_shapes(
     else {
         return;
     };
-    let master = placeholders.master_tree.as_ref();
+    let master = placeholders.master_tree.as_deref();
     let mut index = 0;
     for shape in &tree.children {
         if let Some(ph) = placeholder(shape) {
@@ -759,6 +768,7 @@ fn draw_inherited_shapes(
             None,
             None,
             0,
+            &[],
         );
     }
 }
@@ -779,11 +789,11 @@ struct Placeholders {
     /// The colour map the master states, with the layout's own override applied.
     map: ColourMap,
     /// The layout's own part tree, when the slide names one the package holds.
-    layout_tree: Option<Node>,
+    layout_tree: Option<Rc<Node>>,
     /// The relationships the layout's own part states.
     layout_rels: BTreeMap<String, String>,
     /// The master's own part tree, when the layout resolves one the package holds.
-    master_tree: Option<Node>,
+    master_tree: Option<Rc<Node>>,
     /// The relationships the master's own part states.
     master_rels: BTreeMap<String, String>,
 }
@@ -969,7 +979,7 @@ impl Placeholders {
         let master_tree = master.as_deref().and_then(|master| package.tree(master));
         if let Some(tree) = &master_tree {
             placeholders.master = placeholder_shapes(tree);
-            placeholders.styles = Some(Styles::read(Some(tree)));
+            placeholders.styles = Some(Styles::read(Some(tree.as_ref())));
         }
         placeholders.map = ColourMap::read(
             master_tree
@@ -1204,21 +1214,15 @@ fn background(
     let empty = BTreeMap::new();
     let (background, rels) = if let Some(background) = background_of(slide) {
         (Some(background), rels)
-    } else if let Some(background) = placeholders.layout_tree.as_ref().and_then(background_of) {
+    } else if let Some(background) = placeholders.layout_tree.as_deref().and_then(background_of) {
         (Some(background), &placeholders.layout_rels)
-    } else if let Some(background) = placeholders.master_tree.as_ref().and_then(background_of) {
+    } else if let Some(background) = placeholders.master_tree.as_deref().and_then(background_of) {
         (Some(background), &placeholders.master_rels)
     } else {
         (None, &empty)
     };
     let map = deck.colours.map();
-    let context = paint::Context {
-        theme: deck.formats,
-        map: &map,
-        rels: Some(rels),
-        group_fill: None,
-        group_picture: None,
-    };
+    let context = paint::Context::with_rels(deck.formats, &map, rels);
     let mut issues = Vec::new();
     let read = match background {
         Some(background) => background_fill(background, deck, &context, &mut issues),
@@ -2041,7 +2045,7 @@ impl Defaults {
             .map(|relationship| relationship.target.clone())
             .and_then(|master| package.tree(&master));
         Self {
-            styles: Styles::read(master.as_ref()),
+            styles: Styles::read(master.as_deref()),
             default: Levels::read(presentation.child("p:defaultTextStyle")),
             minor: theme.minor(),
         }
@@ -2656,6 +2660,9 @@ struct Run {
 enum Content {
     Text(Run),
     Math(crate::math::Element),
+    /// An `mc:AlternateContent` whose branches state nothing this arm draws and whose last branch
+    /// names no content either: the page names it as a shape rather than leaving it blank.
+    Unshown,
 }
 
 /// How a paragraph's lines are aligned across its column.
@@ -2733,7 +2740,7 @@ impl Paragraph {
             .iter()
             .filter_map(|content| match content {
                 Content::Text(run) => Some(run.text.chars()),
-                Content::Math(_) => None,
+                Content::Math(_) | Content::Unshown => None,
             })
             .flatten()
             .collect();
@@ -2747,6 +2754,7 @@ impl Paragraph {
         self.contents.iter().any(|content| match content {
             Content::Text(run) => !run.text.is_empty(),
             Content::Math(_) => true,
+            Content::Unshown => false,
         })
     }
 }
@@ -2838,8 +2846,8 @@ fn body(node: &Node, inherited: &Inherited<'_>, deck: &Deck<'_>) -> Body {
 
 /// What one child of a paragraph holds: a run of text, an equation, or the branch of an
 /// `mc:AlternateContent` this arm reads. The newer markup is preferred, so an equation and the
-/// picture a producer wrote for an older reader are never drawn twice; the fallback is read only
-/// when the choice states nothing this arm renders.
+/// picture a producer wrote for an older reader are never drawn twice; the first choice that
+/// states something this arm renders wins, and the fallback is read when no choice does.
 fn content(node: &Node, stated: &Declared, deck: &Deck<'_>) -> Vec<Content> {
     match node.name.as_str() {
         "a:r" => vec![Content::Text(Run {
@@ -2876,25 +2884,35 @@ fn content(node: &Node, stated: &Declared, deck: &Deck<'_>) -> Vec<Content> {
             .filter(|element| !element.states_nothing())
             .map_or_else(Vec::new, |element| vec![Content::Math(element)]),
         "mc:AlternateContent" => {
-            let branch = |name: &str| {
-                node.children
+            let branch = |branch: &Node| {
+                branch
+                    .children
                     .iter()
-                    .find(|child| child.name == name)
-                    .map_or_else(Vec::new, |branch| {
-                        branch
-                            .children
-                            .iter()
-                            .flat_map(|child| content(child, stated, deck))
-                            .collect()
-                    })
+                    .flat_map(|child| content(child, stated, deck))
+                    .collect::<Vec<Content>>()
             };
-            // The choice is what this arm understands; the fallback is what a reader that does not
-            // would draw, and is read only when the choice states nothing this arm renders.
-            let choice = branch("mc:Choice");
-            if choice.is_empty() {
-                branch("mc:Fallback")
-            } else {
-                choice
+            // The first choice that states something this arm renders wins; the fallback is what a
+            // reader that does not understand any choice would draw.
+            let choices: Vec<&Node> = node.children_named("mc:Choice").collect();
+            for choice in &choices {
+                let contents = branch(choice);
+                if !contents.is_empty() {
+                    return contents;
+                }
+            }
+            if let Some(fallback) = node.child("mc:Fallback") {
+                return branch(fallback);
+            }
+            match choices.last() {
+                Some(last) => {
+                    let contents = branch(last);
+                    if contents.is_empty() {
+                        vec![Content::Unshown]
+                    } else {
+                        contents
+                    }
+                }
+                None => Vec::new(),
             }
         }
         _ => Vec::new(),
@@ -2906,9 +2924,7 @@ fn content(node: &Node, stated: &Declared, deck: &Deck<'_>) -> Vec<Content> {
 fn field_text(node: &Node, deck: &Deck<'_>) -> String {
     match node.attribute("type").unwrap_or("") {
         "slidenum" => deck.number.to_string(),
-        "datetime" | "datetime1" | "datetime2" | "datetime3" | "datetime4" | "datetime5"
-        | "datetime6" | "datetime7" | "datetime8" | "datetime9" | "datetime10" | "datetime11"
-        | "datetime12" | "datetime13" => {
+        kind if is_datetime_field(kind) => {
             if let Some((date, time)) = &deck.moment {
                 format!("{date} {time}")
             } else {
@@ -2922,9 +2938,30 @@ fn field_text(node: &Node, deck: &Deck<'_>) -> String {
     }
 }
 
-/// One paragraph of a text body: its runs, its alignment, its margins and its marker, with what the
-/// paragraph states itself standing over what the deck states for its outline level.
-fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, deck: &Deck<'_>) -> Paragraph {
+/// Whether a field's `type` prints a date or time.
+fn is_datetime_field(kind: &str) -> bool {
+    matches!(
+        kind,
+        "datetime"
+            | "datetime1"
+            | "datetime2"
+            | "datetime3"
+            | "datetime4"
+            | "datetime5"
+            | "datetime6"
+            | "datetime7"
+            | "datetime8"
+            | "datetime9"
+            | "datetime10"
+            | "datetime11"
+            | "datetime12"
+            | "datetime13"
+    )
+}
+
+/// What a paragraph takes from its own markup and the deck's styles for its outline level, with
+/// whether its own `a:pPr` stated the alignment.
+fn paragraph_stated(node: &Node, own: &Levels, inherited: &Inherited<'_>) -> (Declared, bool) {
     let properties = node.child("a:pPr");
     // `a:pPr/@lvl` is zero-based: a paragraph that states no level takes `a:lvl1pPr`, and one that
     // states `lvl="1"` takes `a:lvl2pPr`.
@@ -2944,12 +2981,25 @@ fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, deck: &Deck<'
     }
     let align_stated = stated.align.is_some();
     stated.inherit(&inherited.at(own, level + 1));
+    (stated, align_stated)
+}
+
+/// The bullet a paragraph's resolved properties state, when it draws one.
+fn bullet_of(stated: &mut Declared) -> Option<Bullet> {
     let bullet_face = stated.bullet_face.take();
-    let bullet = match stated.bullet.take() {
+    match stated.bullet.take() {
         Some(Marker::Char(character)) => Some(Bullet::Char(character, bullet_face)),
         Some(Marker::Number(start)) => Some(Bullet::Number(start, bullet_face)),
         _ => None,
-    };
+    }
+}
+
+/// One paragraph of a text body: its runs, its alignment, its margins and its marker, with what the
+/// paragraph states itself standing over what the deck states for its outline level.
+fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, deck: &Deck<'_>) -> Paragraph {
+    let properties = node.child("a:pPr");
+    let (mut stated, align_stated) = paragraph_stated(node, own, inherited);
+    let bullet = bullet_of(&mut stated);
     let contents: Vec<Content> = node
         .children
         .iter()
@@ -3432,6 +3482,7 @@ impl<'a> Wrapping<'a> {
     fn content(&mut self, content: &Content) {
         let run = match content {
             Content::Text(run) => run,
+            Content::Unshown => return,
             Content::Math(element) => {
                 if crate::math::display(element) {
                     // The first equation of the body's first paragraph stands at the body's top and
@@ -3682,6 +3733,12 @@ fn draw_body(
         .enumerate()
         .map(|(at, paragraph)| {
             let direction = paragraph.direction();
+            let unshown = paragraph
+                .contents
+                .iter()
+                .filter(|content| matches!(content, Content::Unshown))
+                .count();
+            page.add_unshown(UnshownKind::Shape, unshown);
             let wrapped = wrap(&*page, paragraph, width, faces, theme, direction, at == 0);
             for script in wrapped.unsegmented {
                 // Stated once per page: the page broke the words where the document allows and says
@@ -4122,7 +4179,7 @@ fn draw_marker(
         .iter()
         .find_map(|content| match content {
             Content::Text(run) => Some(run.style.clone()),
-            Content::Math(_) => None,
+            Content::Math(_) | Content::Unshown => None,
         })
         .unwrap_or_else(|| paragraph.style.clone());
     style.symbol = None;
@@ -4285,7 +4342,8 @@ fn draw_text(
     clippy::too_many_arguments,
     reason = "one tree: the package, the page, the element, its relationships, where it stands, the \
               placeholders it inherits, the faces it draws with, what the slide is drawn with, the \
-              fill its group hands down and how many groups enclose it"
+              fill its group hands down, how many groups enclose it and the still its \
+              alternate-content branch prefers"
 )]
 fn draw_shapes(
     package: &Package<'_>,
@@ -4299,6 +4357,7 @@ fn draw_shapes(
     group_fill: Option<&Fill>,
     group_picture: Option<&paint::PictureFill>,
     depth: usize,
+    fallback_still: &[String],
 ) {
     for shape in &parent.children {
         draw_shape(
@@ -4313,6 +4372,7 @@ fn draw_shapes(
             group_fill,
             group_picture,
             depth,
+            fallback_still,
         );
     }
 }
@@ -4320,10 +4380,11 @@ fn draw_shapes(
 /// One shape of a tree, drawn as the kind it is or counted as one not drawn.
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "one shape of a tree: the package it is read from, the page, the shape, its \
               relationships, where it stands, the placeholders it inherits, the faces it draws \
-              with, what the slide is drawn with, the fill its group hands down and how many groups \
-              enclose it"
+              with, what the slide is drawn with, the fill its group hands down, how many groups \
+              enclose it and the still its alternate-content branch prefers"
 )]
 fn draw_shape(
     package: &Package<'_>,
@@ -4337,6 +4398,7 @@ fn draw_shape(
     group_fill: Option<&Fill>,
     group_picture: Option<&paint::PictureFill>,
     depth: usize,
+    fallback_still: &[String],
 ) {
     match node.name.as_str() {
         "p:sp" | "p:cxnSp" => shape(
@@ -4351,7 +4413,18 @@ fn draw_shape(
             group_fill,
             group_picture,
         ),
-        "p:pic" => picture(package, page, node, rels, placement, placeholders, deck),
+        "p:pic" => picture(
+            package,
+            page,
+            node,
+            rels,
+            placement,
+            placeholders,
+            deck,
+            group_fill,
+            group_picture,
+            fallback_still,
+        ),
         "p:graphicFrame" => {
             graphic_frame(
                 package,
@@ -4362,6 +4435,9 @@ fn draw_shape(
                 placeholders,
                 faces,
                 deck,
+                group_fill,
+                group_picture,
+                fallback_still,
             );
         }
         "p:grpSp" => group(
@@ -4376,9 +4452,178 @@ fn draw_shape(
             group_fill,
             group_picture,
             depth,
+            fallback_still,
         ),
         // The tree's own properties and the group's are not shapes.
         "p:nvGrpSpPr" | "p:grpSpPr" => {}
+        "mc:AlternateContent" => {
+            let fallback_still_parts = alternate_fallback_still(node, rels);
+            let fallback_node = node.child("mc:Fallback");
+            let map = deck.colours.map();
+            let context = paint::Context {
+                theme: deck.formats,
+                map: &map,
+                rels: Some(rels),
+                group_fill,
+                group_picture,
+            };
+            let Some(branch) = super::frame::chosen_branch(node, package, |choice| {
+                branch_understood(
+                    choice,
+                    package,
+                    rels,
+                    &context,
+                    faces,
+                    page,
+                    placement,
+                    placeholders,
+                    depth,
+                    depth,
+                    &fallback_still_parts,
+                    fallback_node,
+                    deck,
+                )
+            }) else {
+                return;
+            };
+            let is_choice = branch.name == "mc:Choice";
+            let branch_still = still_kind(branch);
+            let fallback_still =
+                if is_choice && (branch_still.is_some() || branch.holds("p:oleObj")) {
+                    fallback_still_parts
+                } else {
+                    Vec::new()
+                };
+            let direct_still = branch
+                .children
+                .iter()
+                .any(|child| super::frame::still_markup_kind(&child.name).is_some());
+            let fallback_drawn = if is_choice && direct_still {
+                for part in &fallback_still {
+                    package.mark_placed(part);
+                }
+                let decodable = fallback_still
+                    .iter()
+                    .any(|part| package.picture_drawable(part));
+                let fallback_pic = node
+                    .child("mc:Fallback")
+                    .and_then(|fallback| fallback.find("p:pic"));
+                let draws = decodable
+                    && fallback_pic.is_some_and(|pic| {
+                        resolved_picture_frame(
+                            pic,
+                            package,
+                            rels,
+                            &context,
+                            page,
+                            placement,
+                            placeholders,
+                        )
+                        .is_some_and(Frame::draws)
+                    });
+                if draws && let Some(pic) = fallback_pic {
+                    picture(
+                        package,
+                        page,
+                        pic,
+                        rels,
+                        placement,
+                        placeholders,
+                        deck,
+                        group_fill,
+                        group_picture,
+                        &[],
+                    );
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            for child in &branch.children {
+                if let Some(kind) = super::frame::still_markup_kind(&child.name) {
+                    if fallback_drawn {
+                        if let Some(part) = still_content_part(child, rels, kind) {
+                            page.add_part_unshown(kind, &part);
+                        } else {
+                            page.add_unshown(kind, 1);
+                        }
+                        mark_still_parts(package, child, rels, kind);
+                    } else {
+                        draw_shape(
+                            package,
+                            page,
+                            child,
+                            rels,
+                            placement,
+                            placeholders,
+                            faces,
+                            deck,
+                            group_fill,
+                            group_picture,
+                            depth,
+                            &[],
+                        );
+                    }
+                    continue;
+                }
+                draw_shape(
+                    package,
+                    page,
+                    child,
+                    rels,
+                    placement,
+                    placeholders,
+                    faces,
+                    deck,
+                    group_fill,
+                    group_picture,
+                    depth,
+                    &fallback_still,
+                );
+            }
+        }
+        name if super::frame::still_markup_kind(name).is_some() => {
+            let kind = super::frame::still_markup_kind(name)
+                .expect("a still markup element names a still kind");
+            let xfrm = node
+                .child("p:spPr")
+                .and_then(|properties| properties.child("a:xfrm"))
+                .or_else(|| node.child("a:xfrm"))
+                .or_else(|| node.child("p:xfrm"));
+            let own = placed_frame(placement, xfrm);
+            let (frame, defaulted) = match own {
+                Some(frame) => (frame, false),
+                None => (default_frame(page, Kind::of(node)), true),
+            };
+            let part = still_candidates(node, rels, kind, fallback_still, None, None)
+                .into_iter()
+                .find(|part| package.picture(part).is_some());
+            let map = deck.colours.map();
+            let context = paint::Context {
+                theme: deck.formats,
+                map: &map,
+                rels: Some(rels),
+                group_fill,
+                group_picture,
+            };
+            let drawn = page.items.len();
+            still_frame(
+                package,
+                page,
+                node,
+                frame,
+                part.as_deref(),
+                kind,
+                rels,
+                placement,
+                &context,
+            );
+            if defaulted && page.items.len() > drawn {
+                page.default_placeholder();
+            }
+        }
         // An element this arm does not know that holds shapes is a container, not a shape: the shapes
         // inside it are drawn, so a part a producer wrapped twice loses nothing.
         _ => {
@@ -4399,6 +4644,7 @@ fn draw_shape(
                         group_fill,
                         group_picture,
                         depth,
+                        fallback_still,
                     );
                 }
             } else {
@@ -4406,6 +4652,850 @@ fn draw_shape(
             }
         }
     }
+}
+
+/// The still kind a branch holds, whether the markup is its own child or inside a frame.
+fn still_kind(node: &Node) -> Option<UnshownKind> {
+    if let Some(kind) = super::frame::still_markup_kind(&node.name) {
+        return Some(kind);
+    }
+    if node.holds(super::frame::MODEL_ELEMENT) {
+        Some(UnshownKind::Model)
+    } else if super::frame::ink_element(node).is_some() {
+        Some(UnshownKind::Ink)
+    } else if node.holds(super::frame::MEDIA_ELEMENT) {
+        Some(UnshownKind::MediaFrame)
+    } else {
+        None
+    }
+}
+
+/// Whether a branch holds markup this arm can draw: a shape, a frame holding a table, a drawable
+/// chart or diagram, an object, or the model, ink and media markup whose still is drawable.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one branch, its context, the frame it draws in, its group depths and its sibling \
+              fallback"
+)]
+fn branch_understood(
+    branch: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+    depth: usize,
+    fallback_depth: usize,
+    fallback_still: &[String],
+    fallback: Option<&Node>,
+    deck: &Deck<'_>,
+) -> bool {
+    branch
+        .children
+        .iter()
+        .any(|child| match child.name.as_str() {
+            "mc:AlternateContent" => alternate_understood(
+                child,
+                package,
+                rels,
+                context,
+                faces,
+                page,
+                placement,
+                placeholders,
+                depth,
+                deck,
+            ),
+            "c:chart" | "cx:chart" => super::chart::drawable(
+                package,
+                graphic::resolved(rels, child.attribute("r:id")),
+                context,
+                None,
+                faces,
+            ),
+            "dgm:relIds" => super::diagram::drawable(
+                package,
+                graphic::resolved(rels, child.attribute("r:dm")),
+                context,
+                None,
+                faces,
+            ),
+            "p:pic" => picture_understood(
+                child,
+                package,
+                rels,
+                context,
+                faces,
+                page,
+                placement,
+                placeholders,
+                fallback_depth,
+                fallback_still,
+                fallback,
+                deck,
+            ),
+            "p:sp" | "p:cxnSp" => {
+                shape_understood(child, package, context, page, placement, placeholders, deck)
+            }
+            "p:grpSp" => {
+                if depth >= vocabulary().render.shape_group_depth_max {
+                    false
+                } else {
+                    let raw_properties = child.child("p:grpSpPr");
+                    let resolved_properties = raw_properties
+                        .and_then(|properties| resolve_grp_sp_pr(properties, package, context));
+                    let properties = resolved_properties.as_ref().or(raw_properties);
+                    let xfrm = properties.and_then(|properties| properties.child("a:xfrm"));
+                    let (group_placement, _) =
+                        super::shape::compose_group_placement(placement, xfrm, None);
+                    let mut own_picture = None;
+                    let fill = properties
+                        .and_then(super::shape::fill_child)
+                        .map(|element| {
+                            let mut issues = Vec::new();
+                            let read = paint::fill_element(element, context, &mut issues);
+                            own_picture = read.picture;
+                            read.fill
+                        });
+                    let picture = if fill.is_some() {
+                        own_picture.as_ref()
+                    } else {
+                        context.group_picture
+                    };
+                    let context = paint::Context {
+                        theme: context.theme,
+                        map: context.map,
+                        rels: context.rels,
+                        group_fill: fill.as_ref().or(context.group_fill),
+                        group_picture: picture,
+                    };
+                    branch_understood(
+                        child,
+                        package,
+                        rels,
+                        &context,
+                        faces,
+                        page,
+                        group_placement,
+                        placeholders,
+                        depth + 1,
+                        fallback_depth,
+                        fallback_still,
+                        fallback,
+                        deck,
+                    )
+                }
+            }
+            "p:graphicFrame" => graphic_frame_understood(
+                child,
+                package,
+                rels,
+                context,
+                faces,
+                page,
+                placement,
+                placeholders,
+                fallback_depth,
+                fallback_still,
+                fallback,
+                deck,
+            ),
+            _ => match super::frame::still_markup_kind(&child.name) {
+                Some(kind) => still_markup_understood(
+                    child,
+                    package,
+                    rels,
+                    context,
+                    faces,
+                    page,
+                    placement,
+                    placeholders,
+                    fallback_depth,
+                    kind,
+                    fallback_still,
+                    fallback,
+                    deck,
+                ),
+                None => branch_understood(
+                    child,
+                    package,
+                    rels,
+                    context,
+                    faces,
+                    page,
+                    placement,
+                    placeholders,
+                    depth,
+                    fallback_depth,
+                    fallback_still,
+                    fallback,
+                    deck,
+                ),
+            },
+        })
+}
+
+/// Whether a nested `mc:AlternateContent` chooses a branch this arm can draw.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one nested alternate, its context, the frame it draws in, the placeholders it \
+              inherits and its group depth"
+)]
+fn alternate_understood(
+    node: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+    depth: usize,
+    deck: &Deck<'_>,
+) -> bool {
+    let fallback_still = alternate_fallback_still(node, rels);
+    let fallback = node.child("mc:Fallback");
+    for choice in node.children_named("mc:Choice") {
+        let mark = package.refused_mark();
+        if branch_understood(
+            choice,
+            package,
+            rels,
+            context,
+            faces,
+            page,
+            placement,
+            placeholders,
+            depth,
+            depth,
+            &fallback_still,
+            fallback,
+            deck,
+        ) {
+            return true;
+        }
+        package.refused_restore(mark);
+    }
+    fallback.is_some_and(|fallback| {
+        let mark = package.refused_mark();
+        let draws = branch_understood(
+            fallback,
+            package,
+            rels,
+            context,
+            faces,
+            page,
+            placement,
+            placeholders,
+            depth,
+            depth,
+            &[],
+            None,
+            deck,
+        );
+        if !draws {
+            package.refused_restore(mark);
+        }
+        draws
+    })
+}
+
+/// Whether a shape resolves a positive frame the page draws it in and has paint, text or a picture.
+fn shape_understood(
+    shape: &Node,
+    package: &Package<'_>,
+    context: &paint::Context<'_>,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+    deck: &Deck<'_>,
+) -> bool {
+    let raw_properties = shape.child("p:spPr");
+    let provisional = provisional_frame(shape, raw_properties, page, placement, placeholders);
+    let resolved_properties = raw_properties
+        .and_then(|properties| resolve_sp_pr(properties, package, context, provisional));
+    let properties = resolved_properties.as_ref().or(raw_properties);
+    let raw_style = shape.child("p:style");
+    let resolved_style =
+        raw_style.and_then(|style| resolve_style(style, package, context, provisional));
+    let style = resolved_style.as_ref().or(raw_style);
+    let own = placed_frame(
+        placement,
+        properties.and_then(|properties| properties.child("a:xfrm")),
+    );
+    let frame = if let Some(frame) = own {
+        frame
+    } else if placeholder(shape).is_none() {
+        return false;
+    } else {
+        match placeholders.frame(shape) {
+            Some(frame) => placement.frame(frame),
+            None => default_frame(page, Kind::of(shape)),
+        }
+    };
+    if !frame.draws() {
+        return false;
+    }
+    let painted = paint::read(properties, style, frame, context);
+    if painted.paint.draws_path() {
+        return true;
+    }
+    if painted
+        .picture
+        .as_ref()
+        .is_some_and(|picture| picture_fill_drawable(package, picture))
+    {
+        return true;
+    }
+    shape
+        .child("p:txBody")
+        .is_some_and(|body| shape_text_draws(shape, body, placeholders, deck))
+}
+
+/// What one paragraph child contributes to the page.
+#[derive(Clone, Copy, Default)]
+struct ContentProbe {
+    /// Some of its content is non-empty text or math, so a paragraph marker is drawn.
+    written: bool,
+    /// Some of its content draws a word, an equation or an unshown marker.
+    draws: bool,
+}
+
+impl ContentProbe {
+    /// The combined statement of `probes`, or `None` when none states content.
+    fn combine(probes: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut combined = Self::default();
+        let mut any = false;
+        for probe in probes {
+            any = true;
+            combined.written |= probe.written;
+            combined.draws |= probe.draws;
+        }
+        any.then_some(combined)
+    }
+}
+
+/// Whether a text body holds a word, a bullet, an equation or an alternate the page draws.
+fn shape_text_draws(
+    shape: &Node,
+    body: &Node,
+    placeholders: &Placeholders,
+    deck: &Deck<'_>,
+) -> bool {
+    let own = Levels::read(body.child("a:lstStyle"));
+    let inherited = Inherited::of(placeholders, deck.defaults, shape, Kind::of(shape));
+    let moment = deck.moment.is_some();
+    body.children_named("a:p").any(|paragraph| {
+        let (mut stated, _) = paragraph_stated(paragraph, &own, &inherited);
+        let bullet = bullet_of(&mut stated);
+        let contents: Vec<ContentProbe> = paragraph
+            .children
+            .iter()
+            .filter_map(|child| content_probe(child, moment))
+            .collect();
+        let draws = contents.iter().any(|probe| probe.draws);
+        let written = contents.iter().any(|probe| probe.written);
+        draws || (written && bullet_draws(bullet.as_ref()))
+    })
+}
+
+/// Whether a paragraph marker draws a visible character.
+fn bullet_draws(bullet: Option<&Bullet>) -> bool {
+    match bullet {
+        Some(Bullet::Char(character, _)) => !character.is_empty(),
+        Some(Bullet::Number(..)) => true,
+        None => false,
+    }
+}
+
+/// Whether one paragraph child produces content the page draws: `None` when it produces no
+/// content. Mirrors [`content`] and [`field_text`] without setting `deck.missing_moment`, because
+/// it also probes rejected branches.
+fn content_probe(node: &Node, moment: bool) -> Option<ContentProbe> {
+    match node.name.as_str() {
+        "a:r" => {
+            let text = node.child("a:t").map_or("", |text| text.text.as_str());
+            Some(ContentProbe {
+                written: !text.is_empty(),
+                draws: text_draws(text),
+            })
+        }
+        "a:br" => Some(ContentProbe {
+            written: true,
+            draws: false,
+        }),
+        "a:fld" => match node.attribute("type").unwrap_or("") {
+            "slidenum" => Some(ContentProbe {
+                written: true,
+                draws: true,
+            }),
+            kind if is_datetime_field(kind) => moment.then_some(ContentProbe {
+                written: true,
+                draws: true,
+            }),
+            _ => node.child("a:t").and_then(|text| {
+                if text.text.is_empty() {
+                    None
+                } else {
+                    Some(ContentProbe {
+                        written: true,
+                        draws: text_draws(&text.text),
+                    })
+                }
+            }),
+        },
+        "a14:m" => {
+            let math = node
+                .find("m:oMathPara")
+                .or_else(|| node.find("m:oMath"))
+                .map(super::math::element);
+            match math {
+                Some(element) if !element.states_nothing() => Some(ContentProbe {
+                    written: true,
+                    draws: true,
+                }),
+                _ => None,
+            }
+        }
+        "mc:AlternateContent" => {
+            let branch = |branch: &Node| {
+                ContentProbe::combine(
+                    branch
+                        .children
+                        .iter()
+                        .filter_map(|child| content_probe(child, moment)),
+                )
+            };
+            let choices: Vec<&Node> = node.children_named("mc:Choice").collect();
+            for choice in &choices {
+                if let Some(probe) = branch(choice) {
+                    return Some(probe);
+                }
+            }
+            if let Some(fallback) = node.child("mc:Fallback") {
+                return branch(fallback);
+            }
+            choices.last().map(|last| {
+                branch(last).unwrap_or(ContentProbe {
+                    written: false,
+                    draws: true,
+                })
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether text states a character a page draws, not only whitespace.
+fn text_draws(text: &str) -> bool {
+    text.chars()
+        .any(|character| !matches!(character, '\n' | '\r' | ' ' | '\t'))
+}
+
+/// Whether the sibling fallback branch draws something, so a branch that draws nothing should fall
+/// through to it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one fallback branch, its context, the frame it draws in, the placeholders it \
+              inherits and the enclosing alternate's depth"
+)]
+fn fallback_draws(
+    fallback: Option<&Node>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+    depth: usize,
+    deck: &Deck<'_>,
+) -> bool {
+    let mark = package.refused_mark();
+    let draws = fallback.is_some_and(|fallback| {
+        branch_understood(
+            fallback,
+            package,
+            rels,
+            context,
+            faces,
+            page,
+            placement,
+            placeholders,
+            depth,
+            depth,
+            &[],
+            None,
+            deck,
+        )
+    });
+    package.refused_restore(mark);
+    draws
+}
+
+/// Whether a `p:graphicFrame` holds content this arm can draw.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one graphic frame, its context, the frame it draws in, the placeholders it inherits, \
+              its sibling fallback and the enclosing alternate's depth"
+)]
+fn graphic_frame_understood(
+    frame: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+    fallback_depth: usize,
+    fallback_still: &[String],
+    fallback: Option<&Node>,
+    deck: &Deck<'_>,
+) -> bool {
+    let Some(frame_box) = graphic_frame_frame(frame, page, placement, placeholders) else {
+        return false;
+    };
+    if frame.holds("p:oleObj") {
+        let Some((held, preview_frame)) =
+            resolved_object_held(frame, package, rels, context, frame_box, placement)
+        else {
+            return false;
+        };
+        return preview_frame.draws()
+            && object_preview(&held, package, rels, fallback_still).is_some();
+    }
+    if !frame_box.draws() {
+        return false;
+    }
+    if frame.holds("a:tbl") {
+        return true;
+    }
+    let still = |kind: UnshownKind| {
+        still_drawable(frame, rels, kind, fallback_still, None, None, package)
+            || !fallback_draws(
+                fallback,
+                package,
+                rels,
+                context,
+                faces,
+                page,
+                placement,
+                placeholders,
+                fallback_depth,
+                deck,
+            )
+    };
+    match super::frame::content_of(frame) {
+        FrameContent::Chart(id) => super::chart::drawable(
+            package,
+            graphic::resolved(rels, id),
+            context,
+            Some(frame_box),
+            faces,
+        ),
+        FrameContent::Diagram(id) => super::diagram::drawable(
+            package,
+            graphic::resolved(rels, id),
+            context,
+            Some(frame_box),
+            faces,
+        ),
+        FrameContent::Model => still(UnshownKind::Model),
+        FrameContent::Ink => still(UnshownKind::Ink),
+        FrameContent::MediaFrame => still(UnshownKind::MediaFrame),
+        FrameContent::Other => false,
+        FrameContent::Linked(_) => true,
+    }
+}
+
+/// The frame a `p:graphicFrame` draws in: its own transform, else its placeholder's, else the
+/// placeholder's default; `None` when it states neither a transform nor a placeholder.
+fn graphic_frame_frame(
+    frame: &Node,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+) -> Option<Frame> {
+    if let Some(frame) = placed_frame(placement, frame.child("p:xfrm")) {
+        return Some(frame);
+    }
+    placeholder(frame)?;
+    match placeholders.frame(frame) {
+        Some(frame) => Some(placement.frame(frame)),
+        None => Some(default_frame(page, Kind::of(frame))),
+    }
+}
+
+/// The preview picture node a `p:graphicFrame` holding an embedded object carries.
+fn object_held(node: &Node) -> Option<&Node> {
+    node.find_skipping(super::frame::TEXT_BOX_CONTENT, "p:oleObj")
+        .and_then(|object| object.find_skipping(super::frame::TEXT_BOX_CONTENT, "p:pic"))
+}
+
+/// The frame a held preview picture draws at: its own transform when it states one, else the
+/// graphic frame's frame.
+fn held_preview_frame(held: &Node, placement: Placement, frame: Frame) -> Frame {
+    let Some(xfrm) = held
+        .child("p:spPr")
+        .and_then(|properties| properties.child("a:xfrm"))
+    else {
+        return frame;
+    };
+    match super::shape::shape_frame(xfrm) {
+        Ok(Some(frame)) => placement.frame(frame),
+        Ok(None) => frame,
+        Err(()) => Frame::default(),
+    }
+}
+
+/// The object's held preview picture, with its nested alternates resolved, and the frame it draws
+/// at.
+fn resolved_object_held(
+    node: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    frame: Frame,
+    placement: Placement,
+) -> Option<(Node, Frame)> {
+    let held = object_held(node)?;
+    let provisional = held_preview_frame(held, placement, frame);
+    let resolved = resolve_picture(held, package, rels, context, provisional);
+    let effective = resolved.as_ref().map_or_else(
+        || held_preview_frame(held, placement, frame),
+        |resolved| held_preview_frame(resolved, placement, frame),
+    );
+    let held = resolved.unwrap_or_else(|| held.clone());
+    Some((held, effective))
+}
+
+fn object_preview_parts(pic: &Node, rels: &BTreeMap<String, String>) -> Vec<String> {
+    [pic_fill_part(pic, rels), pic_svg_part(pic, rels)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn object_preview(
+    held: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    fallback_still: &[String],
+) -> Option<String> {
+    object_preview_parts(held, rels)
+        .into_iter()
+        .chain(fallback_still.iter().cloned())
+        .find(|part| package.picture_drawable(part))
+}
+
+/// The picture part a `p:pic` fill names.
+fn pic_fill_part(pic: &Node, rels: &BTreeMap<String, String>) -> Option<String> {
+    pic.child("p:blipFill")
+        .and_then(|fill| fill.child("a:blip"))
+        .and_then(|blip| blip.attribute("r:embed"))
+        .and_then(|id| rels.get(id))
+        .cloned()
+}
+
+/// The SVG part a `p:pic` fill's `svgBlip` names.
+fn pic_svg_part(pic: &Node, rels: &BTreeMap<String, String>) -> Option<String> {
+    pic.child("p:blipFill")
+        .and_then(|fill| fill.child("a:blip"))
+        .and_then(|blip| paint::svg_part_of(blip, rels))
+}
+
+/// The still picture parts a model, ink or media frame can draw, in the order the drawer prefers.
+fn still_candidates(
+    node: &Node,
+    rels: &BTreeMap<String, String>,
+    kind: UnshownKind,
+    fallback_still: &[String],
+    fill_part: Option<&str>,
+    svg_part: Option<&str>,
+) -> Vec<String> {
+    let mut parts = Vec::new();
+    match kind {
+        UnshownKind::Model | UnshownKind::Ink => {
+            parts.extend(fallback_still.iter().cloned());
+            if let Some(part) = fill_part {
+                parts.push(part.to_string());
+            }
+            if let Some(part) = svg_part {
+                parts.push(part.to_string());
+            }
+            let own = if kind == UnshownKind::Model {
+                model_poster_parts(node, rels)
+            } else {
+                ink_still_parts(node, rels)
+            };
+            parts.extend(own);
+        }
+        UnshownKind::MediaFrame => {
+            if let Some(part) = fill_part {
+                parts.push(part.to_string());
+            }
+            if let Some(part) = svg_part {
+                parts.push(part.to_string());
+            }
+            if node.name != "p:pic" {
+                parts.extend(frame_picture_parts(node, rels));
+            }
+            parts.extend(fallback_still.iter().cloned());
+        }
+        _ => {}
+    }
+    parts
+}
+
+/// Whether any still part the frame can draw decodes.
+fn still_drawable(
+    node: &Node,
+    rels: &BTreeMap<String, String>,
+    kind: UnshownKind,
+    fallback_still: &[String],
+    fill_part: Option<&str>,
+    svg_part: Option<&str>,
+    package: &Package<'_>,
+) -> bool {
+    still_candidates(node, rels, kind, fallback_still, fill_part, svg_part)
+        .iter()
+        .any(|part| package.picture_drawable(part))
+}
+
+/// Whether a direct model, ink or media markup element carries a decodable still, or nothing
+/// drawable falls back.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one still markup element, its context, the frame it draws in, the placeholders it \
+              inherits, its sibling fallback and the enclosing alternate's depth"
+)]
+fn still_markup_understood(
+    node: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+    fallback_depth: usize,
+    kind: UnshownKind,
+    fallback_still: &[String],
+    fallback: Option<&Node>,
+    deck: &Deck<'_>,
+) -> bool {
+    let xfrm = node
+        .child("p:spPr")
+        .and_then(|properties| properties.child("a:xfrm"))
+        .or_else(|| node.child("a:xfrm"))
+        .or_else(|| node.child("p:xfrm"));
+    let frame =
+        placed_frame(placement, xfrm).unwrap_or_else(|| default_frame(page, Kind::of(node)));
+    if !frame.draws() {
+        return false;
+    }
+    still_drawable(node, rels, kind, fallback_still, None, None, package)
+        || !fallback_draws(
+            fallback,
+            package,
+            rels,
+            context,
+            faces,
+            page,
+            placement,
+            placeholders,
+            fallback_depth,
+            deck,
+        )
+}
+
+/// Whether a `p:pic` holds a decodable picture with a stated frame or placeholder.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one picture, its context, the frame it draws in, the placeholders it inherits, its \
+              sibling fallback and the enclosing alternate's depth"
+)]
+fn picture_understood(
+    pic: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+    fallback_depth: usize,
+    fallback_still: &[String],
+    fallback: Option<&Node>,
+    deck: &Deck<'_>,
+) -> bool {
+    let raw_properties = pic.child("p:spPr");
+    let provisional = provisional_frame(pic, raw_properties, page, placement, placeholders);
+    let resolved = resolve_picture(pic, package, rels, context, provisional);
+    let pic = resolved.as_ref().unwrap_or(pic);
+    let own = placed_frame(
+        placement,
+        pic.child("p:spPr").and_then(|p| p.child("a:xfrm")),
+    );
+    let frame = if let Some(frame) = own {
+        frame
+    } else if placeholder(pic).is_none() {
+        return false;
+    } else {
+        match placeholders.frame(pic) {
+            Some(frame) => placement.frame(frame),
+            None => default_frame(page, Kind::of(pic)),
+        }
+    };
+    if !frame.draws() {
+        return false;
+    }
+    let fill = pic_fill_part(pic, rels);
+    let svg = pic_svg_part(pic, rels);
+    let kind = still_kind(pic);
+    let drawable = |part: Option<&str>| part.is_some_and(|part| package.picture_drawable(part));
+    let drawable = match kind {
+        Some(kind) => still_drawable(
+            pic,
+            rels,
+            kind,
+            fallback_still,
+            fill.as_deref(),
+            svg.as_deref(),
+            package,
+        ),
+        None => drawable(fill.as_deref()) || drawable(svg.as_deref()),
+    };
+    if kind.is_some() && !drawable {
+        if fallback_draws(
+            fallback,
+            package,
+            rels,
+            context,
+            faces,
+            page,
+            placement,
+            placeholders,
+            fallback_depth,
+            deck,
+        ) {
+            return false;
+        }
+    } else if !drawable {
+        return false;
+    }
+    true
+}
+
+/// The parts the fallback sibling of an `mc:AlternateContent` names as its picture.
+fn alternate_fallback_still(node: &Node, rels: &BTreeMap<String, String>) -> Vec<String> {
+    node.child("mc:Fallback")
+        .and_then(|fallback| fallback.find("a:blip"))
+        .map_or_else(Vec::new, |blip| blip_parts(blip, rels))
 }
 
 /// A `p:sp`: its paint and the text its body holds, at the frame it states or the one its
@@ -4428,12 +5518,28 @@ fn shape(
     group_fill: Option<&Fill>,
     group_picture: Option<&paint::PictureFill>,
 ) {
-    let properties = node.child("p:spPr");
-    let own = properties
-        .and_then(|properties| properties.child("a:xfrm"))
-        .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
-        .map(|frame| placement.frame(frame));
+    let raw_properties = node.child("p:spPr");
     let kind = Kind::of(node);
+    let provisional = provisional_frame(node, raw_properties, page, placement, placeholders);
+    let map = deck.colours.map();
+    let context = paint::Context {
+        theme: deck.formats,
+        map: &map,
+        rels: Some(rels),
+        group_fill,
+        group_picture,
+    };
+    let resolved_properties = raw_properties
+        .and_then(|properties| resolve_sp_pr(properties, package, &context, provisional));
+    let properties = resolved_properties.as_ref().or(raw_properties);
+    let raw_style = node.child("p:style");
+    let resolved_style =
+        raw_style.and_then(|style| resolve_style(style, package, &context, provisional));
+    let style = resolved_style.as_ref().or(raw_style);
+    let own = placed_frame(
+        placement,
+        properties.and_then(|properties| properties.child("a:xfrm")),
+    );
     let (frame, defaulted) = if let Some(frame) = own {
         (frame, false)
     } else if placeholder(node).is_none() {
@@ -4445,6 +5551,10 @@ fn shape(
             None => (default_frame(page, kind), true),
         }
     };
+    if !frame.draws() {
+        page.add_unshown(UnshownKind::Shape, 1);
+        return;
+    }
     // A placeholder drawn where its kind puts it is a note, but only once something of it is on the
     // page. An empty placeholder draws nothing and is no loss either: `add_slide` instantiates the
     // deck's spare content placeholders with one empty `<a:p/>`, which is what the deck states. A
@@ -4455,15 +5565,7 @@ fn shape(
         .child("p:txBody")
         .map(|text| body(text, &inherited, deck))
         .filter(has_text);
-    let map = deck.colours.map();
-    let context = paint::Context {
-        theme: deck.formats,
-        map: &map,
-        rels: Some(rels),
-        group_fill,
-        group_picture,
-    };
-    let mut painted = paint::read(properties, node.child("p:style"), frame, &context);
+    let mut painted = paint::read(properties, style, frame, &context);
     let mut named = !painted.issues.is_empty();
     let paints = painted.paint.paints();
     let alt = node
@@ -4517,18 +5619,14 @@ fn shape(
     }
 }
 
-/// Whether a text body has anything to draw: a word, or a bullet. A body holding only spaces states
-/// nothing a page draws.
+/// Whether a text body has anything to draw: a word, or a bullet its paragraph writes before text.
+/// A body holding only spaces, or a bullet with no written paragraph, states nothing a page draws.
 fn has_text(body: &Body) -> bool {
     body.paragraphs.iter().any(|paragraph| {
-        paragraph.bullet.is_some()
-            || paragraph.contents.iter().any(|content| match content {
-                Content::Text(run) => run
-                    .text
-                    .chars()
-                    .any(|character| !matches!(character, '\n' | '\r' | ' ' | '\t')),
-                Content::Math(_) => true,
-            })
+        paragraph.contents.iter().any(|content| match content {
+            Content::Text(run) => text_draws(&run.text),
+            Content::Math(_) | Content::Unshown => true,
+        }) || (paragraph.written() && bullet_draws(paragraph.bullet.as_ref()))
     })
 }
 
@@ -4551,16 +5649,11 @@ fn group(
     group_fill: Option<&Fill>,
     group_picture: Option<&paint::PictureFill>,
     depth: usize,
+    fallback_still: &[String],
 ) {
     if depth >= vocabulary().render.shape_group_depth_max {
         page.add_unshown(UnshownKind::Shape, 1);
         return;
-    }
-    let properties = node.child("p:grpSpPr");
-    let xfrm = properties.and_then(|properties| properties.child("a:xfrm"));
-    let (placement, lost) = super::shape::compose_group_placement(placement, xfrm, None);
-    if lost {
-        page.add_unshown(UnshownKind::ShapeProperty, 1);
     }
     let map = deck.colours.map();
     let context = paint::Context {
@@ -4570,6 +5663,15 @@ fn group(
         group_fill,
         group_picture,
     };
+    let raw_properties = node.child("p:grpSpPr");
+    let resolved_properties =
+        raw_properties.and_then(|properties| resolve_grp_sp_pr(properties, package, &context));
+    let properties = resolved_properties.as_ref().or(raw_properties);
+    let xfrm = properties.and_then(|properties| properties.child("a:xfrm"));
+    let (placement, lost) = super::shape::compose_group_placement(placement, xfrm, None);
+    if lost {
+        page.add_unshown(UnshownKind::ShapeProperty, 1);
+    }
     let mut own_picture = None;
     let fill = properties
         .and_then(super::shape::fill_child)
@@ -4597,12 +5699,21 @@ fn group(
         fill.as_ref().or(group_fill),
         picture,
         depth + 1,
+        fallback_still,
     );
 }
 
 /// A `p:pic`: the media part its `r:embed` names, drawn as a shape whose fill is the picture. A
 /// picture stating no frame of its own takes the frame of the placeholder it names, or is named as
-/// the picture it holds when it names none.
+/// the picture it holds when it names none. A picture holding a model, an ink drawing or a media
+/// frame draws its still and names the content once.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one picture: the package, the page, the picture, its relationships, where it stands, \
+              the placeholders it inherits, what the slide is drawn with, the group fill and \
+              picture it inherits and the fallback it prefers"
+)]
 fn picture(
     package: &Package<'_>,
     page: &mut Page,
@@ -4611,16 +5722,45 @@ fn picture(
     placement: Placement,
     placeholders: &Placeholders,
     deck: &Deck<'_>,
+    group_fill: Option<&Fill>,
+    group_picture: Option<&paint::PictureFill>,
+    fallback_still: &[String],
 ) {
+    let raw_properties = node.child("p:spPr");
+    let provisional = provisional_frame(node, raw_properties, page, placement, placeholders);
+    let map = deck.colours.map();
+    let context = paint::Context {
+        theme: deck.formats,
+        map: &map,
+        rels: Some(rels),
+        group_fill,
+        group_picture,
+    };
+    let resolved = resolve_picture(node, package, rels, &context, provisional);
+    let node = resolved.as_ref().unwrap_or(node);
     let properties = node.child("p:spPr");
     let xfrm = properties.and_then(|properties| properties.child("a:xfrm"));
-    let own = xfrm
-        .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
-        .map(|frame| placement.frame(frame));
+    let own = placed_frame(placement, xfrm);
+    let declared = super::frame::content_of(node);
+    let kind = match &declared {
+        FrameContent::Model => Some(UnshownKind::Model),
+        FrameContent::Ink => Some(UnshownKind::Ink),
+        FrameContent::MediaFrame => Some(UnshownKind::MediaFrame),
+        _ => None,
+    };
     let (frame, defaulted) = if let Some(frame) = own {
         (frame, false)
     } else if placeholder(node).is_none() {
-        page.add_unshown(UnshownKind::Picture, 1);
+        if let Some(kind) = kind {
+            if let Some(content) = still_content_part(node, rels, kind) {
+                page.add_part_unshown(kind, &content);
+            } else {
+                page.add_unshown(kind, 1);
+            }
+            mark_still_parts(package, node, rels, kind);
+        } else {
+            page.add_unshown(UnshownKind::Picture, 1);
+        }
         return;
     } else {
         match placeholders.frame(node) {
@@ -4628,13 +5768,35 @@ fn picture(
             None => (default_frame(page, Kind::of(node)), true),
         }
     };
+    if !frame.draws() {
+        let picture_parts = node
+            .find("a:blip")
+            .map_or_else(Vec::new, |blip| blip_parts(blip, rels));
+        if let Some(kind) = kind {
+            mark_still_parts(package, node, rels, kind);
+            for part in fallback_still.iter().cloned().chain(picture_parts) {
+                package.mark_placed(&part);
+            }
+            if let Some(content) = still_content_part(node, rels, kind) {
+                page.add_part_unshown(kind, &content);
+            } else {
+                page.add_unshown(kind, 1);
+            }
+        } else {
+            for part in picture_parts {
+                package.mark_placed(&part);
+            }
+            page.add_unshown(UnshownKind::Picture, 1);
+        }
+        return;
+    }
     let drawn = page.items.len();
     let part = node
         .find("a:blip")
         .and_then(|blip| blip.attribute("r:embed"))
         .and_then(|id| rels.get(id));
     let stated = Stated {
-        content: super::frame::content_of(node),
+        content: declared,
         media: match part {
             Some(part) => Media::Part(part),
             None if node.find("a:blip").is_some() => Media::Unresolved,
@@ -4650,38 +5812,87 @@ fn picture(
             page.add_unshown(kind, 1);
             return;
         }
-        Holds::Picture => {}
+        Holds::Picture | Holds::Model | Holds::Ink | Holds::MediaFrame => {}
         // A picture states no embedded object of its own — that frame is the graphic frame's, decided
         // before this is called — so every other answer is a part the document's report counts.
         _ => return,
     }
-    let map = deck.colours.map();
-    let context = paint::Context {
-        theme: deck.formats,
-        map: &map,
-        rels: Some(rels),
-        group_fill: None,
-        group_picture: None,
-    };
     let mut issues = Vec::new();
     let painted = paint::picture_shape(properties, frame, &context);
     let fill = node
         .child("p:blipFill")
         .map(|blip_fill| paint::picture_fill_data(blip_fill, &context, &mut issues));
-    let Some(fill) = fill else {
-        page.add_unshown(UnshownKind::Picture, 1);
-        return;
-    };
     let alt = node
         .child("p:nvPicPr")
         .and_then(|nv| nv.child("p:cNvPr"))
         .and_then(|pr| pr.attribute("descr"));
+    if let Some(kind) = kind {
+        let still = still_candidates(
+            node,
+            rels,
+            kind,
+            fallback_still,
+            fill.as_ref().and_then(|fill| fill.part.as_deref()),
+            fill.as_ref().and_then(|fill| fill.svg_part.as_deref()),
+        )
+        .into_iter()
+        .find(|part| package.picture(part).is_some());
+        if let Some(part) = still.as_deref() {
+            let data = match fill {
+                Some(mut data) => {
+                    data.part = Some(part.to_string());
+                    data
+                }
+                None => paint::PictureFill {
+                    part: Some(part.to_string()),
+                    ..Default::default()
+                },
+            };
+            place_picture(package, page, &data, alt, painted, issues, placement, frame);
+        }
+        if let Some(content) = still_content_part(node, rels, kind) {
+            page.add_part_unshown(kind, &content);
+        } else {
+            page.add_unshown(kind, 1);
+        }
+        mark_still_parts(package, node, rels, kind);
+        if defaulted && page.items.len() > drawn {
+            page.default_placeholder();
+        }
+        return;
+    }
+    let Some(fill) = fill else {
+        page.add_unshown(UnshownKind::Picture, 1);
+        return;
+    };
+    place_picture(package, page, &fill, alt, painted, issues, placement, frame);
+    if defaulted && page.items.len() > drawn {
+        page.default_placeholder();
+    }
+}
+
+/// Place one picture fill on `page` as a shape in `frame`, applying `placement` to its paint.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one picture fill: the package it decodes from, the page, the fill, its description, \
+              the shape it paints, its issues, where it stands and the frame it occupies"
+)]
+fn place_picture(
+    package: &Package<'_>,
+    page: &mut Page,
+    fill: &paint::PictureFill,
+    alt: Option<&str>,
+    painted: paint::Painted,
+    issues: Vec<Issue>,
+    placement: Placement,
+    frame: Frame,
+) {
     let mut all_issues = painted.issues;
     all_issues.extend(issues);
     let (item, ..) = super::picture::place(
         page,
         package,
-        &fill,
+        fill,
         alt,
         painted.paint,
         all_issues,
@@ -4693,9 +5904,483 @@ fn picture(
     if let Some(item) = item {
         page.push(item);
     }
-    if defaulted && page.items.len() > drawn {
-        page.default_placeholder();
+}
+
+/// The parts a blip names: its raster part and its SVG part.
+fn blip_parts(blip: &Node, rels: &BTreeMap<String, String>) -> Vec<String> {
+    let mut parts = Vec::new();
+    if let Some(part) = blip.attribute("r:embed").and_then(|id| rels.get(id)) {
+        parts.push(part.clone());
     }
+    if let Some(svg) = paint::svg_part_of(blip, rels) {
+        parts.push(svg);
+    }
+    parts
+}
+
+/// The parts a model's own poster names: `am3d:model3d/am3d:raster/am3d:blip`.
+fn model_poster_parts(node: &Node, rels: &BTreeMap<String, String>) -> Vec<String> {
+    let model = if node.name == super::frame::MODEL_ELEMENT {
+        Some(node)
+    } else {
+        node.find(super::frame::MODEL_ELEMENT)
+    };
+    model
+        .and_then(|model| model.child("am3d:raster"))
+        .and_then(|raster| raster.child("am3d:blip"))
+        .map_or_else(Vec::new, |blip| blip_parts(blip, rels))
+}
+
+/// The parts an ink drawing's own picture names.
+fn ink_still_parts(node: &Node, rels: &BTreeMap<String, String>) -> Vec<String> {
+    node.find("a:blip")
+        .or_else(|| node.find("aink:blip"))
+        .map_or_else(Vec::new, |blip| blip_parts(blip, rels))
+}
+
+/// The parts a media frame's `p:pic` blip names.
+fn frame_picture_parts(node: &Node, rels: &BTreeMap<String, String>) -> Vec<String> {
+    node.find("p:pic")
+        .and_then(|pic| pic.find("a:blip"))
+        .or_else(|| node.find("a:blip"))
+        .map_or_else(Vec::new, |blip| blip_parts(blip, rels))
+}
+
+/// The part a model's `am3d:model3d@r:embed` names.
+fn model_part(node: &Node, rels: &BTreeMap<String, String>) -> Option<String> {
+    let model = if node.name == super::frame::MODEL_ELEMENT {
+        Some(node)
+    } else {
+        node.find(super::frame::MODEL_ELEMENT)
+    };
+    model
+        .and_then(|model| model.attribute("r:embed"))
+        .and_then(|id| rels.get(id))
+        .cloned()
+}
+
+/// The part a media frame's `p14:media@r:embed` names.
+fn media_part(node: &Node, rels: &BTreeMap<String, String>) -> Option<String> {
+    let media = if node.name == "p14:media" {
+        Some(node)
+    } else {
+        node.find("p14:media")
+    };
+    media
+        .and_then(|media| media.attribute("r:embed"))
+        .and_then(|id| rels.get(id))
+        .cloned()
+}
+
+/// The content part a model, an ink drawing or a media frame names.
+fn still_content_part(
+    node: &Node,
+    rels: &BTreeMap<String, String>,
+    kind: UnshownKind,
+) -> Option<String> {
+    match kind {
+        UnshownKind::Model => model_part(node, rels),
+        UnshownKind::Ink => graphic::ink_part(node, rels),
+        UnshownKind::MediaFrame => media_part(node, rels),
+        _ => None,
+    }
+}
+
+/// Mark the part a model, an ink drawing or a media frame names as placed, so the document census
+/// does not name it a second time.
+fn mark_still_parts(
+    package: &Package<'_>,
+    node: &Node,
+    rels: &BTreeMap<String, String>,
+    kind: UnshownKind,
+) {
+    if let Some(part) = still_content_part(node, rels, kind) {
+        package.mark_placed(&part);
+    }
+}
+
+/// The frame an `a:xfrm` states, placed where the shape stands.
+fn placed_frame(placement: Placement, xfrm: Option<&Node>) -> Option<Frame> {
+    xfrm.and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
+        .map(|frame| placement.frame(frame))
+}
+
+/// The frame a shape or picture uses while resolving an alternate inside its properties: its own
+/// transform when it states one, else its placeholder's or default frame.
+fn provisional_frame(
+    node: &Node,
+    properties: Option<&Node>,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+) -> Frame {
+    placed_frame(
+        placement,
+        properties.and_then(|properties| properties.child("a:xfrm")),
+    )
+    .or_else(|| {
+        placeholder(node).and_then(|_| placeholders.frame(node).map(|frame| placement.frame(frame)))
+    })
+    .unwrap_or_else(|| default_frame(page, Kind::of(node)))
+}
+
+/// Whether a resolved picture fill names a part this renderer can draw.
+fn picture_fill_drawable(package: &Package<'_>, picture: &paint::PictureFill) -> bool {
+    let drawable = |part: Option<&str>| part.is_some_and(|part| package.picture_drawable(part));
+    drawable(picture.part.as_deref()) || drawable(picture.svg_part.as_deref())
+}
+
+/// Replace every `mc:AlternateContent` child with the children of the branch `branch_draws` accepts,
+/// resolving each branch once before it is tested.
+fn resolve_alternates<F: Fn(&Node) -> bool>(
+    node: &Node,
+    package: &Package<'_>,
+    branch_draws: &F,
+) -> Node {
+    if !node.holds("mc:AlternateContent") {
+        return node.clone();
+    }
+    let mut children = Vec::new();
+    for child in &node.children {
+        if child.name == "mc:AlternateContent" {
+            if let Some(resolved) = chosen_branch(child, package, branch_draws) {
+                children.extend(resolved.children);
+            }
+        } else {
+            children.push(resolve_alternates(child, package, branch_draws));
+        }
+    }
+    node.with_children(children)
+}
+
+/// The resolved branch of one `mc:AlternateContent`: the first choice `branch_draws` accepts, else
+/// the fallback, else the last choice.
+fn chosen_branch<F: Fn(&Node) -> bool>(
+    node: &Node,
+    package: &Package<'_>,
+    branch_draws: &F,
+) -> Option<Node> {
+    let mut last = None;
+    for choice in node.children_named("mc:Choice") {
+        let mark = package.refused_mark();
+        let resolved = resolve_alternates(choice, package, branch_draws);
+        if branch_draws(&resolved) {
+            return Some(resolved);
+        }
+        package.refused_restore(mark);
+        last = Some(resolved);
+    }
+    if let Some(fallback) = node.child("mc:Fallback") {
+        return Some(resolve_alternates(fallback, package, branch_draws));
+    }
+    last
+}
+
+/// Whether a node names a drawable raster or SVG blip part.
+fn blip_draws(node: &Node, package: &Package<'_>, rels: &BTreeMap<String, String>) -> bool {
+    node.find("a:blip").is_some_and(|blip| {
+        blip_parts(blip, rels)
+            .iter()
+            .any(|part| package.picture_drawable(part))
+    }) || paint::svg_part_of(node, rels).is_some_and(|part| package.picture_drawable(&part))
+}
+
+/// Resolve nested alternates inside a `p:blipFill`, when it holds any.
+fn resolve_blip_fill(
+    node: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+) -> Option<Node> {
+    if !node.holds("mc:AlternateContent") {
+        return None;
+    }
+    let draws = |branch: &Node| blip_draws(branch, package, rels);
+    Some(resolve_alternates(node, package, &draws))
+}
+
+/// Whether a `p:spPr` branch draws a fill, picture, transform or geometry.
+fn sp_pr_draws(
+    properties: &Node,
+    package: &Package<'_>,
+    context: &paint::Context<'_>,
+    frame: Frame,
+) -> bool {
+    let painted = paint::read(Some(properties), None, frame, context);
+    if painted.paint.draws_path() {
+        return true;
+    }
+    if painted
+        .picture
+        .as_ref()
+        .is_some_and(|picture| picture_fill_drawable(package, picture))
+    {
+        return true;
+    }
+    if let Some(rels) = context.rels
+        && blip_draws(properties, package, rels)
+    {
+        return true;
+    }
+    properties
+        .child("a:xfrm")
+        .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
+        .is_some_and(Frame::draws)
+        || properties.child("a:prstGeom").is_some()
+        || properties.child("a:custGeom").is_some()
+}
+
+/// Resolve nested alternates inside a `p:spPr`, when it holds any.
+fn resolve_sp_pr(
+    node: &Node,
+    package: &Package<'_>,
+    context: &paint::Context<'_>,
+    frame: Frame,
+) -> Option<Node> {
+    if !node.holds("mc:AlternateContent") {
+        return None;
+    }
+    let draws = |branch: &Node| sp_pr_draws(branch, package, context, frame);
+    Some(resolve_alternates(node, package, &draws))
+}
+
+/// Whether a `p:style` branch draws a fill, outline, effect or font reference.
+fn style_draws(
+    style: &Node,
+    package: &Package<'_>,
+    context: &paint::Context<'_>,
+    frame: Frame,
+) -> bool {
+    let painted = paint::read(None, Some(style), frame, context);
+    if painted.paint.draws_path() {
+        return true;
+    }
+    if painted
+        .picture
+        .as_ref()
+        .is_some_and(|picture| picture_fill_drawable(package, picture))
+    {
+        return true;
+    }
+    ["a:fillRef", "a:lnRef", "a:effectRef", "a:fontRef"]
+        .iter()
+        .any(|name| {
+            style.child(name).is_some_and(|reference| {
+                reference
+                    .attribute("idx")
+                    .is_some_and(|value| value.trim() != "0")
+            })
+        })
+}
+
+/// Resolve nested alternates inside a `p:style`, when it holds any.
+fn resolve_style(
+    node: &Node,
+    package: &Package<'_>,
+    context: &paint::Context<'_>,
+    frame: Frame,
+) -> Option<Node> {
+    if !node.holds("mc:AlternateContent") {
+        return None;
+    }
+    let draws = |branch: &Node| style_draws(branch, package, context, frame);
+    Some(resolve_alternates(node, package, &draws))
+}
+
+/// Whether a `p:grpSpPr` branch draws a fill or transform.
+fn grp_sp_pr_draws(properties: &Node, package: &Package<'_>, context: &paint::Context<'_>) -> bool {
+    if let Some(element) = super::shape::fill_child(properties) {
+        let mut issues = Vec::new();
+        let read = paint::fill_element(element, context, &mut issues);
+        if !matches!(read.fill, Fill::None) {
+            return true;
+        }
+        if read
+            .picture
+            .as_ref()
+            .is_some_and(|picture| picture_fill_drawable(package, picture))
+        {
+            return true;
+        }
+    }
+    if let Some(rels) = context.rels
+        && blip_draws(properties, package, rels)
+    {
+        return true;
+    }
+    properties
+        .child("a:xfrm")
+        .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
+        .is_some()
+}
+
+/// Resolve nested alternates inside a `p:grpSpPr`, when it holds any.
+fn resolve_grp_sp_pr(
+    node: &Node,
+    package: &Package<'_>,
+    context: &paint::Context<'_>,
+) -> Option<Node> {
+    if !node.holds("mc:AlternateContent") {
+        return None;
+    }
+    let draws = |branch: &Node| grp_sp_pr_draws(branch, package, context);
+    Some(resolve_alternates(node, package, &draws))
+}
+
+/// A `p:pic`'s frame with its nested alternates resolved, when it states one.
+fn resolved_picture_frame(
+    pic: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    page: &Page,
+    placement: Placement,
+    placeholders: &Placeholders,
+) -> Option<Frame> {
+    let raw = pic.child("p:spPr");
+    let provisional = provisional_frame(pic, raw, page, placement, placeholders);
+    let resolved = resolve_picture(pic, package, rels, context, provisional);
+    let pic = resolved.as_ref().unwrap_or(pic);
+    let own = placed_frame(
+        placement,
+        pic.child("p:spPr")
+            .and_then(|properties| properties.child("a:xfrm")),
+    );
+    if let Some(frame) = own {
+        return Some(frame);
+    }
+    placeholder(pic)?;
+    Some(match placeholders.frame(pic) {
+        Some(frame) => placement.frame(frame),
+        None => default_frame(page, Kind::of(pic)),
+    })
+}
+
+/// Resolve nested alternates inside a `p:pic`'s `p:spPr` and `p:blipFill`, when either holds any.
+fn resolve_picture(
+    pic: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    provisional: Frame,
+) -> Option<Node> {
+    let properties = pic
+        .child("p:spPr")
+        .and_then(|properties| resolve_sp_pr(properties, package, context, provisional));
+    let blip_fill = pic
+        .child("p:blipFill")
+        .and_then(|fill| resolve_blip_fill(fill, package, rels));
+    if properties.is_none() && blip_fill.is_none() {
+        return None;
+    }
+    Some(
+        pic.with_children(
+            pic.children
+                .iter()
+                .map(|child| match child.name.as_str() {
+                    "p:spPr" => properties.clone().unwrap_or_else(|| child.clone()),
+                    "p:blipFill" => blip_fill.clone().unwrap_or_else(|| child.clone()),
+                    _ => child.clone(),
+                })
+                .collect(),
+        ),
+    )
+}
+
+/// Draw an embedded object's preview picture, at the picture's own frame when it states one and at
+/// the graphic frame's otherwise.
+fn place_held_preview(
+    package: &Package<'_>,
+    page: &mut Page,
+    held: &Node,
+    placement: Placement,
+    frame: Frame,
+    preview: &str,
+    context: &paint::Context<'_>,
+) {
+    let frame = held_preview_frame(held, placement, frame);
+    if !frame.draws() {
+        return;
+    }
+    let mut issues = Vec::new();
+    let painted = paint::picture_shape(held.child("p:spPr"), frame, context);
+    let mut fill = held
+        .child("p:blipFill")
+        .map_or_else(paint::PictureFill::default, |blip_fill| {
+            paint::picture_fill_data(blip_fill, context, &mut issues)
+        });
+    let own_preview =
+        fill.part.as_deref() == Some(preview) || fill.svg_part.as_deref() == Some(preview);
+    fill.part = Some(preview.to_string());
+    if !own_preview {
+        fill.svg_part = None;
+    }
+    let alt = held
+        .child("p:nvPicPr")
+        .and_then(|nv| nv.child("p:cNvPr"))
+        .and_then(|pr| pr.attribute("descr"));
+    place_picture(package, page, &fill, alt, painted, issues, placement, frame);
+}
+
+/// Draw a model, ink or media frame's still picture at `frame`, name the kind once and mark the
+/// part it names as placed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one still: the package, the page, the node, the frame, the still it draws, its kind, \
+              its relationships, where it stands and the slide's context"
+)]
+fn still_frame(
+    package: &Package<'_>,
+    page: &mut Page,
+    node: &Node,
+    frame: Frame,
+    part: Option<&str>,
+    kind: UnshownKind,
+    rels: &BTreeMap<String, String>,
+    placement: Placement,
+    context: &paint::Context<'_>,
+) {
+    if let Some(part) = part {
+        package.mark_placed(part);
+    }
+    if frame.draws() {
+        draw_still(package, page, node, frame, part, placement, context);
+    }
+    if let Some(content) = still_content_part(node, rels, kind) {
+        page.add_part_unshown(kind, &content);
+    } else {
+        page.add_unshown(kind, 1);
+    }
+    mark_still_parts(package, node, rels, kind);
+}
+
+/// Draw a still picture part at `frame` through the picture machinery.
+fn draw_still(
+    package: &Package<'_>,
+    page: &mut Page,
+    node: &Node,
+    frame: Frame,
+    part: Option<&str>,
+    placement: Placement,
+    context: &paint::Context<'_>,
+) {
+    let Some(part) = part else {
+        return;
+    };
+    if package.picture(part).is_none() {
+        return;
+    }
+    let pic = node.find("p:pic");
+    let properties = pic.and_then(|pic| pic.child("p:spPr"));
+    let mut issues = Vec::new();
+    let mut fill = pic
+        .and_then(|pic| pic.child("p:blipFill"))
+        .map_or_else(paint::PictureFill::default, |blip_fill| {
+            paint::picture_fill_data(blip_fill, context, &mut issues)
+        });
+    fill.part = Some(part.to_string());
+    let painted = paint::picture_shape(properties, frame, context);
+    let alt = node.find("p:cNvPr").and_then(|pr| pr.attribute("descr"));
+    place_picture(package, page, &fill, alt, painted, issues, placement, frame);
 }
 
 // ── graphic frames: a table, and what this arm does not draw ───────────────────────────────────
@@ -4705,9 +6390,11 @@ fn picture(
 /// counts from its part, or a frame the page names with the kind [`Stated::holds`] answers.
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "one frame: the package it is read from, the page, the frame, its relationships, where \
-              it stands, the placeholders it inherits, the faces it draws with and what the slide \
-              is drawn with"
+              it stands, the placeholders it inherits, the faces it draws with, what the slide \
+              is drawn with, the group fill and picture it inherits and the still its \
+              alternate-content branch prefers"
 )]
 fn graphic_frame(
     package: &Package<'_>,
@@ -4718,6 +6405,9 @@ fn graphic_frame(
     placeholders: &Placeholders,
     faces: &Faces,
     deck: &Deck<'_>,
+    group_fill: Option<&Fill>,
+    group_picture: Option<&paint::PictureFill>,
+    fallback_still: &[String],
 ) {
     let data = node.find("a:graphicData");
     if let Some(table) = data.and_then(|data| data.child("a:tbl")) {
@@ -4760,6 +6450,20 @@ fn graphic_frame(
         }
         return;
     }
+    let xfrm = node.child("p:xfrm");
+    let own = placed_frame(placement, xfrm);
+    let (frame, defaulted) = if let Some(frame) = own {
+        (frame, false)
+    } else if placeholder(node).is_none() {
+        page.add_unshown(UnshownKind::MissingPart, 1);
+        return;
+    } else {
+        match placeholders.frame(node) {
+            Some(frame) => (placement.frame(frame), false),
+            None => (default_frame(page, Kind::of(node)), true),
+        }
+    };
+    let drawn = page.items.len();
     let stated = Stated {
         content: super::frame::content_of(node),
         media: Media::None,
@@ -4769,20 +6473,142 @@ fn graphic_frame(
             .map(|id| rels.get(id).map_or(id, String::as_str)),
     };
     let holds = stated.holds(package, PPT_BASE, rels);
-    // The document names the frame as an object's and the census counts the object: its preview is
-    // the object, not a picture of its own.
-    if matches!(holds, Holds::Object) {
-        return;
+    let map = deck.colours.map();
+    let context = paint::Context {
+        theme: deck.formats,
+        map: &map,
+        rels: Some(rels),
+        group_fill,
+        group_picture,
+    };
+    let still = |page: &mut Page, part: Option<&str>, kind: UnshownKind| {
+        still_frame(
+            package, page, node, frame, part, kind, rels, placement, &context,
+        );
+    };
+    let held_picture = |page: &mut Page, held: &Node| {
+        picture(
+            package,
+            page,
+            held,
+            rels,
+            placement,
+            placeholders,
+            deck,
+            group_fill,
+            group_picture,
+            &[],
+        );
+    };
+    match holds {
+        Holds::Chart => {
+            let part = match &stated.content {
+                FrameContent::Chart(id) => graphic::resolved(rels, *id),
+                _ => None,
+            };
+            super::chart::draw(package, page, faces, frame, part, &context);
+        }
+        Holds::Diagram => {
+            let part = match &stated.content {
+                FrameContent::Diagram(id) => graphic::resolved(rels, *id),
+                _ => None,
+            };
+            super::diagram::draw(package, page, faces, frame, part, &context);
+        }
+        Holds::Object => {
+            let object = node
+                .find("p:oleObj")
+                .and_then(|object| object.attribute("r:id"))
+                .and_then(|id| rels.get(id))
+                .map(String::as_str);
+            let resolved = resolved_object_held(node, package, rels, &context, frame, placement);
+            let (held, preview_frame) = match resolved {
+                Some((held, preview_frame)) => (Some(held), Some(preview_frame)),
+                None => (None, None),
+            };
+            let preview_parts = held
+                .as_ref()
+                .map_or_else(Vec::new, |held| object_preview_parts(held, rels));
+            let preview = held
+                .as_ref()
+                .and_then(|held| object_preview(held, package, rels, fallback_still));
+            let kind = super::frame::object_kind(node);
+            if let Some(held) = held.as_ref()
+                && let Some(preview) = preview.as_deref()
+                && preview_frame.is_some_and(Frame::draws)
+            {
+                if let Some(object) = object {
+                    package.mark_placed(object);
+                }
+                let own_preview = preview_parts.iter().any(|part| part == preview);
+                for part in &preview_parts {
+                    package.mark_placed(part);
+                }
+                if !own_preview {
+                    for part in fallback_still {
+                        package.mark_placed(part);
+                    }
+                }
+                place_held_preview(package, page, held, placement, frame, preview, &context);
+            } else {
+                graphic::name_object(
+                    page,
+                    object,
+                    kind.as_deref(),
+                    preview.is_none() && (!preview_parts.is_empty() || !fallback_still.is_empty()),
+                );
+                if let Some(object) = object {
+                    package.mark_placed(object);
+                }
+                for part in preview_parts.iter().chain(fallback_still) {
+                    package.mark_placed(part);
+                }
+            }
+            return;
+        }
+        Holds::Model => {
+            let part = still_candidates(node, rels, UnshownKind::Model, fallback_still, None, None)
+                .into_iter()
+                .find(|part| package.picture(part).is_some());
+            still(page, part.as_deref(), UnshownKind::Model);
+        }
+        Holds::Ink => {
+            let part = still_candidates(node, rels, UnshownKind::Ink, fallback_still, None, None)
+                .into_iter()
+                .find(|part| package.picture(part).is_some());
+            still(page, part.as_deref(), UnshownKind::Ink);
+        }
+        Holds::MediaFrame => {
+            let part = still_candidates(
+                node,
+                rels,
+                UnshownKind::MediaFrame,
+                fallback_still,
+                None,
+                None,
+            )
+            .into_iter()
+            .find(|part| package.picture(part).is_some());
+            still(page, part.as_deref(), UnshownKind::MediaFrame);
+        }
+        // A frame holding a picture is a picture, drawn or named as one.
+        Holds::Picture | Holds::Link | Holds::Counted => {
+            if let Some(held) = data.and_then(|data| data.find("p:pic")) {
+                held_picture(page, held);
+                return;
+            }
+        }
+        Holds::Unshown(kind) => {
+            if let Some(held) = data.and_then(|data| data.find("p:pic")) {
+                held_picture(page, held);
+                return;
+            }
+            page.add_unshown(kind, 1);
+            return;
+        }
     }
-    // Otherwise a frame holding a picture is a picture, drawn or named as one.
-    if let Some(held) = data.and_then(|data| data.find("p:pic")) {
-        picture(package, page, held, rels, placement, placeholders, deck);
-        return;
-    }
-    // What is left holds no picture of its own: a part the document's report counts from its own
-    // part, or a frame the page names.
-    if let Holds::Unshown(kind) = holds {
-        page.add_unshown(kind, 1);
+    if defaulted && page.items.len() > drawn {
+        page.default_placeholder();
     }
 }
 
@@ -4965,13 +6791,7 @@ fn draw_table(
 
     let mut issues = Vec::new();
     let map = paint::default_map();
-    let context = paint::Context {
-        theme: deck.formats,
-        map: &map,
-        rels: Some(rels),
-        group_fill: None,
-        group_picture: None,
-    };
+    let context = paint::Context::with_rels(deck.formats, &map, rels);
     let styles = package.tree(PPTX_TABLE_STYLES_PART);
     let properties = table.child("a:tblPr");
     let look = Look::read(properties);
@@ -6988,9 +8808,7 @@ mod tests {
     }
 
     #[test]
-    fn an_embedded_object_and_a_diagram_are_counted_once_each() {
-        // A frame names the object and the package holds the part it is embedded in: one part is one
-        // loss, so the frame is not counted as well.
+    fn an_object_and_a_diagram_are_named_on_their_page_and_not_at_document_level() {
         let frame = |uri: &str, body: &str| {
             format!(
                 "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
@@ -7010,29 +8828,34 @@ mod tests {
                  r:dm=\"rId7\"/>"
             ),
         );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId9\" Type=\"{R}/oleObject\" \
+             Target=\"../embeddings/oleObject1.bin\"/>\
+             <Relationship Id=\"rId7\" Type=\"{R}/diagram\" \
+             Target=\"../diagrams/data1.xml\"/></Relationships>"
+        );
         let parts = deck(
             WIDESCREEN,
             &shapes,
             &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
                 ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
-                ("ppt/diagrams/data1.xml", b"<dgm:dataModel/>".to_vec()),
+                (
+                    "ppt/diagrams/data1.xml",
+                    br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"/>"#
+                        .to_vec(),
+                ),
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
-        assert_eq!(
-            lines
-                .iter()
-                .filter(|line| line.contains("embedded object part"))
-                .count(),
-            1,
-            "{lines:?}"
-        );
-        assert_eq!(
-            lines.iter().filter(|line| line.contains("diagram")).count(),
-            1,
-            "{lines:?}"
-        );
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Diagram), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
@@ -7135,8 +8958,8 @@ mod tests {
 
     #[test]
     fn an_embedded_object_s_preview_is_the_object_not_a_drawing_of_its_own() {
-        // The object frame's preview image names a vector part, which the census would otherwise
-        // count as a drawing: the object is one loss, and its preview is not a second.
+        // The object's preview image is a vector part the census would otherwise count as a drawing:
+        // the page names the object once, and its preview is neither a drawing nor a document loss.
         let shapes = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
@@ -7167,14 +8990,17 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 0);
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
-        assert_eq!(
-            laid.unshown,
-            ["1 embedded object part not drawn"],
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Drawing), 0);
+        assert!(
+            page.report.notes.iter().any(|note| {
+                *note == vocabulary().marks.get("render_object_preview_undecodable")
+            }),
             "{:?}",
-            laid.unshown
+            page.report.notes
         );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
@@ -7944,11 +9770,9 @@ mod tests {
     }
 
     #[test]
-    fn a_chart_frame_is_counted_from_its_part_and_one_naming_none_is_the_page_s() {
-        // A chart is never drawn, and the loss is its part: the frame naming a chart the package
-        // holds adds nothing of its own, and the census counts the part once.
-        // The second frame states the chart content type and names no relationship at all, so no
-        // part is there to count: the page names that frame rather than passing it in silence.
+    fn an_unreadable_chart_and_a_frame_naming_none_are_named_chart_on_their_page() {
+        // An unreadable chart part is named on the page that holds it, and a frame that names no
+        // relationship at all is named there too; neither is a document-level loss.
         let frame = |body: &str| {
             format!(
                 "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
@@ -7966,42 +9790,30 @@ mod tests {
             "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/chart\" \
              Target=\"../charts/chart1.xml\"/></Relationships>"
         );
+        let chart = format!("<c:chartSpace xmlns:c=\"{C}\"/>");
         let laid = laid_out(
             &deck(
                 WIDESCREEN,
                 &shapes,
                 &[
                     ("ppt/slides/_rels/slide1.xml.rels", rels.into_bytes()),
-                    ("ppt/charts/chart1.xml", b"<c:chartSpace/>".to_vec()),
+                    ("ppt/charts/chart1.xml", chart.into_bytes()),
                 ],
             ),
             Faces::carried(),
         )
         .expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 2);
         assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
-        assert_eq!(
-            page.report.unshown.count(UnshownKind::MissingPart),
-            1,
-            "the frame naming no relationship is the page's own loss"
-        );
-        assert_eq!(
-            laid.unshown,
-            vec![
-                vocabulary()
-                    .marks
-                    .format("render_unshown_chart", &[("count", "1"), ("s", "")])
-            ]
-        );
+        assert_eq!(page.report.unshown.count(UnshownKind::MissingPart), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         assert_eq!(lines_of(&page.items).len(), 0);
         assert_eq!(pictures_of(&page.items).len(), 0);
     }
 
     #[test]
     fn a_chart_part_the_package_does_not_hold_is_named_on_its_page() {
-        // The frame names a chart the package does not hold: there is no part for the census to
-        // count, so the frame itself is the page's loss.
         let shapes = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
@@ -8022,18 +9834,14 @@ mod tests {
             )],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(
-            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
-            1
-        );
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::MissingPart), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
     fn a_chart_part_the_census_does_not_visit_is_named_on_its_page() {
-        // The package holds the chart part, but not under the folder the census walks: nothing counts
-        // it at document level, so the frame naming it is the page's own loss rather than a part no
-        // line of the report names.
         let shapes = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
@@ -8053,14 +9861,16 @@ mod tests {
                     "ppt/slides/_rels/slide1.xml.rels",
                     relationships.into_bytes(),
                 ),
-                ("ppt/chart/chart1.xml", b"<c:chartSpace/>".to_vec()),
+                (
+                    "ppt/chart/chart1.xml",
+                    format!("<c:chartSpace xmlns:c=\"{C}\"/>").into_bytes(),
+                ),
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(
-            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
-            1
-        );
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::MissingPart), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -8091,10 +9901,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_frame_whose_part_is_absent_is_the_missing_part_it_is() {
-        // The document names the frame as an embedded object's, but the package does not hold the
-        // object's own part and the frame carries no preview: the content is determinable, so the
-        // frame is named as the missing part rather than as an unsupported shape.
+    fn an_object_frame_whose_part_is_absent_is_named_by_its_kind_on_its_page() {
         let shapes = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
@@ -8114,19 +9921,23 @@ mod tests {
             )],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(
-            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
-            1
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::MissingPart), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
+        let named = vocabulary()
+            .marks
+            .format("render_object_kind", &[("kind", "Package")]);
+        assert!(
+            page.report.notes.contains(&named),
+            "{:?}",
+            page.report.notes
         );
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
-    fn an_object_reference_that_resolves_nowhere_is_the_missing_part() {
-        // The slide names the frame as an embedded object's and the reference it names resolves to no
-        // part at all: the frame holds nothing, so the page names the missing part rather than an
-        // unsupported shape.
+    fn an_object_reference_that_resolves_nowhere_is_named_by_its_kind_on_its_page() {
         let shapes = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
@@ -8134,18 +9945,15 @@ mod tests {
              </a:graphicData></a:graphic></p:graphicFrame>"
         );
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
-        assert_eq!(
-            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
-            1
-        );
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::MissingPart), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
-    fn a_chart_named_by_two_slides_is_one_document_level_loss() {
-        // One chart part is one chart, however many frames name it: the census counts the part once
-        // and neither page names the other's loss.
+    fn a_chart_named_by_two_slides_is_named_on_each_page_and_not_at_document_level() {
         let frame = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
@@ -8166,6 +9974,11 @@ mod tests {
              <Relationship Id=\"rId3\" Type=\"{R}/slide\" Target=\"slides/slide2.xml\"/>\
              </Relationships>"
         );
+        let slide_relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/chart\" \
+             Target=\"../charts/chart1.xml\"/></Relationships>"
+        );
+        let chart = format!("<c:chartSpace xmlns:c=\"{C}\"/>");
         let parts = vec![
             (PRESENTATION.to_string(), presentation.into_bytes()),
             (
@@ -8181,34 +9994,26 @@ mod tests {
                 slide(&frame).into_bytes(),
             ),
             (
-                "ppt/charts/chart1.xml".to_string(),
-                b"<c:chartSpace/>".to_vec(),
+                "ppt/slides/_rels/slide1.xml.rels".to_string(),
+                slide_relationships.clone().into_bytes(),
             ),
+            (
+                "ppt/slides/_rels/slide2.xml.rels".to_string(),
+                slide_relationships.into_bytes(),
+            ),
+            ("ppt/charts/chart1.xml".to_string(), chart.into_bytes()),
         ];
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         for page in &laid.pages {
             assert_eq!(
                 page.report.unshown.count(UnshownKind::Chart),
-                0,
+                1,
                 "{:?}",
                 page.report.unshown
             );
         }
-        let named: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
-        assert_eq!(
-            named
-                .iter()
-                .filter(|line| **line == "1 chart not drawn")
-                .count(),
-            1,
-            "{named:?}"
-        );
-        assert_eq!(
-            named.iter().filter(|line| line.contains("chart")).count(),
-            1,
-            "{named:?}"
-        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
@@ -10849,5 +12654,1471 @@ mod tests {
             "{:?}",
             laid.notes
         );
+    }
+
+    #[test]
+    fn a_chart_graphic_frame_draws_into_its_frame_and_is_not_document_level() {
+        let shapes = format!(
+            "<p:graphicFrame><p:xfrm><a:off x=\"1270000\" y=\"635000\"/>\
+             <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{C}\"><c:chart xmlns:c=\"{C}\" r:id=\"rId1\"/>\
+             </a:graphicData></a:graphic></p:graphicFrame>"
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/chart\" \
+             Target=\"../charts/chart1.xml\"/></Relationships>"
+        );
+        let chart = format!(
+            "<c:chartSpace xmlns:c=\"{C}\" xmlns:a=\"{A}\">\
+             <c:spPr><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></c:spPr>\
+             <c:chart/></c:chartSpace>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/charts/chart1.xml", chart.into_bytes()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let (left, top, right, bottom) = bounds(&shape_of(page).paths[0].segments);
+        assert!((left - 100.0).abs() < 0.01, "{left}");
+        assert!((top - 50.0).abs() < 0.01, "{top}");
+        assert!((right - 580.0).abs() < 0.01, "{right}");
+        assert!((bottom - 338.0).abs() < 0.01, "{bottom}");
+        assert!(
+            matches!(fill_of(page), Fill::Solid(ink)
+                if (ink.colour[0] - 1.0).abs() < f64::EPSILON
+                    && ink.colour[1].abs() < f64::EPSILON
+                    && ink.colour[2].abs() < f64::EPSILON),
+            "{:?}",
+            fill_of(page)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_or_extended_chart_frame_is_named_chart_on_its_page_once() {
+        let cx = "http://schemas.microsoft.com/office/drawing/2014/chartex";
+        let frame = |uri: &str, body: &str| {
+            format!(
+                "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
+                 <a:graphicData uri=\"{uri}\">{body}</a:graphicData></a:graphic></p:graphicFrame>"
+            )
+        };
+        let shapes = format!(
+            "{}{}",
+            frame(
+                &format!("{C}/chart"),
+                &format!("<c:chart xmlns:c=\"{C}\" r:id=\"rId1\"/>")
+            ),
+            frame(
+                &format!("{cx}/chart"),
+                &format!("<cx:chart xmlns:cx=\"{cx}\" r:id=\"rId2\"/>")
+            ),
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId1\" Type=\"{R}/chart\" Target=\"../charts/chart1.xml\"/>\
+             <Relationship Id=\"rId2\" Type=\"{R}/chart\" Target=\"../charts/chart2.xml\"/>\
+             </Relationships>"
+        );
+        let unreadable = format!("<c:chartSpace xmlns:c=\"{C}\"/>");
+        let extended = format!("<cx:chartSpace xmlns:cx=\"{cx}\"/>");
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/charts/chart1.xml", unreadable.into_bytes()),
+                ("ppt/charts/chart2.xml", extended.into_bytes()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 2);
+        let marks = &vocabulary().marks;
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| *note == marks.get("render_chart_extended")),
+            "{:?}",
+            page.report.notes
+        );
+        let unreadable = marks.format("render_chart_unreadable", &[("name", "chart1.xml")]);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .filter(|note| **note == unreadable)
+                .count()
+                == 1,
+            "{:?}",
+            page.report.notes
+        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_diagram_with_a_cached_drawing_draws_it() {
+        let shapes = format!(
+            "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{A}/diagram\">\
+             <dgm:relIds xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\" \
+             r:dm=\"rId7\"/></a:graphicData></a:graphic></p:graphicFrame>"
+        );
+        let slide_rels = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId7\" Type=\"{R}/diagram\" \
+             Target=\"../diagrams/data1.xml\"/></Relationships>"
+        );
+        let data_rels = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" \
+             Type=\"{R}/diagramDrawing\" Target=\"drawing1.xml\"/></Relationships>"
+        );
+        let data = br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"/>"#.to_vec();
+        let drawing = br#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree><dsp:sp><dsp:spPr><a:xfrm><a:off x="127000" y="254000"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></dsp:spPr></dsp:sp></dsp:spTree></dsp:drawing>"#.to_vec();
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                ("ppt/slides/_rels/slide1.xml.rels", slide_rels.into_bytes()),
+                ("ppt/diagrams/data1.xml", data),
+                ("ppt/diagrams/_rels/data1.xml.rels", data_rels.into_bytes()),
+                ("ppt/diagrams/drawing1.xml", drawing),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Diagram), 0);
+        assert!(page.items.iter().any(|item| matches!(item, Item::Shape(_))));
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_diagram_without_a_cached_drawing_is_named_diagram_once() {
+        let shapes = format!(
+            "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{A}/diagram\">\
+             <dgm:relIds xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\" \
+             r:dm=\"rId7\"/></a:graphicData></a:graphic></p:graphicFrame>"
+        );
+        let slide_rels = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId7\" Type=\"{R}/diagram\" \
+             Target=\"../diagrams/data1.xml\"/></Relationships>"
+        );
+        let data = br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"/>"#.to_vec();
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                ("ppt/slides/_rels/slide1.xml.rels", slide_rels.into_bytes()),
+                ("ppt/diagrams/data1.xml", data),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Diagram), 1);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| *note == vocabulary().marks.get("render_diagram_no_cache")),
+            "{:?}",
+            page.report.notes
+        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_object_with_a_decodable_preview_draws_it_and_is_not_named() {
+        let shapes = format!(
+            "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{P}/ole\">\
+             <p:oleObj r:id=\"rId9\" progId=\"Excel.Sheet.12\" imgW=\"100\" imgH=\"100\">\
+             <p:embed/><p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Preview\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rId8\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></p:oleObj>\
+             </a:graphicData></a:graphic></p:graphicFrame>"
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId8\" Type=\"{R}/image\" Target=\"../media/preview.png\"/>\
+             <Relationship Id=\"rId9\" Type=\"{R}/oleObject\" \
+             Target=\"../embeddings/oleObject1.bin\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/preview.png", png()),
+                ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_object_preview_whose_raster_fails_draws_its_svg_part() {
+        let shapes = format!(
+            "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{P}/ole\">\
+             <p:oleObj r:id=\"rId9\" progId=\"Excel.Sheet.12\" imgW=\"100\" imgH=\"100\">\
+             <p:embed/><p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Preview\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rId8\"><a:extLst><a:ext \
+             uri=\"{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></p:oleObj>\
+             </a:graphicData></a:graphic></p:graphicFrame>"
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId8\" Type=\"{R}/image\" Target=\"../media/preview.png\"/>\
+             <Relationship Id=\"rIdSvg\" Type=\"{R}/image\" Target=\"../media/preview.svg\"/>\
+             <Relationship Id=\"rId9\" Type=\"{R}/oleObject\" \
+             Target=\"../embeddings/oleObject1.bin\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/preview.png", b"not a picture".to_vec()),
+                ("ppt/media/preview.svg", png()),
+                ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_object_choice_draws_its_fallback_sibling_svg_preview() {
+        let shapes = "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+             markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+             <p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{P}/ole\">\
+             <p:oleObj r:id=\"rId9\" progId=\"Excel.Sheet.12\" imgW=\"100\" imgH=\"100\">\
+             <p:embed/><p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Preview\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rId8\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></p:oleObj>\
+             </a:graphicData></a:graphic></p:graphicFrame></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"4\" name=\"Fallback\"/>\
+             </p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdBroken\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"4000000\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic></mc:Fallback>\
+             </mc:AlternateContent>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId8\" Type=\"{R}/image\" Target=\"../media/preview.png\"/>\
+             <Relationship Id=\"rIdBroken\" Type=\"{R}/image\" Target=\"../media/fallback.png\"/>\
+             <Relationship Id=\"rIdSvg\" Type=\"{R}/image\" Target=\"../media/fallback.svg\"/>\
+             <Relationship Id=\"rId9\" Type=\"{R}/oleObject\" \
+             Target=\"../embeddings/oleObject1.bin\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/preview.png", b"not a picture".to_vec()),
+                ("ppt/media/fallback.png", b"not a picture".to_vec()),
+                ("ppt/media/fallback.svg", png()),
+                ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+        let (left, ..) = bounds(&shape_of(page).paths[0].segments);
+        assert!(left.abs() < 1.0, "{left}");
+    }
+
+    #[test]
+    fn an_object_with_an_undecodable_or_missing_preview_is_named_by_its_kind_once() {
+        let object = |id: &str, prog: &str, preview: &str| {
+            format!(
+                "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
+                 <a:graphicData uri=\"{P}/ole\">\
+                 <p:oleObj r:id=\"{id}\" progId=\"{prog}\" imgW=\"100\" imgH=\"100\">\
+                 <p:embed/>{preview}</p:oleObj></a:graphicData></a:graphic></p:graphicFrame>"
+            )
+        };
+        let preview = "<p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Preview\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rId8\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic>";
+        let shapes = format!(
+            "{}{}",
+            object("rId9", "Excel.Sheet.12", preview),
+            object("rId10", "Word.Document.12", ""),
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId8\" Type=\"{R}/image\" Target=\"../media/preview.emf\"/>\
+             <Relationship Id=\"rId9\" Type=\"{R}/oleObject\" \
+             Target=\"../embeddings/oleObject1.bin\"/>\
+             <Relationship Id=\"rId10\" Type=\"{R}/oleObject\" \
+             Target=\"../embeddings/oleObject2.bin\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/preview.emf", b"an EMF".to_vec()),
+                ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
+                ("ppt/embeddings/oleObject2.bin", b"y".to_vec()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 2);
+        let marks = &vocabulary().marks;
+        for kind in ["Excel.Sheet.12", "Word.Document.12"] {
+            let named = marks.format("render_object_kind", &[("kind", kind)]);
+            assert_eq!(
+                page.report
+                    .notes
+                    .iter()
+                    .filter(|note| **note == named)
+                    .count(),
+                1,
+                "{:?}",
+                page.report.notes
+            );
+        }
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| *note == marks.get("render_object_preview_undecodable")),
+            "{:?}",
+            page.report.notes
+        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_model_in_alternate_content_draws_its_fallback_once_and_is_named_once() {
+        let shapes = "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"am3d\"><p:pic>\
+             <p:nvPicPr><p:cNvPr id=\"2\" name=\"Model\"/><p:cNvPicPr/><p:nvPr>\
+             <am3d:model3d xmlns:am3d=\"http://schemas.microsoft.com/office/drawing/2017/model3d\" \
+             r:embed=\"rIdModel\"><am3d:raster><am3d:blip r:embed=\"rIdPoster\"/>\
+             </am3d:raster></am3d:model3d></p:nvPr></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdPoster\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Fallback\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdModel\" Type=\"{R}/media\" Target=\"../media/model.glb\"/>\
+             <Relationship Id=\"rIdPoster\" Type=\"{R}/image\" Target=\"../media/poster.emf\"/>\
+             <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+             Target=\"../media/fallback.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/model.glb", b"glTF".to_vec()),
+                ("ppt/media/poster.emf", b"an EMF".to_vec()),
+                ("ppt/media/fallback.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Model), 1);
+        assert_eq!(laid.unshown, ["1 embedded drawing not drawn"]);
+    }
+
+    #[test]
+    fn an_ink_drawing_and_a_media_frame_draw_their_stills_and_are_named_once() {
+        let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Ink\"/><p:cNvPicPr/><p:nvPr>\
+             <aink:ink xmlns:aink=\"http://schemas.microsoft.com/office/drawing/2016/ink\" \
+             r:embed=\"rIdInk\"/></p:nvPr></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdStill\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic>\
+             <p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Media\"/><p:cNvPicPr/><p:nvPr>\
+             <p14:media xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" \
+             r:embed=\"rIdMedia\"/></p:nvPr></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdStill2\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdInk\" Type=\"{R}/ink\" Target=\"../ink/ink1.xml\"/>\
+             <Relationship Id=\"rIdStill\" Type=\"{R}/image\" Target=\"../media/still.png\"/>\
+             <Relationship Id=\"rIdMedia\" Type=\"{R}/media\" Target=\"../media/clip.mp4\"/>\
+             <Relationship Id=\"rIdStill2\" Type=\"{R}/image\" Target=\"../media/still2.png\"/>\
+             </Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/ink/ink1.xml", b"<ink/>".to_vec()),
+                ("ppt/media/still.png", png()),
+                ("ppt/media/clip.mp4", b"mp4".to_vec()),
+                ("ppt/media/still2.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 2);
+        assert_eq!(page.report.unshown.count(UnshownKind::Ink), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::MediaFrame), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_alternate_content_with_a_picture_in_each_branch_draws_one() {
+        let picture = |id: &str| {
+            format!(
+                "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture\"/></p:nvPicPr>\
+                 <p:blipFill><a:blip r:embed=\"{id}\"/></p:blipFill>\
+                 <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+                 </a:xfrm></p:spPr></p:pic>"
+            )
+        };
+        let shapes = format!(
+            "<mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"a14\">{}</mc:Choice>\
+             <mc:Choice Requires=\"p14\">{}</mc:Choice>\
+             <mc:Fallback>{}</mc:Fallback></mc:AlternateContent>",
+            picture("rIdChoice"),
+            picture("rIdSecond"),
+            picture("rIdFallback"),
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdChoice\" Type=\"{R}/image\" Target=\"../media/choice.png\"/>\
+             <Relationship Id=\"rIdSecond\" Type=\"{R}/image\" Target=\"../media/second.png\"/>\
+             <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+             Target=\"../media/fallback.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/choice.png", png()),
+                ("ppt/media/fallback.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_ink_content_part_in_a_choice_draws_its_fallback_and_is_named_ink_once() {
+        let shapes = "<mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"p14\"><p:contentPart \
+             xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" \
+             r:id=\"rIdInk\"/></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Ink 1\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdStill\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdInk\" Type=\"{R}/ink\" Target=\"../ink/ink1.xml\"/>\
+             <Relationship Id=\"rIdStill\" Type=\"{R}/image\" Target=\"../media/ink.png\"/>\
+             </Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/ink/ink1.xml", b"<ink/>".to_vec()),
+                ("ppt/media/ink.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Ink), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_ink_fallback_still_that_cannot_be_decoded_is_named_ink_once() {
+        let shapes = "<mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"p14\"><p:contentPart \
+             xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" \
+             r:id=\"rIdInk\"/></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Ink 1\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdStill\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdInk\" Type=\"{R}/ink\" Target=\"../ink/ink1.xml\"/>\
+             <Relationship Id=\"rIdStill\" Type=\"{R}/image\" Target=\"../media/ink.emf\"/>\
+             </Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/ink/ink1.xml", b"<ink/>".to_vec()),
+                ("ppt/media/ink.emf", b"an EMF".to_vec()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Ink), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_chart_branch_whose_part_is_missing_falls_back_to_its_picture() {
+        let shapes = format!(
+            "<mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"c\"><p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{C}\"><c:chart xmlns:c=\"{C}\" r:id=\"rIdChart\"/>\
+             </a:graphicData></a:graphic></p:graphicFrame></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>"
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdChart\" Type=\"{R}/chart\" Target=\"../charts/chart1.xml\"/>\
+             <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+             Target=\"../media/fallback.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/fallback.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_empty_shape_branch_falls_back_to_its_picture() {
+        let empty = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Empty\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:sp>";
+        let painted = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Painted\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:spPr></p:sp>";
+        let grouped = format!(
+            "<p:grpSp><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:grpSpPr>{empty}</p:grpSp>"
+        );
+        let zero_group = format!(
+            "<p:grpSp><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:grpSpPr>{painted}</p:grpSp>"
+        );
+        let effect = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Effect\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm><a:effectLst><a:outerShdw blurRad=\"0\" dist=\"0\" dir=\"0\">\
+             <a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst></p:spPr></p:sp>"
+            .to_string();
+        for branch in [empty.to_string(), grouped, zero_group, effect] {
+            let shapes = format!(
+                "<mc:AlternateContent \
+                 xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+                 <mc:Choice Requires=\"a14\">{branch}</mc:Choice>\
+                 <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/></p:nvPicPr>\
+                 <p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+                 <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+                 </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>"
+            );
+            let relationships = format!(
+                "<Relationships xmlns=\"{REL}\">\
+                 <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+                 Target=\"../media/fallback.png\"/></Relationships>"
+            );
+            let parts = deck(
+                WIDESCREEN,
+                &shapes,
+                &[
+                    (
+                        "ppt/slides/_rels/slide1.xml.rels",
+                        relationships.into_bytes(),
+                    ),
+                    ("ppt/media/fallback.png", png()),
+                ],
+            );
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(pictures_of(&page.items).len(), 1, "{branch}");
+            assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
+            assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        }
+    }
+
+    #[test]
+    fn an_effect_only_shape_is_named_not_drawn() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Effect\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:effectLst><a:outerShdw blurRad=\"0\" dist=\"0\" dir=\"0\">\
+             <a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst></p:spPr></p:sp>";
+        let parts = deck(WIDESCREEN, shapes, &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 1);
+    }
+
+    #[test]
+    fn an_empty_bullet_shape_is_named_not_drawn() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Bullet\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:effectLst><a:outerShdw blurRad=\"0\" dist=\"0\" dir=\"0\">\
+             <a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst></p:spPr>\
+             <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buChar/></a:pPr>\
+             <a:r><a:t/></a:r></a:p></p:txBody></p:sp>";
+        let parts = deck(WIDESCREEN, shapes, &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 1);
+    }
+
+    #[test]
+    fn a_model_still_is_drawn_from_its_decodable_svg_part() {
+        let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Model\"/><p:nvPr>\
+             <am3d:model3d xmlns:am3d=\"http://schemas.microsoft.com/office/drawing/2017/model3d\" \
+             r:embed=\"rIdModel\"/></p:nvPr></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdBroken\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdModel\" Type=\"{R}/media\" Target=\"../media/model.glb\"/>\
+             <Relationship Id=\"rIdBroken\" Type=\"{R}/image\" Target=\"../media/broken.png\"/>\
+             <Relationship Id=\"rIdSvg\" Type=\"{R}/image\" Target=\"../media/still.svg\"/>\
+             </Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/model.glb", b"glTF".to_vec()),
+                ("ppt/media/broken.png", b"not a picture".to_vec()),
+                ("ppt/media/still.svg", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Model), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn a_model_choice_draws_its_fallback_still_svg_part() {
+        let shapes = "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+             markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+             <p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Model\"/><p:nvPr>\
+             <am3d:model3d xmlns:am3d=\"http://schemas.microsoft.com/office/drawing/2017/model3d\" \
+             r:embed=\"rIdModel\"/></p:nvPr></p:nvPicPr><p:blipFill/>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Fallback\"/>\
+             </p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdBroken\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic></mc:Fallback>\
+             </mc:AlternateContent>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdModel\" Type=\"{R}/media\" Target=\"../media/model.glb\"/>\
+             <Relationship Id=\"rIdBroken\" Type=\"{R}/image\" Target=\"../media/broken.png\"/>\
+             <Relationship Id=\"rIdSvg\" Type=\"{R}/image\" Target=\"../media/still.svg\"/>\
+             </Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/model.glb", b"glTF".to_vec()),
+                ("ppt/media/broken.png", b"not a picture".to_vec()),
+                ("ppt/media/still.svg", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Model), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn a_group_fill_and_text_choice_branches_draw_as_the_draw_path_does() {
+        let xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let fallback = "<mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/>\
+             </p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic></mc:Fallback>";
+        let choices = [
+            (
+                "<p:grpSp><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+                 <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:grpSpPr>\
+                 <mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+                 markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+                 <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Filled\"/></p:nvSpPr>\
+                 <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm><a:grpFill/></p:spPr></p:sp>\
+                 </mc:Choice><mc:Fallback><p:pic><p:nvPicPr>\
+                 <p:cNvPr id=\"10\" name=\"Fallback\"/></p:nvPicPr><p:blipFill>\
+                 <a:blip r:embed=\"rIdFallback\"/></p:blipFill><p:spPr><a:xfrm>\
+                 <a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+                 </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent></p:grpSp>"
+                    .to_string(),
+                false,
+            ),
+            (
+                format!(
+                    "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+                     markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+                     <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Math\"/></p:nvSpPr>\
+                     <p:spPr>{xfrm}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>\
+                     <a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" \
+                     xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">\
+                     <m:oMathPara><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara>\
+                     </a14:m></a:p></p:txBody></p:sp></mc:Choice>{fallback}</mc:AlternateContent>"
+                ),
+                false,
+            ),
+            (
+                format!(
+                    "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+                     markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+                     <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Unshown\"/></p:nvSpPr>\
+                     <p:spPr>{xfrm}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>\
+                     <mc:AlternateContent><mc:Choice Requires=\"zz\">\
+                     <zz:thing xmlns:zz=\"urn:zz\"/></mc:Choice></mc:AlternateContent>\
+                     </a:p></p:txBody></p:sp></mc:Choice>{fallback}</mc:AlternateContent>"
+                ),
+                false,
+            ),
+            (
+                format!(
+                    "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+                     markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+                     <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Bullet\"/></p:nvSpPr>\
+                     <p:spPr>{xfrm}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>\
+                     <a:pPr><a:buBlip><a:blip r:embed=\"rIdFallback\"/></a:buBlip></a:pPr>\
+                     </a:p></p:txBody></p:sp></mc:Choice>{fallback}</mc:AlternateContent>"
+                ),
+                true,
+            ),
+        ];
+        for (shapes, fallback_drawn) in choices {
+            let relationships = format!(
+                "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rIdFallback\" \
+                 Type=\"{R}/image\" Target=\"../media/fallback.png\"/></Relationships>"
+            );
+            let parts = deck(
+                WIDESCREEN,
+                &shapes,
+                &[
+                    (
+                        "ppt/slides/_rels/slide1.xml.rels",
+                        relationships.into_bytes(),
+                    ),
+                    ("ppt/media/fallback.png", png()),
+                ],
+            );
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(
+                pictures_of(&page.items).len(),
+                usize::from(fallback_drawn),
+                "{shapes}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_and_paragraph_alternate_choice_draws_as_the_draw_path_does() {
+        let xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let fallback = "<mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/>\
+             </p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic></mc:Fallback>";
+        let shape = |body: &str| {
+            format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Text\"/></p:nvSpPr>\
+                 <p:spPr>{xfrm}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>{body}</a:p>\
+                 </p:txBody></p:sp>"
+            )
+        };
+        let cases = [
+            (
+                shape("<a:fld type=\"datetime\"><a:t>cached</a:t></a:fld>"),
+                true,
+            ),
+            (shape("<a:fld type=\"slidenum\"/>"), false),
+            (
+                shape(
+                    "<mc:AlternateContent><mc:Choice Requires=\"zz\"><a:r><a:t/></a:r>\
+                     </mc:Choice><mc:Choice Requires=\"a14\"><a:r><a:t>Text</a:t></a:r>\
+                     </mc:Choice></mc:AlternateContent>",
+                ),
+                true,
+            ),
+        ];
+        for (shape, fallback_drawn) in cases {
+            let shapes = format!(
+                "<mc:AlternateContent \
+                 xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+                 <mc:Choice Requires=\"a14\">{shape}</mc:Choice>{fallback}</mc:AlternateContent>"
+            );
+            let relationships = format!(
+                "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rIdFallback\" \
+                 Type=\"{R}/image\" Target=\"../media/fallback.png\"/></Relationships>"
+            );
+            let parts = deck(
+                WIDESCREEN,
+                &shapes,
+                &[
+                    (
+                        "ppt/slides/_rels/slide1.xml.rels",
+                        relationships.into_bytes(),
+                    ),
+                    ("ppt/media/fallback.png", png()),
+                ],
+            );
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(
+                pictures_of(&laid.pages[0].items).len(),
+                usize::from(fallback_drawn),
+                "{shape}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bullet_probe_uses_inherited_bullets_and_ignores_an_empty_character() {
+        let fallback = "<mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/>\
+             </p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic></mc:Fallback>";
+        let add_fallback_picture = |parts: &mut Vec<(String, Vec<u8>)>| {
+            for (name, bytes) in parts.iter_mut() {
+                if name == "ppt/slides/_rels/slide1.xml.rels" {
+                    let text = String::from_utf8(bytes.clone()).expect("utf8");
+                    *bytes = text
+                        .replace(
+                            "</Relationships>",
+                            &format!(
+                                "<Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+                                 Target=\"../media/fallback.png\"/></Relationships>"
+                            ),
+                        )
+                        .into_bytes();
+                }
+            }
+            parts.push(("ppt/media/fallback.png".to_string(), png()));
+        };
+        let alternate = |choice: &str| {
+            format!(
+                "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+                 markup-compatibility/2006\"><mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+                 {fallback}</mc:AlternateContent>"
+            )
+        };
+
+        let inherited = placeholder_shape(
+            r#"<p:ph idx="1"/>"#,
+            "<a:bodyPr/><a:lstStyle/><a:p><a:r><a:t> </a:t></a:r></a:p>",
+        );
+        let mut parts = layout_deck(
+            &layout(TITLE_STATES, CONTENT_STATES),
+            &slide(&alternate(&inherited)),
+        );
+        add_fallback_picture(&mut parts);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 0);
+
+        let empty_bullet = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Text\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr>\
+             <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buChar/></a:pPr>\
+             <a:r><a:t/></a:r></a:p></p:txBody></p:sp>";
+        let mut parts = layout_deck(
+            &layout(TITLE_STATES, CONTENT_STATES),
+            &slide(&alternate(empty_bullet)),
+        );
+        add_fallback_picture(&mut parts);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+    }
+
+    #[test]
+    fn a_picture_with_a_decodable_svg_part_draws_it() {
+        let shapes = "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+             markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+             <p:pic><p:nvPicPr><p:cNvPr id=\"1\" name=\"Picture\" descr=\"Choice\"/>\
+             </p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip>\
+             <a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm>\
+             <a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture\" descr=\"Fallback\"/>\
+             </p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdFallback\"/>\
+             <a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm>\
+             <a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdMissing\" Type=\"{R}/image\" Target=\"../media/missing.png\"/>\
+             <Relationship Id=\"rIdSvg\" Type=\"{R}/image\" Target=\"../media/image.svg\"/>\
+             <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+             Target=\"../media/fallback.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/image.svg", png()),
+                ("ppt/media/fallback.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(
+            page.report.notes.iter().any(|note| note.contains("Choice")),
+            "{:?}",
+            page.report.notes
+        );
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .all(|note| !note.contains("Fallback")),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn an_unknown_choice_in_a_paragraph_is_named_not_blank() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Text\"/><p:cNvSpPr/>\
+             <p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/>\
+             <a:lstStyle/><a:p><mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+             markup-compatibility/2006\"><mc:Choice Requires=\"zz\"><zz:thing xmlns:zz=\"urn:zz\"/>\
+             </mc:Choice></mc:AlternateContent></a:p></p:txBody></p:sp>";
+        let parts = deck(WIDESCREEN, shapes, &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn an_unknown_choice_without_a_fallback_is_named_not_blank() {
+        let shapes = "<mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"zz\"><zz:thing xmlns:zz=\"urn:zz\"/></mc:Choice>\
+             </mc:AlternateContent>";
+        let parts = deck(WIDESCREEN, shapes, &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_picture_still_is_chosen_as_the_drawer_resolves_its_blip() {
+        let xml = format!(
+            "<p:pic xmlns:p=\"{P}\" xmlns:a=\"{A}\" xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\">\
+             <p:nvPicPr><p:cNvPr id=\"1\" name=\"Media\"/><p:nvPr><p14:media r:embed=\"rIdMedia\"/></p:nvPr></p:nvPicPr>\
+             <p:blipFill/><p:spPr/><a:blip r:embed=\"rIdOuter\"/></p:pic>"
+        );
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a picture tree");
+        let pic = root.children.into_iter().next().expect("a picture");
+        let rels = BTreeMap::from([
+            ("rIdMedia".to_string(), "media/clip.mp4".to_string()),
+            ("rIdOuter".to_string(), "media/outer.png".to_string()),
+            ("rIdFallback".to_string(), "media/fallback.png".to_string()),
+        ]);
+        assert_eq!(
+            still_candidates(
+                &pic,
+                &rels,
+                UnshownKind::MediaFrame,
+                &[String::from("media/fallback.png")],
+                pic_fill_part(&pic, &rels).as_deref(),
+                None,
+            )
+            .first()
+            .map(String::as_str),
+            Some("media/fallback.png")
+        );
+    }
+    #[test]
+    fn a_chart_frame_without_a_transform_or_placeholder_falls_back_to_its_picture() {
+        let shapes = format!(
+            "<mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"c\"><p:graphicFrame><a:graphic>\
+             <a:graphicData uri=\"{C}\"><c:chart xmlns:c=\"{C}\" r:id=\"rIdChart\"/>\
+             </a:graphicData></a:graphic></p:graphicFrame></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>"
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdChart\" Type=\"{R}/chart\" Target=\"../charts/chart1.xml\"/>\
+             <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+             Target=\"../media/fallback.png\"/></Relationships>"
+        );
+        let chart = format!(
+            "<c:chartSpace xmlns:c=\"{C}\" xmlns:a=\"{A}\">\
+             <c:spPr><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></c:spPr>\
+             <c:chart/></c:chartSpace>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/charts/chart1.xml", chart.into_bytes()),
+                ("ppt/media/fallback.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+    }
+
+    #[test]
+    fn a_diagram_frame_without_a_transform_or_placeholder_falls_back_to_its_picture() {
+        let shapes = format!(
+            "<mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"dgm\"><p:graphicFrame><a:graphic>\
+             <a:graphicData uri=\"{A}/diagram\">\
+             <dgm:relIds xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\" \
+             r:dm=\"rId7\" r:lo=\"rId8\" r:qs=\"rId9\" r:cs=\"rId10\"/>\
+             </a:graphicData></a:graphic></p:graphicFrame></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>"
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId7\" Type=\"{R}/diagram\" \
+             Target=\"../diagrams/data1.xml\"/>\
+             <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+             Target=\"../media/fallback.png\"/></Relationships>"
+        );
+        let data_rels = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId1\" Type=\"{R}/diagramDrawing\" \
+             Target=\"drawing1.xml\"/></Relationships>"
+        );
+        let data = br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"/>"#.to_vec();
+        let drawing = br#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree><dsp:sp><dsp:spPr><a:xfrm><a:off x="127000" y="254000"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></dsp:spPr></dsp:sp></dsp:spTree></dsp:drawing>"#.to_vec();
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/diagrams/data1.xml", data),
+                ("ppt/diagrams/_rels/data1.xml.rels", data_rels.into_bytes()),
+                ("ppt/diagrams/drawing1.xml", drawing),
+                ("ppt/media/fallback.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Diagram), 0);
+    }
+
+    #[test]
+    fn an_object_choice_without_a_held_preview_falls_back_to_its_picture() {
+        let shapes = "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+             markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+             <p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{P}/ole\">\
+             <p:oleObj r:id=\"rIdObj\" progId=\"Excel.Sheet.12\"><p:embed/></p:oleObj>\
+             </a:graphicData></a:graphic></p:graphicFrame></mc:Choice>\
+             <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic></mc:Fallback>\
+             </mc:AlternateContent>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdObj\" Type=\"{R}/oleObject\" \
+             Target=\"../embeddings/oleObject1.bin\"/>\
+             <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+             Target=\"../media/fallback.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
+                ("ppt/media/fallback.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+    }
+
+    #[test]
+    fn an_object_choice_with_a_non_drawing_held_preview_falls_back_to_its_picture() {
+        for extent in ["0", "NaN"] {
+            let shapes = format!(
+                "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/\
+                 markup-compatibility/2006\"><mc:Choice Requires=\"a14\">\
+                 <p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/></p:xfrm><a:graphic>\
+                 <a:graphicData uri=\"{P}/ole\">\
+                 <p:oleObj r:id=\"rIdObj\" progId=\"Excel.Sheet.12\"><p:embed/>\
+                 <p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Preview\"/></p:nvPicPr>\
+                 <p:blipFill><a:blip r:embed=\"rIdPreview\"/></p:blipFill>\
+                 <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"{extent}\" cy=\"{extent}\"/></a:xfrm></p:spPr></p:pic>\
+                 </p:oleObj></a:graphicData></a:graphic></p:graphicFrame></mc:Choice>\
+                 <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"10\" name=\"Fallback\"/>\
+                 </p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdFallback\"/></p:blipFill>\
+                 <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic></mc:Fallback>\
+                 </mc:AlternateContent>"
+            );
+            let relationships = format!(
+                "<Relationships xmlns=\"{REL}\">\
+                 <Relationship Id=\"rIdObj\" Type=\"{R}/oleObject\" \
+                 Target=\"../embeddings/oleObject1.bin\"/>\
+                 <Relationship Id=\"rIdPreview\" Type=\"{R}/image\" \
+                 Target=\"../media/preview.png\"/>\
+                 <Relationship Id=\"rIdFallback\" Type=\"{R}/image\" \
+                 Target=\"../media/fallback.png\"/></Relationships>"
+            );
+            let parts = deck(
+                WIDESCREEN,
+                &shapes,
+                &[
+                    (
+                        "ppt/slides/_rels/slide1.xml.rels",
+                        relationships.into_bytes(),
+                    ),
+                    ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
+                    ("ppt/media/preview.png", png()),
+                    ("ppt/media/fallback.png", png()),
+                ],
+            );
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(pictures_of(&page.items).len(), 1, "{extent}");
+            assert_eq!(
+                page.report.unshown.count(UnshownKind::Object),
+                0,
+                "{extent}"
+            );
+            assert_eq!(
+                page.report.unshown.count(UnshownKind::Picture),
+                0,
+                "{extent}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_blip_fill_choice_draws_its_drawable_fallback() {
+        let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture\"/></p:nvPicPr>\
+             <p:blipFill><mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"a14\"><a:blip r:embed=\"rIdBad\"/></mc:Choice>\
+             <mc:Fallback><a:blip r:embed=\"rIdGood\"/></mc:Fallback></mc:AlternateContent>\
+             </p:blipFill><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdBad\" Type=\"{R}/image\" Target=\"../media/bad.png\"/>\
+             <Relationship Id=\"rIdGood\" Type=\"{R}/image\" Target=\"../media/good.png\"/>\
+             </Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/good.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_shape_properties_choice_draws_its_drawable_fallback() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Shape\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <mc:AlternateContent \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <mc:Choice Requires=\"a14\"><a:blipFill><a:blip r:embed=\"rIdBad\"/>\
+             </a:blipFill></mc:Choice>\
+             <mc:Fallback><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></mc:Fallback>\
+             </mc:AlternateContent></p:spPr></p:sp>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rIdBad\" Type=\"{R}/image\" \
+             Target=\"../media/bad.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[(
+                "ppt/slides/_rels/slide1.xml.rels",
+                relationships.into_bytes(),
+            )],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            matches!(fill_of(page), Fill::Solid(ink)
+                if (ink.colour[0] - 1.0).abs() < f64::EPSILON
+                    && ink.colour[1].abs() < f64::EPSILON
+                    && ink.colour[2].abs() < f64::EPSILON),
+            "{:?}",
+            fill_of(page)
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn a_zero_extent_picture_or_still_draws_nothing_and_is_named_once() {
+        let picture = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdPicture\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/></a:xfrm></p:spPr></p:pic>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdPicture\" Type=\"{R}/image\" \
+             Target=\"../media/picture.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            picture,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/picture.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+
+        let model = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Model\"/><p:cNvPicPr/>\
+             <p:nvPr><am3d:model3d \
+             xmlns:am3d=\"http://schemas.microsoft.com/office/drawing/2017/model3d\" \
+             r:embed=\"rIdModel\"><am3d:raster><am3d:blip r:embed=\"rIdPoster\"/>\
+             </am3d:raster></am3d:model3d></p:nvPr></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdPoster\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/></a:xfrm></p:spPr></p:pic>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdModel\" Type=\"{R}/media\" \
+             Target=\"../media/model.glb\"/>\
+             <Relationship Id=\"rIdPoster\" Type=\"{R}/image\" \
+             Target=\"../media/poster.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            model,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/model.glb", b"glTF".to_vec()),
+                ("ppt/media/poster.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Model), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+
+        let ink = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Ink\"/><p:cNvPicPr/>\
+             <p:nvPr><aink:ink \
+             xmlns:aink=\"http://schemas.microsoft.com/office/drawing/2016/ink\" \
+             r:embed=\"rIdInk\"/></p:nvPr></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rIdStill\"/></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/></a:xfrm></p:spPr></p:pic>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rIdInk\" Type=\"{R}/ink\" Target=\"../ink/ink1.xml\"/>\
+             <Relationship Id=\"rIdStill\" Type=\"{R}/image\" \
+             Target=\"../media/still.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            ink,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/ink/ink1.xml", b"<ink/>".to_vec()),
+                ("ppt/media/still.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Ink), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 }

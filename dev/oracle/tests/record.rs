@@ -39,6 +39,8 @@ fn document(size: (f64, f64), lines: &[&str], source: &str) -> DocumentRecord {
                 page: 1,
                 width_pt: size.0,
                 height_pt: size.1,
+                kind: None,
+                chart_frame: None,
                 faces: vec!["LiberationSerif".to_string()],
                 lines: lines
                     .iter()

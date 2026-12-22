@@ -588,6 +588,34 @@
     "shape_alpha_steps_max": 255,
     "shape_gradient_stops_max": 256,
     "shape_effects_max": 64,
+    "chart_draw_plots_max": 8,
+    "chart_draw_series_max": 32,
+    "chart_draw_points_max": 512,
+    "chart_draw_texts_max": 128,
+    "chart_draw_axes_max": 16,
+    "chart_features": {
+      "trendline": "trendline",
+      "error_bars": "error bars",
+      "data_table": "data table",
+      "legend_keys": "legend keys in data labels",
+      "workbook_values": "series stored only in its attached workbook",
+      "plot": "plot",
+      "plots": "plots past the first {max}",
+      "series": "series past the first {max}",
+      "points": "points past the first {max}",
+      "labels": "labels past the first {max}",
+      "axes": "axes past the first {max}",
+      "pie_of_pie": "pie-of-pie",
+      "bar_of_pie": "bar-of-pie",
+      "stock": "stock plot",
+      "surface": "surface plot",
+      "pattern_fill": "pattern fill",
+      "fill": "fill",
+      "outline": "outline",
+      "smooth": "smooth line",
+      "label_format": "data label number format",
+      "chart_sheet_scale": "page-setup scaling"
+    },
     "table_depth_max": 8,
     "change_bar_width_pt": 0.1,
     "change_bar_gap_pt": 7.05,
@@ -940,6 +968,34 @@
       "prefix": "xlrd",
       "uris": [
         "http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"
+      ]
+    },
+    {
+      "name": "am3d",
+      "prefix": "am3d",
+      "uris": [
+        "http://schemas.microsoft.com/office/drawing/2017/model3d"
+      ]
+    },
+    {
+      "name": "aink",
+      "prefix": "aink",
+      "uris": [
+        "http://schemas.microsoft.com/office/drawing/2016/ink"
+      ]
+    },
+    {
+      "name": "dsp",
+      "prefix": "dsp",
+      "uris": [
+        "http://schemas.microsoft.com/office/drawing/2008/diagram"
+      ]
+    },
+    {
+      "name": "p14",
+      "prefix": "p14",
+      "uris": [
+        "http://schemas.microsoft.com/office/powerpoint/2010/main"
       ]
     }
   ],
@@ -5130,6 +5186,90 @@
         "rendering"
       ]
     },
+    "render_unshown_model": {
+      "text": "{count} 3-D model{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_ink": {
+      "text": "{count} ink drawing{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_media_frame": {
+      "text": "{count} embedded media frame{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_chart_unreadable": {
+      "text": "the chart part {name} is missing or unreadable",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_chart_workbook": {
+      "text": "the chart's values live only in its attached workbook",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_chart_extended": {
+      "text": "the chart is an extended kind this renderer does not draw",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_chart_3d_flat": {
+      "text": "the chart is three-dimensional and is drawn flat",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_chart_feature": {
+      "text": "the chart could not draw its {feature}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_chart_series_name": {
+      "text": "Series {number}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_diagram_unreadable": {
+      "text": "the diagram part {name} is missing or unreadable",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_diagram_no_cache": {
+      "text": "the diagram carries no cached drawing this renderer can draw",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_object_preview_undecodable": {
+      "text": "the embedded object's preview cannot be decoded",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_object_kind": {
+      "text": "the embedded object is {kind} and is not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_object_plain": {
+      "text": "the embedded object is not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
     "render_unshown_audio": {
       "text": "{count} embedded audio file{s} not drawn",
       "printed_by": [
@@ -5138,12 +5278,6 @@
     },
     "render_unshown_chart": {
       "text": "{count} chart{s} not drawn",
-      "printed_by": [
-        "rendering"
-      ]
-    },
-    "render_unshown_chart_sheet": {
-      "text": "{count} chart sheet{s} not drawn",
       "printed_by": [
         "rendering"
       ]
@@ -6160,6 +6294,24 @@
       "rendering"
     ],
     "shape_effects_max": [
+      "rendering"
+    ],
+    "chart_draw_plots_max": [
+      "rendering"
+    ],
+    "chart_draw_series_max": [
+      "rendering"
+    ],
+    "chart_draw_points_max": [
+      "rendering"
+    ],
+    "chart_draw_texts_max": [
+      "rendering"
+    ],
+    "chart_draw_axes_max": [
+      "rendering"
+    ],
+    "chart_features": [
       "rendering"
     ],
     "table_depth_max": [

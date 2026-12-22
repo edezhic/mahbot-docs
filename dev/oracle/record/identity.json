@@ -1,8 +1,8 @@
 {
   "schema": 14,
   "recorded_by": "page-oracle 0.1.0",
-  "page_text_extractor": "page-oracle positions 2 (2ab57b5f1238e0fa)",
-  "comparison": "page-oracle comparison 1 (581ec2e45f5dfb4a)",
+  "page_text_extractor": "page-oracle positions 2 (2e47d807e51a3839)",
+  "comparison": "page-oracle comparison 1 (bdcd049e13ebe360)",
   "line_band_pt": 4.0,
   "line_gap_pt": 1.0,
   "min_picture_pt": 1.0,
@@ -157,6 +157,12 @@
         "family": "Liberation Sans",
         "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/LiberationSans-Regular.ttf",
         "digest": "sha256-76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8"
+      },
+      {
+        "face": "LiberationSans-Bold",
+        "family": "Liberation Sans",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/LiberationSans-Bold.ttf",
+        "digest": "sha256-788abee4c806d660e8aee46689dd8540cd4bb98da03dcc9d171ce3efd99a9173"
       },
       {
         "face": "LinuxLibertineG",

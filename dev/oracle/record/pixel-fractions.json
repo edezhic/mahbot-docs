@@ -74,6 +74,38 @@
       "fraction": "0.026729"
     },
     {
+      "document": "docx/chart",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 40446,
+      "total_pixels": 1809600,
+      "fraction": "0.022351"
+    },
+    {
+      "document": "docx/chart-extended",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 1673,
+      "total_pixels": 1809600,
+      "fraction": "0.000925"
+    },
+    {
+      "document": "docx/chart-unreadable",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 3134,
+      "total_pixels": 1809600,
+      "fraction": "0.001732"
+    },
+    {
+      "document": "docx/chart-workbook",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 3524,
+      "total_pixels": 1809600,
+      "fraction": "0.001947"
+    },
+    {
       "document": "docx/cjk",
       "page": 1,
       "class": "text",
@@ -650,6 +682,22 @@
       "fraction": "0.007083"
     },
     {
+      "document": "pptx/diagram",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 83986,
+      "total_pixels": 1440000,
+      "fraction": "0.058324"
+    },
+    {
+      "document": "pptx/diagram-no-cache",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 888,
+      "total_pixels": 1440000,
+      "fraction": "0.000617"
+    },
+    {
       "document": "pptx/fills-outlines",
       "page": 1,
       "class": "shapes",
@@ -682,6 +730,14 @@
       "fraction": "0.001316"
     },
     {
+      "document": "pptx/ink",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 130981,
+      "total_pixels": 1440000,
+      "fraction": "0.090959"
+    },
+    {
       "document": "pptx/layout-deck",
       "page": 1,
       "class": "text",
@@ -706,12 +762,36 @@
       "fraction": "0.008653"
     },
     {
+      "document": "pptx/media-frame",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 1277,
+      "total_pixels": 1440000,
+      "fraction": "0.000887"
+    },
+    {
       "document": "pptx/metafile-picture",
       "page": 1,
       "class": "shapes",
       "changed_pixels": 1797,
       "total_pixels": 1440000,
       "fraction": "0.001248"
+    },
+    {
+      "document": "pptx/model",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 1277,
+      "total_pixels": 1440000,
+      "fraction": "0.000887"
+    },
+    {
+      "document": "pptx/object-preview",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 1277,
+      "total_pixels": 1440000,
+      "fraction": "0.000887"
     },
     {
       "document": "pptx/picture-effects",
@@ -776,6 +856,22 @@
       "changed_pixels": 1104,
       "total_pixels": 1976364,
       "fraction": "0.000559"
+    },
+    {
+      "document": "xlsx/chart-sheet",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 4031,
+      "total_pixels": 1809600,
+      "fraction": "0.002228"
+    },
+    {
+      "document": "xlsx/chart-sheet",
+      "page": 2,
+      "class": "shapes",
+      "changed_pixels": 197721,
+      "total_pixels": 1809600,
+      "fraction": "0.109262"
     },
     {
       "document": "xlsx/comment-cell",

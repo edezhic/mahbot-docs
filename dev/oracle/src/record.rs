@@ -340,6 +340,15 @@ pub struct BlankPageRecord {
     pub reason: String,
 }
 
+/// One page's declared chart frame, in points from the page's top-left corner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameRecord {
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub width_pt: f64,
+    pub height_pt: f64,
+}
+
 /// One page of a produced document.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PageRecord {
@@ -349,6 +358,13 @@ pub struct PageRecord {
     pub width_pt: f64,
     /// Its height, in points.
     pub height_pt: f64,
+    /// What the corpus declares the page to be, when it declares anything: `"chart"` for a chart
+    /// page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The frame the document gives the page's chart, when the corpus declares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_frame: Option<FrameRecord>,
     /// The faces it actually drew a glyph in, by PostScript name, sorted. A face the page's
     /// resources hold but no text operator reaches is not listed: a page that draws nothing lists
     /// none, however many faces it could have drawn in.
@@ -1070,12 +1086,13 @@ fn kept_document(document: &DocumentRecord, path: &Path) -> Result<(), String> {
 ///
 /// This is the leg the digest cannot be: it sees what the digest excludes (see the module).
 fn describes(document: &DocumentRecord, bytes: &[u8], kept: &Path) -> Result<(), String> {
-    let described = crate::oracle::pages::describe(bytes).map_err(|error| {
+    let mut described = crate::oracle::pages::describe(bytes).map_err(|error| {
         format!(
             "the kept document at {} cannot be described: {error}: run the oracle's `record` mode to produce one",
             kept.display()
         )
     })?;
+    crate::oracle::corpus::apply_chart_pages(&document.id, &mut described.pages);
     let refused = |what: &str| {
         format!(
             "the entry at {} does not describe the kept document: {what}",
@@ -1222,6 +1239,8 @@ mod tests {
             page: 1,
             width_pt: 0.0,
             height_pt: 0.0,
+            kind: None,
+            chart_frame: None,
             faces: Vec::new(),
             lines,
             pictures: Vec::new(),

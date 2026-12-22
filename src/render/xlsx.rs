@@ -62,6 +62,8 @@
 //! The rule for a formula cell — the engine's value, the file's cache when the engine has none, and
 //! nothing (named) when neither exists — is [`crate::render`]'s module doc, stated once there.
 //!
+//! A chart sheet is a page of its own, drawn from the sheet's page setup.
+//!
 //! # What the report counts
 //!
 //! What this arm cannot draw is named by the level that owns it: [`crate::render`] states the rule
@@ -100,7 +102,10 @@ use std::rc::Rc;
 use quick_xml::Reader;
 use quick_xml::events::{BytesEnd, BytesRef, BytesStart, Event};
 
+use super::chart;
+use super::diagram;
 use super::frame::{Holds, Media, Stated};
+use super::graphic;
 use super::package::Package;
 use super::package::ResolvedRelationship;
 use super::shape::{Fill, Placement as GroupPlacement, apply_placement, paint};
@@ -110,12 +115,12 @@ use super::xml::Node;
 use crate::font::order::{self, Direction};
 use crate::font::set::{Faces, Named, Run};
 use crate::formula;
-use crate::names::Scopes;
+use crate::names::{Fault, Scopes};
 use crate::operation::Failure;
 use crate::package::address::{Accept, leading_column, parse, parse_cell};
 use crate::package::family::{
-    REL_STYLES, SHARED_STRINGS_PART, WORKBOOK_PART, XLSX_BASE, XLSX_STYLES_PART as STYLES_PART,
-    XLSX_THEME_PART, XLSX_WORKSHEETS_PREFIX,
+    REL_STYLES, SHARED_STRINGS_PART, WORKBOOK_PART, XLSX_BASE, XLSX_CHARTSHEETS_PREFIX,
+    XLSX_STYLES_PART as STYLES_PART, XLSX_THEME_PART, XLSX_WORKSHEETS_PREFIX,
 };
 use crate::reading::ooxml::is_true;
 use crate::support::{
@@ -239,6 +244,11 @@ struct SheetRef {
     name: String,
     id: String,
     hidden: Option<String>,
+}
+
+/// Whether the workbook hides `entry`: `state="visible"` is a drawn sheet like an absent state.
+fn sheet_hidden(entry: &SheetRef) -> bool {
+    matches!(entry.hidden.as_deref(), Some("hidden" | "veryHidden"))
 }
 
 /// A built-in print name the workbook defines: its kind, the sheet its `localSheetId` indexes,
@@ -2062,7 +2072,6 @@ struct Worksheet {
     default_column_width: f64,
     max_row: u32,
     max_column: u32,
-    placements: Vec<Placement>,
     /// The conditional formats the sheet states.
     conditional: Vec<ConditionalFormat>,
     /// The sparklines the sheet states.
@@ -2344,7 +2353,7 @@ fn worksheet(
     shared: &[String],
     styles: &Styles,
     date1904: bool,
-    frames: &[Frame],
+    placements: &[Placement],
     computed: Option<&formula::SheetComputed>,
     notes: &mut Vec<String>,
 ) -> Option<Worksheet> {
@@ -2886,7 +2895,7 @@ fn worksheet(
             sparklines.push(spark);
         }
     }
-    let (canvas, margins_refused) = geometry(settings.paper, settings.landscape, settings.margins);
+    let canvas = sheet_geometry(settings.paper, settings.landscape, settings.margins, notes);
     let mut sheet = Worksheet {
         geometry: canvas,
         scale: settings.scale,
@@ -2921,7 +2930,6 @@ fn worksheet(
             .unwrap_or_else(default_column_width),
         max_row,
         max_column,
-        placements: Vec::new(),
         conditional,
         sparklines,
         formulas,
@@ -2932,24 +2940,6 @@ fn worksheet(
         stated: Vec::new(),
         comments: HashMap::new(),
     };
-    if margins_refused {
-        notes.push(
-            crate::vocabulary::vocabulary()
-                .marks
-                .get("render_margins_refused")
-                .to_string(),
-        );
-    }
-    if let Some(code) = settings
-        .paper
-        .filter(|code| *code != 0 && paper_size(*code).is_none())
-    {
-        notes.push(
-            crate::vocabulary::vocabulary()
-                .marks
-                .format("render_paper_unknown", &[("code", &code.to_string())]),
-        );
-    }
     // A merged range draws its first cell across the whole box, so the cells under it are skipped
     // and the box reaches as far as the range does. The box is not expanded into the cells it
     // covers: a merge may span a million rows, and the cells that exist are checked against the
@@ -2963,14 +2953,12 @@ fn worksheet(
         max_row = max_row.max(range.last.1);
         max_column = max_column.max(range.last.0);
     }
-    let placements = placements(frames);
-    for placement in &placements {
+    for placement in placements {
         let (column, row) = placement.anchor();
         let (end_column, end_row) = placement.span();
         max_row = max_row.max(row).max(end_row + 1);
         max_column = max_column.max(column).max(end_column);
     }
-    sheet.placements = placements;
     sheet.max_row = max_row;
     sheet.max_column = max_column;
     sheet.column_of = resolve_columns(&sheet.columns, max_column);
@@ -3161,53 +3149,14 @@ impl Default for Settings {
 
 impl Settings {
     /// Read whichever of the page's own elements `event` is. A foreign element is not one of them.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one reader over the page setup elements"
-    )]
     fn read(&mut self, event: &BytesStart<'_>, scopes: &Scopes) {
         if !stated(scopes, event.name().as_ref(), "spreadsheetml") {
             return;
         }
         match event.local_name().as_ref() {
             "pageSetup" => {
-                if let Some(code) = attr(scopes, event, "paperSize")
-                    .and_then(|value| value.trim().parse::<u32>().ok())
-                {
-                    self.paper = Some(code);
-                }
-                self.landscape = attr(scopes, event, "orientation")
-                    .is_some_and(|value| value.eq_ignore_ascii_case("landscape"));
-                if let Some(percent) = attr(scopes, event, "scale")
-                    .and_then(|value| parsed(&value))
-                    .filter(|percent| *percent > 0.0)
-                {
-                    // The format's own range, so a percentage no page could be drawn at is drawn at
-                    // the nearest one it could.
-                    self.scale = percent.clamp(SCALE_PERCENT_MIN, SCALE_PERCENT_MAX) * PERCENT;
-                }
-                self.fit.0 =
-                    attr(scopes, event, "fitToWidth").and_then(|value| value.trim().parse().ok());
-                self.fit.1 =
-                    attr(scopes, event, "fitToHeight").and_then(|value| value.trim().parse().ok());
-                self.page_order = if attr(scopes, event, "pageOrder")
-                    .is_some_and(|value| value.eq_ignore_ascii_case("overThenDown"))
-                {
-                    PageOrder::OverThenDown
-                } else {
-                    PageOrder::DownThenOver
-                };
-                self.black_and_white = attr(scopes, event, "blackAndWhite")
-                    .as_deref()
-                    .is_some_and(is_true);
-                self.draft = attr(scopes, event, "draft").as_deref().is_some_and(is_true);
-                self.first_page_number = attr(scopes, event, "firstPageNumber")
-                    .and_then(|value| value.trim().parse::<u32>().ok())
-                    .filter(|number| *number > 0);
-                self.use_first_page_number = attr(scopes, event, "useFirstPageNumber")
-                    .as_deref()
-                    .is_some_and(is_true);
-                self.unhonoured += unhonoured_page_setup(scopes, event);
+                self.read_page_setup(|name| attr(scopes, event, name));
+                self.unhonoured += unhonoured_page_setup(|name| attr(scopes, event, name));
             }
             "pageSetUpPr" => {
                 self.fit_to_page = attr(scopes, event, "fitToPage")
@@ -3221,14 +3170,7 @@ impl Settings {
                 }
             }
             "pageMargins" => {
-                self.margins = Margins {
-                    left: inches(scopes, event, "left"),
-                    right: inches(scopes, event, "right"),
-                    top: inches(scopes, event, "top"),
-                    bottom: inches(scopes, event, "bottom"),
-                    header: inches(scopes, event, "header"),
-                    footer: inches(scopes, event, "footer"),
-                };
+                self.read_margins(|name| attr(scopes, event, name));
             }
             "printOptions" => {
                 self.gridlines = attr(scopes, event, "gridLines")
@@ -3278,29 +3220,109 @@ impl Settings {
             _ => {}
         }
     }
+
+    /// Read one `pageSetup` element's attributes, from either the streaming reader or a tree.
+    fn read_page_setup(&mut self, attribute: impl Fn(&str) -> Option<String>) {
+        if let Some(code) =
+            attribute("paperSize").and_then(|value| value.trim().parse::<u32>().ok())
+        {
+            self.paper = Some(code);
+        }
+        self.landscape =
+            attribute("orientation").is_some_and(|value| value.eq_ignore_ascii_case("landscape"));
+        if let Some(percent) = attribute("scale")
+            .and_then(|value| parsed(&value))
+            .filter(|percent| *percent > 0.0)
+        {
+            // The format's own range, so a percentage no page could be drawn at is drawn at the
+            // nearest one it could.
+            self.scale = percent.clamp(SCALE_PERCENT_MIN, SCALE_PERCENT_MAX) * PERCENT;
+        }
+        self.fit.0 = attribute("fitToWidth").and_then(|value| value.trim().parse().ok());
+        self.fit.1 = attribute("fitToHeight").and_then(|value| value.trim().parse().ok());
+        self.page_order = if attribute("pageOrder")
+            .is_some_and(|value| value.eq_ignore_ascii_case("overThenDown"))
+        {
+            PageOrder::OverThenDown
+        } else {
+            PageOrder::DownThenOver
+        };
+        self.black_and_white = attribute("blackAndWhite").as_deref().is_some_and(is_true);
+        self.draft = attribute("draft").as_deref().is_some_and(is_true);
+        self.first_page_number = attribute("firstPageNumber")
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .filter(|number| *number > 0);
+        self.use_first_page_number = attribute("useFirstPageNumber")
+            .as_deref()
+            .is_some_and(is_true);
+    }
+
+    /// Read one `pageMargins` element's attributes, from either the streaming reader or a tree.
+    fn read_margins(&mut self, attribute: impl Fn(&str) -> Option<String>) {
+        self.margins = Margins {
+            left: margin_points(attribute("left")),
+            right: margin_points(attribute("right")),
+            top: margin_points(attribute("top")),
+            bottom: margin_points(attribute("bottom")),
+            header: margin_points(attribute("header")),
+            footer: margin_points(attribute("footer")),
+        };
+    }
+
+    /// Read the page setup and margins a chart sheet's tree states.
+    fn read_tree(&mut self, root: &Node) {
+        if let Some(pr) = root.find("pageSetUpPr") {
+            self.fit_to_page = pr.attribute("fitToPage").is_some_and(is_true);
+            if pr
+                .attribute("autoPageBreaks")
+                .is_some_and(|value| !is_true(value))
+            {
+                self.unhonoured += 1;
+            }
+        }
+        if let Some(setup) = root.find("pageSetup") {
+            self.read_page_setup(|name| setup.attribute(name).map(str::to_string));
+            self.unhonoured +=
+                unhonoured_page_setup(|name| setup.attribute(name).map(str::to_string));
+        }
+        if let Some(margins) = root.find("pageMargins") {
+            self.read_margins(|name| margins.attribute(name).map(str::to_string));
+        }
+        if let Some(options) = root.find("printOptions") {
+            self.unhonoured += unhonoured_chart_sheet_print_options(options);
+        }
+    }
+}
+
+/// The print options a chart sheet's page states that its chart page does not honour.
+fn unhonoured_chart_sheet_print_options(options: &Node) -> usize {
+    let on = |name: &str| options.attribute(name).is_some_and(is_true);
+    usize::from(on("gridLines"))
+        + usize::from(on("headings"))
+        + usize::from(on("horizontalCentered"))
+        + usize::from(on("verticalCentered"))
 }
 
 /// The `pageSetup` attributes this arm does not honour that `event` states: comment placement,
 /// error display, multiple copies, printer defaults, printer resolution and explicit paper
 /// dimensions. An attribute stating the format's own default asks for nothing and is not named.
-fn unhonoured_page_setup(scopes: &Scopes, event: &BytesStart<'_>) -> usize {
-    let comments = attr(scopes, event, "cellComments")
-        .is_some_and(|value| !value.eq_ignore_ascii_case("none"));
-    let errors =
-        attr(scopes, event, "errors").is_some_and(|value| !value.eq_ignore_ascii_case("displayed"));
-    let copies = attr(scopes, event, "copies")
+fn unhonoured_page_setup(attribute: impl Fn(&str) -> Option<String>) -> usize {
+    let comments =
+        attribute("cellComments").is_some_and(|value| !value.eq_ignore_ascii_case("none"));
+    let errors = attribute("errors").is_some_and(|value| !value.eq_ignore_ascii_case("displayed"));
+    let copies = attribute("copies")
         .and_then(|value| value.trim().parse::<u32>().ok())
         .is_some_and(|copies| copies > 1);
-    let printer_defaults = attr(scopes, event, "usePrinterDefaults")
+    let printer_defaults = attribute("usePrinterDefaults")
         .as_deref()
         .is_some_and(|value| !is_true(value));
     let resolution = ["horizontalDpi", "verticalDpi"].iter().any(|name| {
-        attr(scopes, event, name)
+        attribute(name)
             .and_then(|value| parsed(&value))
             .is_some_and(|dpi| (dpi - DEFAULT_PRINT_DPI).abs() > f64::EPSILON)
     });
     let paper = ["paperWidth", "paperHeight"].iter().any(|name| {
-        attr(scopes, event, name)
+        attribute(name)
             .is_some_and(|value| parsed(&value).is_none_or(|paper| paper.abs() > f64::EPSILON))
     });
     usize::from(comments)
@@ -3314,8 +3336,8 @@ fn unhonoured_page_setup(scopes: &Scopes, event: &BytesStart<'_>) -> usize {
 /// One margin attribute as points: the sheet states it in inches. The page is held to the largest a
 /// render draws, so an inch count that overflows on multiplication never becomes an infinity a
 /// column is placed at.
-fn inches(scopes: &Scopes, event: &BytesStart<'_>, name: &str) -> Option<f64> {
-    attr(scopes, event, name)
+fn margin_points(value: Option<String>) -> Option<f64> {
+    value
         .and_then(|value| parsed(&value))
         .filter(|inches| *inches >= 0.0)
         .map(|inches| (inches * POINTS_PER_INCH).min(vocabulary().render.page_pt_max))
@@ -3718,26 +3740,52 @@ fn geometry(paper: Option<u32>, landscape: bool, margins: Margins) -> (Canvas, b
     (canvas, !roomy)
 }
 
+/// A sheet's page geometry and the notes its page setup states: a margin that leaves no room is
+/// refused and an unknown paper code is named, whichever family of sheet states it.
+fn sheet_geometry(
+    paper: Option<u32>,
+    landscape: bool,
+    margins: Margins,
+    notes: &mut Vec<String>,
+) -> Canvas {
+    let (canvas, margins_refused) = geometry(paper, landscape, margins);
+    if margins_refused {
+        notes.push(vocabulary().marks.get("render_margins_refused").to_string());
+    }
+    if let Some(code) = paper.filter(|code| *code != 0 && paper_size(*code).is_none()) {
+        notes.push(
+            vocabulary()
+                .marks
+                .format("render_paper_unknown", &[("code", &code.to_string())]),
+        );
+    }
+    canvas
+}
+
+/// The page a chart sheet states, read from its own part as its page setup states it, or the
+/// vocabulary's own page when its part states none or cannot be read; the flag says its stated
+/// scaling is not applied.
+fn chart_sheet_geometry(root: Option<&Node>, notes: &mut Vec<String>) -> (Canvas, usize, bool) {
+    let mut settings = Settings::default();
+    if let Some(root) = root {
+        settings.read_tree(root);
+    }
+    (
+        sheet_geometry(settings.paper, settings.landscape, settings.margins, notes),
+        settings.unhonoured,
+        (settings.scale - 1.0).abs() > f64::EPSILON || settings.fit_to_page,
+    )
+}
+
 // ── the drawings ──────────────────────────────────────────────────────────────────────────────
 
 /// One thing a sheet's drawings place, or one frame this arm cannot draw.
+#[derive(Clone)]
 enum Placement {
-    /// A picture at the anchor its drawing states, when the drawing part's tree did not state its
-    /// markup, with the media part it names — `None` when the drawing's own relationship list does
-    /// not hold the id. The part is decoded when the page that draws it is laid out, so a page the
-    /// render does not draw cannot spend the bytes a drawn page's pictures are held to; a part this
-    /// arm cannot embed is named as the picture it is. The anchor is boxed to keep the enum small: a
-    /// sheet's frames are mostly the other variant.
-    Picture {
+    /// Content at the anchor its drawing states.
+    Anchored {
         anchor: Box<Anchor>,
-        part: Option<String>,
-    },
-    /// A picture shape at the anchor its drawing states, with its own markup, enclosing groups and
-    /// the drawing's relationship list.
-    PictureShape {
-        anchor: Box<Anchor>,
-        plan: Rc<PicturePlan>,
-        rels: Rc<BTreeMap<String, String>>,
+        content: PlacementContent,
     },
     /// A frame this arm does not draw, at the cell its anchor names, named as what the frame holds.
     Frame {
@@ -3745,12 +3793,53 @@ enum Placement {
         row: u32,
         kind: UnshownKind,
     },
-    /// A shape at the anchor its drawing states, with its own properties, enclosing groups and the
-    /// drawing's relationship list.
+}
+
+/// What one anchored placement draws or names.
+#[derive(Clone)]
+enum PlacementContent {
+    /// A picture, with the media part it names — `None` when the drawing's own relationship list
+    /// does not hold the id — and the SVG part its `svgBlip` names. The part is decoded when the
+    /// page that draws it is laid out, so a page the render does not draw cannot spend the bytes a
+    /// drawn page's pictures are held to; a part this arm cannot embed is named as the picture it
+    /// is.
+    Picture {
+        part: Option<String>,
+        svg_part: Option<String>,
+    },
+    /// A picture shape, with its own markup, enclosing groups and the drawing's relationship list.
+    PictureShape {
+        plan: Rc<PicturePlan>,
+        rels: Rc<BTreeMap<String, String>>,
+    },
+    /// A shape, with its own properties, enclosing groups and the drawing's relationship list.
     Shape {
-        anchor: Box<Anchor>,
         plan: Rc<ShapePlan>,
         rels: Rc<BTreeMap<String, String>>,
+    },
+    /// A chart, by the part its relationship resolves to — `None` when the frame names no chart part
+    /// or names an id the drawing's list does not hold.
+    Chart { part: Option<String> },
+    /// A diagram, by its data part — `None` when the frame names none the drawing's list holds.
+    Diagram { data: Option<String> },
+    /// An embedded object: the object part and its kind, its preview part and the SVG part its
+    /// `svgBlip` names, the preview's own shape or picture markup when it states one, and the
+    /// drawing's relationship list.
+    Object {
+        part: Option<String>,
+        kind: Option<String>,
+        preview: Option<String>,
+        preview_svg: Option<String>,
+        plan: Option<ChildPlan>,
+        rels: Option<Rc<BTreeMap<String, String>>>,
+    },
+    /// A three-dimensional model, an ink drawing or an embedded media frame: the still picture it
+    /// draws and the part it stands for.
+    Still {
+        kind: UnshownKind,
+        still: Option<String>,
+        still_svg: Option<String>,
+        part: Option<String>,
     },
 }
 
@@ -3758,9 +3847,7 @@ impl Placement {
     /// The cell the placement hangs from, which decides the page it is counted on.
     fn anchor(&self) -> (u32, u32) {
         match self {
-            Self::Picture { anchor, .. }
-            | Self::PictureShape { anchor, .. }
-            | Self::Shape { anchor, .. } => (anchor.first_column, anchor.first_row),
+            Self::Anchored { anchor, .. } => (anchor.first_column, anchor.first_row),
             Self::Frame { column, row, .. } => (*column, *row),
         }
     }
@@ -3769,9 +3856,7 @@ impl Placement {
     /// frame it states even when no cell stands there.
     fn span(&self) -> (u32, u32) {
         match self {
-            Self::Picture { anchor, .. }
-            | Self::PictureShape { anchor, .. }
-            | Self::Shape { anchor, .. } => (
+            Self::Anchored { anchor, .. } => (
                 anchor.last_column.unwrap_or(anchor.first_column),
                 anchor.last_row.unwrap_or(anchor.first_row),
             ),
@@ -3803,6 +3888,7 @@ struct PicturePlan {
 }
 
 /// One child of an anchor, in drawing order.
+#[derive(Clone)]
 enum ChildPlan {
     Shape(Rc<ShapePlan>),
     Picture(Rc<PicturePlan>),
@@ -3835,36 +3921,36 @@ fn emu(value: i64) -> f64 {
     value as f64 / EMU_PER_POINT
 }
 
-/// One anchor of a sheet's drawing, and what the package says it holds.
-struct Frame {
-    anchor: Anchor,
-    /// The media part the anchor names, when its drawing's own relationship list holds it.
-    part: Option<String>,
-    holds: Holds,
-    /// The shapes and pictures the anchor holds, when its part was readable as a tree.
-    shape: Option<ShapeAnchor>,
-}
-
 /// What every worksheet's drawings place, read once for the whole workbook before any page is laid
-/// out: each sheet's frames, and the media parts that are the previews of the objects it embeds and
-/// the package holds.
+/// out: each sheet's placements, in drawing order.
 ///
-/// Read by name only: a picture is decoded when the page that draws it asks for it
-/// ([`Band::pictures`]), so a hidden sheet, one past the page bound, one whose part will not parse
-/// and one no page draws are counted exactly as a drawn page is, and content no page draws cannot
-/// spend the bytes a drawn page's pictures are held to.
+/// A picture is decoded only when an alternate-content probe tests its branch or the page that
+/// draws it asks for it; a probe decodes transiently, so a hidden sheet, one past the page bound,
+/// one whose part will not parse and one no page draws are counted exactly as a drawn page is, and
+/// content no page draws cannot spend the bytes a drawn page's pictures are held to. Geometry is
+/// read only for a sheet that has a drawing, and a sheet no page draws is probed without leaving
+/// refused-part notes behind.
 struct Drawings<'a> {
-    frames: BTreeMap<&'a str, Vec<Frame>>,
+    placements: BTreeMap<&'a str, Vec<Placement>>,
+    /// The refused-part notes each sheet's probe produced, put back when a page draws the sheet.
+    probed: BTreeMap<&'a str, Vec<(String, super::PartBound)>>,
     /// The workbook's theme, and the logical colour map its shapes resolve against.
     theme: paint::ThemeScheme,
     map: BTreeMap<String, String>,
 }
 
 impl<'a> Drawings<'a> {
-    /// Every worksheet part the package holds, as its frames.
-    fn read(package: &Package<'a>) -> Self {
+    /// Every worksheet part the package holds that has a drawing, as its placements.
+    fn read(package: &Package<'a>, faces: &Faces) -> Self {
+        let theme = package
+            .tree(XLSX_THEME_PART)
+            .map(|root| paint::ThemeScheme::read(&root))
+            .unwrap_or_default();
+        let map = paint::default_map();
+        let context = paint::Context::plain(&theme, &map);
         let prefix = XLSX_WORKSHEETS_PREFIX;
-        let mut frames = BTreeMap::new();
+        let mut placements = BTreeMap::new();
+        let mut probed = BTreeMap::new();
         for name in package.names() {
             if !name.starts_with(prefix)
                 || name.contains("/_rels/")
@@ -3872,46 +3958,94 @@ impl<'a> Drawings<'a> {
             {
                 continue;
             }
-            frames.insert(name, sheet_frames(package, name));
+            let mark = package.refused_mark();
+            let has_drawing = package.relationships(name).values().any(|relationship| {
+                relationship
+                    .kind
+                    .ends_with(crate::package::family::REL_DRAWING)
+                    && package.part(&relationship.target).is_some()
+            });
+            if has_drawing {
+                let metrics = SheetMetrics::read(package, name);
+                placements.insert(name, sheet_frames(package, name, &context, faces, &metrics));
+            }
+            let refused = package.refused_take(mark);
+            if !refused.is_empty() {
+                probed.insert(name, refused);
+            }
         }
-        let theme = package
-            .tree(XLSX_THEME_PART)
-            .map(|root| paint::ThemeScheme::read(&root))
-            .unwrap_or_default();
         Self {
-            frames,
+            placements,
+            probed,
             theme,
-            map: paint::default_map(),
+            map,
         }
     }
 
-    /// One sheet's frames, or none for a part the package does not hold.
-    fn of(&self, sheet: &str) -> &[Frame] {
-        self.frames.get(sheet).map_or(&[], Vec::as_slice)
+    /// Put back the refused-part notes the probe of `sheet` produced.
+    fn restore_refused(&self, package: &Package<'_>, sheet: &str) {
+        if let Some(entries) = self.probed.get(sheet) {
+            for (part, bound) in entries {
+                package.reach(part, bound.clone());
+            }
+        }
     }
 
-    /// The media parts the objects the workbook embeds stand for: the image each object's frame
-    /// holds, which the object's own part is counted for. Every anchor has a frame here; this yields
-    /// only the ones the census counts as an object's, so the skip never hides more parts than the
-    /// document counts.
-    fn previews(&self) -> impl Iterator<Item = &str> {
-        self.frames
+    /// One sheet's placements, or none for a part the package does not hold.
+    fn of(&self, sheet: &str) -> &[Placement] {
+        self.placements.get(sheet).map_or(&[], Vec::as_slice)
+    }
+
+    /// The previews the objects the workbook embeds carry, when the object's own part is one the
+    /// census counts: the image each object's frame holds, so the skip never hides more parts than
+    /// the document counts.
+    fn previews<'s>(&'s self, package: &'s Package<'_>) -> impl Iterator<Item = &'s str> {
+        self.placements
             .values()
             .flatten()
-            .filter(|frame| matches!(frame.holds, Holds::Object))
-            .filter_map(|frame| frame.part.as_deref())
+            .flat_map(move |placement| {
+                let Placement::Anchored {
+                    content:
+                        PlacementContent::Object {
+                            part: Some(object),
+                            preview,
+                            preview_svg,
+                            ..
+                        },
+                    ..
+                } = placement
+                else {
+                    return [None, None];
+                };
+                if super::package::counted_by_census(package, XLSX_BASE, object) {
+                    [preview.as_deref(), preview_svg.as_deref()]
+                } else {
+                    [None, None]
+                }
+            })
+            .flatten()
     }
 }
 
-/// One sheet's drawing frames: what each anchor of each of its drawings holds, and the media part it
-/// names.
+/// One sheet's drawing placements: what each anchor of each of its drawings holds, and the media part
+/// it names.
 ///
 /// The sheet's own part is streamed here for the objects it states and again by [`worksheet`] when
 /// the sheet is drawn: the census must know every sheet's objects before the loop decides which
 /// sheets to draw, and only a drawn sheet can afford its cells.
-fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sheet's drawings: every anchor's content, parts and holds read together"
+)]
+fn sheet_frames(
+    package: &Package<'_>,
+    target: &str,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+) -> Vec<Placement> {
     let objects = object_frames(package, target);
-    let mut frames = Vec::new();
+    let mut placements = Vec::new();
     for relationship in package.relationships(target).values() {
         if !relationship
             .kind
@@ -3923,12 +4057,20 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
             continue;
         };
         let drawing = package.targets(&relationship.target);
-        let (stated, fault) = anchors(xml);
         let planned = package
             .tree(&relationship.target)
-            .map(|root| planned_anchors(&root))
-            .unwrap_or_default();
-        let mut planned = planned.into_iter();
+            .map(|root| planned_anchors(&root, package, &drawing, context, faces, metrics));
+        let (stated, fault) = match &planned {
+            Some(planned) => (
+                planned
+                    .iter()
+                    .map(|planned| planned.anchor.clone())
+                    .collect(),
+                None,
+            ),
+            None => anchors(xml, package, &drawing, context, faces, metrics),
+        };
+        let mut planned = planned.unwrap_or_default().into_iter();
         // A drawing part that is present but not readable XML is named with its own name and the
         // fault the reader found, and the anchors it did state are drawn: a part the reader stops in
         // is still a part that stated something.
@@ -3950,52 +4092,182 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
                 .as_deref()
                 .and_then(|id| drawing.get(id))
                 .cloned();
+            let svg_part = anchor
+                .svg_embed
+                .as_deref()
+                .and_then(|id| drawing.get(id))
+                .cloned();
+            let mapped = anchor.shape_id.and_then(|id| objects.get(&id));
+            let object = mapped.map(|(part, _)| part.clone()).or_else(|| {
+                anchor
+                    .object
+                    .as_deref()
+                    .map(|id| drawing.get(id).cloned().unwrap_or_else(|| id.to_string()))
+            });
+            let object_kind = mapped
+                .and_then(|(_, kind)| kind.clone())
+                .or_else(|| anchor.object_kind.clone());
+            let chart_part = anchor
+                .chart
+                .as_deref()
+                .and_then(|id| drawing.get(id))
+                .cloned();
+            let diagram_part = anchor
+                .diagram
+                .as_deref()
+                .and_then(|id| drawing.get(id))
+                .cloned();
+            let model_part = anchor
+                .model_part
+                .as_deref()
+                .and_then(|id| drawing.get(id))
+                .cloned();
+            let poster = anchor
+                .poster
+                .as_deref()
+                .and_then(|id| drawing.get(id))
+                .cloned();
+            let media_part = anchor
+                .media_part
+                .as_deref()
+                .and_then(|id| drawing.get(id))
+                .cloned();
+            let ink_part = if anchor.ink {
+                anchor
+                    .ink_part
+                    .as_deref()
+                    .and_then(|id| drawing.get(id))
+                    .cloned()
+            } else {
+                None
+            };
             let stated = Stated {
                 // The decision is the one Word and PowerPoint ask of their own markup: the workbook
                 // arm streams its drawing parts, so it hands over the fields rather than a tree.
                 content: super::frame::Names {
                     chart: anchor.chart.as_deref(),
                     diagram: anchor.diagram.as_deref(),
+                    model: anchor.model,
+                    ink: anchor.ink,
+                    media_frame: anchor.media_frame,
                     linked: anchor.link(),
                     uri: anchor.uri.as_deref(),
                 }
                 .content(),
                 media: match part.as_deref() {
-                    None if anchor.embed.is_none() => Media::None,
+                    None if anchor.embed.is_none() && svg_part.is_none() => Media::None,
                     None => Media::Unresolved,
                     Some(part) => Media::Part(part),
                 },
-                // A frame the document names as an object's, whose own part the census counts, is
-                // the object's, whichever element carries the preview; one it does not name, or
-                // names without a part the census counts, is what it says it holds.
-                object: anchor
-                    .shape_id
-                    .and_then(|id| objects.get(&id))
-                    .map(String::as_str),
+                // A frame the document names as an object's is the object's, whichever element
+                // carries the preview; one it names without a part the census counts is still the
+                // page's to name.
+                object: object.as_deref(),
             };
             let holds = stated.holds(package, XLSX_BASE, &drawing);
-            frames.push(Frame {
-                anchor,
-                part,
-                holds,
-                shape,
-            });
+            let still = match holds {
+                Holds::Model => part.clone().or(poster),
+                Holds::Ink | Holds::MediaFrame => part.clone(),
+                _ => None,
+            };
+            let shape_ref = shape.as_ref().filter(|shape| !shape.plans.is_empty());
+            let anchored = |content| Placement::Anchored {
+                anchor: Box::new(anchor.clone()),
+                content,
+            };
+            match holds {
+                Holds::Counted => {}
+                Holds::Chart => {
+                    placements.push(anchored(PlacementContent::Chart { part: chart_part }));
+                }
+                Holds::Diagram => {
+                    placements.push(anchored(PlacementContent::Diagram { data: diagram_part }));
+                }
+                Holds::Object => {
+                    let plan = shape_ref.and_then(|shape| shape.plans.first().cloned());
+                    placements.push(anchored(PlacementContent::Object {
+                        part: object,
+                        kind: object_kind,
+                        preview: part,
+                        preview_svg: svg_part,
+                        plan,
+                        rels: shape_ref.map(|shape| Rc::clone(&shape.rels)),
+                    }));
+                }
+                Holds::Model => {
+                    placements.push(anchored(PlacementContent::Still {
+                        kind: UnshownKind::Model,
+                        still,
+                        still_svg: svg_part,
+                        part: model_part,
+                    }));
+                }
+                Holds::Ink => {
+                    placements.push(anchored(PlacementContent::Still {
+                        kind: UnshownKind::Ink,
+                        still,
+                        still_svg: svg_part,
+                        part: ink_part,
+                    }));
+                }
+                Holds::MediaFrame => {
+                    placements.push(anchored(PlacementContent::Still {
+                        kind: UnshownKind::MediaFrame,
+                        still,
+                        still_svg: svg_part,
+                        part: media_part,
+                    }));
+                }
+                Holds::Picture => {
+                    if let Some(shape) = shape_ref {
+                        push_shapes(&mut placements, shape);
+                    } else {
+                        placements.push(anchored(PlacementContent::Picture { part, svg_part }));
+                    }
+                }
+                // A video or an audio link is not played, so the sheet's page names it; the still
+                // picture the same frame carries is a part of its own, drawn as the picture it is.
+                Holds::Link => {
+                    placements.push(Placement::Frame {
+                        column: anchor.first_column,
+                        row: anchor.first_row,
+                        kind: UnshownKind::Link,
+                    });
+                    if let Some(shape) = shape_ref {
+                        push_shapes(&mut placements, shape);
+                    } else {
+                        placements.push(anchored(PlacementContent::Picture { part, svg_part }));
+                    }
+                }
+                Holds::Unshown(UnshownKind::Shape) if shape_ref.is_some() => {
+                    if let Some(shape) = shape_ref {
+                        push_shapes(&mut placements, shape);
+                    }
+                }
+                Holds::Unshown(kind) => {
+                    placements.push(Placement::Frame {
+                        column: anchor.first_column,
+                        row: anchor.first_row,
+                        kind,
+                    });
+                }
+            }
         }
     }
-    frames
+    placements
 }
 
 /// The objects a sheet states, by the `shapeId` each `<oleObject>` names, and the part each one is:
 /// the document's own statement of which drawing frame holds an object, which is the only evidence
 /// this arm has of it. An entry whose own part the census does not count, or whose reference
-/// resolves to no part at all, is kept too — the shared classification asks the census whether it
-/// counts the object's part, so one rule answers for all three families. A sheet stating no id names
-/// no frame, and the render does not guess one: the object is counted from its part, and a preview
-/// written as a picture is a part like any other.
+/// resolves to no part at all, is kept too: the frame is still the object's on a page that draws
+/// it, while only a preview whose object part the census counts is skipped from the census. A sheet
+/// stating no id names no frame, and the render does not guess one: the object is counted from its
+/// part, and a preview written as a picture is a part like any other.
 ///
 /// A chunk of the sheet that is not valid UTF-8 costs the objects it stands in and no other, and the
 /// part is named with the hole — the census reads every sheet, including one no page draws.
-fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
+fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, (String, Option<String>)> {
     let relationships = package.relationships(target);
     let mut objects = BTreeMap::new();
     if let Some(xml) = package.part(target) {
@@ -4042,12 +4314,13 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
     objects
 }
 
-/// Note one `<oleObject>`: the `shapeId` it names and the part its relationship resolves to.
+/// Note one `<oleObject>`: the `shapeId` it names, the part its relationship resolves to and the
+/// kind its `progId` states.
 fn object_frame(
     scopes: &Scopes,
     event: &BytesStart<'_>,
     relationships: &BTreeMap<String, ResolvedRelationship>,
-    objects: &mut BTreeMap<u32, String>,
+    objects: &mut BTreeMap<u32, (String, Option<String>)>,
 ) {
     let shape = attr(scopes, event, "shapeId").and_then(|value| value.trim().parse::<u32>().ok());
     let part = rel_id(scopes, event).map(|id| {
@@ -4055,64 +4328,12 @@ fn object_frame(
             .get(&id)
             .map_or(id, |held| held.target.clone())
     });
+    let kind = attr(scopes, event, "progId")
+        .map(|kind| kind.trim().to_string())
+        .filter(|kind| !kind.is_empty());
     if let (Some(shape), Some(part)) = (shape, part) {
-        objects.insert(shape, part);
+        objects.insert(shape, (part, kind));
     }
-}
-
-/// The pictures a sheet's frames place, and the frames this arm cannot draw, in the sheet's own cell
-/// coordinates. A picture carries the part it names rather than the decoded picture: the page that
-/// draws it decodes it.
-fn placements(frames: &[Frame]) -> Vec<Placement> {
-    let mut placements = Vec::new();
-    for frame in frames {
-        let shape = frame.shape.as_ref().filter(|shape| !shape.plans.is_empty());
-        let kind = match frame.holds {
-            Holds::Counted | Holds::Object => continue,
-            Holds::Picture => {
-                if let Some(shape) = shape {
-                    push_shapes(&mut placements, shape);
-                } else {
-                    placements.push(Placement::Picture {
-                        anchor: Box::new(frame.anchor.clone()),
-                        part: frame.part.clone(),
-                    });
-                }
-                continue;
-            }
-            // A video or an audio link is not played, so the sheet's page names it; the still picture
-            // the same frame carries is a part of its own, drawn as the picture it is.
-            Holds::Link => {
-                placements.push(Placement::Frame {
-                    column: frame.anchor.first_column,
-                    row: frame.anchor.first_row,
-                    kind: UnshownKind::Link,
-                });
-                if let Some(shape) = shape {
-                    push_shapes(&mut placements, shape);
-                } else {
-                    placements.push(Placement::Picture {
-                        anchor: Box::new(frame.anchor.clone()),
-                        part: frame.part.clone(),
-                    });
-                }
-                continue;
-            }
-            Holds::Unshown(UnshownKind::Shape) if shape.is_some() => {
-                if let Some(shape) = shape {
-                    push_shapes(&mut placements, shape);
-                }
-                continue;
-            }
-            Holds::Unshown(kind) => kind,
-        };
-        placements.push(Placement::Frame {
-            column: frame.anchor.first_column,
-            row: frame.anchor.first_row,
-            kind,
-        });
-    }
-    placements
 }
 
 /// Push one placement for each shape or picture an anchor holds, after any group loss it names.
@@ -4126,23 +4347,26 @@ fn push_shapes(placements: &mut Vec<Placement>, shape: &ShapeAnchor) {
     }
     for plan in &shape.plans {
         match plan {
-            ChildPlan::Shape(plan) => placements.push(Placement::Shape {
+            ChildPlan::Shape(plan) => placements.push(Placement::Anchored {
                 anchor: Box::new(shape.anchor.clone()),
-                plan: Rc::clone(plan),
-                rels: Rc::clone(&shape.rels),
+                content: PlacementContent::Shape {
+                    plan: Rc::clone(plan),
+                    rels: Rc::clone(&shape.rels),
+                },
             }),
-            ChildPlan::Picture(plan) => placements.push(Placement::PictureShape {
+            ChildPlan::Picture(plan) => placements.push(Placement::Anchored {
                 anchor: Box::new(shape.anchor.clone()),
-                plan: Rc::clone(plan),
-                rels: Rc::clone(&shape.rels),
+                content: PlacementContent::PictureShape {
+                    plan: Rc::clone(plan),
+                    rels: Rc::clone(&shape.rels),
+                },
             }),
         }
     }
 }
 
 /// The chart parts a chart sheet draws: the charts its own relationships name, and the charts of the
-/// drawing it names. The chart sheet's own line accounts for them, so the document report does not
-/// count the same chart twice.
+/// drawing it names.
 fn chart_sheet_charts(package: &Package<'_>, sheet: &str) -> Vec<String> {
     let mut charts = Vec::new();
     for relationship in package.relationships(sheet).values() {
@@ -4186,9 +4410,30 @@ fn box_of(anchor: &Anchor, columns: &[f64], rows: &[f64]) -> (f64, f64, f64, f64
     }
 }
 
+/// An anchor's box in one page band's content coordinates: both ends map through the band's axes,
+/// so a drawing spanning an undrawn gap does not keep the gap's extent.
+fn anchored_box_in(
+    anchor: &Anchor,
+    full_columns: &[f64],
+    full_rows: &[f64],
+    columns: &Axis,
+    rows: &Axis,
+) -> (f64, f64, f64, f64) {
+    let (left, top, width, height) = box_of(anchor, full_columns, full_rows);
+    let x = columns.sheet_position(full_columns, left);
+    let y = rows.sheet_position(full_rows, top);
+    let right = columns.sheet_position(full_columns, left + width);
+    let bottom = rows.sheet_position(full_rows, top + height);
+    (x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+}
+
 /// One anchor a drawing part states: a frame at the sheet's first cell, holding nothing, when the
 /// part states none of its fields.
 #[derive(Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is the document's own statement that one kind of content is present"
+)]
 struct Anchor {
     first_column: u32,
     column_off: i64,
@@ -4206,6 +4451,19 @@ struct Anchor {
     chart: Option<String>,
     /// The relationship it names a diagram's data part by, when it states one.
     diagram: Option<String>,
+    /// Whether it holds a three-dimensional model, an ink drawing or an embedded media frame.
+    model: bool,
+    ink: bool,
+    media_frame: bool,
+    /// The relationship the model part, its poster and the media part are named by.
+    model_part: Option<String>,
+    poster: Option<String>,
+    media_part: Option<String>,
+    /// The relationship an ink part is named by, when the markup states one.
+    ink_part: Option<String>,
+    /// The relationship and kind an embedded object's markup states.
+    object: Option<String>,
+    object_kind: Option<String>,
     /// The id it names the video or audio part it links to by, when it states one.
     linked: Option<String>,
     /// Whether it states a link at all: a link that names no id is still a link.
@@ -4216,6 +4474,8 @@ struct Anchor {
     /// names by the same number.
     shape_id: Option<u32>,
     embed: Option<String>,
+    /// The relationship an `svgBlip` in the anchor's picture fill names.
+    svg_embed: Option<String>,
 }
 
 /// The field of an anchor being read.
@@ -4229,90 +4489,1508 @@ enum AnchorField {
     Height,
 }
 
-/// Every anchor a drawing part states, and the loss its walk met: a part cut inside a tag is a cut
-/// rather than a malformed part, so it answers the anchors it read and no fault, exactly as a part
-/// that ends at an element boundary does, and a part holding a chunk that is not valid UTF-8 answers
-/// the anchors around the hole and names the hole.
-fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
-    let mut anchors = Vec::new();
-    let mut bound: Option<super::PartBound> = None;
-    let mut anchor: Option<Anchor> = None;
-    let mut field: Option<AnchorField> = None;
-    let mut in_from = false;
-    let mut in_to = false;
+/// One open group in the streaming probe: its properties, when it states them.
+#[derive(Default)]
+struct GroupProbe {
+    properties: Option<Rc<Node>>,
+}
+
+/// The root the streaming probe is building.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildingKind {
+    Shape,
+    Picture,
+    GroupProperties,
+}
+
+/// One element the streaming probe is building, with the nodes open inside it.
+struct Building {
+    kind: BuildingKind,
+    stack: Vec<Node>,
+    /// The root shape or picture's properties, read ahead because a nested alternate can stand
+    /// before them.
+    properties: Option<Node>,
+}
+
+/// The parser state one drawing part's streaming walk carries, including the anchors it has
+/// completed and the anchor and field it is reading.
+#[derive(Default)]
+struct AnchorState {
+    anchors: Vec<Anchor>,
+    anchor: Option<Anchor>,
+    field: Option<AnchorField>,
+    in_from: bool,
+    in_to: bool,
+    groups: Vec<GroupProbe>,
+    /// The resolved properties of the open groups that have them, outermost first.
+    resolved_groups: Vec<Rc<Node>>,
+    /// The fill and picture of `resolved_groups`, computed once per group change.
+    group_paint: Option<(Option<Fill>, Option<paint::PictureFill>)>,
+    building: Option<Building>,
+}
+
+/// Attach a group's resolved properties to the open group.
+fn set_group_properties(state: &mut AnchorState, properties: Rc<Node>) {
+    let Some(group) = state.groups.last_mut() else {
+        return;
+    };
+    if group.properties.is_some() {
+        state.resolved_groups.pop();
+    }
+    group.properties = Some(Rc::clone(&properties));
+    state.resolved_groups.push(properties);
+    state.group_paint = None;
+}
+
+/// Close the open group and drop its resolved properties.
+fn pop_group(state: &mut AnchorState) {
+    if state
+        .groups
+        .pop()
+        .is_some_and(|group| group.properties.is_some())
+    {
+        state.resolved_groups.pop();
+    }
+    state.group_paint = None;
+}
+
+/// The enclosing groups' fill and picture, computed once per group change.
+fn state_group_paint<'a>(
+    state: &'a mut AnchorState,
+    context: &paint::Context<'_>,
+    rels: &BTreeMap<String, String>,
+) -> (Option<&'a Fill>, Option<&'a paint::PictureFill>) {
+    if state.group_paint.is_none() {
+        state.group_paint = Some(probe_group_paint(&state.resolved_groups, context, rels));
+    }
+    let (fill, picture) = state
+        .group_paint
+        .as_ref()
+        .expect("the group paint was computed above");
+    (fill.as_ref(), picture.as_ref())
+}
+
+/// The root shape or picture's properties to read ahead when `event` starts one, because a nested
+/// alternate can stand before `xdr:spPr` and its frame must be the complete one.
+fn root_properties_at(
+    xml: &[u8],
+    position: u64,
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    state: &AnchorState,
+    alts: &[Alternate],
+) -> Option<Node> {
+    if state.building.is_some()
+        || scopes.namespace(event.name().as_ref()) != Some("xdr")
+        || !matches!(event.local_name().as_ref(), "pic" | "sp" | "cxnSp")
+        || !alt_active(alts)
+        || in_still(alts)
+    {
+        return None;
+    }
+    let position = usize::try_from(position).ok()?.min(xml.len());
+    root_properties_ahead(&xml[position..], scopes)
+}
+
+/// The root shape or picture's `xdr:spPr` read ahead from the bytes after its start tag, because a
+/// nested alternate can stand before `xdr:spPr` and its frame must be the complete one.
+fn root_properties_ahead(xml: &[u8], scopes: &Scopes) -> Option<Node> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
-    let mut scopes = Scopes::new();
+    let mut scopes = scopes.clone();
+    let mut depth = 1_usize;
+    let mut elements = 0_usize;
+    let mut skipped = 0_usize;
     loop {
         match step(&mut reader, &mut buffer) {
             Step::Event(Event::Start(event)) => {
-                if let Err(fault) = scopes.open(&event) {
-                    return (anchors, Some(super::PartBound::of(&fault)));
+                if skipped > 0 {
+                    skipped += 1;
+                } else {
+                    match scopes.open(&event) {
+                        Ok(()) => {
+                            elements += 1;
+                            if elements > vocabulary().render.part_elements_max {
+                                return None;
+                            }
+                            let properties = depth == 1
+                                && scopes.namespace(event.name().as_ref()) == Some("xdr")
+                                && event.local_name().as_ref() == "spPr";
+                            if properties {
+                                let root = super::xml::element(&scopes, &event);
+                                return collect_ahead(
+                                    &mut reader,
+                                    &mut buffer,
+                                    &mut scopes,
+                                    vec![root],
+                                    &mut elements,
+                                );
+                            }
+                            depth += 1;
+                        }
+                        Err(Fault::TooDeep) => skipped = 1,
+                        Err(Fault::Malformed(_)) => return None,
+                    }
                 }
-                anchor_element(
-                    &scopes,
-                    &event,
-                    &mut anchor,
-                    &mut field,
-                    &mut in_from,
-                    &mut in_to,
-                );
             }
             Step::Event(Event::Empty(event)) => {
-                if let Err(fault) = scopes.open(&event) {
-                    return (anchors, Some(super::PartBound::of(&fault)));
+                if skipped == 0 {
+                    match scopes.open(&event) {
+                        Ok(()) => {
+                            elements += 1;
+                            if elements > vocabulary().render.part_elements_max {
+                                return None;
+                            }
+                            let properties = depth == 1
+                                && scopes.namespace(event.name().as_ref()) == Some("xdr")
+                                && event.local_name().as_ref() == "spPr";
+                            if properties {
+                                return Some(super::xml::element(&scopes, &event));
+                            }
+                            scopes.close();
+                        }
+                        Err(Fault::TooDeep) => scopes.close(),
+                        Err(Fault::Malformed(_)) => return None,
+                    }
                 }
-                anchor_element(
-                    &scopes,
-                    &event,
-                    &mut anchor,
-                    &mut field,
-                    &mut in_from,
-                    &mut in_to,
-                );
-                scopes.close();
+            }
+            Step::Event(Event::End(_)) => {
+                if skipped > 0 {
+                    skipped -= 1;
+                    if skipped == 0 {
+                        scopes.close();
+                    }
+                } else if depth == 1 {
+                    return None;
+                } else {
+                    depth -= 1;
+                    scopes.close();
+                }
+            }
+            Step::Event(Event::Eof) | Step::Cut(_) | Step::LostChunk | Step::Malformed(_) => {
+                return None;
+            }
+            Step::Event(_) => {}
+        }
+        buffer.clear();
+    }
+}
+
+/// Finish one subtree [`root_properties_ahead`] started, at the same element bound.
+fn collect_ahead(
+    reader: &mut Reader<&[u8]>,
+    buffer: &mut Vec<u8>,
+    scopes: &mut Scopes,
+    mut stack: Vec<Node>,
+    elements: &mut usize,
+) -> Option<Node> {
+    let mut skipped = 0_usize;
+    loop {
+        match step(reader, buffer) {
+            Step::Event(Event::Start(event)) => {
+                if skipped > 0 {
+                    skipped += 1;
+                } else {
+                    match scopes.open(&event) {
+                        Ok(()) => {
+                            *elements += 1;
+                            if *elements > vocabulary().render.part_elements_max {
+                                return None;
+                            }
+                            stack.push(super::xml::element(scopes, &event));
+                        }
+                        Err(Fault::TooDeep) => skipped = 1,
+                        Err(Fault::Malformed(_)) => return None,
+                    }
+                }
+            }
+            Step::Event(Event::Empty(event)) => {
+                if skipped == 0 {
+                    match scopes.open(&event) {
+                        Ok(()) => {
+                            *elements += 1;
+                            if *elements > vocabulary().render.part_elements_max {
+                                return None;
+                            }
+                            let node = super::xml::element(scopes, &event);
+                            scopes.close();
+                            stack.last_mut()?.children.push(node);
+                        }
+                        Err(Fault::TooDeep) => scopes.close(),
+                        Err(Fault::Malformed(_)) => return None,
+                    }
+                }
             }
             Step::Event(Event::Text(event)) => {
-                if let (Some(anchor), Some(field)) = (anchor.as_mut(), field) {
-                    let value: i64 = event.xml10_content().trim().parse().unwrap_or_default();
-                    anchor.set(field, value, in_from, in_to);
+                if skipped == 0
+                    && let Some(node) = stack.last_mut()
+                {
+                    node.text.push_str(&event.xml11_content());
+                }
+            }
+            Step::Event(Event::CData(event)) => {
+                if skipped == 0
+                    && let Some(node) = stack.last_mut()
+                {
+                    node.text.push_str(event.as_ref());
+                }
+            }
+            Step::Event(Event::GeneralRef(event)) => {
+                if skipped == 0
+                    && let (Some(node), Some(character)) =
+                        (stack.last_mut(), super::xml::entity(&event))
+                {
+                    let mut bytes = [0_u8; 4];
+                    node.text.push_str(character.encode_utf8(&mut bytes));
+                }
+            }
+            Step::Event(Event::End(_)) => {
+                if skipped > 0 {
+                    skipped -= 1;
+                    if skipped == 0 {
+                        scopes.close();
+                    }
+                } else {
+                    let node = stack.pop()?;
+                    scopes.close();
+                    if let Some(parent) = stack.last_mut() {
+                        parent.children.push(node);
+                    } else {
+                        return Some(node);
+                    }
+                }
+            }
+            Step::Event(Event::Eof) | Step::Cut(_) | Step::LostChunk | Step::Malformed(_) => {
+                return None;
+            }
+            Step::Event(_) => {}
+        }
+        buffer.clear();
+    }
+}
+
+/// Every anchor a drawing part states, and the loss its walk met: a part holding more elements than
+/// the element bound is refused whole, a part cut inside a tag is a cut rather than a malformed
+/// part, so it answers the anchors it read and no fault, exactly as a part that ends at an element
+/// boundary does, and a part holding a chunk that is not valid UTF-8 answers the anchors around the
+/// hole and names the hole.
+fn anchors(
+    xml: &[u8],
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+) -> (Vec<Anchor>, Option<super::PartBound>) {
+    anchors_within(
+        xml,
+        package,
+        rels,
+        context,
+        faces,
+        metrics,
+        vocabulary().render.part_elements_max,
+    )
+}
+
+/// [`anchors`] with its element bound stated by the caller, so a test proves it without allocating
+/// what it exists to prevent.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one streaming walk over a drawing part, with a line for each event it reads"
+)]
+fn anchors_within(
+    xml: &[u8],
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    elements_max: usize,
+) -> (Vec<Anchor>, Option<super::PartBound>) {
+    let context = context.over_rels(rels);
+    let mut state = AnchorState::default();
+    let mut bound: Option<super::PartBound> = None;
+    let mut alts: Vec<Alternate> = Vec::new();
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
+    let mut elements = 0_usize;
+    let mut skipped = 0_usize;
+    loop {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(Event::Start(event)) => {
+                if skipped > 0 {
+                    skipped += 1;
+                } else {
+                    match scopes.open(&event) {
+                        Ok(()) => {
+                            elements += 1;
+                            if elements > elements_max {
+                                return (Vec::new(), Some(super::PartBound::Elements));
+                            }
+                            let properties = root_properties_at(
+                                xml,
+                                reader.buffer_position(),
+                                &scopes,
+                                &event,
+                                &state,
+                                &alts,
+                            );
+                            start_anchor_element(
+                                &scopes, &event, package, rels, &context, faces, metrics,
+                                properties, &mut alts, &mut state,
+                            );
+                        }
+                        Err(Fault::TooDeep) => {
+                            bound = bound.or(Some(super::PartBound::Depth));
+                            skipped = 1;
+                        }
+                        Err(fault) => {
+                            return (state.anchors, Some(super::PartBound::of(&fault)));
+                        }
+                    }
+                }
+            }
+            Step::Event(Event::Empty(event)) => {
+                if skipped == 0 {
+                    match scopes.open(&event) {
+                        Ok(()) => {
+                            elements += 1;
+                            if elements > elements_max {
+                                return (Vec::new(), Some(super::PartBound::Elements));
+                            }
+                            if state.building.is_some() || (alt_active(&alts) && !in_still(&alts)) {
+                                stream_probe_empty(&scopes, &event, &mut state);
+                            }
+                            alternate_element(
+                                &scopes, &event, package, rels, &context, faces, metrics,
+                                &mut alts, &mut state,
+                            );
+                            scopes.close();
+                        }
+                        Err(Fault::TooDeep) => {
+                            bound = bound.or(Some(super::PartBound::Depth));
+                            scopes.close();
+                        }
+                        Err(fault) => {
+                            return (state.anchors, Some(super::PartBound::of(&fault)));
+                        }
+                    }
+                }
+            }
+            Step::Event(Event::Text(event)) => {
+                if skipped == 0 {
+                    stream_text(
+                        &event.xml11_content(),
+                        &event.xml10_content(),
+                        &alts,
+                        &mut state,
+                    );
+                }
+            }
+            Step::Event(Event::CData(event)) => {
+                if skipped == 0 {
+                    stream_text(event.as_ref(), event.as_ref(), &alts, &mut state);
+                }
+            }
+            Step::Event(Event::GeneralRef(event)) => {
+                if skipped == 0
+                    && let Some(character) = super::xml::entity(&event)
+                {
+                    let mut buffer = [0_u8; 4];
+                    let text = character.encode_utf8(&mut buffer);
+                    stream_text(text, text, &alts, &mut state);
                 }
             }
             Step::Event(Event::End(event)) => {
-                let namespace = scopes.namespace(event.name().as_ref());
-                if namespace.is_some() {
-                    let in_ns = |expected: &str| namespace == Some(expected);
-                    match event.local_name().as_ref() {
-                        "from" if in_ns("xdr") => in_from = false,
-                        "to" if in_ns("xdr") => in_to = false,
-                        "col" | "colOff" | "rowOff" | "cx" | "cy" if in_ns("xdr") => {
-                            field = None;
+                if skipped > 0 {
+                    skipped -= 1;
+                    if skipped == 0 {
+                        scopes.close();
+                    }
+                } else {
+                    if end_anchor_element(
+                        &event, &mut alts, &mut state, &scopes, package, rels, metrics,
+                    ) {
+                        if state.building.is_some() {
+                            stream_probe_close_wrapper(&mut state);
                         }
-                        name if name == ROW && in_ns("xdr") => field = None,
-                        "twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor" if in_ns("xdr") => {
-                            if let Some(anchor) = anchor.take() {
-                                anchors.push(anchor);
+                    } else {
+                        for alt in &mut alts {
+                            if let Some(depth) = alt.phase.depth_mut() {
+                                *depth = depth.saturating_sub(1);
                             }
                         }
-                        _ => {}
+                        let active = alt_active(&alts) && !in_still(&alts);
+                        let namespace = scopes.namespace(event.name().as_ref());
+                        if state.building.is_some() || active {
+                            stream_probe_end(
+                                namespace,
+                                event.local_name().as_ref(),
+                                &mut alts,
+                                &mut state,
+                                package,
+                                rels,
+                                &context,
+                                faces,
+                                metrics,
+                            );
+                        }
+                        if active {
+                            end_anchor_field(&event, namespace, &mut state);
+                        }
                     }
+                    scopes.close();
                 }
-                scopes.close();
             }
             Step::Event(Event::Eof) | Step::Cut(_) => break,
             Step::Event(_) => {}
             Step::LostChunk => bound = bound.or(Some(super::PartBound::LostChunk)),
             Step::Malformed(reason) => {
-                return (anchors, Some(super::PartBound::Malformed(reason)));
+                return (state.anchors, Some(super::PartBound::Malformed(reason)));
             }
         }
         buffer.clear();
     }
-    (anchors, bound)
+    (state.anchors, bound)
+}
+
+/// Clear or complete the anchor field one closing element ends.
+fn end_anchor_field(event: &BytesEnd<'_>, namespace: Option<&str>, state: &mut AnchorState) {
+    let Some(namespace) = namespace else {
+        return;
+    };
+    let in_ns = |expected: &str| namespace == expected;
+    match event.local_name().as_ref() {
+        "from" if in_ns("xdr") => state.in_from = false,
+        "to" if in_ns("xdr") => state.in_to = false,
+        "col" | "colOff" | "rowOff" | "cx" | "cy" if in_ns("xdr") => state.field = None,
+        name if name == ROW && in_ns("xdr") => state.field = None,
+        "twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor" if in_ns("xdr") => {
+            if let Some(anchor) = state.anchor.take() {
+                state.anchors.push(anchor);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Read one text-like event into the subtree being built and the anchor field being read.
+fn stream_text(
+    building_text: &str,
+    anchor_text: &str,
+    alts: &[Alternate],
+    state: &mut AnchorState,
+) {
+    if state.building.is_some() {
+        stream_probe_text(building_text, state);
+    }
+    if alt_active(alts) && !in_still(alts) {
+        stream_anchor_text(anchor_text, state);
+    }
+}
+
+/// Append text to the node the streaming probe is building.
+fn stream_probe_text(text: &str, state: &mut AnchorState) {
+    if let Some(building) = state.building.as_mut()
+        && let Some(node) = building.stack.last_mut()
+    {
+        node.text.push_str(text);
+    }
+}
+
+/// Read text into the anchor field the streaming walk is reading.
+fn stream_anchor_text(text: &str, state: &mut AnchorState) {
+    if let (Some(anchor), Some(field)) = (state.anchor.as_mut(), state.field) {
+        let value: i64 = text.trim().parse().unwrap_or_default();
+        anchor.set(field, value, state.in_from, state.in_to);
+    }
+}
+
+/// Push a nested alternate's wrapper node onto the subtree the streaming probe is building.
+fn stream_probe_wrapper(scopes: &Scopes, event: &BytesStart<'_>, state: &mut AnchorState) {
+    if let Some(building) = state.building.as_mut() {
+        building.stack.push(super::xml::element(scopes, event));
+    }
+}
+
+/// Close the nested alternate wrapper node the streaming probe is building.
+fn stream_probe_close_wrapper(state: &mut AnchorState) {
+    if let Some(building) = state.building.as_mut()
+        && building.stack.len() > 1
+    {
+        let node = building
+            .stack
+            .pop()
+            .expect("the wrapper being built is open");
+        if let Some(parent) = building.stack.last_mut() {
+            parent.children.push(node);
+        }
+    }
+}
+
+/// Begin the streaming probe of a group, a group's properties, a shape or a picture.
+fn stream_probe_start(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    state: &mut AnchorState,
+    properties: Option<Node>,
+) {
+    if let Some(building) = state.building.as_mut() {
+        building.stack.push(super::xml::element(scopes, event));
+        return;
+    }
+    if scopes.namespace(event.name().as_ref()) != Some("xdr") {
+        return;
+    }
+    let root = |kind, properties| Building {
+        kind,
+        stack: vec![super::xml::element(scopes, event)],
+        properties,
+    };
+    match event.local_name().as_ref() {
+        "grpSp" => {
+            state.groups.push(GroupProbe::default());
+            state.group_paint = None;
+        }
+        "grpSpPr" => state.building = Some(root(BuildingKind::GroupProperties, None)),
+        "sp" | "cxnSp" => state.building = Some(root(BuildingKind::Shape, properties)),
+        "pic" => state.building = Some(root(BuildingKind::Picture, properties)),
+        _ => {}
+    }
+}
+
+/// Attach a self-closing element to the node the streaming probe is building.
+fn stream_probe_empty(scopes: &Scopes, event: &BytesStart<'_>, state: &mut AnchorState) {
+    if let Some(building) = state.building.as_mut() {
+        if let Some(parent) = building.stack.last_mut() {
+            parent.children.push(super::xml::element(scopes, event));
+        }
+        return;
+    }
+    if scopes.namespace(event.name().as_ref()) == Some("xdr")
+        && event.local_name().as_ref() == "grpSpPr"
+    {
+        set_group_properties(state, Rc::new(super::xml::element(scopes, event)));
+    }
+}
+
+/// Close the element the streaming probe is building, or one of its groups.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one element, its namespace, relationships, context, anchors and streaming state"
+)]
+fn stream_probe_end(
+    namespace: Option<&str>,
+    local: &str,
+    alts: &mut [Alternate],
+    state: &mut AnchorState,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+) {
+    let was_building = state.building.is_some();
+    if let Some(mut building) = state.building.take() {
+        let node = building
+            .stack
+            .pop()
+            .expect("the element being built is open");
+        if let Some(parent) = building.stack.last_mut() {
+            parent.children.push(node);
+            state.building = Some(building);
+        } else {
+            finish_probe_root(
+                building.kind,
+                &node,
+                alts,
+                state,
+                package,
+                rels,
+                context,
+                faces,
+                metrics,
+            );
+        }
+    }
+    if !was_building && namespace == Some("xdr") && local == "grpSp" {
+        pop_group(state);
+    }
+}
+
+/// Judge the completed streaming probe root at its group-resolved frame.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one probe root, its context, anchors and the branches it decides"
+)]
+fn finish_probe_root(
+    kind: BuildingKind,
+    node: &Node,
+    alts: &mut [Alternate],
+    state: &mut AnchorState,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+) {
+    if kind == BuildingKind::GroupProperties {
+        let frame = state
+            .anchor
+            .as_ref()
+            .and_then(|anchor| metrics.frame(anchor));
+        let mut groups = state.resolved_groups.clone();
+        let (group_fill, group_picture) = probe_group_paint(&groups, context, rels);
+        let group_context = context.with_group_paint(group_fill.as_ref(), group_picture.as_ref());
+        let mut choices = BranchChoices::default();
+        resolve_branches(
+            node,
+            package,
+            rels,
+            &group_context,
+            faces,
+            metrics,
+            frame,
+            &mut groups,
+            state.groups.len().saturating_sub(1),
+            &mut choices,
+        );
+        let resolved = Rc::new(resolve_alternates(node, &choices));
+        let group_frame = frame.map(|base| {
+            shape_box(
+                (base.x, base.y, base.width, base.height),
+                &groups,
+                Some(&resolved),
+            )
+            .frame
+        });
+        let picture = state.groups.len() <= vocabulary().render.shape_group_depth_max
+            && node_blip_draws(&resolved, group_frame, package, rels);
+        set_group_properties(state, resolved);
+        if picture
+            && let Some(index) = alts
+                .iter()
+                .rposition(|alt| matches!(alt.phase, AltPhase::Reading(..)))
+        {
+            alts[index].understood = true;
+        }
+        return;
+    }
+    let frame = state
+        .anchor
+        .as_ref()
+        .and_then(|anchor| metrics.frame(anchor));
+    let depth = state.groups.len();
+    let (group_fill, group_picture) = probe_group_paint(&state.resolved_groups, context, rels);
+    let group_context = context.with_group_paint(group_fill.as_ref(), group_picture.as_ref());
+    let mut choices = BranchChoices::default();
+    let draws = depth <= vocabulary().render.shape_group_depth_max
+        && match kind {
+            BuildingKind::Shape => shape_node_draws(
+                node,
+                frame,
+                &state.resolved_groups,
+                package,
+                rels,
+                &group_context,
+                faces,
+                metrics,
+                depth,
+                &mut choices,
+            ),
+            BuildingKind::Picture => picture_node_draws(
+                node,
+                frame,
+                &state.resolved_groups,
+                package,
+                rels,
+                &group_context,
+                faces,
+                metrics,
+                depth,
+                &mut choices,
+            ),
+            BuildingKind::GroupProperties => unreachable!("a group's properties are handled above"),
+        };
+    if draws
+        && let Some(index) = alts
+            .iter()
+            .rposition(|alt| matches!(alt.phase, AltPhase::Reading(..)))
+    {
+        alts[index].understood = true;
+    }
+}
+
+/// Handle one opening element in the streaming anchor walk.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one element, its namespace, relationships, context and streaming state"
+)]
+fn start_anchor_element(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    properties: Option<Node>,
+    alts: &mut Vec<Alternate>,
+    state: &mut AnchorState,
+) {
+    let namespace = scopes.namespace(event.name().as_ref());
+    let name = event.local_name();
+    let local = name.as_ref();
+    let is_mc = namespace == Some("mc");
+    if is_mc && local == "AlternateContent" {
+        for alt in alts.iter_mut() {
+            if let Some(depth) = alt.phase.depth_mut() {
+                *depth += 1;
+            }
+        }
+        alts.push(Alternate::new(
+            state.anchors.len(),
+            state.anchor.clone(),
+            state.field,
+            state.in_from,
+            state.in_to,
+            state.building.as_ref().map(|building| building.kind),
+        ));
+        if state.building.is_some() {
+            stream_probe_wrapper(scopes, event, state);
+        }
+        return;
+    }
+    if is_mc
+        && matches!(local, "Choice" | "Fallback")
+        && let Some(top) = alts.len().checked_sub(1)
+        && alts[top].phase == AltPhase::Outside
+    {
+        for outer in &mut alts[..top] {
+            if let Some(depth) = outer.phase.depth_mut() {
+                *depth += 1;
+            }
+        }
+        let branch = if local == "Choice" {
+            Branch::Choice
+        } else {
+            Branch::Fallback
+        };
+        let (_, tail) = alts.split_at_mut(top);
+        begin_branch(&mut tail[0], branch, state, package);
+        if state.building.is_some() {
+            stream_probe_wrapper(scopes, event, state);
+        }
+        return;
+    }
+    for alt in alts.iter_mut() {
+        if let Some(depth) = alt.phase.depth_mut() {
+            *depth += 1;
+        }
+    }
+    if state.building.is_some() || (alt_active(alts) && !in_still(alts)) {
+        stream_probe_start(scopes, event, state, properties);
+    }
+    alternate_element(
+        scopes, event, package, rels, context, faces, metrics, alts, state,
+    );
+}
+
+/// Handle one opening or empty element that is content of the current alternate branch, or of the
+/// drawing part itself when no alternate is open.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one element, its namespace, relationships, context and streaming state"
+)]
+fn alternate_element(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    alts: &mut [Alternate],
+    state: &mut AnchorState,
+) {
+    if !alt_active(alts) {
+        return;
+    }
+    let namespace = scopes.namespace(event.name().as_ref());
+    let name = event.local_name();
+    let local = name.as_ref();
+    if let Some(index) = alts
+        .iter()
+        .position(|alt| matches!(alt.phase, AltPhase::Still(_)))
+    {
+        if index + 1 == alts.len() {
+            if namespace == Some("a")
+                && local == "blip"
+                && let Some(id) = attr(scopes, event, "r:embed")
+            {
+                alts[index].fallback_blip.get_or_insert(id);
+            } else if local == "svgBlip"
+                && let Some(id) = attr(scopes, event, "r:embed")
+            {
+                alts[index].fallback_svg.get_or_insert(id);
+            }
+        }
+        return;
+    }
+    let reading = alts
+        .iter()
+        .rposition(|alt| matches!(alt.phase, AltPhase::Reading(..)));
+    if let Some(index) = reading {
+        let anchor_frame = state
+            .anchor
+            .as_ref()
+            .and_then(|anchor| metrics.frame(anchor));
+        let enclosing = state.building.as_ref().map(|building| building.kind);
+        let frame = match enclosing {
+            Some(BuildingKind::Picture) => building_picture_frame(state, metrics),
+            Some(BuildingKind::Shape) => building_shape_frame(state, metrics),
+            _ => anchor_frame,
+        };
+        let within_depth = state.groups.len() <= vocabulary().render.shape_group_depth_max;
+        let nested = alts[index].building.is_some();
+        let understood_records = enclosing.is_none() || nested;
+        let still_records = match enclosing {
+            None | Some(BuildingKind::Picture) => true,
+            Some(_) => nested,
+        };
+        let understood = understood_records && within_depth && {
+            let (group_fill, group_picture) = state_group_paint(state, context, rels);
+            let group_context = context.with_group_paint(group_fill, group_picture);
+            event_understood(scopes, event, package, rels, &group_context, faces, frame)
+        };
+        let still_markup = still_markup_element(namespace, local);
+        let picture_fill = understood
+            && matches!(enclosing, Some(BuildingKind::Picture))
+            && building_stack_has(state, "xdr:blipFill")
+            && ((namespace == Some("a") && local == "blip")
+                || (local == "svgBlip" && building_stack_has(state, "a:blip")));
+        let fallback_blip = (namespace == Some("a") && local == "blip")
+            .then(|| attr(scopes, event, "r:embed"))
+            .flatten();
+        let fallback_svg = (local == "svgBlip")
+            .then(|| attr(scopes, event, "r:embed"))
+            .flatten();
+        let alt = &mut alts[index];
+        if understood && !still_markup {
+            alt.understood = true;
+        }
+        alt.picture_fill |= picture_fill;
+        if still_records {
+            alt.need_fallback_still |= still_markup;
+            alt.still_markup_choice |= still_markup && within_depth;
+            if let Some(id) = fallback_blip {
+                if matches!(alt.phase, AltPhase::Reading(Branch::Fallback, _)) {
+                    alt.fallback_blip.get_or_insert(id.clone());
+                }
+                alt.own_embed.get_or_insert(id);
+            } else if namespace == Some("am3d")
+                && local == "blip"
+                && let Some(id) = attr(scopes, event, "r:embed")
+            {
+                alt.own_poster.get_or_insert(id);
+            }
+            if let Some(id) = fallback_svg {
+                if matches!(alt.phase, AltPhase::Reading(Branch::Fallback, _)) {
+                    alt.fallback_svg.get_or_insert(id.clone());
+                }
+                alt.own_svg.get_or_insert(id);
+            }
+        }
+    }
+    anchor_element(
+        scopes,
+        event,
+        &mut state.anchor,
+        &mut state.field,
+        &mut state.in_from,
+        &mut state.in_to,
+    );
+}
+
+/// Close one `mc:Choice`, `mc:Fallback` or `mc:AlternateContent` element in the streaming walk.
+/// Answers whether the element closed a branch or an alternate.
+fn end_anchor_element(
+    event: &BytesEnd<'_>,
+    alts: &mut Vec<Alternate>,
+    state: &mut AnchorState,
+    scopes: &Scopes,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    metrics: &dyn AnchorFrames,
+) -> bool {
+    if scopes.namespace(event.name().as_ref()) != Some("mc") {
+        return false;
+    }
+    let name = event.local_name();
+    let local = name.as_ref();
+    let Some(top) = alts.len().checked_sub(1) else {
+        return false;
+    };
+    if local == "AlternateContent" {
+        if alts[top].phase != AltPhase::Outside {
+            let (_, tail) = alts.split_at_mut(top);
+            finish_branch(&mut tail[0], state, package, rels, metrics);
+        }
+        for outer in &mut alts[..top] {
+            if let Some(depth) = outer.phase.depth_mut() {
+                *depth = depth.saturating_sub(1);
+            }
+        }
+        let mut alt = alts.pop().expect("the alternate at the top is open");
+        let mut nested_understood = alt.understood || alt.chosen_still;
+        let mut nested_still = alt.chosen_still;
+        if !alt.decided {
+            let choice = alt
+                .deferred_choice
+                .take()
+                .or_else(|| alt.last_choice.take());
+            if let Some(choice) = choice {
+                nested_understood = choice.understood || choice.still_markup;
+                nested_still = choice.still_markup;
+                alt_reapply(alt.anchors_len, choice, state);
+            }
+        }
+        let picture = matches!(alt.building, Some(BuildingKind::Picture));
+        let propagates = match alt.building {
+            Some(BuildingKind::Shape | BuildingKind::GroupProperties) => false,
+            Some(BuildingKind::Picture) => {
+                building_picture_frame(state, metrics).is_some_and(super::page::Frame::draws)
+            }
+            None => true,
+        };
+        if propagates
+            && let Some(outer) = alts.last_mut()
+            && matches!(outer.phase, AltPhase::Reading(..))
+        {
+            if picture {
+                if alt.picture_fill || nested_still {
+                    outer.understood = true;
+                }
+                outer.picture_fill |= alt.picture_fill;
+            } else if nested_understood {
+                outer.understood = true;
+            }
+            if nested_still {
+                outer.nested_still = true;
+            }
+        }
+        return true;
+    }
+    let ends_branch = match alts[top].phase {
+        AltPhase::Reading(branch, 1) | AltPhase::Skipping(branch, 1) => local == branch.tag(),
+        AltPhase::Still(1) => local == "Fallback",
+        _ => false,
+    };
+    if !ends_branch {
+        return false;
+    }
+    let (head, tail) = alts.split_at_mut(top);
+    finish_branch(&mut tail[0], state, package, rels, metrics);
+    for outer in head {
+        if let Some(depth) = outer.phase.depth_mut() {
+            *depth = depth.saturating_sub(1);
+        }
+    }
+    true
+}
+
+/// The branch of an `mc:AlternateContent` being read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Branch {
+    Choice,
+    Fallback,
+}
+
+impl Branch {
+    /// The local name of the branch's element.
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Choice => "Choice",
+            Self::Fallback => "Fallback",
+        }
+    }
+}
+
+/// The branch an `mc:AlternateContent` is reading while a drawing part is streamed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AltPhase {
+    /// Between the alternate's branches, or after them.
+    Outside,
+    /// Reading a tentative `mc:Choice` or the `mc:Fallback` because no choice was understood.
+    Reading(Branch, usize),
+    /// Scanning the `mc:Fallback` for the still picture of a chosen model or ink drawing.
+    Still(usize),
+    /// Skipping a branch this alternate does not read, until that branch's own closing tag.
+    Skipping(Branch, usize),
+}
+
+impl AltPhase {
+    /// The depth of an open branch, or `None` between branches.
+    fn depth_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Self::Reading(_, depth) | Self::Still(depth) | Self::Skipping(_, depth) => Some(depth),
+            Self::Outside => None,
+        }
+    }
+}
+
+/// The parser state produced by a rejected choice of an alternate.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent fact about the saved choice state"
+)]
+struct LastChoice {
+    anchors: Vec<Anchor>,
+    anchor: Option<Anchor>,
+    field: Option<AnchorField>,
+    in_from: bool,
+    in_to: bool,
+    understood: bool,
+    picture_fill: bool,
+    still_markup: bool,
+}
+
+/// One open `mc:AlternateContent` while its branches are streamed.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent fact about the branch being read"
+)]
+struct Alternate {
+    anchors_len: usize,
+    anchor: Option<Anchor>,
+    field: Option<AnchorField>,
+    in_from: bool,
+    in_to: bool,
+    /// The probe root being built when this alternate opened, if any.
+    building: Option<BuildingKind>,
+    phase: AltPhase,
+    understood: bool,
+    /// A decodable picture fill was read inside a picture's `xdr:blipFill`.
+    picture_fill: bool,
+    decided: bool,
+    chosen_still: bool,
+    nested_still: bool,
+    need_fallback_still: bool,
+    still_markup_choice: bool,
+    deferred_choice: Option<LastChoice>,
+    later_choice: Option<LastChoice>,
+    fallback_blip: Option<String>,
+    fallback_svg: Option<String>,
+    own_embed: Option<String>,
+    own_svg: Option<String>,
+    own_poster: Option<String>,
+    refused_mark: usize,
+    last_choice: Option<LastChoice>,
+}
+
+impl Alternate {
+    /// An alternate opened at `anchors_len`, with the parser state its branches start from.
+    fn new(
+        anchors_len: usize,
+        anchor: Option<Anchor>,
+        field: Option<AnchorField>,
+        in_from: bool,
+        in_to: bool,
+        building: Option<BuildingKind>,
+    ) -> Self {
+        Self {
+            anchors_len,
+            anchor,
+            field,
+            in_from,
+            in_to,
+            building,
+            phase: AltPhase::Outside,
+            understood: false,
+            picture_fill: false,
+            decided: false,
+            chosen_still: false,
+            nested_still: false,
+            need_fallback_still: false,
+            still_markup_choice: false,
+            deferred_choice: None,
+            later_choice: None,
+            fallback_blip: None,
+            fallback_svg: None,
+            own_embed: None,
+            own_svg: None,
+            own_poster: None,
+            refused_mark: 0,
+            last_choice: None,
+        }
+    }
+}
+
+/// Begin reading one branch of an alternate, or skip it when another branch was already chosen.
+fn begin_branch(
+    alt: &mut Alternate,
+    branch: Branch,
+    state: &mut AnchorState,
+    package: &Package<'_>,
+) {
+    match branch {
+        Branch::Choice => {
+            if alt.decided {
+                alt.phase = AltPhase::Skipping(Branch::Choice, 1);
+            } else {
+                alt_restore(alt, state);
+                alt.phase = AltPhase::Reading(Branch::Choice, 1);
+                alt.understood = false;
+                alt.picture_fill = false;
+                alt.need_fallback_still = false;
+                alt.still_markup_choice = false;
+                alt.nested_still = false;
+                alt.fallback_blip = None;
+                alt.fallback_svg = None;
+                alt.own_embed = None;
+                alt.own_svg = None;
+                alt.own_poster = None;
+                alt.refused_mark = package.refused_mark();
+                if alt.deferred_choice.is_none() {
+                    alt.last_choice = None;
+                }
+            }
+        }
+        Branch::Fallback => {
+            if alt.decided {
+                alt.phase = if alt.need_fallback_still && alt.fallback_blip.is_none() {
+                    AltPhase::Still(1)
+                } else {
+                    AltPhase::Skipping(Branch::Fallback, 1)
+                };
+            } else {
+                alt_restore(alt, state);
+                alt.phase = AltPhase::Reading(Branch::Fallback, 1);
+                alt.decided = alt.deferred_choice.is_none();
+                alt.understood = false;
+                alt.picture_fill = false;
+                alt.need_fallback_still = false;
+                alt.still_markup_choice = false;
+                alt.nested_still = false;
+                alt.fallback_blip = None;
+                alt.fallback_svg = None;
+                alt.own_embed = None;
+                alt.own_svg = None;
+                alt.own_poster = None;
+                alt.refused_mark = package.refused_mark();
+            }
+        }
+    }
+}
+
+/// Finish the branch an alternate is reading, keeping a rejected choice's state as the last one.
+fn finish_branch(
+    alt: &mut Alternate,
+    state: &mut AnchorState,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    metrics: &dyn AnchorFrames,
+) {
+    match alt.phase {
+        AltPhase::Reading(Branch::Choice, _) => {
+            let has_frame = state_frame_draws(state, alt.anchors_len, metrics);
+            let still = alt.still_markup_choice || alt.nested_still;
+            let own_still = !alt.still_markup_choice || alt_own_still(alt, package, rels);
+            let understood = alt.understood;
+            let draws = has_frame && (understood || (alt.still_markup_choice && own_still));
+            let choice = || LastChoice {
+                anchors: state.anchors[alt.anchors_len..].to_vec(),
+                anchor: state.anchor.clone(),
+                field: state.field,
+                in_from: state.in_from,
+                in_to: state.in_to,
+                understood,
+                picture_fill: alt.picture_fill,
+                still_markup: still,
+            };
+            if alt.deferred_choice.is_none() {
+                if draws {
+                    alt.decided = true;
+                    alt.chosen_still = still;
+                    alt.need_fallback_still |= still;
+                } else if has_frame && alt.still_markup_choice {
+                    alt.deferred_choice = Some(choice());
+                    package.refused_restore(alt.refused_mark);
+                    alt_restore(alt, state);
+                } else {
+                    alt.last_choice = Some(choice());
+                    package.refused_restore(alt.refused_mark);
+                    alt_restore(alt, state);
+                }
+            } else {
+                if draws && alt.later_choice.is_none() {
+                    alt.later_choice = Some(choice());
+                }
+                package.refused_restore(alt.refused_mark);
+                alt_restore(alt, state);
+            }
+            alt.phase = AltPhase::Outside;
+        }
+        AltPhase::Reading(Branch::Fallback, _) => {
+            let has_frame = state_frame_draws(state, alt.anchors_len, metrics);
+            let own_still = alt.still_markup_choice && alt_own_still(alt, package, rels);
+            let fallback_draws = has_frame && (alt.understood || own_still);
+            let still = alt.still_markup_choice || alt.nested_still;
+            if alt.deferred_choice.is_some() {
+                let drawable = |id: Option<&str>| {
+                    id.and_then(|id| rels.get(id))
+                        .is_some_and(|part| package.picture_drawable(part))
+                };
+                let fallback_picture =
+                    drawable(alt.fallback_blip.as_deref()) || drawable(alt.fallback_svg.as_deref());
+                if fallback_picture || !fallback_draws {
+                    package.refused_restore(alt.refused_mark);
+                    if let Some(choice) = alt.deferred_choice.take() {
+                        apply_choice(alt, state, choice, package, rels);
+                    }
+                } else if let Some(choice) = alt.later_choice.take() {
+                    package.refused_restore(alt.refused_mark);
+                    apply_choice(alt, state, choice, package, rels);
+                } else {
+                    alt.chosen_still = still;
+                }
+                alt.deferred_choice = None;
+                alt.later_choice = None;
+            } else {
+                alt.chosen_still = still;
+            }
+            alt.decided = true;
+            alt.phase = AltPhase::Outside;
+        }
+        AltPhase::Still(_) => {
+            if alt.fallback_blip.is_some() || alt.fallback_svg.is_some() {
+                state_set_still(
+                    state,
+                    alt.fallback_blip.take(),
+                    alt.fallback_svg.take(),
+                    package,
+                    rels,
+                );
+            }
+            alt.phase = AltPhase::Outside;
+        }
+        AltPhase::Skipping(..) => alt.phase = AltPhase::Outside,
+        AltPhase::Outside => {}
+    }
+}
+
+/// Restore a choice's parser state, naming its still markup loss when it is one.
+fn apply_choice(
+    alt: &mut Alternate,
+    state: &mut AnchorState,
+    choice: LastChoice,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+) {
+    let understood = choice.understood;
+    let picture_fill = choice.picture_fill;
+    let still = choice.still_markup;
+    alt_reapply(alt.anchors_len, choice, state);
+    alt.understood = understood;
+    alt.picture_fill = picture_fill;
+    alt.chosen_still = still;
+    if alt.fallback_blip.is_some() || alt.fallback_svg.is_some() {
+        state_set_still(
+            state,
+            alt.fallback_blip.take(),
+            alt.fallback_svg.take(),
+            package,
+            rels,
+        );
+    }
+}
+
+/// Whether the state produced by a branch states a positive, finite anchor frame.
+fn state_frame_draws(state: &AnchorState, anchors_len: usize, metrics: &dyn AnchorFrames) -> bool {
+    state.anchors[anchors_len..]
+        .iter()
+        .any(|anchor| frame_draws(metrics.frame(anchor)))
+        || state
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| frame_draws(metrics.frame(anchor)))
+}
+
+/// Whether a still-markup branch states a decodable still picture of its own.
+fn alt_own_still(alt: &Alternate, package: &Package<'_>, rels: &BTreeMap<String, String>) -> bool {
+    let drawable = |id: Option<&str>| {
+        id.and_then(|id| rels.get(id))
+            .is_some_and(|part| package.picture_drawable(part))
+    };
+    drawable(alt.own_embed.as_deref())
+        || drawable(alt.own_svg.as_deref())
+        || drawable(alt.own_poster.as_deref())
+}
+
+/// Put a fallback still picture on the anchor when its own still cannot be decoded.
+fn state_set_still(
+    state: &mut AnchorState,
+    embed: Option<String>,
+    svg: Option<String>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+) {
+    let drawable = |id: Option<&str>| {
+        id.and_then(|id| rels.get(id))
+            .is_some_and(|part| package.picture_drawable(part))
+    };
+    let current = state.anchor.as_ref().or_else(|| state.anchors.last());
+    let current_draws = current.is_some_and(|anchor| {
+        drawable(anchor.embed.as_deref()) || drawable(anchor.svg_embed.as_deref())
+    });
+    if current_draws {
+        return;
+    }
+    if let Some(anchor) = state.anchor.as_mut() {
+        anchor.embed = embed;
+        anchor.svg_embed = svg;
+    } else if let Some(last) = state.anchors.last_mut() {
+        last.embed = embed;
+        last.svg_embed = svg;
+    }
+}
+
+/// Put the parser state back to where an alternate's `mc:Choice` began.
+fn alt_restore(alt: &Alternate, state: &mut AnchorState) {
+    state.anchors.truncate(alt.anchors_len);
+    state.anchor.clone_from(&alt.anchor);
+    state.field = alt.field;
+    state.in_from = alt.in_from;
+    state.in_to = alt.in_to;
+}
+
+/// Put back the parser state the last rejected choice produced when no branch was understood.
+fn alt_reapply(anchors_len: usize, choice: LastChoice, state: &mut AnchorState) {
+    state.anchors.truncate(anchors_len);
+    state.anchors.extend(choice.anchors);
+    state.anchor = choice.anchor;
+    state.field = choice.field;
+    state.in_from = choice.in_from;
+    state.in_to = choice.in_to;
+}
+
+/// Whether every open alternate is reading a branch the engine draws.
+fn alt_active(alts: &[Alternate]) -> bool {
+    alts.iter()
+        .all(|alt| matches!(alt.phase, AltPhase::Reading(..) | AltPhase::Still(_)))
+}
+
+/// Whether any open alternate is scanning a fallback for a still picture.
+fn in_still(alts: &[Alternate]) -> bool {
+    alts.iter()
+        .any(|alt| matches!(alt.phase, AltPhase::Still(_)))
+}
+
+/// Whether the element `event` is content the engine understands for choosing an alternate branch.
+fn event_understood(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    frame: Option<page::Frame>,
+) -> bool {
+    let name = event.local_name();
+    let local = name.as_ref();
+    if local == "svgBlip" {
+        return frame_draws(frame)
+            && attr(scopes, event, "r:embed")
+                .and_then(|id| rels.get(&id))
+                .is_some_and(|part| package.picture_drawable(part));
+    }
+    let Some(namespace) = scopes.namespace(event.name().as_ref()) else {
+        return false;
+    };
+    if matches!(namespace, "a" | "am3d") && local == "blip" {
+        return frame_draws(frame)
+            && attr(scopes, event, "r:embed")
+                .and_then(|id| rels.get(&id))
+                .is_some_and(|part| package.picture_drawable(part));
+    }
+    if namespace == "a" && matches!(local, "solidFill" | "gradFill") {
+        return frame_draws(frame);
+    }
+    if namespace == "a" && local == "grpFill" {
+        return frame_draws(frame)
+            && (context
+                .group_fill
+                .as_ref()
+                .is_some_and(|fill| !matches!(fill, Fill::None))
+                || context
+                    .group_picture
+                    .is_some_and(|picture| picture_fill_drawable(package, picture)));
+    }
+    if namespace == "a" && matches!(local, "fillRef" | "lnRef" | "effectRef" | "fontRef") {
+        return attr(scopes, event, "idx").is_none_or(|value| value.trim() != "0");
+    }
+    let (chart, diagram) = match (namespace, local) {
+        ("c" | "cx", "chart") => (rel_id(scopes, event), None),
+        ("dgm", "relIds") => (None, attr(scopes, event, "r:dm")),
+        _ => (None, None),
+    };
+    understood_element(
+        Some(namespace),
+        local,
+        package,
+        rels,
+        context,
+        faces,
+        frame,
+        chart.as_deref(),
+        diagram.as_deref(),
+    )
+}
+
+/// Whether the element `(namespace, local)` with its relationship ids is content the engine
+/// understands for choosing an alternate branch, shared by the streaming and tree readers.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one element's namespace, ids and reading context"
+)]
+fn understood_element(
+    namespace: Option<&str>,
+    local: &str,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    frame: Option<page::Frame>,
+    chart: Option<&str>,
+    diagram: Option<&str>,
+) -> bool {
+    if !frame_draws(frame) {
+        return false;
+    }
+    match (namespace, local) {
+        (Some("c" | "cx"), "chart") => super::chart::drawable(
+            package,
+            super::graphic::resolved(rels, chart),
+            context,
+            frame,
+            faces,
+        ),
+        (Some("dgm"), "relIds") => super::diagram::drawable(
+            package,
+            super::graphic::resolved(rels, diagram),
+            context,
+            frame,
+            faces,
+        ),
+        _ => false,
+    }
 }
 
 /// Note one anchor element, read in the namespace `scopes` states for it, by the rule
 /// [`crate::names`] states.
+#[expect(clippy::too_many_lines, reason = "one reader over the anchor elements")]
 fn anchor_element(
     scopes: &Scopes,
     event: &BytesStart<'_>,
@@ -4321,6 +5999,12 @@ fn anchor_element(
     in_from: &mut bool,
     in_to: &mut bool,
 ) {
+    if event.local_name().as_ref() == "svgBlip" {
+        if let (Some(anchor), Some(embed)) = (anchor.as_mut(), attr(scopes, event, "r:embed")) {
+            anchor.svg_embed = Some(embed);
+        }
+        return;
+    }
     let Some(namespace) = scopes.namespace(event.name().as_ref()) else {
         return;
     };
@@ -4338,6 +6022,20 @@ fn anchor_element(
         "rowOff" if in_ns("xdr") => *field = Some(AnchorField::RowOff),
         "cx" if in_ns("xdr") => *field = Some(AnchorField::Width),
         "cy" if in_ns("xdr") => *field = Some(AnchorField::Height),
+        "ext" if in_ns("xdr") => {
+            if let Some(anchor) = anchor.as_mut() {
+                if let Some(cx) =
+                    attr(scopes, event, "cx").and_then(|value| value.trim().parse().ok())
+                {
+                    anchor.set(AnchorField::Width, cx, false, false);
+                }
+                if let Some(cy) =
+                    attr(scopes, event, "cy").and_then(|value| value.trim().parse().ok())
+                {
+                    anchor.set(AnchorField::Height, cy, false, false);
+                }
+            }
+        }
         "pos" if in_ns("xdr") => {
             if let Some(anchor) = anchor.as_mut() {
                 if let Some(x) =
@@ -4373,8 +6071,22 @@ fn anchor_element(
                 anchor.embed = Some(embed);
             }
         }
+        "blip" if in_ns("am3d") => {
+            if let (Some(anchor), Some(poster)) = (anchor.as_mut(), attr(scopes, event, "r:embed"))
+            {
+                anchor.poster = Some(poster);
+            }
+        }
         "chart" if in_ns("c") => {
             if let Some(anchor) = anchor.as_mut()
+                && let Some(id) = rel_id(scopes, event)
+            {
+                anchor.chart = Some(id);
+            }
+        }
+        "chart" if in_ns("cx") => {
+            if let Some(anchor) = anchor.as_mut()
+                && anchor.chart.is_none()
                 && let Some(id) = rel_id(scopes, event)
             {
                 anchor.chart = Some(id);
@@ -4385,6 +6097,46 @@ fn anchor_element(
                 && let Some(id) = attr(scopes, event, "r:dm")
             {
                 anchor.diagram = Some(id);
+            }
+        }
+        "model3d" if in_ns("am3d") => {
+            if let Some(anchor) = anchor.as_mut() {
+                anchor.model = true;
+                anchor.model_part = attr(scopes, event, "r:embed");
+            }
+        }
+        "ink" if in_ns("aink") || in_ns("o") => {
+            if let Some(anchor) = anchor.as_mut() {
+                anchor.ink = true;
+                anchor.ink_part = attr(scopes, event, "r:embed").or_else(|| rel_id(scopes, event));
+            }
+        }
+        "contentPart" if in_ns("p") => {
+            if let Some(anchor) = anchor.as_mut() {
+                anchor.ink = true;
+                anchor.ink_part = rel_id(scopes, event);
+            }
+        }
+        "media" if in_ns("p14") => {
+            if let Some(anchor) = anchor.as_mut() {
+                anchor.media_frame = true;
+                anchor.media_part = attr(scopes, event, "r:embed");
+            }
+        }
+        "oleObj" if in_ns("p") => {
+            if let Some(anchor) = anchor.as_mut() {
+                anchor.object = rel_id(scopes, event);
+                anchor.object_kind = attr(scopes, event, "progId")
+                    .map(|kind| kind.trim().to_string())
+                    .filter(|kind| !kind.is_empty());
+            }
+        }
+        "OLEObject" if in_ns("o") => {
+            if let Some(anchor) = anchor.as_mut() {
+                anchor.object = rel_id(scopes, event);
+                anchor.object_kind = attr(scopes, event, "ProgID")
+                    .map(|kind| kind.trim().to_string())
+                    .filter(|kind| !kind.is_empty());
             }
         }
         "videoFile" | "audioFile" if in_ns("a") => {
@@ -4436,6 +6188,357 @@ impl Anchor {
     }
 }
 
+/// The frame an anchor's content is probed at: the one the page draws it at.
+trait AnchorFrames {
+    fn frame(&self, anchor: &Anchor) -> Option<page::Frame>;
+}
+
+/// Whether a probed frame has a positive, finite extent the page draws in.
+fn frame_draws(frame: Option<page::Frame>) -> bool {
+    frame.is_some_and(page::Frame::draws)
+}
+
+/// A worksheet's own column and row sizes and page scale, read just far enough to give an anchor
+/// the frame the sheet will draw it in before the sheet itself is parsed.
+struct SheetMetrics {
+    columns: Vec<ColumnSpan>,
+    rows: HashMap<u32, RowSpan>,
+    default_column_width: f64,
+    default_row_height: f64,
+    scale: f64,
+    column_offsets: std::cell::RefCell<Vec<f64>>,
+    row_offsets: std::cell::RefCell<Vec<f64>>,
+}
+
+impl Default for SheetMetrics {
+    fn default() -> Self {
+        Self {
+            columns: Vec::new(),
+            rows: HashMap::new(),
+            default_column_width: default_column_width(),
+            default_row_height: default_row_height(),
+            scale: 1.0,
+            column_offsets: std::cell::RefCell::new(vec![0.0]),
+            row_offsets: std::cell::RefCell::new(vec![0.0, 0.0]),
+        }
+    }
+}
+
+impl SheetMetrics {
+    /// The sizes and page scale the worksheet part `target` states.
+    fn read(package: &Package<'_>, target: &str) -> Self {
+        let mut metrics = Self::default();
+        let Some(xml) = package.part(target) else {
+            return metrics;
+        };
+        let mut settings = Settings::default();
+        let mut in_columns = false;
+        let mut data = false;
+        let mut row = 0_u32;
+        let mut reader = Reader::from_reader(xml);
+        let mut buffer = Vec::new();
+        let mut scopes = Scopes::new();
+        loop {
+            match step(&mut reader, &mut buffer) {
+                Step::Event(Event::Start(event)) => {
+                    if let Err(fault) = scopes.open(&event) {
+                        package.faulted(target, &fault);
+                        break;
+                    }
+                    metrics.read_element(
+                        &scopes,
+                        &event,
+                        &mut settings,
+                        &mut in_columns,
+                        &mut data,
+                        &mut row,
+                    );
+                }
+                Step::Event(Event::Empty(event)) => {
+                    if let Err(fault) = scopes.open(&event) {
+                        package.faulted(target, &fault);
+                        break;
+                    }
+                    metrics.read_element(
+                        &scopes,
+                        &event,
+                        &mut settings,
+                        &mut in_columns,
+                        &mut data,
+                        &mut row,
+                    );
+                    scopes.close();
+                }
+                Step::Event(Event::End(event)) => {
+                    if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
+                        && event.local_name().as_ref() == "cols"
+                    {
+                        in_columns = false;
+                    }
+                    scopes.close();
+                }
+                Step::Event(Event::Eof) | Step::Cut(_) | Step::LostChunk | Step::Malformed(_) => {
+                    break;
+                }
+                Step::Event(_) => {}
+            }
+            buffer.clear();
+        }
+        metrics.default_column_width = settings
+            .default_column_width
+            .unwrap_or_else(default_column_width);
+        metrics.default_row_height = settings
+            .default_row_height
+            .unwrap_or_else(default_row_height);
+        metrics.scale = settings.scale;
+        metrics
+    }
+
+    /// Read one worksheet element that states column or row geometry.
+    fn read_element(
+        &mut self,
+        scopes: &Scopes,
+        event: &BytesStart<'_>,
+        settings: &mut Settings,
+        in_columns: &mut bool,
+        data: &mut bool,
+        row: &mut u32,
+    ) {
+        settings.read(event, scopes);
+        if !stated(scopes, event.name().as_ref(), "spreadsheetml") {
+            return;
+        }
+        match event.local_name().as_ref() {
+            "cols" if !*data => *in_columns = true,
+            "col" if *in_columns && !*data => {
+                if let Some(span) = column_span(scopes, event) {
+                    self.columns.push(span);
+                }
+            }
+            "sheetData" => *data = true,
+            "row" => {
+                let (number, span) = row_span(scopes, event, *row);
+                *row = number;
+                self.rows.insert(number, span);
+            }
+            _ => {}
+        }
+    }
+
+    fn column_width(&self, column: u32) -> f64 {
+        let width = self
+            .columns
+            .iter()
+            .rev()
+            .find(|span| span.min <= column && column <= span.max)
+            .map_or(self.default_column_width, |span| {
+                if span.hidden {
+                    0.0
+                } else {
+                    span.width_pt.unwrap_or(self.default_column_width)
+                }
+            });
+        width.clamp(0.0, vocabulary().render.page_pt_max)
+    }
+
+    fn row_height(&self, row: u32) -> f64 {
+        let height = match self.rows.get(&row) {
+            Some(span) if span.hidden => 0.0,
+            Some(span) => span.height_pt.unwrap_or(self.default_row_height),
+            None => self.default_row_height,
+        };
+        height.clamp(0.0, vocabulary().render.page_pt_max)
+    }
+
+    fn column_offset(&self, column: u32) -> f64 {
+        let mut offsets = self.column_offsets.borrow_mut();
+        while offsets.len() <= column as usize {
+            let next = u32::try_from(offsets.len() - 1).unwrap_or(u32::MAX);
+            let last = *offsets.last().unwrap_or(&0.0);
+            offsets.push(last + self.column_width(next));
+        }
+        offsets.get(column as usize).copied().unwrap_or_default()
+    }
+
+    fn row_offset(&self, index: u32) -> f64 {
+        let mut offsets = self.row_offsets.borrow_mut();
+        while offsets.len() <= index as usize {
+            let next = u32::try_from(offsets.len()).unwrap_or(u32::MAX);
+            let last = *offsets.last().unwrap_or(&0.0);
+            let add = if next <= 1 {
+                0.0
+            } else {
+                self.row_height(next - 1)
+            };
+            offsets.push(last + add);
+        }
+        offsets.get(index as usize).copied().unwrap_or_default()
+    }
+
+    /// The frame `anchor` occupies in this sheet's own points, scaled as the sheet draws it.
+    fn computed_frame(&self, anchor: &Anchor) -> page::Frame {
+        let left = self.column_offset(anchor.first_column) + emu(anchor.column_off);
+        let top = self.row_offset(anchor.first_row + 1) + emu(anchor.row_off);
+        let (width, height) = match (anchor.last_column, anchor.last_row) {
+            (Some(last_column), Some(last_row)) => {
+                let right = self.column_offset(last_column) + emu(anchor.last_column_off);
+                let bottom = self.row_offset(last_row + 1) + emu(anchor.last_row_off);
+                ((right - left).max(0.0), (bottom - top).max(0.0))
+            }
+            _ => (anchor.width, anchor.height),
+        };
+        page::Frame {
+            x: super::shape::held(left * self.scale),
+            y: super::shape::held(top * self.scale),
+            width: super::shape::held(width * self.scale),
+            height: super::shape::held(height * self.scale),
+        }
+    }
+}
+
+impl AnchorFrames for SheetMetrics {
+    fn frame(&self, anchor: &Anchor) -> Option<page::Frame> {
+        Some(self.computed_frame(anchor))
+    }
+}
+
+/// The frame an anchor is drawn at on a laid-out sheet: the same band mapping, effective scale
+/// and page placement the band draws with, and none for an anchor no band holds.
+struct PageFrames<'a> {
+    sheet: &'a Worksheet,
+    columns: &'a [f64],
+    rows: &'a [f64],
+    areas: &'a [Area],
+    title_columns: &'a [Span],
+    title_rows: &'a [Span],
+    column_bands: Vec<Vec<Vec<Span>>>,
+    row_bands: Vec<Vec<Vec<Span>>>,
+    wrap_heights: &'a [f64],
+    scale: f64,
+    heading_width: f64,
+    heading_height: f64,
+}
+
+impl<'a> PageFrames<'a> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one sheet's layout: its offsets, areas, titles, scale and bands"
+    )]
+    fn new(
+        sheet: &'a Worksheet,
+        columns: &'a [f64],
+        rows: &'a [f64],
+        wrap_heights: &'a [f64],
+        areas: &'a [Area],
+        title_columns: &'a [Span],
+        title_rows: &'a [Span],
+        scale: f64,
+        across: f64,
+        down: f64,
+        honour_columns: bool,
+        honour_rows: bool,
+    ) -> Self {
+        let column_bands = areas
+            .iter()
+            .map(|area| column_bands(sheet, columns, &area.columns, across, honour_columns).0)
+            .collect();
+        let row_bands = areas
+            .iter()
+            .map(|area| row_bands(sheet, rows, &area.rows, down, honour_rows).0)
+            .collect();
+        let (heading_width, heading_height) = heading_bands(sheet);
+        Self {
+            sheet,
+            columns,
+            rows,
+            areas,
+            title_columns,
+            title_rows,
+            column_bands,
+            row_bands,
+            wrap_heights,
+            scale,
+            heading_width,
+            heading_height,
+        }
+    }
+
+    /// The frame `anchor` occupies on the page drawing `content_columns` and `content_rows`, when
+    /// that page holds it.
+    fn band_frame(
+        &self,
+        anchor: &Anchor,
+        content_columns: &[Span],
+        content_rows: &[Span],
+    ) -> Option<page::Frame> {
+        let mut page_columns = self.title_columns.to_vec();
+        page_columns.extend(content_columns.iter().copied());
+        let mut page_rows = self.title_rows.to_vec();
+        page_rows.extend(content_rows.iter().copied());
+        let column_axis = Axis::new(page_columns, 0, self.sheet.max_column, |column| {
+            self.sheet.column_width(column)
+        });
+        let row_axis = Axis::new(page_rows, 1, self.sheet.max_row, |row| {
+            self.wrap_heights
+                .get(row as usize)
+                .copied()
+                .unwrap_or_else(|| self.sheet.row_height(row))
+        });
+        if !column_axis.contains(anchor.first_column) || !row_axis.contains(anchor.first_row + 1) {
+            return None;
+        }
+        let (left, top, width, height) =
+            anchored_box_in(anchor, self.columns, self.rows, &column_axis, &row_axis);
+        let block_width = (column_axis.end() + self.heading_width) * self.scale;
+        let block_height = (row_axis.end() + self.heading_height) * self.scale;
+        let block_left = self.sheet.geometry.left
+            + if self.sheet.horizontal_centered {
+                (self.sheet.geometry.across() - block_width).max(0.0) / 2.0
+            } else {
+                0.0
+            };
+        let block_top = self.sheet.geometry.top
+            + if self.sheet.vertical_centered {
+                (self.sheet.geometry.down() - block_height).max(0.0) / 2.0
+            } else {
+                0.0
+            };
+        let content_left = block_left + self.heading_width * self.scale;
+        let content_top = block_top + self.heading_height * self.scale;
+        Some(page::Frame {
+            x: super::shape::held(content_left + left * self.scale),
+            y: super::shape::held(content_top + top * self.scale),
+            width: super::shape::held(width * self.scale),
+            height: super::shape::held(height * self.scale),
+        })
+    }
+}
+
+impl AnchorFrames for PageFrames<'_> {
+    fn frame(&self, anchor: &Anchor) -> Option<page::Frame> {
+        for index in 0..self.areas.len() {
+            let columns = &self.column_bands[index];
+            let rows = &self.row_bands[index];
+            let frame = match self.sheet.page_order {
+                PageOrder::DownThenOver => columns.iter().find_map(|content_columns| {
+                    rows.iter().find_map(|content_rows| {
+                        self.band_frame(anchor, content_columns, content_rows)
+                    })
+                }),
+                PageOrder::OverThenDown => rows.iter().find_map(|content_rows| {
+                    columns.iter().find_map(|content_columns| {
+                        self.band_frame(anchor, content_columns, content_rows)
+                    })
+                }),
+            };
+            if frame.is_some() {
+                return frame;
+            }
+        }
+        None
+    }
+}
+
 /// One anchor read from a drawing part's tree, with the shapes and pictures it holds.
 struct PlannedAnchor {
     anchor: Anchor,
@@ -4444,28 +6547,56 @@ struct PlannedAnchor {
 }
 
 /// Every anchor of a drawing part's tree, in document order, with its shape and picture children.
-fn planned_anchors(root: &Node) -> Vec<PlannedAnchor> {
+fn planned_anchors(
+    root: &Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+) -> Vec<PlannedAnchor> {
+    let context = context.over_rels(rels);
+    let mut choices = BranchChoices::default();
+    let mut groups = Vec::new();
+    resolve_branches(
+        root,
+        package,
+        rels,
+        &context,
+        faces,
+        metrics,
+        None,
+        &mut groups,
+        0,
+        &mut choices,
+    );
     let mut nodes = Vec::new();
-    collect_anchor_nodes(root, &mut nodes);
+    collect_anchor_nodes(root, &mut nodes, &choices, None);
     nodes
         .into_iter()
-        .map(|node| {
+        .map(|(node, fallback)| {
             let mut plans = Vec::new();
             let mut issues = Vec::new();
-            for child in &node.children {
+            let mut children = Vec::new();
+            selected_children(node, &choices, &mut children);
+            for child in children {
                 match child.name.as_str() {
                     "xdr:sp" | "xdr:cxnSp" => {
-                        plans.push(ChildPlan::Shape(Rc::new(shape_plan(child, &[]))));
+                        plans.push(ChildPlan::Shape(Rc::new(shape_plan(child, &[], &choices))));
                     }
-                    "xdr:pic" => plans.push(ChildPlan::Picture(Rc::new(picture_plan(child, &[])))),
+                    "xdr:pic" => plans.push(ChildPlan::Picture(Rc::new(picture_plan(
+                        child,
+                        &[],
+                        &choices,
+                    )))),
                     "xdr:grpSp" => {
-                        collect_group(child, &mut Vec::new(), 0, &mut plans, &mut issues);
+                        collect_group(child, &mut Vec::new(), 0, &mut plans, &mut issues, &choices);
                     }
                     _ => {}
                 }
             }
             PlannedAnchor {
-                anchor: read_anchor(node),
+                anchor: read_anchor(node, fallback, package, rels, &choices),
                 plans,
                 issues,
             }
@@ -4473,58 +6604,1226 @@ fn planned_anchors(root: &Node) -> Vec<PlannedAnchor> {
         .collect()
 }
 
-/// Every anchor element below `node`, in document order.
-fn collect_anchor_nodes<'a>(node: &'a Node, anchors: &mut Vec<&'a Node>) {
+/// The branch selected for each `mc:AlternateContent` reachable in the selected tree. The tree is
+/// immutable for the whole pass and the map is local to it, so a node's address is its identity.
+type BranchChoices<'a> = HashMap<*const Node, Option<&'a Node>>;
+
+/// Select every reachable `mc:AlternateContent` branch once, carrying the frame its anchor occupies.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one node, its context, frame, enclosing groups and resolved branches"
+)]
+fn resolve_branches<'a>(
+    node: &'a Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    frame: Option<page::Frame>,
+    groups: &mut Vec<Rc<Node>>,
+    group_depth: usize,
+    choices: &mut BranchChoices<'a>,
+) {
+    let frame = if is_anchor_name(&node.name) {
+        metrics.frame(&anchor_geometry(node))
+    } else {
+        frame
+    };
     for child in &node.children {
-        if matches!(
-            child.name.as_str(),
-            "xdr:twoCellAnchor" | "xdr:oneCellAnchor" | "xdr:absoluteAnchor"
-        ) {
-            anchors.push(child);
+        if child.name == "xdr:grpSpPr" {
+            continue;
+        }
+        let branch_frame = match child.name.as_str() {
+            "xdr:pic" => picture_frame(child, frame, groups),
+            "xdr:sp" | "xdr:cxnSp" => frame.map(|anchor| {
+                shape_box(
+                    (anchor.x, anchor.y, anchor.width, anchor.height),
+                    groups,
+                    child.child("xdr:spPr"),
+                )
+                .frame
+            }),
+            _ => frame,
+        };
+        if child.name == "mc:AlternateContent" {
+            let branch = resolve_choice(
+                child,
+                package,
+                rels,
+                context,
+                faces,
+                metrics,
+                branch_frame,
+                branch_frame,
+                groups,
+                group_depth,
+                choices,
+            );
+            if let Some(branch) = branch {
+                resolve_branches(
+                    branch,
+                    package,
+                    rels,
+                    context,
+                    faces,
+                    metrics,
+                    branch_frame,
+                    groups,
+                    group_depth,
+                    choices,
+                );
+            }
+        } else if child.name == "xdr:grpSp" {
+            resolve_group_branches(
+                child,
+                package,
+                rels,
+                context,
+                faces,
+                metrics,
+                branch_frame,
+                groups,
+                group_depth,
+                choices,
+            );
         } else {
-            collect_anchor_nodes(child, anchors);
+            resolve_branches(
+                child,
+                package,
+                rels,
+                context,
+                faces,
+                metrics,
+                branch_frame,
+                groups,
+                group_depth,
+                choices,
+            );
         }
     }
 }
 
-/// One anchor's cell range and extent, read from its tree.
-fn read_anchor(node: &Node) -> Anchor {
+/// Resolve a group's own properties and then the branches inside it, with the group's resolved
+/// transform in the enclosing group list.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one group, its context, frame, enclosing groups and resolved branches"
+)]
+fn resolve_group_branches<'a>(
+    child: &'a Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    branch_frame: Option<page::Frame>,
+    groups: &mut Vec<Rc<Node>>,
+    group_depth: usize,
+    choices: &mut BranchChoices<'a>,
+) {
+    let properties = child.child("xdr:grpSpPr");
+    let pushed = if let Some(properties) = properties {
+        resolve_branches(
+            properties,
+            package,
+            rels,
+            context,
+            faces,
+            metrics,
+            branch_frame,
+            groups,
+            group_depth,
+            choices,
+        );
+        groups.push(Rc::new(resolve_alternates(properties, choices)));
+        let (group_fill, group_picture) = probe_group_paint(groups, context, rels);
+        Some((group_fill, group_picture))
+    } else {
+        None
+    };
+    if let Some((group_fill, group_picture)) = &pushed {
+        let group_context = context.with_group_paint(group_fill.as_ref(), group_picture.as_ref());
+        resolve_branches(
+            child,
+            package,
+            rels,
+            &group_context,
+            faces,
+            metrics,
+            branch_frame,
+            groups,
+            group_depth + 1,
+            choices,
+        );
+    } else {
+        resolve_branches(
+            child,
+            package,
+            rels,
+            context,
+            faces,
+            metrics,
+            branch_frame,
+            groups,
+            group_depth + 1,
+            choices,
+        );
+    }
+    if properties.is_some() {
+        groups.pop();
+    }
+}
+
+/// The branch selected for `node`'s alternate, when it holds one.
+fn chosen<'a>(node: &'a Node, choices: &BranchChoices<'a>) -> Option<&'a Node> {
+    choices.get(&std::ptr::from_ref(node)).copied().flatten()
+}
+
+/// Every anchor element below `node`, in document order, with the fallback of a choice that wraps
+/// it.
+fn collect_anchor_nodes<'a>(
+    node: &'a Node,
+    anchors: &mut Vec<(&'a Node, Option<&'a Node>)>,
+    choices: &BranchChoices<'a>,
+    fallback: Option<&'a Node>,
+) {
+    for child in &node.children {
+        if child.name == "mc:AlternateContent" {
+            if let Some(branch) = chosen(child, choices) {
+                let branch_fallback = if branch.name == "mc:Choice" {
+                    child.child("mc:Fallback").or(fallback)
+                } else {
+                    fallback
+                };
+                collect_anchor_nodes(branch, anchors, choices, branch_fallback);
+            }
+        } else if is_anchor_name(&child.name) {
+            anchors.push((child, fallback));
+        } else {
+            collect_anchor_nodes(child, anchors, choices, fallback);
+        }
+    }
+}
+
+/// The children of `node` the engine reads, resolving each `mc:AlternateContent` to its chosen
+/// branch.
+fn selected_children<'a>(
+    node: &'a Node,
+    choices: &BranchChoices<'a>,
+    children: &mut Vec<&'a Node>,
+) {
+    for child in &node.children {
+        if child.name == "mc:AlternateContent" {
+            if let Some(branch) = chosen(child, choices) {
+                selected_children(branch, choices, children);
+            }
+        } else {
+            children.push(child);
+        }
+    }
+}
+
+/// A copy of `node` with each `mc:AlternateContent` replaced by the children of its chosen branch.
+fn resolve_alternates<'a>(node: &'a Node, choices: &BranchChoices<'a>) -> Node {
+    if !node.holds("mc:AlternateContent") {
+        return node.clone();
+    }
+    let mut children = Vec::new();
+    splice_alternates(node, choices, &mut children);
+    node.with_children(children)
+}
+
+/// Collect `node`'s children with each `mc:AlternateContent` spliced into its chosen branch's
+/// children, recursively.
+fn splice_alternates<'a>(node: &'a Node, choices: &BranchChoices<'a>, children: &mut Vec<Node>) {
+    for child in &node.children {
+        if child.name == "mc:AlternateContent" {
+            if let Some(branch) = chosen(child, choices) {
+                splice_alternates(branch, choices, children);
+            }
+        } else {
+            children.push(resolve_alternates(child, choices));
+        }
+    }
+}
+
+/// Whether `name` is a drawing anchor element.
+fn is_anchor_name(name: &str) -> bool {
+    matches!(
+        name,
+        "xdr:twoCellAnchor" | "xdr:oneCellAnchor" | "xdr:absoluteAnchor"
+    )
+}
+
+/// The geometry an anchor element states, without its content.
+fn anchor_geometry(node: &Node) -> Anchor {
     let mut anchor = Anchor::default();
-    if let Some(from) = node.child("xdr:from") {
-        read_anchor_part(&mut anchor, from, true);
+    read_geometry_children(node, &mut anchor);
+    anchor
+}
+
+/// The first `a:blip` an `mc:Fallback` states directly, never one inside a nested alternate.
+fn fallback_blip(fallback: Option<&Node>) -> Option<&Node> {
+    fn first(node: &Node) -> Option<&Node> {
+        for child in &node.children {
+            if child.name == "mc:AlternateContent" {
+                continue;
+            }
+            if child.name == "a:blip" {
+                return Some(child);
+            }
+            if let Some(blip) = first(child) {
+                return Some(blip);
+            }
+        }
+        None
     }
-    if let Some(to) = node.child("xdr:to") {
-        read_anchor_part(&mut anchor, to, false);
+    fallback.and_then(first)
+}
+
+/// Whether an `mc:Fallback` sibling names a still picture whose raster or SVG part decodes.
+fn fallback_still_drawable(
+    fallback: Option<&Node>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+) -> bool {
+    fallback_blip(fallback).is_some_and(|blip| blip_decodes(blip, package, rels))
+}
+
+/// Whether an anchor's picture states a decodable raster or SVG part.
+fn anchor_picture_draws(
+    anchor: &Anchor,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+) -> bool {
+    let drawable = |id: Option<&str>| {
+        id.and_then(|id| rels.get(id))
+            .is_some_and(|part| package.picture_drawable(part))
+    };
+    drawable(anchor.embed.as_deref()) || drawable(anchor.svg_embed.as_deref())
+}
+
+/// Put a fallback still picture on the anchor when its own still cannot be decoded.
+fn apply_fallback_still(
+    anchor: &mut Anchor,
+    fallback: Option<&Node>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+) {
+    if anchor_picture_draws(anchor, package, rels) {
+        return;
     }
-    if let Some(pos) = node.child("xdr:pos") {
-        if let Some(x) = pos
-            .attribute("x")
-            .and_then(|value| value.trim().parse().ok())
-        {
-            anchor.set(AnchorField::ColumnOff, x, true, false);
+    let Some(blip) = fallback_blip(fallback) else {
+        return;
+    };
+    let embed = blip.attribute("r:embed").map(str::to_string);
+    let svg = svg_blip_id(blip);
+    if embed.is_some() || svg.is_some() {
+        anchor.embed = embed;
+        anchor.svg_embed = svg;
+    }
+}
+
+/// The first `mc:Choice` whose content the engine understands in its frame, the `mc:Fallback`
+/// beside it, or the last choice when there is neither.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one alternate, its context, frames, groups and resolved branches"
+)]
+fn resolve_choice<'a>(
+    node: &'a Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    frame: Option<page::Frame>,
+    enclosing_frame: Option<page::Frame>,
+    groups: &[Rc<Node>],
+    group_depth: usize,
+    choices: &mut BranchChoices<'a>,
+) -> Option<&'a Node> {
+    let ptr = std::ptr::from_ref(node);
+    if let Some(branch) = choices.get(&ptr).copied() {
+        return branch;
+    }
+    let fallback = node.child("mc:Fallback");
+    let branch = super::frame::chosen_branch(node, package, |choice| {
+        understood_content(
+            choice,
+            fallback,
+            package,
+            rels,
+            context,
+            faces,
+            metrics,
+            frame,
+            enclosing_frame,
+            groups,
+            group_depth,
+            branch_own_still(choice, package, rels),
+            false,
+            choices,
+        )
+    });
+    choices.insert(ptr, branch);
+    branch
+}
+
+/// Whether a style reference element names a style a shape can draw.
+fn reference_draws(node: &Node) -> bool {
+    node.attribute("idx")
+        .is_none_or(|value| value.trim() != "0")
+}
+
+/// Whether `namespace:local` names a still picture source or an embedded object.
+fn still_markup_element(namespace: Option<&str>, local: &str) -> bool {
+    super::frame::still_markup_named(namespace, local).is_some()
+        || matches!(
+            (namespace, local),
+            (Some("p"), "oleObj") | (Some("o"), "OLEObject")
+        )
+}
+
+/// Whether `node` names a still picture source or an embedded object.
+fn still_markup_node(node: &Node) -> bool {
+    super::frame::still_markup_kind(&node.name).is_some()
+        || matches!(node.name.as_str(), "p:oleObj" | "o:OLEObject")
+}
+
+/// The first still markup node in the chosen branch below `node`, and whether an alternate chose it.
+fn chosen_still_markup<'a>(
+    node: &'a Node,
+    choices: &BranchChoices<'a>,
+) -> Option<(&'a Node, bool)> {
+    if node.name == "mc:AlternateContent" {
+        let branch = chosen(node, choices)?;
+        return chosen_still_markup(branch, choices).map(|(still, _)| (still, true));
+    }
+    if still_markup_node(node) {
+        return Some((node, false));
+    }
+    node.children
+        .iter()
+        .find_map(|child| chosen_still_markup(child, choices))
+}
+
+/// Whether a branch holds a decodable still picture of its own.
+fn branch_own_still(node: &Node, package: &Package<'_>, rels: &BTreeMap<String, String>) -> bool {
+    node.children.iter().any(|child| {
+        if child.name == "mc:AlternateContent" {
+            return false;
         }
-        if let Some(y) = pos
-            .attribute("y")
-            .and_then(|value| value.trim().parse().ok())
+        if matches!(child.name.as_str(), "a:blip" | "am3d:blip") {
+            blip_decodes(child, package, rels)
+        } else {
+            branch_own_still(child, package, rels)
+        }
+    })
+}
+
+/// Whether an element is content the engine understands for choosing an alternate branch.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one node, its branch fallback, context, frames, groups and resolved branches"
+)]
+fn understood_content<'a>(
+    node: &'a Node,
+    fallback: Option<&'a Node>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    frame: Option<page::Frame>,
+    enclosing_frame: Option<page::Frame>,
+    groups: &[Rc<Node>],
+    group_depth: usize,
+    own_still: bool,
+    drawing: bool,
+    choices: &mut BranchChoices<'a>,
+) -> bool {
+    if group_depth > vocabulary().render.shape_group_depth_max {
+        return false;
+    }
+    if node.name == "mc:AlternateContent" {
+        return resolve_choice(
+            node,
+            package,
+            rels,
+            context,
+            faces,
+            metrics,
+            frame,
+            enclosing_frame,
+            groups,
+            group_depth,
+            choices,
+        )
+        .is_some_and(|branch| {
+            // The chosen branch is final: it has no sibling fallback left to fall through to,
+            // so a still it names counts even when the branch is being tested for drawing.
+            understood_content(
+                branch,
+                None,
+                package,
+                rels,
+                context,
+                faces,
+                metrics,
+                frame,
+                enclosing_frame,
+                groups,
+                group_depth,
+                branch_own_still(branch, package, rels),
+                false,
+                choices,
+            )
+        });
+    }
+    let frame = if is_anchor_name(&node.name) {
+        metrics.frame(&anchor_geometry(node))
+    } else {
+        frame
+    };
+    let (namespace, local) = node
+        .name
+        .split_once(':')
+        .map_or((None, node.name.as_str()), |(namespace, local)| {
+            (Some(namespace), local)
+        });
+    if matches!(namespace, Some("a" | "am3d")) && local == "blip" {
+        return frame_draws(frame) && blip_decodes(node, package, rels);
+    }
+    if local == "svgBlip" {
+        return frame_draws(frame)
+            && node
+                .attribute("r:embed")
+                .and_then(|id| rels.get(id))
+                .is_some_and(|part| package.picture_drawable(part));
+    }
+    if namespace == Some("a") && matches!(local, "solidFill" | "gradFill") {
+        return frame_draws(frame);
+    }
+    if namespace == Some("a") && local == "grpFill" {
+        return frame_draws(frame)
+            && (context
+                .group_fill
+                .as_ref()
+                .is_some_and(|fill| !matches!(fill, Fill::None))
+                || context
+                    .group_picture
+                    .is_some_and(|picture| picture_fill_drawable(package, picture)));
+    }
+    if namespace == Some("a") && matches!(local, "fillRef" | "lnRef" | "effectRef" | "fontRef") {
+        return reference_draws(node);
+    }
+    let (chart, diagram) = match (namespace, local) {
+        (Some("c" | "cx"), "chart") => (node.attribute("r:id"), None),
+        (Some("dgm"), "relIds") => (None, node.attribute("r:dm")),
+        _ => (None, None),
+    };
+    let still_markup = still_markup_element(namespace, local);
+    if still_markup {
+        if !frame_draws(frame) {
+            return false;
+        }
+        let mark = package.refused_mark();
+        let fallback_draws = fallback.is_some_and(|fallback| {
+            understood_content(
+                fallback,
+                None,
+                package,
+                rels,
+                context,
+                faces,
+                metrics,
+                enclosing_frame,
+                enclosing_frame,
+                groups,
+                group_depth,
+                branch_own_still(fallback, package, rels),
+                true,
+                choices,
+            )
+        });
+        package.refused_restore(mark);
+        let fallback_picture = fallback_still_drawable(fallback, package, rels);
+        if own_still || fallback_picture {
+            return true;
+        }
+        return !drawing && !fallback_draws;
+    }
+    if namespace == Some("xdr") && matches!(local, "sp" | "cxnSp") {
+        return shape_node_draws(
+            node,
+            frame,
+            groups,
+            package,
+            rels,
+            context,
+            faces,
+            metrics,
+            group_depth,
+            choices,
+        );
+    }
+    if namespace == Some("xdr") && local == "pic" {
+        let Some((boxed, blip_fill)) = resolved_picture_parts(
+            node,
+            frame,
+            groups,
+            package,
+            rels,
+            context,
+            faces,
+            metrics,
+            group_depth,
+            choices,
+        ) else {
+            return false;
+        };
+        if blip_fill
+            .as_ref()
+            .and_then(|fill| fill.find("a:blip"))
+            .is_some_and(|blip| blip_draws(blip, Some(boxed), package, rels))
         {
-            anchor.set(AnchorField::RowOff, y, true, false);
+            return true;
+        }
+        return node.children.iter().any(|child| {
+            chosen_still_markup(child, choices).is_some_and(|(still, nested)| {
+                understood_content(
+                    still,
+                    if nested { None } else { fallback },
+                    package,
+                    rels,
+                    context,
+                    faces,
+                    metrics,
+                    Some(boxed),
+                    enclosing_frame,
+                    groups,
+                    group_depth,
+                    own_still,
+                    drawing && !nested,
+                    choices,
+                )
+            })
+        });
+    }
+    if namespace == Some("xdr") && local == "grpSp" {
+        if group_depth >= vocabulary().render.shape_group_depth_max {
+            return false;
+        }
+        let mut nested = groups.to_vec();
+        let properties = node.child("xdr:grpSpPr").map(|properties| {
+            resolve_node_branches(
+                properties,
+                frame,
+                groups,
+                package,
+                rels,
+                context,
+                faces,
+                metrics,
+                group_depth,
+                choices,
+            );
+            Rc::new(resolve_alternates(properties, choices))
+        });
+        let group_frame = frame.map(|base| {
+            shape_box(
+                (base.x, base.y, base.width, base.height),
+                groups,
+                properties.as_deref(),
+            )
+            .frame
+        });
+        if properties
+            .as_ref()
+            .is_some_and(|properties| node_blip_draws(properties, group_frame, package, rels))
+        {
+            return true;
+        }
+        if let Some(properties) = properties {
+            nested.push(properties);
+        }
+        let (group_fill, group_picture) = probe_group_paint(&nested, context, rels);
+        let group_context = context.with_group_paint(group_fill.as_ref(), group_picture.as_ref());
+        return node.children.iter().any(|child| {
+            if child.name == "xdr:grpSpPr" {
+                return false;
+            }
+            understood_content(
+                child,
+                fallback,
+                package,
+                rels,
+                &group_context,
+                faces,
+                metrics,
+                frame,
+                enclosing_frame,
+                &nested,
+                group_depth + 1,
+                own_still,
+                drawing,
+                choices,
+            )
+        });
+    }
+    if understood_element(
+        namespace, local, package, rels, context, faces, frame, chart, diagram,
+    ) {
+        return true;
+    }
+    node.children.iter().any(|child| {
+        understood_content(
+            child,
+            fallback,
+            package,
+            rels,
+            context,
+            faces,
+            metrics,
+            frame,
+            enclosing_frame,
+            groups,
+            group_depth,
+            own_still,
+            drawing,
+            choices,
+        )
+    })
+}
+
+/// Resolve every nested alternate below `node` with its frame, groups and branch choices.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one node, its context, frame, enclosing groups and resolved branches"
+)]
+fn resolve_node_branches<'a>(
+    node: &'a Node,
+    frame: Option<page::Frame>,
+    groups: &[Rc<Node>],
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    group_depth: usize,
+    choices: &mut BranchChoices<'a>,
+) {
+    let mut groups = groups.to_vec();
+    resolve_branches(
+        node,
+        package,
+        rels,
+        context,
+        faces,
+        metrics,
+        frame,
+        &mut groups,
+        group_depth,
+        choices,
+    );
+}
+
+/// A picture's group-resolved frame and its resolved `xdr:blipFill`, when the frame draws.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one picture, its context, frame, enclosing groups and resolved branches"
+)]
+fn resolved_picture_parts<'a>(
+    node: &'a Node,
+    frame: Option<page::Frame>,
+    groups: &[Rc<Node>],
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    group_depth: usize,
+    choices: &mut BranchChoices<'a>,
+) -> Option<(page::Frame, Option<Node>)> {
+    let raw_properties = node.child("xdr:spPr");
+    let provisional = picture_frame_of(raw_properties, frame, groups);
+    resolve_node_branches(
+        node,
+        provisional,
+        groups,
+        package,
+        rels,
+        context,
+        faces,
+        metrics,
+        group_depth,
+        choices,
+    );
+    let properties = raw_properties.map(|properties| resolve_alternates(properties, choices));
+    let blip_fill = node
+        .child("xdr:blipFill")
+        .map(|fill| resolve_alternates(fill, choices));
+    let boxed = picture_frame_of(properties.as_ref(), frame, groups)?;
+    boxed.draws().then_some((boxed, blip_fill))
+}
+
+/// Whether a spreadsheet shape draws at its group-resolved frame with paint, text or a picture.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one shape, its context, frame, enclosing groups and resolved branches"
+)]
+fn shape_node_draws<'a>(
+    node: &'a Node,
+    frame: Option<page::Frame>,
+    groups: &[Rc<Node>],
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    group_depth: usize,
+    choices: &mut BranchChoices<'a>,
+) -> bool {
+    let Some(anchor) = frame else {
+        return false;
+    };
+    let raw_properties = node.child("xdr:spPr");
+    let provisional = shape_box(
+        (anchor.x, anchor.y, anchor.width, anchor.height),
+        groups,
+        raw_properties,
+    )
+    .frame;
+    resolve_node_branches(
+        node,
+        Some(provisional),
+        groups,
+        package,
+        rels,
+        context,
+        faces,
+        metrics,
+        group_depth,
+        choices,
+    );
+    let properties = raw_properties.map(|properties| resolve_alternates(properties, choices));
+    let style = node
+        .child("xdr:style")
+        .map(|style| resolve_alternates(style, choices));
+    let ShapeBox { frame, .. } = shape_box(
+        (anchor.x, anchor.y, anchor.width, anchor.height),
+        groups,
+        properties.as_ref(),
+    );
+    if !frame.draws() {
+        return false;
+    }
+    let mut painted = paint::read(properties.as_ref(), style.as_ref(), frame, context);
+    if painted.paint.draws_path() {
+        return true;
+    }
+    if node.child("xdr:txBody").is_some_and(has_text) {
+        return true;
+    }
+    let picture = painted.picture.take();
+    picture.is_some_and(|picture| picture_fill_drawable(package, &picture))
+}
+
+/// Whether a picture fill's raster or SVG part decodes.
+fn picture_fill_drawable(package: &Package<'_>, picture: &paint::PictureFill) -> bool {
+    [picture.part.as_deref(), picture.svg_part.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|part| package.picture_drawable(part))
+}
+
+/// The frame a spreadsheet picture occupies in its enclosing groups.
+fn picture_frame(
+    node: &Node,
+    frame: Option<page::Frame>,
+    groups: &[Rc<Node>],
+) -> Option<page::Frame> {
+    picture_frame_of(node.child("xdr:spPr"), frame, groups)
+}
+
+/// The frame a picture with `properties` occupies in its enclosing groups.
+fn picture_frame_of(
+    properties: Option<&Node>,
+    frame: Option<page::Frame>,
+    groups: &[Rc<Node>],
+) -> Option<page::Frame> {
+    let anchor = frame?;
+    if groups.is_empty() {
+        return Some(anchor);
+    }
+    Some(
+        shape_box(
+            (anchor.x, anchor.y, anchor.width, anchor.height),
+            groups,
+            properties,
+        )
+        .frame,
+    )
+}
+
+/// Whether the building stack holds an open element with `name`.
+fn building_stack_has(state: &AnchorState, name: &str) -> bool {
+    state
+        .building
+        .as_ref()
+        .is_some_and(|building| building.stack.iter().any(|node| node.name == name))
+}
+
+/// The frame the streaming picture root being built occupies in its groups.
+fn building_picture_frame(state: &AnchorState, metrics: &dyn AnchorFrames) -> Option<page::Frame> {
+    let frame = state
+        .anchor
+        .as_ref()
+        .and_then(|anchor| metrics.frame(anchor));
+    let picture = state.building.as_ref()?;
+    let properties = picture.properties.as_ref().or_else(|| {
+        picture
+            .stack
+            .first()
+            .and_then(|node| node.child("xdr:spPr"))
+    });
+    picture_frame_of(properties, frame, &state.resolved_groups)
+}
+
+/// The frame the streaming shape root being built occupies in its groups.
+fn building_shape_frame(state: &AnchorState, metrics: &dyn AnchorFrames) -> Option<page::Frame> {
+    let anchor = state
+        .anchor
+        .as_ref()
+        .and_then(|anchor| metrics.frame(anchor))?;
+    let shape = state.building.as_ref()?;
+    let properties = shape
+        .properties
+        .as_ref()
+        .or_else(|| shape.stack.first().and_then(|node| node.child("xdr:spPr")));
+    Some(
+        shape_box(
+            (anchor.x, anchor.y, anchor.width, anchor.height),
+            &state.resolved_groups,
+            properties,
+        )
+        .frame,
+    )
+}
+
+/// Whether a spreadsheet picture draws at its group-resolved frame with a decodable picture.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one picture, its context, frame, enclosing groups and resolved branches"
+)]
+fn picture_node_draws<'a>(
+    node: &'a Node,
+    frame: Option<page::Frame>,
+    groups: &[Rc<Node>],
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    context: &paint::Context<'_>,
+    faces: &Faces,
+    metrics: &dyn AnchorFrames,
+    group_depth: usize,
+    choices: &mut BranchChoices<'a>,
+) -> bool {
+    let Some((frame, blip_fill)) = resolved_picture_parts(
+        node,
+        frame,
+        groups,
+        package,
+        rels,
+        context,
+        faces,
+        metrics,
+        group_depth,
+        choices,
+    ) else {
+        return false;
+    };
+    blip_fill
+        .as_ref()
+        .and_then(|fill| fill.find("a:blip"))
+        .is_some_and(|blip| blip_draws(blip, Some(frame), package, rels))
+}
+
+/// Whether a blip's raster or SVG part decodes.
+fn blip_decodes(blip: &Node, package: &Package<'_>, rels: &BTreeMap<String, String>) -> bool {
+    let drawable = |part: &str| package.picture_drawable(part);
+    blip.attribute("r:embed")
+        .and_then(|id| rels.get(id))
+        .is_some_and(|part| drawable(part))
+        || paint::svg_part_of(blip, rels).is_some_and(|part| drawable(&part))
+}
+
+/// Whether a blip's raster or SVG part decodes at a frame the page draws.
+fn blip_draws(
+    blip: &Node,
+    frame: Option<page::Frame>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+) -> bool {
+    frame_draws(frame) && blip_decodes(blip, package, rels)
+}
+
+/// Whether any blip below `node` decodes at a frame the page draws.
+fn node_blip_draws(
+    node: &Node,
+    frame: Option<page::Frame>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+) -> bool {
+    if matches!(node.name.as_str(), "a:blip" | "am3d:blip") {
+        return blip_draws(node, frame, package, rels);
+    }
+    node.children
+        .iter()
+        .any(|child| node_blip_draws(child, frame, package, rels))
+}
+
+/// The fill and picture a shape inherits from its enclosing groups, outermost first.
+fn group_paint(
+    groups: &[Rc<Node>],
+    context: &paint::Context<'_>,
+) -> (Option<Fill>, Option<paint::PictureFill>) {
+    let mut group_fill = None;
+    let mut group_picture = None;
+    for group in groups {
+        let group = group.as_ref();
+        let mut own_picture = None;
+        let fill = super::shape::fill_child(group).map(|element| {
+            let read_context =
+                context.with_group_paint(group_fill.as_ref(), group_picture.as_ref());
+            let mut issues = Vec::new();
+            let read = paint::fill_element(element, &read_context, &mut issues);
+            own_picture = read.picture;
+            read.fill
+        });
+        if let Some(fill) = fill {
+            group_picture = own_picture;
+            group_fill = Some(fill);
         }
     }
-    if let Some(ext) = node.child("xdr:ext") {
-        if let Some(cx) = ext
-            .attribute("cx")
-            .and_then(|value| value.trim().parse().ok())
-        {
-            anchor.set(AnchorField::Width, cx, false, false);
+    (group_fill, group_picture)
+}
+
+/// The fill and picture a probe inherits from its enclosing groups.
+fn probe_group_paint(
+    groups: &[Rc<Node>],
+    context: &paint::Context<'_>,
+    rels: &BTreeMap<String, String>,
+) -> (Option<Fill>, Option<paint::PictureFill>) {
+    let base = context.over_rels(rels);
+    group_paint(groups, &base)
+}
+
+/// Read the geometry fields directly below `node` into `anchor`.
+fn read_geometry_children(node: &Node, anchor: &mut Anchor) {
+    let children: Vec<&Node> = node.children.iter().collect();
+    read_geometry_nodes(&children, anchor);
+}
+
+/// Read the geometry fields of `children` into `anchor`.
+fn read_geometry_nodes(children: &[&Node], anchor: &mut Anchor) {
+    let value = |child: &Node, name: &str| {
+        child
+            .attribute(name)
+            .and_then(|value| value.trim().parse::<i64>().ok())
+    };
+    for child in children {
+        match child.name.as_str() {
+            "xdr:from" => read_anchor_part(anchor, child, true),
+            "xdr:to" => read_anchor_part(anchor, child, false),
+            "xdr:pos" => {
+                if let Some(x) = value(child, "x") {
+                    anchor.set(AnchorField::ColumnOff, x, true, false);
+                }
+                if let Some(y) = value(child, "y") {
+                    anchor.set(AnchorField::RowOff, y, true, false);
+                }
+            }
+            "xdr:ext" => {
+                if let Some(cx) = value(child, "cx") {
+                    anchor.set(AnchorField::Width, cx, false, false);
+                }
+                if let Some(cy) = value(child, "cy") {
+                    anchor.set(AnchorField::Height, cy, false, false);
+                }
+            }
+            _ => {}
         }
-        if let Some(cy) = ext
-            .attribute("cy")
-            .and_then(|value| value.trim().parse().ok())
-        {
-            anchor.set(AnchorField::Height, cy, false, false);
-        }
+    }
+}
+
+/// One anchor's cell range, extent and content, read from its tree, including a part inside an
+/// understood `mc:AlternateContent` branch.
+fn read_anchor<'a>(
+    node: &'a Node,
+    fallback: Option<&'a Node>,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    choices: &BranchChoices<'a>,
+) -> Anchor {
+    let mut children = Vec::new();
+    selected_children(node, choices, &mut children);
+    let mut anchor = Anchor::default();
+    read_geometry_nodes(&children, &mut anchor);
+    for child in &node.children {
+        read_anchor_content(child, package, rels, &mut anchor, choices);
+    }
+    if let Some(fallback) = fallback
+        && fallback_still_markup(node, choices)
+    {
+        apply_fallback_still(&mut anchor, Some(fallback), package, rels);
     }
     anchor
+}
+
+/// The relationship id an `svgBlip` below `node` names.
+fn svg_blip_id(node: &Node) -> Option<String> {
+    for child in &node.children {
+        if local_name(&child.name) == "svgBlip" {
+            return child.attribute("r:embed").map(str::to_string);
+        }
+        if let Some(found) = svg_blip_id(child) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Read the content one anchor element or its descendants state.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one reader over the anchor content elements"
+)]
+fn read_anchor_content<'a>(
+    node: &'a Node,
+    package: &Package<'_>,
+    rels: &BTreeMap<String, String>,
+    anchor: &mut Anchor,
+    choices: &BranchChoices<'a>,
+) {
+    if node.name == "mc:AlternateContent" {
+        let Some(branch) = chosen(node, choices) else {
+            return;
+        };
+        read_anchor_content(branch, package, rels, anchor, choices);
+        if branch.name == "mc:Choice" && fallback_still_markup(branch, choices) {
+            apply_fallback_still(anchor, node.child("mc:Fallback"), package, rels);
+        }
+        return;
+    }
+    match node.name.as_str() {
+        "xdr:cNvPr" => {
+            if anchor.shape_id.is_none()
+                && let Some(id) = node.attribute("id")
+            {
+                anchor.shape_id = id.trim().parse().ok();
+            }
+        }
+        "a:xfrm" => {
+            if let Some(value) = node.attribute("rot").and_then(parsed) {
+                anchor.rotation_deg = value / ROTATION_UNITS;
+            }
+        }
+        "a:blip" => {
+            if let Some(embed) = node.attribute("r:embed") {
+                anchor.embed = Some(embed.to_string());
+            }
+            if let Some(svg) = svg_blip_id(node) {
+                anchor.svg_embed = Some(svg);
+            }
+        }
+        "am3d:blip" => {
+            if let Some(poster) = node.attribute("r:embed") {
+                anchor.poster = Some(poster.to_string());
+            }
+            if let Some(svg) = svg_blip_id(node) {
+                anchor.svg_embed = Some(svg);
+            }
+        }
+        "c:chart" => {
+            if let Some(id) = node.attribute("r:id") {
+                anchor.chart = Some(id.to_string());
+            }
+        }
+        "cx:chart" => {
+            if anchor.chart.is_none()
+                && let Some(id) = node.attribute("r:id")
+            {
+                anchor.chart = Some(id.to_string());
+            }
+        }
+        "dgm:relIds" => {
+            if let Some(id) = node.attribute("r:dm") {
+                anchor.diagram = Some(id.to_string());
+            }
+        }
+        "am3d:model3d" => {
+            anchor.model = true;
+            anchor.model_part = node.attribute("r:embed").map(str::to_string);
+        }
+        "aink:ink" | "o:ink" => {
+            anchor.ink = true;
+            anchor.ink_part = node
+                .attribute("r:embed")
+                .or_else(|| node.attribute("r:id"))
+                .map(str::to_string);
+        }
+        "p:contentPart" => {
+            anchor.ink = true;
+            anchor.ink_part = node.attribute("r:id").map(str::to_string);
+        }
+        "p14:media" => {
+            anchor.media_frame = true;
+            anchor.media_part = node.attribute("r:embed").map(str::to_string);
+        }
+        "p:oleObj" => {
+            anchor.object = node.attribute("r:id").map(str::to_string);
+            anchor.object_kind = node
+                .attribute("progId")
+                .map(|kind| kind.trim().to_string())
+                .filter(|kind| !kind.is_empty());
+        }
+        "o:OLEObject" => {
+            anchor.object = node.attribute("r:id").map(str::to_string);
+            anchor.object_kind = node
+                .attribute("ProgID")
+                .map(|kind| kind.trim().to_string())
+                .filter(|kind| !kind.is_empty());
+        }
+        "a:videoFile" | "a:audioFile" => {
+            anchor.links = true;
+            if let Some(id) = node.attribute("r:link") {
+                anchor.linked = Some(id.to_string());
+            }
+        }
+        "a:graphicData" => anchor.uri = node.attribute("uri").map(str::to_string),
+        _ => {}
+    }
+    for child in &node.children {
+        read_anchor_content(child, package, rels, anchor, choices);
+    }
+}
+
+/// Whether a branch holds a model, ink or media markup or an embedded object whose fallback still
+/// the anchor reads, following only each nested alternate's chosen branch.
+fn fallback_still_markup(node: &Node, choices: &BranchChoices<'_>) -> bool {
+    if still_markup_node(node) {
+        return true;
+    }
+    node.children.iter().any(|child| {
+        if child.name == "mc:AlternateContent" {
+            chosen(child, choices).is_some_and(|branch| fallback_still_markup(branch, choices))
+        } else {
+            fallback_still_markup(child, choices)
+        }
+    })
 }
 
 /// One end of an anchor's cell range.
@@ -4541,10 +7840,14 @@ fn read_anchor_part(anchor: &mut Anchor, part: &Node, from: bool) {
 }
 
 /// One shape of a group, with the groups enclosing it.
-fn shape_plan(node: &Node, groups: &[Rc<Node>]) -> ShapePlan {
+fn shape_plan<'a>(node: &'a Node, groups: &[Rc<Node>], choices: &BranchChoices<'a>) -> ShapePlan {
     ShapePlan {
-        properties: node.child("xdr:spPr").cloned(),
-        style: node.child("xdr:style").cloned(),
+        properties: node
+            .child("xdr:spPr")
+            .map(|node| resolve_alternates(node, choices)),
+        style: node
+            .child("xdr:style")
+            .map(|node| resolve_alternates(node, choices)),
         groups: groups.to_vec(),
         text: node.child("xdr:txBody").is_some_and(has_text),
         alt: node
@@ -4556,10 +7859,18 @@ fn shape_plan(node: &Node, groups: &[Rc<Node>]) -> ShapePlan {
 }
 
 /// One picture of an anchor or group, with the groups enclosing it.
-fn picture_plan(node: &Node, groups: &[Rc<Node>]) -> PicturePlan {
+fn picture_plan<'a>(
+    node: &'a Node,
+    groups: &[Rc<Node>],
+    choices: &BranchChoices<'a>,
+) -> PicturePlan {
     PicturePlan {
-        properties: node.child("xdr:spPr").cloned(),
-        blip_fill: node.child("xdr:blipFill").cloned(),
+        properties: node
+            .child("xdr:spPr")
+            .map(|node| resolve_alternates(node, choices)),
+        blip_fill: node
+            .child("xdr:blipFill")
+            .map(|node| resolve_alternates(node, choices)),
         alt: node
             .child("xdr:nvPicPr")
             .and_then(|nv| nv.child("xdr:cNvPr"))
@@ -4570,28 +7881,39 @@ fn picture_plan(node: &Node, groups: &[Rc<Node>]) -> PicturePlan {
 }
 
 /// Collect the shapes and pictures a group holds, stopping at the vocabulary's group nesting bound.
-fn collect_group(
-    node: &Node,
+fn collect_group<'a>(
+    node: &'a Node,
     groups: &mut Vec<Rc<Node>>,
     depth: usize,
     plans: &mut Vec<ChildPlan>,
     issues: &mut Vec<UnshownKind>,
+    choices: &BranchChoices<'a>,
 ) {
     if depth >= vocabulary().render.shape_group_depth_max {
         issues.push(UnshownKind::Shape);
         return;
     }
-    let properties = node.child("xdr:grpSpPr").map(|node| Rc::new(node.clone()));
+    let properties = node
+        .child("xdr:grpSpPr")
+        .map(|node| Rc::new(resolve_alternates(node, choices)));
     if let Some(properties) = &properties {
         groups.push(Rc::clone(properties));
     }
-    for child in &node.children {
+    let mut children = Vec::new();
+    selected_children(node, choices, &mut children);
+    for child in children {
         match child.name.as_str() {
             "xdr:sp" | "xdr:cxnSp" => {
-                plans.push(ChildPlan::Shape(Rc::new(shape_plan(child, groups))));
+                plans.push(ChildPlan::Shape(Rc::new(shape_plan(
+                    child, groups, choices,
+                ))));
             }
-            "xdr:pic" => plans.push(ChildPlan::Picture(Rc::new(picture_plan(child, groups)))),
-            "xdr:grpSp" => collect_group(child, groups, depth + 1, plans, issues),
+            "xdr:pic" => plans.push(ChildPlan::Picture(Rc::new(picture_plan(
+                child, groups, choices,
+            )))),
+            "xdr:grpSp" => {
+                collect_group(child, groups, depth + 1, plans, issues, choices);
+            }
             _ => {}
         }
     }
@@ -4718,10 +8040,10 @@ pub(crate) fn render(
     // drawing or picture it is; and a sheet whose drawing part the package does not hold states no
     // frame at all, so the object it names is counted from its own part while the preview it places
     // is a part no anchor names — two parts, two losses.
-    // A chart a chart sheet draws is added to the skip set below, as the chart sheet is met: a hidden
-    // or truncated chart sheet's chart is therefore still counted, as the chart part it is.
-    let drawings = Drawings::read(&package);
-    let mut accounted: BTreeSet<String> = drawings.previews().map(str::to_string).collect();
+    // A chart sheet draws its chart on its page, which marks the chart part placed; only a chart a
+    // hidden or truncated chart sheet never draws is left to the census, as the chart part it is.
+    let drawings = Drawings::read(&package, faces);
+    let accounted: BTreeSet<String> = drawings.previews(&package).map(str::to_string).collect();
     for (index, entry) in workbook.sheets.iter().enumerate() {
         // The sheets past the bound are not laid out at all: a workbook naming a hundred thousand of
         // them would draw a page for each. The package's parts are still read for the objects they
@@ -4743,26 +8065,76 @@ pub(crate) fn render(
             break;
         }
         let target = sheet_part(&relationships, entry, index);
-        if entry.hidden.is_some() {
+        if sheet_hidden(entry) {
             laid.unshown.push(vocabulary().marks.format(
                 "render_sheet_hidden",
                 &[("name", &sentence_value(entry.name.clone()))],
             ));
             continue;
         }
-        if relationships.get(&entry.id).is_some_and(|relationship| {
+        let chart_sheet = relationships.get(&entry.id).is_some_and(|relationship| {
             relationship
                 .kind
                 .ends_with(crate::package::family::REL_CHARTSHEET)
-        }) {
-            // The chart sheet's own chart is its content: the chart sheet's line names it, so the
-            // chart part is not counted a second time.
-            accounted.extend(chart_sheet_charts(&package, &target));
-            laid.unshown.push(
-                UnshownKind::ChartSheet
-                    .drawn(1)
-                    .expect("the rendering marks a chart sheet it did not draw"),
-            );
+                || relationship.target.starts_with(XLSX_CHARTSHEETS_PREFIX)
+        });
+        if chart_sheet {
+            if laid.pages.len() >= bound {
+                complete = false;
+                break;
+            }
+            let root = package.tree(&target);
+            let (canvas, unhonoured, scaling) =
+                chart_sheet_geometry(root.as_deref(), &mut laid.notes);
+            let mut page = Page::new(canvas.size.width, canvas.size.height);
+            if unhonoured > 0 {
+                page.add_unshown(UnshownKind::PrintOption, unhonoured);
+            }
+            if scaling {
+                page.note(vocabulary().marks.format(
+                    "render_chart_feature",
+                    &[(
+                        "feature",
+                        &vocabulary().render.chart_features.chart_sheet_scale,
+                    )],
+                ));
+            }
+            page.identity.source = Some(vocabulary().marks.format(
+                "render_sheet_source",
+                &[("name", &sentence_value(entry.name.clone())), ("n", "1")],
+            ));
+            let frame = page::Frame {
+                x: canvas.left,
+                y: canvas.top,
+                width: (canvas.size.width - canvas.left - canvas.right).max(0.0),
+                height: (canvas.size.height - canvas.top - canvas.bottom).max(0.0),
+            };
+            let context = paint::Context::plain(&drawings.theme, &drawings.map);
+            let charts = chart_sheet_charts(&package, &target);
+            if charts.is_empty() {
+                chart::draw(&package, &mut page, faces, frame, None, &context);
+            } else {
+                for chart in &charts {
+                    chart::draw(
+                        &package,
+                        &mut page,
+                        faces,
+                        frame,
+                        Some(chart.as_str()),
+                        &context,
+                    );
+                }
+            }
+            prints.push(PagePrint {
+                sheet_name: Rc::from(entry.name.as_str()),
+                canvas,
+                scale: 1.0,
+                header_footer: Rc::new(HeaderFooter::default()),
+                printed: printed_next,
+                first_sheet_page: true,
+            });
+            printed_next += 1;
+            laid.pages.push(page);
             continue;
         }
         let (print_areas, print_titles) =
@@ -4799,17 +8171,24 @@ pub(crate) fn render(
             continue;
         };
         sheet.comments = sheet_comments(&package, &target);
+        let refused_mark = package.refused_mark();
+        drawings.restore_refused(&package, &target);
+        let pages = laid.pages.len();
         let every_page = draw(
             &mut laid,
             &mut sheet,
             &styles,
             &package,
             &entry.name,
+            &target,
             faces,
             &drawings,
             &mut printed_next,
             &mut prints,
         );
+        if laid.pages.len() == pages {
+            package.refused_restore(refused_mark);
+        }
         cached = cached.saturating_add(sheet.cached);
         if !every_page {
             complete = false;
@@ -5057,6 +8436,7 @@ fn draw(
     styles: &Styles,
     package: &Package<'_>,
     name: &str,
+    target: &str,
     faces: &Faces,
     drawings: &Drawings<'_>,
     printed_next: &mut usize,
@@ -5093,11 +8473,27 @@ fn draw(
     let clipped_print_options = clipped_print_setup(sheet);
     let across = (sheet.geometry.across() / scale - heading_width - title_width).max(0.0);
     let down = (sheet.geometry.down() / scale - heading_height - title_height).max(0.0);
-    let placements = std::mem::take(&mut sheet.placements);
     let sheet_name: Rc<str> = Rc::from(name);
     let header_footer = Rc::new(std::mem::take(&mut sheet.header_footer));
     let honour_columns = !(sheet.fit_to_page && sheet.fit.0.unwrap_or(1) > 0);
     let honour_rows = !(sheet.fit_to_page && sheet.fit.1.unwrap_or(1) > 0);
+    let frames = PageFrames::new(
+        sheet,
+        &columns,
+        &rows,
+        &wrap.heights,
+        &areas,
+        &title_columns,
+        &title_rows,
+        scale,
+        across,
+        down,
+        honour_columns,
+        honour_rows,
+    );
+    let context = paint::Context::plain(&drawings.theme, &drawings.map);
+    let placements = sheet_frames(package, target, &context, faces, &frames);
+    drop(frames);
     let mut complete = true;
     let mut sheet_page = 0_usize;
     let mut printed = if sheet.use_first_page_number {
@@ -7098,8 +10494,11 @@ struct PictureSource<'a> {
     blip_fill: Option<&'a Node>,
     alt: Option<&'a str>,
     fallback: Option<&'a str>,
+    fallback_svg: Option<&'a str>,
     rotation_deg: Option<f64>,
     rels: Option<&'a BTreeMap<String, String>>,
+    /// Issues already read for the picture; `None` reads them from the shape, its fill and `lost`.
+    issues: Option<&'a [super::shape::Issue]>,
 }
 
 /// One cell's box on a band, in content coordinates.
@@ -7122,15 +10521,195 @@ impl Band<'_> {
         self.top_pt + content * self.sheet.scale
     }
 
-    /// An anchor's box in this page's content coordinates: both ends map through the page's axes,
-    /// so a drawing spanning an undrawn gap does not keep the gap's extent.
+    /// An anchor's box in this page's content coordinates.
     fn anchored_box(&self, anchor: &Anchor) -> (f64, f64, f64, f64) {
-        let (left, top, width, height) = box_of(anchor, self.full_columns, self.full_rows);
-        let x = self.columns.sheet_position(self.full_columns, left);
-        let y = self.rows.sheet_position(self.full_rows, top);
-        let right = self.columns.sheet_position(self.full_columns, left + width);
-        let bottom = self.rows.sheet_position(self.full_rows, top + height);
-        (x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+        anchored_box_in(
+            anchor,
+            self.full_columns,
+            self.full_rows,
+            self.columns,
+            self.rows,
+        )
+    }
+
+    /// An anchor's box as a page frame, the same way the picture-shape path maps it.
+    fn anchor_frame(&self, anchor: &Anchor) -> page::Frame {
+        let scale = self.sheet.scale;
+        let (left, top, width, height) = self.anchored_box(anchor);
+        page::Frame {
+            x: super::shape::held(self.x(left)),
+            y: super::shape::held(self.y(top)),
+            width: super::shape::held(width * scale),
+            height: super::shape::held(height * scale),
+        }
+    }
+
+    /// A shape plan's page frame, group placement and lost-property flag.
+    fn shape_plan_frame(
+        &self,
+        anchor: &Anchor,
+        plan: &ShapePlan,
+    ) -> (page::Frame, GroupPlacement, bool) {
+        let scale = self.sheet.scale;
+        let (left, top, width, height) = self.anchored_box(anchor);
+        let ShapeBox {
+            frame: boxed,
+            placement,
+            lost,
+        } = shape_box(
+            (left, top, width, height),
+            &plan.groups,
+            plan.properties.as_ref(),
+        );
+        let frame = page::Frame {
+            x: super::shape::held(self.x(boxed.x)),
+            y: super::shape::held(self.y(boxed.y)),
+            width: super::shape::held(boxed.width * scale),
+            height: super::shape::held(boxed.height * scale),
+        };
+        (frame, placement, lost)
+    }
+
+    /// A picture plan's page frame, group placement and lost-property flag.
+    fn picture_plan_frame(
+        &self,
+        anchor: &Anchor,
+        plan: &PicturePlan,
+    ) -> (page::Frame, GroupPlacement, bool) {
+        let scale = self.sheet.scale;
+        let (left, top, width, height) = self.anchored_box(anchor);
+        let (boxed, placement, lost) = if plan.groups.is_empty() {
+            (
+                page::Frame {
+                    x: super::shape::held(left),
+                    y: super::shape::held(top),
+                    width: super::shape::held(width),
+                    height: super::shape::held(height),
+                },
+                GroupPlacement::identity(),
+                false,
+            )
+        } else {
+            let ShapeBox {
+                frame,
+                placement,
+                lost,
+            } = shape_box(
+                (left, top, width, height),
+                &plan.groups,
+                plan.properties.as_ref(),
+            );
+            (frame, placement, lost)
+        };
+        let frame = page::Frame {
+            x: super::shape::held(self.x(boxed.x)),
+            y: super::shape::held(self.y(boxed.y)),
+            width: super::shape::held(boxed.width * scale),
+            height: super::shape::held(boxed.height * scale),
+        };
+        (frame, placement, lost)
+    }
+
+    /// The fill and picture a shape plan inherits from its enclosing groups, with their issues.
+    fn shape_group_paint(
+        &self,
+        plan: &ShapePlan,
+        rels: &BTreeMap<String, String>,
+    ) -> (
+        Option<Fill>,
+        Option<paint::PictureFill>,
+        Vec<super::shape::Issue>,
+    ) {
+        let base = paint::Context::with_rels(self.theme, self.map, rels);
+        let mut group_fill: Option<Fill> = None;
+        let mut group_picture: Option<paint::PictureFill> = None;
+        let mut group_issues = Vec::new();
+        for group in &plan.groups {
+            let mut own_picture = None;
+            let fill = super::shape::fill_child(group).map(|element| {
+                let context = base.with_group_paint(group_fill.as_ref(), group_picture.as_ref());
+                let read = paint::fill_element(element, &context, &mut group_issues);
+                own_picture = read.picture;
+                read.fill
+            });
+            if let Some(fill) = fill {
+                group_picture = own_picture;
+                group_fill = Some(fill);
+            }
+        }
+        (group_fill, group_picture, group_issues)
+    }
+
+    /// Read a shape plan at its group-resolved frame, with the issues its groups raised.
+    fn read_shape(
+        &self,
+        anchor: &Anchor,
+        plan: &ShapePlan,
+        rels: &BTreeMap<String, String>,
+    ) -> Option<ShapeRead> {
+        let (frame, placement, lost) = self.shape_plan_frame(anchor, plan);
+        if !frame.draws() {
+            return None;
+        }
+        let (group_fill, group_picture, group_issues) = self.shape_group_paint(plan, rels);
+        let base = paint::Context::with_rels(self.theme, self.map, rels);
+        let context = base.with_group_paint(group_fill.as_ref(), group_picture.as_ref());
+        let mut painted = paint::read(
+            plan.properties.as_ref(),
+            plan.style.as_ref(),
+            frame,
+            &context,
+        );
+        if lost && !painted.issues.contains(&super::shape::Issue::Property) {
+            painted.issues.push(super::shape::Issue::Property);
+        }
+        Some(ShapeRead {
+            frame,
+            placement,
+            group_issues,
+            painted,
+        })
+    }
+
+    /// Draw a shape already read, naming the issues its paint and groups raised.
+    fn draw_shape_read(&self, page: &mut Page, plan: &ShapePlan, reading: ShapeRead) -> bool {
+        let ShapeRead {
+            frame,
+            placement,
+            group_issues,
+            mut painted,
+        } = reading;
+        super::shape::note_issues(page, group_issues);
+        let mut named = !painted.issues.is_empty();
+        let paints = painted.paint.paints();
+        apply_placement(&mut painted.paint, placement);
+        let (item, ..) = if let Some(fill) = painted.picture.take() {
+            named = true;
+            super::picture::place(
+                page,
+                self.package,
+                &fill,
+                plan.alt.as_deref(),
+                painted.paint,
+                painted.issues,
+                |paint| paint::to_item(&paint, frame),
+            )
+        } else {
+            super::shape::note_issues(page, painted.issues);
+            let (item, text_rect, transform) = paint::to_item(&painted.paint, frame);
+            (super::shape::non_empty(item), text_rect, transform)
+        };
+        let mut handled = false;
+        if let Some(item) = item {
+            page.push(item);
+            handled = true;
+        }
+        if plan.text {
+            page.add_unshown(UnshownKind::ShapeText, 1);
+        } else if !handled && !named && paints {
+            page.add_unshown(UnshownKind::Shape, 1);
+        }
+        handled
     }
 
     /// Draw the band onto `page`.
@@ -8487,9 +12066,27 @@ impl Band<'_> {
     /// Draw one anchor in drawing order — a picture, a frame named, or a shape — decoding a picture
     /// only where the page that holds it is being laid out.
     fn anchored(&self, page: &mut Page, placement: &Placement) {
-        let scale = self.sheet.scale;
         match placement {
-            Placement::Picture { anchor, part } => {
+            Placement::Frame { column, row, kind } => {
+                if self.holds(*column, *row) {
+                    page.add_unshown(*kind, 1);
+                }
+            }
+            Placement::Anchored { anchor, content } => {
+                self.anchored_content(page, anchor, content);
+            }
+        }
+    }
+
+    /// Draw or name one anchored placement's content.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch over the kinds of content an anchor places"
+    )]
+    fn anchored_content(&self, page: &mut Page, anchor: &Anchor, placed: &PlacementContent) {
+        let scale = self.sheet.scale;
+        match placed {
+            PlacementContent::Picture { part, svg_part } => {
                 if !self.holds(anchor.first_column, anchor.first_row) {
                     return;
                 }
@@ -8510,45 +12107,18 @@ impl Band<'_> {
                         blip_fill: None,
                         alt: None,
                         fallback: part.as_deref(),
+                        fallback_svg: svg_part.as_deref(),
                         rotation_deg: Some(anchor.rotation_deg),
                         rels: None,
+                        issues: None,
                     },
                 );
             }
-            Placement::PictureShape { anchor, plan, rels } => {
+            PlacementContent::PictureShape { plan, rels } => {
                 if !self.holds(anchor.first_column, anchor.first_row) {
                     return;
                 }
-                let (left, top, width, height) = self.anchored_box(anchor);
-                let (boxed, placement, lost) = if plan.groups.is_empty() {
-                    (
-                        page::Frame {
-                            x: super::shape::held(left),
-                            y: super::shape::held(top),
-                            width: super::shape::held(width),
-                            height: super::shape::held(height),
-                        },
-                        GroupPlacement::identity(),
-                        false,
-                    )
-                } else {
-                    let ShapeBox {
-                        frame,
-                        placement,
-                        lost,
-                    } = shape_box(
-                        (left, top, width, height),
-                        &plan.groups,
-                        plan.properties.as_ref(),
-                    );
-                    (frame, placement, lost)
-                };
-                let frame = page::Frame {
-                    x: super::shape::held(self.x(boxed.x)),
-                    y: super::shape::held(self.y(boxed.y)),
-                    width: super::shape::held(boxed.width * scale),
-                    height: super::shape::held(boxed.height * scale),
-                };
+                let (frame, placement, lost) = self.picture_plan_frame(anchor, plan);
                 self.picture(
                     page,
                     frame,
@@ -8559,19 +12129,197 @@ impl Band<'_> {
                         blip_fill: plan.blip_fill.as_ref(),
                         alt: plan.alt.as_deref(),
                         fallback: None,
+                        fallback_svg: None,
                         rotation_deg: None,
                         rels: Some(rels.as_ref()),
+                        issues: None,
                     },
                 );
             }
-            Placement::Frame { column, row, kind } => {
-                if self.holds(*column, *row) {
-                    page.add_unshown(*kind, 1);
-                }
-            }
-            Placement::Shape { anchor, plan, rels } => {
+            PlacementContent::Shape { plan, rels } => {
                 if self.holds(anchor.first_column, anchor.first_row) {
                     self.shape(page, anchor, plan, rels);
+                }
+            }
+            PlacementContent::Chart { part } => {
+                if !self.holds(anchor.first_column, anchor.first_row) {
+                    return;
+                }
+                let frame = self.anchor_frame(anchor);
+                let context = paint::Context::plain(self.theme, self.map);
+                chart::draw(
+                    self.package,
+                    page,
+                    self.faces,
+                    frame,
+                    part.as_deref(),
+                    &context,
+                );
+            }
+            PlacementContent::Diagram { data } => {
+                if !self.holds(anchor.first_column, anchor.first_row) {
+                    return;
+                }
+                let frame = self.anchor_frame(anchor);
+                let context = paint::Context::plain(self.theme, self.map);
+                diagram::draw(
+                    self.package,
+                    page,
+                    self.faces,
+                    frame,
+                    data.as_deref(),
+                    &context,
+                );
+            }
+            PlacementContent::Object {
+                part,
+                kind,
+                preview,
+                preview_svg,
+                plan,
+                rels,
+            } => {
+                if !self.holds(anchor.first_column, anchor.first_row) {
+                    return;
+                }
+                let empty = BTreeMap::new();
+                let rels = rels.as_deref().unwrap_or(&empty);
+                let preview_present = preview.is_some() || preview_svg.is_some();
+                let (frame, placement, lost) = match plan.as_ref() {
+                    Some(ChildPlan::Shape(plan)) => self.shape_plan_frame(anchor, plan),
+                    Some(ChildPlan::Picture(plan)) => self.picture_plan_frame(anchor, plan),
+                    None => (self.anchor_frame(anchor), GroupPlacement::identity(), false),
+                };
+                let undecodable = || {
+                    preview_present
+                        && !preview
+                            .as_deref()
+                            .is_some_and(|part| self.package.picture_drawable(part))
+                        && !preview_svg
+                            .as_deref()
+                            .is_some_and(|part| self.package.picture_drawable(part))
+                };
+                let mark_parts = || {
+                    if let Some(part) = part.as_deref() {
+                        self.package.mark_placed(part);
+                    }
+                    if let Some(preview) = preview.as_deref() {
+                        self.package.mark_placed(preview);
+                    }
+                    if let Some(svg) = preview_svg.as_deref() {
+                        self.package.mark_placed(svg);
+                    }
+                };
+                if !frame.draws() {
+                    graphic::name_object(page, part.as_deref(), kind.as_deref(), undecodable());
+                    mark_parts();
+                    return;
+                }
+                let drawable = |part: Option<&str>| {
+                    part.is_some_and(|part| self.package.picture(part).is_some())
+                };
+                if drawable(preview.as_deref()) || drawable(preview_svg.as_deref()) {
+                    let (drawn, issues) = match plan.as_ref() {
+                        Some(ChildPlan::Shape(plan)) => match self.read_shape(anchor, plan, rels) {
+                            Some(reading) => {
+                                let undrawable =
+                                    reading.painted.picture.as_ref().is_some_and(|picture| {
+                                        !picture_fill_drawable(self.package, picture)
+                                    });
+                                if undrawable {
+                                    super::shape::note_issues(page, reading.group_issues);
+                                    (false, Some(reading.painted.issues))
+                                } else {
+                                    let drawn = self.draw_shape_read(page, plan, reading);
+                                    (drawn, Some(Vec::new()))
+                                }
+                            }
+                            None => (false, None),
+                        },
+                        Some(ChildPlan::Picture(_)) | None => (false, None),
+                    };
+                    if !drawn {
+                        let (properties, alt, rotation_deg, picture_rels) = match plan.as_ref() {
+                            Some(ChildPlan::Shape(plan)) => (
+                                plan.properties.as_ref(),
+                                plan.alt.as_deref(),
+                                None,
+                                Some(rels),
+                            ),
+                            Some(ChildPlan::Picture(plan)) => (
+                                plan.properties.as_ref(),
+                                plan.alt.as_deref(),
+                                None,
+                                Some(rels),
+                            ),
+                            None => (None, None, Some(anchor.rotation_deg), None),
+                        };
+                        self.picture(
+                            page,
+                            frame,
+                            placement,
+                            lost,
+                            &PictureSource {
+                                properties,
+                                blip_fill: None,
+                                alt,
+                                fallback: preview.as_deref(),
+                                fallback_svg: preview_svg.as_deref(),
+                                rotation_deg,
+                                rels: picture_rels,
+                                issues: issues.as_deref(),
+                            },
+                        );
+                    }
+                    mark_parts();
+                } else {
+                    graphic::name_object(page, part.as_deref(), kind.as_deref(), undecodable());
+                    mark_parts();
+                }
+            }
+            PlacementContent::Still {
+                kind,
+                still,
+                still_svg,
+                part,
+            } => {
+                if !self.holds(anchor.first_column, anchor.first_row) {
+                    return;
+                }
+                let still_part = still.as_deref();
+                let svg_part = still_svg.as_deref();
+                let frame = self.anchor_frame(anchor);
+                let drawable = still_part.is_some_and(|part| self.package.picture(part).is_some())
+                    || svg_part.is_some_and(|part| self.package.picture(part).is_some());
+                if drawable && frame.draws() {
+                    self.picture(
+                        page,
+                        frame,
+                        GroupPlacement::identity(),
+                        false,
+                        &PictureSource {
+                            properties: None,
+                            blip_fill: None,
+                            alt: None,
+                            fallback: still_part,
+                            fallback_svg: svg_part,
+                            rotation_deg: Some(anchor.rotation_deg),
+                            rels: None,
+                            issues: None,
+                        },
+                    );
+                }
+                if let Some(still_part) = still_part {
+                    self.package.mark_placed(still_part);
+                }
+                if let Some(svg_part) = svg_part {
+                    self.package.mark_placed(svg_part);
+                }
+                if let Some(part) = part.as_deref() {
+                    self.package.mark_placed(part);
+                    page.add_part_unshown(*kind, part);
+                } else {
+                    page.add_unshown(*kind, 1);
                 }
             }
         }
@@ -8592,43 +12340,68 @@ impl Band<'_> {
             blip_fill,
             alt,
             fallback,
+            fallback_svg,
             rotation_deg,
             rels,
+            issues: source_issues,
         } = *source;
-        let context = paint::Context {
-            theme: self.theme,
-            map: self.map,
-            rels,
-            group_fill: None,
-            group_picture: None,
+        let context = match rels {
+            Some(rels) => paint::Context::with_rels(self.theme, self.map, rels),
+            None => paint::Context::plain(self.theme, self.map),
         };
-        let mut issues = Vec::new();
+        let mut data_issues = Vec::new();
+        let data = match blip_fill {
+            Some(node) => Some(paint::picture_fill_data(node, &context, &mut data_issues)),
+            None => (fallback.is_some() || fallback_svg.is_some()).then(|| paint::PictureFill {
+                part: fallback.map(str::to_string),
+                svg_part: fallback_svg.map(str::to_string),
+                ..paint::PictureFill::default()
+            }),
+        };
+        if !frame.draws() {
+            if let Some(data) = data {
+                if let Some(svg) = data.svg_part.as_deref() {
+                    self.package.mark_placed(svg);
+                }
+                if let Some(part) = data.part.as_deref() {
+                    self.package.mark_placed(part);
+                    page.add_picture_unshown(part);
+                } else if let Some(svg) = data.svg_part.as_deref() {
+                    page.add_picture_unshown(svg);
+                } else {
+                    page.add_unshown(UnshownKind::Picture, 1);
+                }
+            } else {
+                page.add_unshown(UnshownKind::Picture, 1);
+            }
+            return;
+        }
         let mut painted = paint::picture_shape(properties, frame, &context);
         if let Some(rotation_deg) = rotation_deg {
             painted.paint.transform.rotation_deg = rotation_deg;
         }
-        let data = match blip_fill {
-            Some(node) => Some(paint::picture_fill_data(node, &context, &mut issues)),
-            None => fallback.map(|part| paint::PictureFill {
-                part: Some(part.to_string()),
-                ..paint::PictureFill::default()
-            }),
-        };
         let Some(data) = data else {
             page.add_unshown(UnshownKind::Picture, 1);
             return;
         };
-        painted.issues.extend(issues);
-        if lost && !painted.issues.contains(&super::shape::Issue::Property) {
-            painted.issues.push(super::shape::Issue::Property);
-        }
+        let issues = source_issues.map_or_else(
+            || {
+                let mut issues = std::mem::take(&mut painted.issues);
+                issues.extend(data_issues);
+                if lost && !issues.contains(&super::shape::Issue::Property) {
+                    issues.push(super::shape::Issue::Property);
+                }
+                issues
+            },
+            <[super::shape::Issue]>::to_vec,
+        );
         let (item, ..) = super::picture::place(
             page,
             self.package,
             &data,
             alt,
             painted.paint,
-            painted.issues,
+            issues,
             |mut paint| {
                 apply_placement(&mut paint, placement);
                 paint::to_item(&paint, frame)
@@ -8646,92 +12419,12 @@ impl Band<'_> {
         anchor: &Anchor,
         plan: &ShapePlan,
         rels: &BTreeMap<String, String>,
-    ) {
-        let scale = self.sheet.scale;
-        let (left, top, width, height) = self.anchored_box(anchor);
-        let ShapeBox {
-            frame: boxed,
-            placement,
-            lost,
-        } = shape_box(
-            (left, top, width, height),
-            &plan.groups,
-            plan.properties.as_ref(),
-        );
-        let frame = page::Frame {
-            x: super::shape::held(self.x(boxed.x)),
-            y: super::shape::held(self.y(boxed.y)),
-            width: super::shape::held(boxed.width * scale),
-            height: super::shape::held(boxed.height * scale),
-        };
-        let mut group_fill: Option<Fill> = None;
-        let mut group_picture: Option<paint::PictureFill> = None;
-        let mut group_issues = Vec::new();
-        for group in &plan.groups {
-            let mut own_picture = None;
-            let fill = super::shape::fill_child(group).map(|element| {
-                let context = paint::Context {
-                    theme: self.theme,
-                    map: self.map,
-                    rels: Some(rels),
-                    group_fill: group_fill.as_ref(),
-                    group_picture: group_picture.as_ref(),
-                };
-                let read = paint::fill_element(element, &context, &mut group_issues);
-                own_picture = read.picture;
-                read.fill
-            });
-            if let Some(fill) = fill {
-                group_picture = own_picture;
-                group_fill = Some(fill);
-            }
-        }
-        super::shape::note_issues(page, group_issues);
-        let context = paint::Context {
-            theme: self.theme,
-            map: self.map,
-            rels: Some(rels),
-            group_fill: group_fill.as_ref(),
-            group_picture: group_picture.as_ref(),
-        };
-        let mut painted = paint::read(
-            plan.properties.as_ref(),
-            plan.style.as_ref(),
-            frame,
-            &context,
-        );
-        if lost && !painted.issues.contains(&super::shape::Issue::Property) {
-            painted.issues.push(super::shape::Issue::Property);
-        }
-        let mut named = !painted.issues.is_empty();
-        let paints = painted.paint.paints();
-        apply_placement(&mut painted.paint, placement);
-        let (item, ..) = if let Some(fill) = painted.picture.take() {
-            named = true;
-            super::picture::place(
-                page,
-                self.package,
-                &fill,
-                plan.alt.as_deref(),
-                painted.paint,
-                painted.issues,
-                |paint| paint::to_item(&paint, frame),
-            )
-        } else {
-            super::shape::note_issues(page, painted.issues);
-            let (item, text_rect, transform) = paint::to_item(&painted.paint, frame);
-            (super::shape::non_empty(item), text_rect, transform)
-        };
-        let mut handled = false;
-        if let Some(item) = item {
-            page.push(item);
-            handled = true;
-        }
-        if plan.text {
-            page.add_unshown(UnshownKind::ShapeText, 1);
-        } else if !handled && !named && paints {
+    ) -> bool {
+        let Some(reading) = self.read_shape(anchor, plan, rels) else {
             page.add_unshown(UnshownKind::Shape, 1);
-        }
+            return false;
+        };
+        self.draw_shape_read(page, plan, reading)
     }
 
     /// Whether a cell stands in this band. An anchor numbers its rows from zero and a band's rows
@@ -8749,10 +12442,27 @@ struct ShapeBox {
     lost: bool,
 }
 
+/// One shape plan read at its frame, with its group issues and painted properties.
+struct ShapeRead {
+    frame: page::Frame,
+    placement: GroupPlacement,
+    group_issues: Vec<super::shape::Issue>,
+    painted: paint::Painted,
+}
+
 /// The shape's box in content points and the placement its enclosing groups give it.
 fn shape_box(
     base: (f64, f64, f64, f64),
     groups: &[Rc<Node>],
+    properties: Option<&Node>,
+) -> ShapeBox {
+    shape_box_of(base, groups.iter().map(Rc::as_ref), properties)
+}
+
+/// [`shape_box`] over group elements borrowed directly.
+fn shape_box_of<'n>(
+    base: (f64, f64, f64, f64),
+    groups: impl IntoIterator<Item = &'n Node>,
     properties: Option<&Node>,
 ) -> ShapeBox {
     let (base_x, base_y, base_width, base_height) = base;
@@ -8765,7 +12475,9 @@ fn shape_box(
     let mut placement = GroupPlacement::identity();
     let mut fallback = anchor;
     let mut lost = false;
-    for (index, group) in groups.iter().enumerate() {
+    let mut empty = true;
+    for (index, group) in groups.into_iter().enumerate() {
+        empty = false;
         let xfrm = group.child("a:xfrm");
         let (combined, group_lost) =
             super::shape::compose_group_placement(placement, xfrm, (index == 0).then_some(anchor));
@@ -8791,7 +12503,7 @@ fn shape_box(
         None => None,
     };
     let mapped = if let Some(frame) = own_frame {
-        if groups.is_empty() {
+        if empty {
             GroupPlacement::scale_translate(1.0, 1.0, anchor.x, anchor.y).frame(frame)
         } else {
             placement.frame(frame)
@@ -8934,13 +12646,87 @@ mod tests {
     /// A drawing part around `anchors`, written in the namespaces a drawing states.
     fn drawing_part(anchors: &str) -> String {
         format!(
-            "<wsDr xmlns=\"{DRAWING_NS}\" xmlns:a=\"{SHAPE_NS}\" xmlns:c=\"{CHART_NS}\" xmlns:dgm=\"{DIAGRAM_NS}\" xmlns:r=\"{REL_NS}\">{anchors}</wsDr>"
+            "<wsDr xmlns=\"{DRAWING_NS}\" xmlns:a=\"{SHAPE_NS}\" xmlns:c=\"{CHART_NS}\" \
+             xmlns:dgm=\"{DIAGRAM_NS}\" xmlns:r=\"{REL_NS}\" \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" \
+             xmlns:am3d=\"http://schemas.microsoft.com/office/drawing/2017/model3d\" \
+             xmlns:aink=\"http://schemas.microsoft.com/office/drawing/2016/ink\" \
+             xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+             xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" \
+             xmlns:o=\"urn:schemas-microsoft-com:office:office\">{anchors}</wsDr>"
         )
     }
 
     /// One drawing part holding `anchor`.
     fn anchored(anchor: &str) -> Vec<u8> {
         drawing_part(&format!("<twoCellAnchor>{anchor}</twoCellAnchor>")).into_bytes()
+    }
+
+    /// A chart part drawing one column bar, with `sp_pr` inside its chart space.
+    fn chart_xml(sp_pr: &str) -> Vec<u8> {
+        format!(
+            "<c:chartSpace xmlns:c=\"{CHART_NS}\" xmlns:a=\"{SHAPE_NS}\"><c:spPr>{sp_pr}</c:spPr>\
+             <c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser>\
+             <c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>Cost</c:v></c:pt></c:strCache>\
+             </c:strRef></c:tx><c:cat><c:strCache><c:pt idx=\"0\"><c:v>Jan</c:v></c:pt>\
+             </c:strCache></c:cat><c:val><c:numCache><c:pt idx=\"0\"><c:v>7</c:v></c:pt>\
+             </c:numCache></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+        )
+        .into_bytes()
+    }
+
+    /// Give the media part `name` a real PNG program.
+    fn real_png(parts: &mut [(String, Vec<u8>)], name: &str) {
+        for (part, bytes) in parts.iter_mut() {
+            if part == name {
+                *bytes = crate::test_support::build::png();
+            }
+        }
+    }
+
+    /// A workbook of one chart sheet named `Chart`, its part `chartsheet`, the chart sheet's own
+    /// relationships `rels` and the chart part `chart`.
+    fn chart_sheet_book(
+        chartsheet: &str,
+        rels: &[(&str, &str, &str)],
+        chart: &[u8],
+    ) -> Vec<(String, Vec<u8>)> {
+        let workbook = format!(
+            "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+             <sheet name=\"Chart\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"
+        );
+        let workbook_rels = format!(
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+             <Relationship Id=\"rId1\" Type=\"{REL_NS}/chartsheet\" \
+             Target=\"chartsheets/sheet1.xml\"/></Relationships>"
+        );
+        let mut relationships = String::new();
+        for (id, kind, target) in rels {
+            write!(
+                relationships,
+                "<Relationship Id=\"{id}\" Type=\"{REL_NS}/{kind}\" Target=\"{target}\"/>"
+            )
+            .expect("writing to a string cannot fail");
+        }
+        vec![
+            (WORKBOOK_PART.to_string(), workbook.into_bytes()),
+            (
+                "xl/_rels/workbook.xml.rels".to_string(),
+                workbook_rels.into_bytes(),
+            ),
+            (
+                "xl/chartsheets/sheet1.xml".to_string(),
+                chartsheet.as_bytes().to_vec(),
+            ),
+            (
+                "xl/chartsheets/_rels/sheet1.xml.rels".to_string(),
+                format!(
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{relationships}</Relationships>"
+                )
+                .into_bytes(),
+            ),
+            ("xl/charts/chart1.xml".to_string(), chart.to_vec()),
+        ]
     }
 
     /// The box one anchor states: columns 0 to 2, rows 1 to 2.
@@ -9518,73 +13304,862 @@ mod tests {
     }
 
     #[test]
-    fn a_chart_sheet_names_its_chart_once() {
-        // A chart sheet's chart is the sheet's own content: the chart sheet's line names it, so the
-        // chart part it draws is not counted a second time as a chart of its own.
-        let parts = vec![
-            (
-                WORKBOOK_PART.to_string(),
-                format!(
-                    "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
-                     <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/>\
-                     <sheet name=\"Chart\" sheetId=\"2\" r:id=\"rId2\"/></sheets></workbook>"
-                )
-                .into_bytes(),
-            ),
-            (
-                "xl/_rels/workbook.xml.rels".to_string(),
-                format!(
-                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-                     <Relationship Id=\"rId1\" Type=\"{WORKSHEET_REL}\" \
-                     Target=\"worksheets/sheet1.xml\"/>\
-                     <Relationship Id=\"rId2\" Type=\"{REL_NS}/chartsheet\" \
-                     Target=\"chartsheets/sheet1.xml\"/></Relationships>"
-                )
-                .into_bytes(),
-            ),
-            (
-                "xl/worksheets/sheet1.xml".to_string(),
-                sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello"))).into_bytes(),
-            ),
-            (
-                "xl/chartsheets/sheet1.xml".to_string(),
-                format!(
-                    "<chartsheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
-                     <drawing r:id=\"rId1\"/></chartsheet>"
-                )
-                .into_bytes(),
-            ),
-            (
-                "xl/chartsheets/_rels/sheet1.xml.rels".to_string(),
-                format!(
-                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
-                     Target=\"../drawings/drawing1.xml\"/></Relationships>"
-                )
-                .into_bytes(),
-            ),
-            (
-                "xl/drawings/_rels/drawing1.xml.rels".to_string(),
-                format!(
-                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{CHART_REL}\" \
-                     Target=\"../charts/chart1.xml\"/></Relationships>"
-                )
-                .into_bytes(),
-            ),
-            (
-                "xl/charts/chart1.xml".to_string(),
-                b"<chartSpace/>".to_vec(),
-            ),
-        ];
+    fn a_chart_sheet_is_a_page_with_its_chart_in_the_printable_area() {
+        let parts = crate::writing::read_package(&crate::test_support::build::xlsx_rich())
+            .expect("the rich workbook is a package");
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = laid
+            .pages
+            .iter()
+            .find(|page| page.identity.source.as_deref() == Some("sheet \"Chart1\", page 1"))
+            .expect("the chart sheet is a page");
+        let canvas = sheet_canvas();
+        assert!((page.geometry.width_pt - canvas.size.width).abs() < 0.01);
+        assert!((page.geometry.height_pt - canvas.size.height).abs() < 0.01);
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+        let (left, top, right, bottom) = bounds_of(page);
+        assert!((left - canvas.left).abs() < 0.01, "{left}");
+        assert!((top - canvas.top).abs() < 0.01, "{top}");
+        assert!(
+            (right - (canvas.size.width - canvas.right)).abs() < 0.01,
+            "{right}"
+        );
+        assert!(
+            (bottom - (canvas.size.height - canvas.bottom)).abs() < 0.01,
+            "{bottom}"
+        );
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
-            lines.iter().any(|line| line.contains("chart sheet")),
+            !lines.iter().any(|line| line.contains("chart sheet")),
             "{lines:?}"
         );
         assert!(
-            !lines.iter().any(|line| line.contains("chart not drawn")),
-            "the chart sheet's own chart is not a second loss: {lines:?}"
+            !lines.iter().any(|line| line.contains("2 charts not drawn")),
+            "the chart sheet's chart is not a second loss: {lines:?}"
         );
+    }
+
+    #[test]
+    fn a_chart_sheet_page_reads_its_page_setup_and_margins() {
+        let chartsheet = format!(
+            "<chartsheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <pageSetup paperSize=\"9\" orientation=\"landscape\"/>\
+             <pageMargins left=\"0.5\" right=\"0.5\" top=\"1\" bottom=\"1\" header=\"0.25\" footer=\"0.25\"/>\
+             </chartsheet>"
+        );
+        let parts = chart_sheet_book(
+            &chartsheet,
+            &[("rId1", "chart", "../charts/chart1.xml")],
+            &chart_xml(""),
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let size = paper_size(9).expect("A4");
+        assert!((page.geometry.width_pt - size.height).abs() < 0.01);
+        assert!((page.geometry.height_pt - size.width).abs() < 0.01);
+        let (left, top, right, bottom) = bounds_of(page);
+        let half = 0.5 * POINTS_PER_INCH;
+        assert!((left - half).abs() < 0.01, "{left}");
+        assert!((top - POINTS_PER_INCH).abs() < 0.01, "{top}");
+        assert!((right - (size.height - half)).abs() < 0.01, "{right}");
+        assert!(
+            (bottom - (size.width - POINTS_PER_INCH)).abs() < 0.01,
+            "{bottom}"
+        );
+    }
+
+    #[test]
+    fn a_chart_sheet_scale_it_does_not_apply_is_named_on_its_page() {
+        for sheet_pr in [
+            r#"<pageSetup paperSize="9" orientation="landscape" scale="50"/>"#,
+            r#"<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><pageSetup paperSize="9" orientation="landscape"/>"#,
+        ] {
+            let chartsheet = format!(
+                "<chartsheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">{sheet_pr}</chartsheet>"
+            );
+            let parts = chart_sheet_book(
+                &chartsheet,
+                &[("rId1", "chart", "../charts/chart1.xml")],
+                &chart_xml(""),
+            );
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let expected = vocabulary().marks.format(
+                "render_chart_feature",
+                &[(
+                    "feature",
+                    &vocabulary().render.chart_features.chart_sheet_scale,
+                )],
+            );
+            assert!(
+                laid.pages[0].report.notes.contains(&expected),
+                "{:?}",
+                laid.pages[0].report.notes
+            );
+        }
+    }
+
+    #[test]
+    fn a_chart_sheet_with_no_readable_chart_is_still_a_page_that_names_it() {
+        let chartsheet = format!("<chartsheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"/>");
+        let parts = chart_sheet_book(
+            &chartsheet,
+            &[("rId1", "chart", "../charts/chart1.xml")],
+            b"<chartSpace/>",
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Chart), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+
+        let missing: Vec<(String, Vec<u8>)> = chart_sheet_book(
+            &chartsheet,
+            &[("rId1", "chart", "../charts/chart1.xml")],
+            b"<chartSpace/>",
+        )
+        .into_iter()
+        .filter(|(name, _)| name != "xl/chartsheets/sheet1.xml")
+        .collect();
+        let laid = laid_out(&missing, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Chart), 1);
+        let canvas = sheet_canvas();
+        assert!((laid.pages[0].geometry.width_pt - canvas.size.width).abs() < 0.01);
+
+        let absent: Vec<(String, Vec<u8>)> = chart_sheet_book(
+            &chartsheet,
+            &[("rId1", "chart", "../charts/chart1.xml")],
+            b"<chartSpace/>",
+        )
+        .into_iter()
+        .filter(|(name, _)| name != "xl/charts/chart1.xml")
+        .collect();
+        let laid = laid_out(&absent, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Chart), 1);
+    }
+
+    #[test]
+    fn an_anchored_chart_draws_into_its_frame_and_its_area_fill_covers_cells() {
+        let draw = |sp_pr: &str| {
+            let data = sheet(&format!(
+                "<row r=\"1\">{}</row><row r=\"2\">{}</row>",
+                cell("A1", "Top"),
+                cell("A2", "Under")
+            ));
+            let mut parts = book(&[("Data", &data, None)]);
+            drawing(
+                &mut parts,
+                &format!(
+                    "<Relationship Id=\"rId1\" Type=\"{CHART_REL}\" \
+                     Target=\"../charts/chart1.xml\"/>"
+                ),
+                false,
+            );
+            parts.push((
+                "xl/drawings/drawing1.xml".to_string(),
+                anchored(&format!(
+                    "{ANCHOR_BOX}<graphicFrame><a:graphic><a:graphicData \
+                     uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+                     <c:chart r:id=\"rId1\"/></a:graphicData></a:graphic></graphicFrame>"
+                )),
+            ));
+            parts.push(("xl/charts/chart1.xml".to_string(), chart_xml(sp_pr)));
+            laid_out(&parts, Faces::carried()).expect("it renders")
+        };
+        let filled = draw("");
+        let page = &filled.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+        let under = lines_of(&page.items)
+            .into_iter()
+            .find(|line| line.text == "Under")
+            .expect("the cell under the anchor is drawn");
+        let (left, top, right, bottom) = bounds_of(page);
+        assert!(left <= under.x_pt && under.x_pt <= right, "{left}..{right}");
+        assert!(top <= under.y_pt && under.y_pt <= bottom, "{top}..{bottom}");
+        let shape_at = page
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Shape(_)))
+            .expect("the chart area is drawn");
+        let text_at = page
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Text(text) if text.text == "Under"))
+            .expect("the cell text is drawn");
+        assert!(shape_at > text_at, "the chart covers the cells under it");
+        assert!(filled.unshown.is_empty(), "{:?}", filled.unshown);
+
+        let unfilled = draw("<a:noFill/>");
+        let page = &unfilled.pages[0];
+        let (nl, nt, nr, nb) = bounds_of(page);
+        assert!(
+            (nl - left).abs() > 0.01
+                || (nt - top).abs() > 0.01
+                || (nr - right).abs() > 0.01
+                || (nb - bottom).abs() > 0.01,
+            "a:noFill leaves no covering fill"
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+    }
+
+    #[test]
+    fn a_colourless_chart_pattern_fill_covers_cells_with_the_default_background() {
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row><row r=\"2\">{}</row>",
+            cell("A1", "Top"),
+            cell("A2", "Under")
+        ));
+        let mut parts = book(&[("Data", &data, None)]);
+        drawing(
+            &mut parts,
+            &format!(
+                "<Relationship Id=\"rId1\" Type=\"{CHART_REL}\" Target=\"../charts/chart1.xml\"/>"
+            ),
+            false,
+        );
+        parts.push((
+            "xl/drawings/drawing1.xml".to_string(),
+            anchored(&format!(
+                "{ANCHOR_BOX}<graphicFrame><a:graphic><a:graphicData \
+                 uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+                 <c:chart r:id=\"rId1\"/></a:graphicData></a:graphic></graphicFrame>"
+            )),
+        ));
+        parts.push((
+            "xl/charts/chart1.xml".to_string(),
+            chart_xml(
+                "<a:pattFill prst=\"pct5\"><a:fgClr><a:srgbClr val=\"FF0000\"/></a:fgClr></a:pattFill>",
+            ),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let note = vocabulary().marks.format(
+            "render_chart_feature",
+            &[("feature", &vocabulary().render.chart_features.pattern_fill)],
+        );
+        assert!(page.report.notes.contains(&note), "{:?}", page.report.notes);
+        let under_at = page
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Text(text) if text.text == "Under"))
+            .expect("the cell under the anchor is drawn");
+        let fill_at = page
+            .items
+            .iter()
+            .position(|item| {
+                matches!(
+                    item,
+                    Item::Shape(shape)
+                        if shape.paths.first().is_some_and(|path| matches!(
+                            &path.fill,
+                            page::Fill::Solid(ink) if near(ink.colour, [1.0, 1.0, 1.0])
+                        ))
+                )
+            })
+            .expect("the pattern fill draws its opaque default background");
+        assert!(
+            fill_at > under_at,
+            "the chart's fill covers the cells under it"
+        );
+    }
+
+    #[test]
+    fn an_anchored_diagram_draws_its_cache_or_names_diagram_on_the_page() {
+        let draw = |cached: bool| {
+            let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+            let mut parts = book(&[("Data", &data, None)]);
+            drawing(
+                &mut parts,
+                &format!(
+                    "<Relationship Id=\"rId1\" Type=\"{REL_NS}/diagramData\" \
+                     Target=\"../diagrams/data1.xml\"/>"
+                ),
+                false,
+            );
+            parts.push((
+                "xl/drawings/drawing1.xml".to_string(),
+                anchored(
+                    "<from><col>0</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from>\
+                     <to><col>2</col><colOff>0</colOff><row>2</row><rowOff>0</rowOff></to>\
+                     <graphicFrame><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/\
+                     drawingml/2006/diagram\"><dgm:relIds r:dm=\"rId1\"/></a:graphicData>\
+                     </a:graphic></graphicFrame>",
+                ),
+            ));
+            parts.push((
+                "xl/diagrams/data1.xml".to_string(),
+                b"<dgm:dataModel xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\"/>"
+                    .to_vec(),
+            ));
+            if cached {
+                parts.push((
+                    "xl/diagrams/_rels/data1.xml.rels".to_string(),
+                    format!(
+                        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+                         <Relationship Id=\"rId1\" Type=\"{REL_NS}/diagramDrawing\" \
+                         Target=\"../diagrams/drawing1.xml\"/></Relationships>"
+                    )
+                    .into_bytes(),
+                ));
+                parts.push((
+                    "xl/diagrams/drawing1.xml".to_string(),
+                    br#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree><dsp:sp><dsp:spPr><a:xfrm><a:off x="127000" y="254000"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></dsp:spPr><dsp:txBody><a:p><a:r><a:rPr sz="1200"/><a:t>Alpha</a:t></a:r></a:p></dsp:txBody></dsp:sp></dsp:spTree></dsp:drawing>"#.to_vec(),
+                ));
+            }
+            laid_out(&parts, Faces::carried()).expect("it renders")
+        };
+        let cached = draw(true);
+        let page = &cached.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Diagram), 0);
+        assert!(
+            lines_of(&page.items)
+                .iter()
+                .any(|line| line.text == "Alpha"),
+            "{:?}",
+            lines_of(&page.items)
+        );
+        assert!(cached.unshown.is_empty(), "{:?}", cached.unshown);
+
+        let uncached = draw(false);
+        let page = &uncached.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Diagram), 1);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|line| line.contains("no cached drawing")),
+            "{:?}",
+            page.report.notes
+        );
+        assert!(uncached.unshown.is_empty(), "{:?}", uncached.unshown);
+    }
+
+    #[test]
+    fn an_object_with_a_decodable_preview_draws_it_and_names_nothing() {
+        let mut parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvSpPr>\
+                 <spPr><a:blipFill><a:blip r:embed=\"rId1\"/></a:blipFill></spPr></sp>"
+            )],
+            &[("rId1", "image1.png")],
+            &["image1.png"],
+        );
+        real_png(&mut parts, "xl/media/image1.png");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(page.report.notes.is_empty(), "{:?}", page.report.notes);
+    }
+
+    #[test]
+    fn an_object_preview_whose_raster_fails_draws_its_svg_part() {
+        let svg = "<a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip>";
+        let anchors = [
+            format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvSpPr>\
+                 <spPr><a:blipFill>{svg}</a:blipFill></spPr></sp>"
+            ),
+            format!(
+                "{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvPicPr>\
+                 <blipFill>{svg}</blipFill></pic>"
+            ),
+            format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/><nvPr>\
+                 <p:oleObj r:id=\"rIdObject\"><p:pic><p:blipFill>{svg}</p:blipFill></p:pic>\
+                 </p:oleObj></nvPr></nvSpPr><spPr/></sp>"
+            ),
+        ];
+        for anchor in anchors {
+            let mut parts = drawing_book(
+                &object_stating("shapeId=\"1025\""),
+                &[anchor],
+                &[("rIdMissing", "missing.png"), ("rIdSvg", "image.svg")],
+                &["missing.png", "image.svg"],
+            );
+            real_png(&mut parts, "xl/media/image.svg");
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+            let page = &laid.pages[0];
+            assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+            assert_eq!(pictures_of(&page.items).len(), 1);
+        }
+    }
+
+    #[test]
+    fn an_object_preview_falls_back_at_the_shape_plan_s_frame_in_its_groups() {
+        let group = "<a:xfrm><a:off x=\"127000\" y=\"254000\"/>\
+             <a:ext cx=\"2540000\" cy=\"1270000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let own = "<a:xfrm><a:off x=\"127000\" y=\"63500\"/>\
+             <a:ext cx=\"635000\" cy=\"317500\"/></a:xfrm>";
+        let object = format!(
+            "{ANCHOR_BOX}<grpSp><grpSpPr>{group}</grpSpPr><sp>\
+             <nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/><nvPr>\
+             <p:oleObj r:id=\"rId2\"><p:pic><p:blipFill><a:blip r:embed=\"rId1\"/>\
+             </p:blipFill></p:pic></p:oleObj></nvPr></nvSpPr>\
+             <spPr>{own}</spPr></sp></grpSp>"
+        );
+        let direct = format!(
+            "{ANCHOR_BOX}<grpSp><grpSpPr>{group}</grpSpPr><pic>\
+             <nvPicPr><cNvPr id=\"2\" name=\"Picture\"/></nvPicPr>\
+             <blipFill><a:blip r:embed=\"rId1\"/></blipFill>\
+             <spPr>{own}</spPr></pic></grpSp>"
+        );
+        let mut parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[object, direct],
+            &[("rId1", "image1.png")],
+            &["image1.png"],
+        );
+        real_png(&mut parts, "xl/media/image1.png");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 2);
+        let (fallback, direct) = (&pictures[0], &pictures[1]);
+        for (one, other) in [
+            (fallback.x_pt, direct.x_pt),
+            (fallback.y_pt, direct.y_pt),
+            (fallback.width_pt, direct.width_pt),
+            (fallback.height_pt, direct.height_pt),
+        ] {
+            assert!((one - other).abs() < 0.01, "{fallback:?} vs {direct:?}");
+        }
+        assert!((fallback.width_pt - 48.0).abs() < 0.01, "{fallback:?}");
+        assert!((fallback.height_pt - 7.5).abs() < 0.01, "{fallback:?}");
+    }
+
+    #[test]
+    fn a_shape_preview_object_with_a_failed_raster_draws_its_svg_without_a_picture_loss() {
+        let svg = "<a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip>";
+        let anchor = format!(
+            "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/><nvPr>\
+             <p:oleObj r:id=\"rId2\"><p:pic><p:blipFill>{svg}</p:blipFill></p:pic>\
+             </p:oleObj></nvPr></nvSpPr><spPr>\
+             <a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:blipFill><a:blip r:embed=\"rIdMissing\"/></a:blipFill></spPr></sp>"
+        );
+        let mut parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[anchor],
+            &[("rIdMissing", "missing.png"), ("rIdSvg", "image.svg")],
+            &["missing.png", "image.svg"],
+        );
+        real_png(&mut parts, "xl/media/image.svg");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn nested_alternates_in_picture_and_shape_markup_draw_the_chosen_branch() {
+        let picture = format!(
+            "{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1\"/></nvPicPr><spPr>\
+             <a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             </spPr><blipFill><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <a:blip r:embed=\"rIdMissing\"/></mc:Choice><mc:Fallback>\
+             <a:blip r:embed=\"rId1\"/></mc:Fallback></mc:AlternateContent>\
+             </blipFill></pic>"
+        );
+        let mut parts = drawing_book(
+            "",
+            &[picture],
+            &[("rIdMissing", "missing.png"), ("rId1", "image1.png")],
+            &["image1.png"],
+        );
+        real_png(&mut parts, "xl/media/image1.png");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+
+        let shape = format!(
+            "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>\
+             <a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></mc:Choice>\
+             <mc:Fallback><a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill>\
+             </mc:Fallback></mc:AlternateContent></spPr></sp>"
+        );
+        let parts = drawing_book("", &[shape], &[], &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let colour = laid.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Shape(shape) => shape.paths.first().and_then(|path| match &path.fill {
+                    Fill::Solid(ink) => Some(ink.colour),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the shape draws a fill");
+        assert!(
+            colour[0] > 0.99 && colour[1] < 0.01 && colour[2] < 0.01,
+            "{colour:?}"
+        );
+    }
+
+    #[test]
+    fn an_object_preview_takes_its_fallback_sibling_svg_still() {
+        let choice = "<pic><nvPicPr><cNvPr id=\"1025\" name=\"Object 1\"/><nvPr>\
+             <p:oleObj r:id=\"rIdObject\"><p:pic><p:blipFill>\
+             <a:blip r:embed=\"rIdChoiceMissing\"/></p:blipFill></p:pic></p:oleObj>\
+             </nvPr></nvPicPr><blipFill><a:blip r:embed=\"rIdShapeMissing\"/></blipFill></pic>";
+        let fallback = "<pic><blipFill><a:blip r:embed=\"rIdFallbackMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></blipFill></pic>";
+        let anchor = format!(
+            "{ANCHOR_BOX}<mc:AlternateContent><mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+             <mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"
+        );
+        let mut parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[anchor],
+            &[
+                ("rIdChoiceMissing", "choice.png"),
+                ("rIdShapeMissing", "shape.png"),
+                ("rIdFallbackMissing", "fallback.png"),
+                ("rIdSvg", "image.svg"),
+            ],
+            &["fallback.png", "image.svg"],
+        );
+        real_png(&mut parts, "xl/media/image.svg");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+        assert_eq!(pictures_of(&page.items).len(), 1);
+    }
+
+    #[test]
+    fn an_object_without_a_drawable_preview_is_named_by_kind_on_the_page() {
+        let parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvSpPr>\
+                 <spPr><blipFill><a:blip r:embed=\"rId1\"/></blipFill></spPr></sp>"
+            )],
+            &[("rId1", "image1.emf")],
+            &["image1.emf"],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|line| line.contains("Package")),
+            "{:?}",
+            page.report.notes
+        );
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|line| line.contains("cannot be decoded")),
+            "{:?}",
+            page.report.notes
+        );
+
+        let plain = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvSpPr></sp>"
+            )],
+            &[],
+            &[],
+        );
+        let laid = laid_out(&plain, Faces::carried()).expect("it renders");
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|line| line.contains("Package")),
+            "{:?}",
+            page.report.notes
+        );
+        assert!(
+            !page
+                .report
+                .notes
+                .iter()
+                .any(|line| line.contains("cannot be decoded")),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn a_model_ink_or_media_frame_draws_its_still_and_is_named_once() {
+        let cases = [
+            (
+                UnshownKind::Model,
+                "model3d",
+                format!(
+                    "{ANCHOR_BOX}<graphicFrame><a:graphic><a:graphicData \
+                     uri=\"http://schemas.microsoft.com/office/drawing/2017/model3d\">\
+                     <am3d:model3d r:embed=\"rId1\"><am3d:raster>\
+                     <am3d:blip r:embed=\"rId2\"/></am3d:raster></am3d:model3d>\
+                     </a:graphicData></a:graphic></graphicFrame>"
+                ),
+                ("../media/model.glb", "xl/media/model.glb"),
+            ),
+            (
+                UnshownKind::Ink,
+                "ink",
+                format!(
+                    "{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+                     <aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr>\
+                     <blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic>"
+                ),
+                ("../ink/ink1.xml", "xl/ink/ink1.xml"),
+            ),
+            (
+                UnshownKind::MediaFrame,
+                "media",
+                format!(
+                    "{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+                     <p14:media r:embed=\"rId1\"/></nvPr></nvPicPr>\
+                     <blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic>"
+                ),
+                ("../media/clip.mp4", "xl/media/clip.mp4"),
+            ),
+        ];
+        for (kind, rel_kind, anchor, (target, part)) in cases {
+            let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+            let mut parts = book(&[("Data", &data, None)]);
+            drawing(
+                &mut parts,
+                &format!(
+                    "<Relationship Id=\"rId1\" Type=\"{REL_NS}/{rel_kind}\" Target=\"{target}\"/>\
+                     <Relationship Id=\"rId2\" Type=\"{REL_NS}/image\" Target=\"../media/image1.png\"/>"
+                ),
+                false,
+            );
+            parts.push(("xl/drawings/drawing1.xml".to_string(), anchored(&anchor)));
+            parts.push((part.to_string(), b"x".to_vec()));
+            parts.push((
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            ));
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(page.report.unshown.count(kind), 1, "{kind:?}");
+            assert_eq!(pictures_of(&page.items).len(), 1, "{kind:?}");
+            assert!(laid.unshown.is_empty(), "{kind:?}: {:?}", laid.unshown);
+        }
+    }
+
+    #[test]
+    fn a_zero_extent_picture_or_still_draws_nothing_and_is_named_once() {
+        let zero = "<from><col>0</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from>\
+                    <to><col>0</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>";
+        let mut parts = drawing_book(
+            "",
+            &[format!(
+                "{zero}<pic><nvPicPr><cNvPr id=\"1\"/></nvPicPr>\
+                 <blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>"
+            )],
+            &[("rId1", "image1.png")],
+            &["image1.png"],
+        );
+        real_png(&mut parts, "xl/media/image1.png");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+
+        let cases = [
+            (
+                UnshownKind::Model,
+                "model3d",
+                format!(
+                    "{zero}<graphicFrame><a:graphic><a:graphicData \
+                     uri=\"http://schemas.microsoft.com/office/drawing/2017/model3d\">\
+                     <am3d:model3d r:embed=\"rId1\"><am3d:raster>\
+                     <am3d:blip r:embed=\"rId2\"/></am3d:raster></am3d:model3d>\
+                     </a:graphicData></a:graphic></graphicFrame>"
+                ),
+                ("../media/model.glb", "xl/media/model.glb"),
+            ),
+            (
+                UnshownKind::Ink,
+                "ink",
+                format!(
+                    "{zero}<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+                     <aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr>\
+                     <blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic>"
+                ),
+                ("../ink/ink1.xml", "xl/ink/ink1.xml"),
+            ),
+            (
+                UnshownKind::MediaFrame,
+                "media",
+                format!(
+                    "{zero}<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+                     <p14:media r:embed=\"rId1\"/></nvPr></nvPicPr>\
+                     <blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic>"
+                ),
+                ("../media/clip.mp4", "xl/media/clip.mp4"),
+            ),
+        ];
+        for (kind, rel_kind, anchor, (target, part)) in cases {
+            let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+            let mut parts = book(&[("Data", &data, None)]);
+            drawing(
+                &mut parts,
+                &format!(
+                    "<Relationship Id=\"rId1\" Type=\"{REL_NS}/{rel_kind}\" Target=\"{target}\"/>\
+                     <Relationship Id=\"rId2\" Type=\"{REL_NS}/image\" Target=\"../media/image1.png\"/>"
+                ),
+                false,
+            );
+            parts.push(("xl/drawings/drawing1.xml".to_string(), anchored(&anchor)));
+            parts.push((part.to_string(), b"x".to_vec()));
+            parts.push((
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            ));
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(pictures_of(&page.items).len(), 0, "{kind:?}");
+            assert_eq!(page.report.unshown.count(kind), 1, "{kind:?}");
+            assert_eq!(
+                page.report.unshown.count(UnshownKind::Picture),
+                0,
+                "{kind:?}"
+            );
+            assert!(laid.unshown.is_empty(), "{kind:?}: {:?}", laid.unshown);
+        }
+    }
+
+    #[test]
+    fn an_ink_still_whose_raster_fails_draws_its_svg_part() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+        let mut parts = book(&[("Data", &data, None)]);
+        drawing(
+            &mut parts,
+            &format!(
+                "<Relationship Id=\"rId1\" Type=\"{REL_NS}/ink\" Target=\"../ink/ink1.xml\"/>\
+                 <Relationship Id=\"rId2\" Type=\"{REL_NS}/image\" Target=\"../media/image1.png\"/>\
+                 <Relationship Id=\"rId3\" Type=\"{REL_NS}/image\" Target=\"../media/image.svg\"/>"
+            ),
+            false,
+        );
+        parts.push((
+            "xl/drawings/drawing1.xml".to_string(),
+            anchored(&format!(
+                "{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+                 <aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr><blipFill>\
+                 <a:blip r:embed=\"rId2\"><a:extLst><a:ext \
+                 uri=\"{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}\">\
+                 <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+                 r:embed=\"rId3\"/></a:ext></a:extLst></a:blip></blipFill></pic>"
+            )),
+        ));
+        parts.push(("xl/ink/ink1.xml".to_string(), b"<ink/>".to_vec()));
+        parts.push(("xl/media/image1.png".to_string(), b"not a picture".to_vec()));
+        parts.push((
+            "xl/media/image.svg".to_string(),
+            crate::test_support::build::png(),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Ink), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn a_model_takes_its_still_from_the_fallback_branch() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+        let mut parts = book(&[("Data", &data, None)]);
+        drawing(
+            &mut parts,
+            &format!(
+                "<Relationship Id=\"rId1\" Type=\"{REL_NS}/model3d\" \
+                 Target=\"../media/model.glb\"/>\
+                 <Relationship Id=\"rId2\" Type=\"{REL_NS}/image\" \
+                 Target=\"../media/image1.png\"/>\
+                 <Relationship Id=\"rId3\" Type=\"{REL_NS}/image\" \
+                 Target=\"../media/image2.emf\"/>"
+            ),
+            false,
+        );
+        parts.push((
+            "xl/drawings/drawing1.xml".to_string(),
+            anchored(&format!(
+                "{ANCHOR_BOX}<mc:AlternateContent><mc:Choice Requires=\"am3d\">\
+                 <graphicFrame><a:graphic><a:graphicData \
+                 uri=\"http://schemas.microsoft.com/office/drawing/2017/model3d\">\
+                 <am3d:model3d r:embed=\"rId1\"><am3d:raster>\
+                 <am3d:blip r:embed=\"rId3\"/></am3d:raster></am3d:model3d>\
+                 </a:graphicData></a:graphic></graphicFrame></mc:Choice>\
+                 <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic>\
+                 </mc:Fallback></mc:AlternateContent>"
+            )),
+        ));
+        parts.push(("xl/media/model.glb".to_string(), b"glb".to_vec()));
+        parts.push((
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        ));
+        parts.push(("xl/media/image2.emf".to_string(), b"x".to_vec()));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Model), 1);
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(
+            laid.unshown
+                .iter()
+                .any(|line| line.contains("1 embedded drawing not drawn")),
+            "the poster no page draws is a document loss: {:?}",
+            laid.unshown
+        );
+    }
+
+    #[test]
+    fn an_alternate_content_with_a_picture_in_each_branch_draws_one_picture() {
+        let mut parts = drawing_book(
+            "",
+            &[format!(
+                "{ANCHOR_BOX}<mc:AlternateContent><mc:Choice Requires=\"a14\">\
+                 <pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic></mc:Choice>\
+                 <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic>\
+                 </mc:Fallback></mc:AlternateContent>"
+            )],
+            &[("rId1", "image1.png"), ("rId2", "image2.png")],
+            &["image1.png", "image2.png"],
+        );
+        real_png(&mut parts, "xl/media/image1.png");
+        real_png(&mut parts, "xl/media/image2.png");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
     }
 
     #[test]
@@ -10340,9 +14915,9 @@ mod tests {
     }
 
     #[test]
-    fn a_diagram_frame_is_counted_from_its_part_not_the_frame() {
-        // SmartArt is drawn by the diagram's own data parts, which the census counts: the frame that
-        // names the diagram is not a drawing of the page's.
+    fn a_diagram_frame_naming_no_data_part_names_diagram_on_the_page() {
+        // The frame names a diagram but no data part, so the page names it; the orphan data part
+        // the package holds is counted once at document level.
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
         let mut parts = book(&[("Data", &data, None)]);
         drawing(&mut parts, "", false);
@@ -10357,6 +14932,7 @@ mod tests {
         ));
         parts.push(("xl/diagrams/data1.xml".to_string(), b"<dgm/>".to_vec()));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Diagram), 1);
         assert!(
             laid.unshown
                 .iter()
@@ -10426,11 +15002,11 @@ mod tests {
     }
 
     #[test]
-    fn an_object_frame_with_a_vector_preview_is_one_object_loss_and_no_page_loss() {
+    fn an_object_frame_with_a_vector_preview_names_the_object_on_its_page() {
         // Excel names an embedded object twice: the sheet states an `<oleObject>` with a `shapeId`,
         // and the drawing's anchor carries the same id on its shape, with the object's preview as a
-        // fill. The object's part is the document's loss, and the preview it names is the object
-        // rather than a drawing of its own.
+        // fill. The object is named once on the page that holds it, and its preview is not a
+        // drawing of its own.
         let parts = drawing_book(
             &object_stating("shapeId=\"1025\""),
             &[format!(
@@ -10441,30 +15017,27 @@ mod tests {
             &["image1.emf"],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
-        assert_eq!(
-            lines
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(
+            page.report
+                .notes
                 .iter()
-                .filter(|line| line.contains("embedded object part"))
-                .count(),
-            1,
-            "{lines:?}"
+                .any(|line| line.contains("Package")),
+            "{:?}",
+            page.report.notes
         );
         assert!(
-            !lines.iter().any(|line| line.contains("embedded drawing")),
-            "the object's preview is not a drawing of its own: {lines:?}"
+            page.report
+                .notes
+                .iter()
+                .any(|line| line.contains("cannot be decoded")),
+            "{:?}",
+            page.report.notes
         );
-        for kind in [
-            UnshownKind::Object,
-            UnshownKind::Drawing,
-            UnshownKind::Picture,
-        ] {
-            assert_eq!(
-                laid.pages[0].report.unshown.count(kind),
-                0,
-                "the object's frame is not a page's loss"
-            );
-        }
     }
 
     #[test]
@@ -10543,10 +15116,9 @@ mod tests {
     }
 
     #[test]
-    fn an_object_reference_that_resolves_nowhere_is_the_missing_part() {
+    fn an_object_reference_that_resolves_nowhere_names_the_object_on_the_page() {
         // The sheet names the frame as an embedded object's and the reference it names resolves to no
-        // part at all: the frame holds nothing, so the page names the missing part rather than an
-        // unsupported shape.
+        // part at all: the frame is still the object's, named by its kind on the page.
         let data = format!(
             "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row></sheetData>\
              <oleObjects><oleObject progId=\"Package\" shapeId=\"1025\" r:id=\"rId9\"/></oleObjects>\
@@ -10562,11 +15134,21 @@ mod tests {
             )),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 1);
         assert_eq!(
             laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
-            1
+            0
         );
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|line| line.contains("Package")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -10670,10 +15252,10 @@ mod tests {
     }
 
     #[test]
-    fn an_object_whose_own_part_is_absent_is_not_an_object() {
+    fn an_object_whose_own_part_is_absent_is_still_named_on_the_page() {
         // The sheet names a frame as an object's, but the object's own part is not in the package:
-        // there is no object for the report to count, so the frame is what it holds — its EMF preview
-        // is one embedded drawing, counted once from the part.
+        // the frame is still the object's, named by its kind on the page, and its preview is not a
+        // drawing of its own.
         let parts: Vec<(String, Vec<u8>)> = drawing_book(
             &object_stating("shapeId=\"1025\""),
             &[format!(
@@ -10687,14 +15269,18 @@ mod tests {
         .filter(|(name, _)| name != "xl/embeddings/oleObject1.bin")
         .collect();
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(
-            laid.unshown,
-            [vocabulary()
-                .marks
-                .format("render_unshown_drawing", &[("count", "1"), ("s", "")])]
-        );
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 1);
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|line| line.contains("Package")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
     }
 
     #[test]
@@ -10715,7 +15301,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_the_sheet_names_as_an_object_is_counted_once_as_the_object() {
+    fn a_picture_the_sheet_names_as_an_object_is_named_once_on_the_page() {
         // A conformant producer may write an object's preview as a picture: the sheet names the frame
         // by its `shapeId`, so the frame is the object's whichever element carries the preview, and
         // the package's vector part is not also an embedded drawing.
@@ -10729,22 +15315,10 @@ mod tests {
             &["image1.emf"],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("1 embedded object part not drawn")),
-            "{lines:?}"
-        );
-        assert!(
-            !lines.iter().any(|line| line.contains("embedded drawing")),
-            "the object's preview is not a drawing of its own: {lines:?}"
-        );
-        assert_eq!(
-            laid.pages[0].report.unshown.count(UnshownKind::Picture),
-            0,
-            "the object's frame is not the page's picture"
-        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
     }
 
     #[test]
@@ -10875,10 +15449,10 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_a_picture_anchor_also_names_is_counted_once_as_the_object() {
+    fn a_preview_a_picture_anchor_also_names_is_named_once_as_the_object() {
         // One media part is both an object's preview and the image a picture anchor names: the part
-        // is counted once, as the object, so neither anchor is a loss of its own. The package holds
-        // the vector part, so the picture anchor would otherwise be a document drawing.
+        // is the object's preview, so neither anchor is a loss of its own. The package holds the
+        // vector part, so the picture anchor would otherwise be a document drawing.
         let data = format!(
             "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row></sheetData>\
              <oleObjects><oleObject progId=\"Package\" shapeId=\"1025\" r:id=\"rId2\"/></oleObjects>\
@@ -10909,19 +15483,8 @@ mod tests {
         parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
         parts.push(("xl/media/image1.emf".to_string(), b"x".to_vec()));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
-        assert_eq!(
-            lines
-                .iter()
-                .filter(|line| line.contains("embedded object part"))
-                .count(),
-            1,
-            "{lines:?}"
-        );
-        assert!(
-            !lines.iter().any(|line| line.contains("embedded drawing")),
-            "the part is counted once, as the object: {lines:?}"
-        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 1);
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
     }
 
@@ -11962,7 +16525,20 @@ mod tests {
              <to><col>20000</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
              </twoCellAnchor>",
         );
-        let (anchors, fault) = anchors(xml.as_bytes());
+        let parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let package = Package::new(&parts);
+        let rels = BTreeMap::new();
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
         assert!(fault.is_none(), "the fixture is a whole part");
         assert_eq!(anchors.len(), 1);
         assert_eq!(anchors[0].first_row, crate::support::GRID_ROWS - 1);
@@ -13290,7 +17866,6 @@ mod tests {
             default_column_width: 64.0,
             max_row: 0,
             max_column: 1,
-            placements: Vec::new(),
             conditional,
             sparklines: Vec::new(),
             formulas: 0,
@@ -13430,5 +18005,2198 @@ mod tests {
             })
             .count();
         assert_eq!(indicators, 1, "only the drawn cell shows the indicator");
+    }
+
+    #[test]
+    fn an_alternate_with_several_choices_and_no_fallback_keeps_later_anchors() {
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from>\
+             <mc:AlternateContent><mc:Choice Requires=\"a14\"><a:blip r:embed=\"rId1\"/></mc:Choice>\
+             <mc:Choice Requires=\"a15\"><a:blip r:embed=\"rId2\"/></mc:Choice></mc:AlternateContent>\
+             </twoCellAnchor>\
+             <twoCellAnchor><from><col>3</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from></twoCellAnchor>",
+        );
+        let parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let package = Package::new(&parts);
+        let rels = BTreeMap::new();
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 2);
+        assert_eq!(anchors[1].first_column, 3);
+    }
+
+    #[test]
+    fn a_streaming_still_choice_falls_through_to_a_drawable_fallback() {
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             <mc:AlternateContent><mc:Choice Requires=\"p14\"><pic><nvPicPr><cNvPr id=\"1\"/>\
+             <nvPr><aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr></pic></mc:Choice>\
+             <mc:Fallback><sp><spPr><a:solidFill><a:srgbClr val=\"00FF00\"/>\
+             </a:solidFill></spPr></sp></mc:Fallback>\
+             </mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let package = Package::new(&parts);
+        let rels = BTreeMap::new();
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert!(!anchors[0].ink, "the fallback shape is the drawable branch");
+    }
+
+    #[test]
+    fn a_streaming_still_choice_takes_a_drawable_fallback_picture() {
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             <mc:AlternateContent><mc:Choice Requires=\"p14\"><pic><nvPicPr><cNvPr id=\"1\"/>\
+             <nvPr><aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr></pic></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></mc:Fallback>\
+             </mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts = vec![(
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let package = Package::new(&parts);
+        let rels = BTreeMap::from([
+            ("rId1".to_string(), "xl/ink/ink1.xml".to_string()),
+            ("rId2".to_string(), "xl/media/image1.png".to_string()),
+        ]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert!(anchors[0].ink);
+        assert_eq!(anchors[0].embed.as_deref(), Some("rId2"));
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0].anchor.ink, anchors[0].ink);
+        assert_eq!(planned[0].anchor.embed, anchors[0].embed);
+    }
+
+    #[test]
+    fn a_streaming_still_choice_matches_the_tree_for_a_nested_fallback_picture() {
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             <mc:AlternateContent><mc:Choice Requires=\"p14\"><pic><nvPicPr><cNvPr id=\"1\"/>\
+             <nvPr><aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr></pic></mc:Choice>\
+             <mc:Fallback><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></mc:Choice>\
+             <mc:Fallback><sp><spPr/></sp></mc:Fallback></mc:AlternateContent></mc:Fallback>\
+             </mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts = vec![(
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let package = Package::new(&parts);
+        let rels = BTreeMap::from([
+            ("rId1".to_string(), "xl/ink/ink1.xml".to_string()),
+            ("rId2".to_string(), "xl/media/image1.png".to_string()),
+        ]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert!(!anchors[0].ink, "the fallback picture branch is chosen");
+        assert_eq!(anchors[0].embed.as_deref(), Some("rId2"));
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0].anchor.ink, anchors[0].ink);
+        assert_eq!(planned[0].anchor.embed, anchors[0].embed);
+    }
+
+    #[test]
+    fn a_tree_branch_without_an_anchor_extent_takes_the_fallback() {
+        let xml = drawing_part(
+            "<twoCellAnchor><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></mc:Fallback>\
+             </mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts = vec![
+            (
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/image2.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let package = Package::new(&parts);
+        let rels = BTreeMap::from([
+            ("rId1".to_string(), "xl/media/image1.png".to_string()),
+            ("rId2".to_string(), "xl/media/image2.png".to_string()),
+        ]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0].anchor.embed.as_deref(), Some("rId2"));
+    }
+
+    #[test]
+    fn a_streaming_still_markup_choice_is_understood() {
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             <mc:AlternateContent><mc:Choice Requires=\"p14\"><pic><nvPicPr><cNvPr id=\"1\"/>\
+             <nvPr><aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr></pic></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></mc:Fallback>\
+             </mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let package = Package::new(&parts);
+        let rels = BTreeMap::new();
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert!(anchors[0].ink);
+        assert_eq!(anchors[0].ink_part.as_deref(), Some("rId1"));
+        assert_eq!(anchors[0].embed.as_deref(), Some("rId2"));
+    }
+
+    #[test]
+    fn a_rejected_last_choice_with_no_fallback_is_kept() {
+        let xml = drawing_part(
+            "<twoCellAnchor><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <from><col>4</col><colOff>0</colOff><row>2</row><rowOff>0</rowOff></from>\
+             </mc:Choice></mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let package = Package::new(&parts);
+        let rels = BTreeMap::new();
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert_eq!(anchors[0].first_column, 4);
+        assert_eq!(anchors[0].first_row, 2);
+    }
+
+    #[test]
+    fn a_chart_branch_whose_part_is_not_drawable_takes_the_fallback() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+        let mut parts = book(&[("Data", &data, None)]);
+        drawing(
+            &mut parts,
+            &format!(
+                "<Relationship Id=\"rId1\" Type=\"{CHART_REL}\" Target=\"../charts/chart1.xml\"/>\
+                 <Relationship Id=\"rId2\" Type=\"{REL_NS}/image\" Target=\"../media/image1.png\"/>"
+            ),
+            false,
+        );
+        parts.push((
+            "xl/drawings/drawing1.xml".to_string(),
+            anchored(&format!(
+                "{ANCHOR_BOX}<mc:AlternateContent><mc:Choice Requires=\"c14\">\
+                 <graphicFrame><a:graphic><a:graphicData \
+                 uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+                 <c:chart r:id=\"rId1\"/></a:graphicData></a:graphic></graphicFrame></mc:Choice>\
+                 <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></mc:Fallback>\
+                 </mc:AlternateContent>"
+            )),
+        ));
+        parts.push((
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+    }
+
+    #[test]
+    fn each_ink_frame_marks_its_own_part_and_an_unused_ink_part_is_counted() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+        let mut parts = book(&[("Data", &data, None)]);
+        drawing(
+            &mut parts,
+            &format!(
+                "<Relationship Id=\"rId1\" Type=\"{REL_NS}/ink\" Target=\"../ink/ink1.xml\"/>\
+                 <Relationship Id=\"rId2\" Type=\"{REL_NS}/ink\" Target=\"../ink/ink2.xml\"/>\
+                 <Relationship Id=\"rId3\" Type=\"{REL_NS}/ink\" Target=\"../ink/ink3.xml\"/>"
+            ),
+            false,
+        );
+        let ink = |id: &str| {
+            format!(
+                "{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+                 <aink:ink r:embed=\"{id}\"/></nvPr></nvPicPr></pic>"
+            )
+        };
+        parts.push((
+            "xl/drawings/drawing1.xml".to_string(),
+            drawing_part(&format!(
+                "<twoCellAnchor>{}</twoCellAnchor><twoCellAnchor>{}</twoCellAnchor>",
+                ink("rId1"),
+                ink("rId2")
+            ))
+            .into_bytes(),
+        ));
+        for index in 1..=3 {
+            parts.push((format!("xl/ink/ink{index}.xml"), b"<ink/>".to_vec()));
+        }
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Ink), 2);
+        assert_eq!(
+            laid.unshown
+                .iter()
+                .filter(|line| line.contains("ink drawing"))
+                .count(),
+            1,
+            "{:?}",
+            laid.unshown
+        );
+    }
+
+    #[test]
+    fn a_hidden_sheet_preview_is_counted_when_its_object_part_is_not() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Visible")));
+        let notes = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData/><oleObjects>\
+             <oleObject progId=\"Package\" shapeId=\"7\" r:id=\"rId2\"/>\
+             </oleObjects></worksheet>"
+        );
+        let mut parts = book(&[("Data", &data, None), ("Notes", &notes, Some("hidden"))]);
+        parts.push((
+            "xl/worksheets/_rels/sheet2.xml.rels".to_string(),
+            format!(
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+                 <Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
+                 Target=\"../drawings/drawing2.xml\"/>\
+                 <Relationship Id=\"rId2\" Type=\"{REL_NS}/oleObject\" \
+                 Target=\"../embeddings/oleObject1.bin\"/></Relationships>"
+            )
+            .into_bytes(),
+        ));
+        parts.push((
+            "xl/drawings/drawing2.xml".to_string(),
+            anchored(
+                "<from><col>0</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from>\
+                 <to><col>2</col><colOff>0</colOff><row>2</row><rowOff>0</rowOff></to>\
+                 <sp><nvSpPr><cNvPr id=\"7\" name=\"Object 1\"/></nvSpPr>\
+                 <spPr><blipFill><a:blip r:embed=\"rId1\"/></blipFill></spPr></sp>",
+            ),
+        ));
+        parts.push((
+            "xl/drawings/_rels/drawing2.xml.rels".to_string(),
+            format!(
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+                 <Relationship Id=\"rId1\" Type=\"{REL_NS}/image\" \
+                 Target=\"../media/image1.emf\"/></Relationships>"
+            )
+            .into_bytes(),
+        ));
+        parts.push(("xl/media/image1.emf".to_string(), b"x".to_vec()));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
+        assert!(
+            lines.iter().any(|line| line.contains("embedded drawing")),
+            "{lines:?}"
+        );
+    }
+    #[test]
+    fn a_probe_of_a_sheet_no_page_draws_leaves_no_refused_part_line() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Visible")));
+        let broken = "<worksheet".to_string();
+        let mut parts = book(&[("Data", &data, None), ("Broken", &broken, None)]);
+        parts.push((
+            "xl/worksheets/_rels/sheet2.xml.rels".to_string(),
+            format!(
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+                 <Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
+                 Target=\"../drawings/drawing2.xml\"/></Relationships>"
+            )
+            .into_bytes(),
+        ));
+        parts.push((
+            "xl/drawings/drawing2.xml".to_string(),
+            b"<xdr:wsDr".to_vec(),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            !laid
+                .unshown
+                .iter()
+                .any(|line| line.contains("drawing2.xml")),
+            "{:?}",
+            laid.unshown
+        );
+    }
+
+    #[test]
+    fn a_chart_in_a_hidden_anchor_column_takes_the_fallback() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><cols>\
+             <col min=\"1\" max=\"2\" width=\"9\" hidden=\"1\"/></cols><sheetData>\
+             <row r=\"1\">{}</row></sheetData></worksheet>",
+            cell("A1", "Hello")
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent><mc:Choice Requires=\"c14\">\
+             <graphicFrame><a:graphic><a:graphicData \
+             uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+             <c:chart r:id=\"rId1\"/></a:graphicData></a:graphic></graphicFrame></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            ("xl/worksheets/sheet1.xml".to_string(), data.into_bytes()),
+            (
+                "xl/charts/chart1.xml".to_string(),
+                chart_xml("<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>"),
+            ),
+            (
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let package = Package::new(&parts);
+        let rels = BTreeMap::from([
+            ("rId1".to_string(), "xl/charts/chart1.xml".to_string()),
+            ("rId2".to_string(), "xl/media/image1.png".to_string()),
+        ]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let metrics = SheetMetrics::read(&package, "xl/worksheets/sheet1.xml");
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &metrics,
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert!(anchors[0].chart.is_none(), "the chart frame has no width");
+        assert_eq!(anchors[0].embed.as_deref(), Some("rId2"));
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(&root, &package, &rels, &context, Faces::carried(), &metrics);
+        assert_eq!(planned.len(), 1);
+        assert!(planned[0].anchor.chart.is_none());
+        assert_eq!(planned[0].anchor.embed.as_deref(), Some("rId2"));
+    }
+
+    #[test]
+    fn an_anchor_without_an_extent_does_not_borrow_a_siblings_extent() {
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to></twoCellAnchor>\
+             <twoCellAnchor><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></mc:Fallback>\
+             </mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts = vec![
+            (
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/image2.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let package = Package::new(&parts);
+        let rels = BTreeMap::from([
+            ("rId1".to_string(), "xl/media/image1.png".to_string()),
+            ("rId2".to_string(), "xl/media/image2.png".to_string()),
+        ]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 2);
+        assert_eq!(anchors[1].embed.as_deref(), Some("rId2"));
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 2);
+        assert_eq!(planned[1].anchor.embed.as_deref(), Some("rId2"));
+    }
+
+    #[test]
+    fn a_still_choice_with_a_missing_own_blip_uses_its_fallback_picture() {
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             <mc:AlternateContent><mc:Choice Requires=\"p14\"><pic><nvPicPr><cNvPr id=\"1\"/>\
+             <nvPr><aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr>\
+             <blipFill><a:blip r:embed=\"rIdMissing\"/></blipFill></pic></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></mc:Fallback>\
+             </mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts = vec![(
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let package = Package::new(&parts);
+        let rels = BTreeMap::from([
+            ("rId1".to_string(), "xl/ink/ink1.xml".to_string()),
+            ("rIdMissing".to_string(), "xl/media/missing.png".to_string()),
+            ("rId2".to_string(), "xl/media/image1.png".to_string()),
+        ]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert!(anchors[0].ink);
+        assert_eq!(anchors[0].embed.as_deref(), Some("rId2"));
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0].anchor.ink, anchors[0].ink);
+        assert_eq!(planned[0].anchor.embed, anchors[0].embed);
+    }
+
+    #[test]
+    fn a_choice_drawing_nothing_falls_through_to_its_fallback_picture() {
+        let painted = "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>\
+             <a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"500000\" cy=\"500000\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>";
+        let empty = "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr/></sp>";
+        let choices = [
+            empty.to_string(),
+            "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>\
+             <a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>"
+                .to_string(),
+            format!(
+                "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+                 <a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"1270000\" cy=\"635000\"/>\
+                 </a:xfrm></grpSpPr><grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>{painted}</grpSp></grpSp>"
+            ),
+            format!(
+                "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+                 <a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"1270000\" cy=\"635000\"/>\
+                 </a:xfrm></grpSpPr>{empty}</grpSp>"
+            ),
+        ];
+        for choice in choices {
+            let xml = drawing_part(&format!(
+                "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+                 <mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+                 <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>\
+                 </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+            ));
+            let media = vec![(
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            )];
+            let package = Package::new(&media);
+            let rels = BTreeMap::from([("rId1".to_string(), "xl/media/image1.png".to_string())]);
+            let theme = paint::ThemeScheme::default();
+            let map = BTreeMap::new();
+            let context = paint::Context::plain(&theme, &map);
+            let (anchors, fault) = anchors(
+                xml.as_bytes(),
+                &package,
+                &rels,
+                &context,
+                Faces::carried(),
+                &SheetMetrics::default(),
+            );
+            assert!(fault.is_none());
+            assert_eq!(anchors.len(), 1);
+            assert_eq!(
+                anchors[0].embed.as_deref(),
+                Some("rId1"),
+                "streamed: {choice}"
+            );
+            let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+            let planned = planned_anchors(
+                &root,
+                &package,
+                &rels,
+                &context,
+                Faces::carried(),
+                &SheetMetrics::default(),
+            );
+            assert_eq!(planned.len(), 1);
+            assert_eq!(
+                planned[0].anchor.embed.as_deref(),
+                Some("rId1"),
+                "tree: {choice}"
+            );
+
+            let data = sheet(&format!(
+                "<row r=\"1\">{}</row><row r=\"2\">{}</row>",
+                cell("A1", "Top"),
+                cell("A2", "Under")
+            ));
+            let mut parts = book(&[("Data", &data, None)]);
+            drawing(
+                &mut parts,
+                &format!(
+                    "<Relationship Id=\"rId1\" Type=\"{REL_NS}/image\" \
+                     Target=\"../media/image1.png\"/>"
+                ),
+                false,
+            );
+            parts.push(("xl/drawings/drawing1.xml".to_string(), xml.into_bytes()));
+            parts.push((
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            ));
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(
+                pictures_of(&laid.pages[0].items).len(),
+                1,
+                "the fallback picture is drawn: {choice}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_or_nested_choice_in_a_group_judges_the_group_frame() {
+        let picture = "<pic><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></spPr>\
+             <blipFill><a:blip r:embed=\"rIdChoice\"/></blipFill></pic>";
+        let nested = "<mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <pic><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></spPr>\
+             <blipFill><a:blip r:embed=\"rIdChoice\"/></blipFill></pic></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent>";
+        let group = |inner: &str, ext_lst: &str| {
+            format!(
+                "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+                 <grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>{ext_lst}</grpSpPr>{inner}</grpSp></grpSp>"
+            )
+        };
+        let ext_lst = "<a:extLst><a:ext uri=\"{X}\"/></a:extLst>";
+        let zero_xfrm_picture = "<pic><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/></a:xfrm></spPr>\
+             <blipFill><a:blip r:embed=\"rIdChoice\"/></blipFill></pic>";
+        for choice in [
+            group(picture, ""),
+            group(picture, ext_lst),
+            group(nested, ext_lst),
+            format!(
+                "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+                 {zero_xfrm_picture}</grpSp>"
+            ),
+        ] {
+            let xml = drawing_part(&format!(
+                "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+                 <mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+                 <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+                 </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+            ));
+            let parts = vec![
+                (
+                    "xl/media/choice.png".to_string(),
+                    crate::test_support::build::png(),
+                ),
+                (
+                    "xl/media/fallback.png".to_string(),
+                    crate::test_support::build::png(),
+                ),
+            ];
+            let package = Package::new(&parts);
+            let rels = BTreeMap::from([
+                ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+                (
+                    "rIdFallback".to_string(),
+                    "xl/media/fallback.png".to_string(),
+                ),
+            ]);
+            let theme = paint::ThemeScheme::default();
+            let map = BTreeMap::new();
+            let context = paint::Context::plain(&theme, &map);
+            let (anchors, fault) = anchors(
+                xml.as_bytes(),
+                &package,
+                &rels,
+                &context,
+                Faces::carried(),
+                &SheetMetrics::default(),
+            );
+            assert!(fault.is_none());
+            assert_eq!(anchors.len(), 1);
+            assert_eq!(
+                anchors[0].embed.as_deref(),
+                Some("rIdFallback"),
+                "streamed: {choice}"
+            );
+            let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+            let planned = planned_anchors(
+                &root,
+                &package,
+                &rels,
+                &context,
+                Faces::carried(),
+                &SheetMetrics::default(),
+            );
+            assert_eq!(planned.len(), 1);
+            assert_eq!(
+                planned[0].anchor.embed.as_deref(),
+                Some("rIdFallback"),
+                "tree: {choice}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nested_alternate_in_a_grouped_picture_judges_the_group_frame() {
+        let picture = "<pic><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></spPr><blipFill>\
+             <mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <a:blip r:embed=\"rIdChoice\"/></mc:Choice>\
+             <mc:Fallback><a:blip r:embed=\"rIdFallback\"/></mc:Fallback>\
+             </mc:AlternateContent></blipFill></pic>";
+        let group = format!(
+            "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+             <grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>{picture}</grpSp></grpSp>"
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{group}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/choice.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_streamed_fallback_picture_draws_its_svg_part() {
+        let choice = "<sp><spPr/></sp>";
+        let fallback = "<pic><nvPicPr><cNvPr id=\"2\" name=\"Picture\"/></nvPicPr><blipFill>\
+             <a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></blipFill>\
+             <spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></spPr></pic>";
+        let anchor = format!(
+            "{ANCHOR_BOX}<mc:AlternateContent><mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+             <mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"
+        );
+        let mut parts = drawing_book(
+            "",
+            &[anchor],
+            &[("rIdMissing", "missing.png"), ("rIdSvg", "image.svg")],
+            &["image.svg"],
+        );
+        real_png(&mut parts, "xl/media/image.svg");
+        for (name, bytes) in &mut parts {
+            if name == "xl/drawings/drawing1.xml" {
+                let text = String::from_utf8(bytes.clone()).expect("utf8");
+                *bytes = text
+                    .replace("</wsDr>", "<bad xmlns:z=\"&bogus;\"/></wsDr>")
+                    .into_bytes();
+            }
+        }
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn a_streamed_shape_probe_matches_the_tree_paint_and_depth() {
+        let xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let shape = |fill: &str| {
+            format!("<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>{xfrm}{fill}</spPr></sp>")
+        };
+        let painted = shape("<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>");
+        let max = crate::vocabulary::vocabulary().render.shape_group_depth_max;
+        let mut nested = painted.clone();
+        for _ in 0..=max {
+            nested = format!(
+                "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>{nested}</grpSp>"
+            );
+        }
+        let zero_group = format!(
+            "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+             <grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:extLst><a:ext uri=\"{{X}}\"/></a:extLst></grpSpPr>{painted}</grpSp></grpSp>"
+        );
+        let choices = [
+            shape(
+                "<a:pattFill prst=\"pct5\"><a:fgClr><a:srgbClr val=\"FF0000\"/></a:fgClr></a:pattFill>",
+            ),
+            shape("<a:gradFill/>"),
+            shape("<a:solidFill><a:schemeClr val=\"bogus\"/></a:solidFill>"),
+            shape(
+                "<a:effectLst><a:outerShdw blurRad=\"0\" dist=\"0\" dir=\"0\">\
+                   <a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst>",
+            ),
+            nested,
+            zero_group,
+        ];
+        for choice in choices {
+            let xml = drawing_part(&format!(
+                "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+                 <mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+                 <mc:Fallback><pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>\
+                 </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+            ));
+            let media = vec![(
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            )];
+            let package = Package::new(&media);
+            let rels = BTreeMap::from([("rId1".to_string(), "xl/media/image1.png".to_string())]);
+            let theme = paint::ThemeScheme::default();
+            let map = BTreeMap::new();
+            let context = paint::Context::plain(&theme, &map);
+            let (anchors, fault) = anchors(
+                xml.as_bytes(),
+                &package,
+                &rels,
+                &context,
+                Faces::carried(),
+                &SheetMetrics::default(),
+            );
+            assert!(fault.is_none());
+            assert_eq!(anchors.len(), 1);
+            assert_eq!(
+                anchors[0].embed.as_deref(),
+                Some("rId1"),
+                "streamed: {choice}"
+            );
+            let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+            let planned = planned_anchors(
+                &root,
+                &package,
+                &rels,
+                &context,
+                Faces::carried(),
+                &SheetMetrics::default(),
+            );
+            assert_eq!(planned.len(), 1);
+            assert_eq!(
+                planned[0].anchor.embed.as_deref(),
+                Some("rId1"),
+                "tree: {choice}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_discarded_fallback_probe_leaves_no_refused_part() {
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             <mc:AlternateContent><mc:Choice Requires=\"p14\"><pic><nvPicPr><cNvPr id=\"1\"/>\
+             <nvPr><aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr></pic></mc:Choice>\
+             <mc:Fallback><graphicFrame><a:graphic><a:graphicData \
+             uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+             <c:chart r:id=\"rIdChart\"/></a:graphicData></a:graphic></graphicFrame></mc:Fallback>\
+             </mc:AlternateContent></twoCellAnchor>",
+        );
+        let parts = vec![(
+            "xl/charts/chart1.xml".to_string(),
+            b"<c:chartSpace".to_vec(),
+        )];
+        let package = Package::new(&parts);
+        let rels = BTreeMap::from([
+            ("rId1".to_string(), "xl/ink/ink1.xml".to_string()),
+            ("rIdChart".to_string(), "xl/charts/chart1.xml".to_string()),
+        ]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert!(
+            package.refused_lines().is_empty(),
+            "{:?}",
+            package.refused_lines()
+        );
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 1);
+        assert!(
+            package.refused_lines().is_empty(),
+            "{:?}",
+            package.refused_lines()
+        );
+    }
+
+    #[test]
+    fn an_alternate_wrapping_an_anchor_uses_its_fallback_picture_in_both_readers() {
+        let xml = drawing_part(
+            "<mc:AlternateContent><mc:Choice Requires=\"p14\"><twoCellAnchor>\
+             <from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             <pic><nvPicPr><cNvPr id=\"1\"/><nvPr><aink:ink r:embed=\"rId1\"/></nvPr></nvPicPr>\
+             <blipFill><a:blip r:embed=\"rIdMissing\"/></blipFill></pic></twoCellAnchor></mc:Choice>\
+             <mc:Fallback><twoCellAnchor>\
+             <from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+             <to><col>1</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             <pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></twoCellAnchor>\
+             </mc:Fallback></mc:AlternateContent>",
+        );
+        let parts = vec![(
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let package = Package::new(&parts);
+        let rels = BTreeMap::from([
+            ("rId1".to_string(), "xl/ink/ink1.xml".to_string()),
+            ("rIdMissing".to_string(), "xl/media/missing.png".to_string()),
+            ("rId2".to_string(), "xl/media/image1.png".to_string()),
+        ]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        assert!(anchors[0].ink);
+        assert_eq!(anchors[0].embed.as_deref(), Some("rId2"));
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0].anchor.ink, anchors[0].ink);
+        assert_eq!(planned[0].anchor.embed, anchors[0].embed);
+    }
+
+    /// The anchor both the streaming and tree probes read from one drawing part.
+    fn both_probe_anchors(
+        xml: &str,
+        parts: &[(String, Vec<u8>)],
+        rels: &BTreeMap<String, String>,
+    ) -> (Anchor, Anchor) {
+        let package = Package::new(parts);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert!(fault.is_none());
+        assert_eq!(anchors.len(), 1);
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 1);
+        (anchors[0].clone(), planned[0].anchor.clone())
+    }
+
+    #[test]
+    fn a_group_branch_takes_anchor_content_the_draw_path_reads() {
+        let group = |inner: &str| {
+            format!(
+                "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>{inner}</grpSp>"
+            )
+        };
+        let chart = "<graphicFrame><a:graphic><a:graphicData \
+             uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+             <c:chart r:id=\"rIdChart\"/></a:graphicData></a:graphic></graphicFrame>";
+        let parts = vec![
+            ("xl/charts/chart1.xml".to_string(), chart_xml("")),
+            (
+                "xl/media/choice.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdChart".to_string(), "xl/charts/chart1.xml".to_string()),
+            ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let nested = format!(
+            "<mc:AlternateContent><mc:Choice Requires=\"a14\">{chart}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent>"
+        );
+        let cases = [
+            (chart.to_string(), Some("rIdChart"), None),
+            (nested, Some("rIdChart"), None),
+            (
+                "<a:blip r:embed=\"rIdChoice\"/>".to_string(),
+                None,
+                Some("rIdChoice"),
+            ),
+            ("<a:tbl/>".to_string(), None, Some("rIdFallback")),
+        ];
+        for (inner, chart, embed) in cases {
+            let xml = drawing_part(&format!(
+                "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+                 <mc:Choice Requires=\"a14\">{}</mc:Choice>\
+                 <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+                 </mc:Fallback></mc:AlternateContent></twoCellAnchor>",
+                group(&inner)
+            ));
+            let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+            for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+                assert_eq!(anchor.chart.as_deref(), chart, "{reader}: {inner}");
+                assert_eq!(anchor.embed.as_deref(), embed, "{reader}: {inner}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_streamed_shape_probe_reads_text_and_nested_alternates_like_the_tree() {
+        let xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let shape = |body: &str| {
+            format!(
+                "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>{xfrm}</spPr>\
+                 <txBody><a:p><a:r><a:t>{body}</a:t></a:r></a:p></txBody></sp>"
+            )
+        };
+        let parts = vec![(
+            "xl/media/fallback.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let rels = BTreeMap::from([
+            ("rIdInk".to_string(), "xl/ink/ink1.xml".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let xml = |choice: &str| {
+            drawing_part(&format!(
+                "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+                 <mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+                 <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+                 </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+            ))
+        };
+        for text in ["<![CDATA[Hi]]>", "&#x48;i"] {
+            let (streamed, tree) = both_probe_anchors(&xml(&shape(text)), &parts, &rels);
+            for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+                assert_eq!(anchor.embed, None, "{reader}: {text}");
+            }
+        }
+        let nested_fill = format!(
+            "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>{xfrm}\
+             <mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></mc:Choice>\
+             </mc:AlternateContent></spPr></sp>"
+        );
+        let (streamed, tree) = both_probe_anchors(&xml(&nested_fill), &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed, None, "{reader}: nested fill");
+        }
+        let mixed = format!(
+            "{}<pic><nvPicPr><cNvPr id=\"2\"/><nvPr>\
+             <aink:ink r:embed=\"rIdInk\"/></nvPr></nvPicPr></pic>",
+            shape("Text")
+        );
+        let (streamed, tree) = both_probe_anchors(&xml(&mixed), &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert!(anchor.ink, "{reader}: mixed branch takes the shape");
+            assert_eq!(
+                anchor.embed.as_deref(),
+                Some("rIdFallback"),
+                "{reader}: mixed branch"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_with_an_svg_part_is_understood() {
+        let choice = "<pic><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></spPr>\
+             <blipFill><a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></blipFill></pic>";
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/image.svg".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdMissing".to_string(), "xl/media/missing.png".to_string()),
+            ("rIdSvg".to_string(), "xl/media/image.svg".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(
+                anchor.embed.as_deref(),
+                Some("rIdMissing"),
+                "{reader}: the SVG branch is taken"
+            );
+        }
+    }
+
+    #[test]
+    fn a_group_picture_fill_is_a_picture_the_draw_path_draws() {
+        let group = "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:blipFill><a:blip r:embed=\"rIdChoice\"/></a:blipFill></grpSpPr></grpSp>";
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{group}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/choice.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdChoice"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn still_markup_inside_a_shape_that_draws_nothing_takes_the_fallback() {
+        let shape = "<sp><nvSpPr><cNvPr id=\"7\" name=\"Object 1\"/><nvPr>\
+             <p:oleObj r:id=\"rIdObject\"><p:pic><p:blipFill>\
+             <a:blip r:embed=\"rIdChoice\"/></p:blipFill></p:pic></p:oleObj>\
+             </nvPr></nvSpPr><spPr/></sp>";
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{shape}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/choice.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+            (
+                "rIdObject".to_string(),
+                "xl/embeddings/oleObject1.bin".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+            assert_eq!(anchor.object, None, "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_nested_alternate_inside_a_drawing_shape_is_resolved_like_the_tree() {
+        let xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let shape = format!(
+            "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>{xfrm}\
+             <mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <a:blipFill><a:blip r:embed=\"rIdChoice\"/></a:blipFill></mc:Choice>\
+             <mc:Fallback><a:blipFill><a:blip r:embed=\"rIdNestedFallback\"/></a:blipFill>\
+             </mc:Fallback></mc:AlternateContent></spPr>\
+             <txBody><a:p><a:r><a:t>Text</a:t></a:r></a:p></txBody></sp>"
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{shape}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/choice.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/nested.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+            (
+                "rIdNestedFallback".to_string(),
+                "xl/media/nested.png".to_string(),
+            ),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdChoice"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn tree_and_streamed_branch_probes_agree_on_fills_and_transforms() {
+        let fallback = "<pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>";
+        let parts = vec![(
+            "xl/media/fallback.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let rels = BTreeMap::from([(
+            "rIdFallback".to_string(),
+            "xl/media/fallback.png".to_string(),
+        )]);
+        let choices = [
+            "<a:pattFill prst=\"pct5\"><a:fgClr><a:srgbClr val=\"FF0000\"/></a:fgClr>\
+             <a:bgClr><a:srgbClr val=\"FFFFFF\"/></a:bgClr></a:pattFill>",
+            "<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>",
+            "<a:grpFill/>",
+        ];
+        for choice in choices {
+            let xml = drawing_part(&format!(
+                "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+                 <mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+                 <mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+            ));
+            let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+            for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+                assert_eq!(
+                    anchor.embed.as_deref(),
+                    Some("rIdFallback"),
+                    "{reader}: {choice}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_branch_with_an_undecodable_blip_falls_through_on_both_probes() {
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\"><pic><blipFill><a:blip r:embed=\"rIdBad\"/></blipFill>\
+             <spPr><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></pic>\
+             </mc:Choice><mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/>\
+             </blipFill></pic></mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            ("xl/media/bad.png".to_string(), b"not an image".to_vec()),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdBad".to_string(), "xl/media/bad.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_nested_picture_property_alternate_does_not_make_an_undecodable_blip_branch_understood() {
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\"><pic><blipFill><a:blip r:embed=\"rIdBad\"/>\
+             </blipFill><spPr><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></mc:Choice>\
+             <mc:Fallback><a:noFill/></mc:Fallback></mc:AlternateContent></spPr></pic>\
+             </mc:Choice><mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/>\
+             </blipFill></pic></mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            ("xl/media/bad.png".to_string(), b"not an image".to_vec()),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdBad".to_string(), "xl/media/bad.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_nested_blip_fill_alternate_with_a_non_picture_fill_falls_through_on_both_probes() {
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\"><pic><blipFill><mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\"><a:solidFill><a:srgbClr val=\"FF0000\"/>\
+             </a:solidFill></mc:Choice><mc:Fallback><a:noFill/></mc:Fallback>\
+             </mc:AlternateContent></blipFill></pic></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/>\
+             </blipFill></pic></mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![(
+            "xl/media/fallback.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let rels = BTreeMap::from([(
+            "rIdFallback".to_string(),
+            "xl/media/fallback.png".to_string(),
+        )]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_nested_picture_property_alternate_with_still_markup_is_understood_on_both_probes() {
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\"><pic><blipFill><a:blip r:embed=\"rIdBad\"/>\
+             </blipFill><spPr><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <aink:ink r:embed=\"rIdInk\"/></mc:Choice>\
+             <mc:Fallback><a:noFill/></mc:Fallback></mc:AlternateContent></spPr></pic>\
+             </mc:Choice><mc:Fallback><sp><spPr><a:solidFill>\
+             <a:srgbClr val=\"00FF00\"/></a:solidFill></spPr></sp>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![("xl/media/bad.png".to_string(), b"not an image".to_vec())];
+        let rels = BTreeMap::from([
+            ("rIdBad".to_string(), "xl/media/bad.png".to_string()),
+            ("rIdInk".to_string(), "xl/ink/ink1.xml".to_string()),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert!(anchor.ink, "{reader}");
+            assert_eq!(anchor.embed.as_deref(), Some("rIdBad"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_fallback_picture_with_nested_still_markup_is_understood_on_both_probes() {
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\"><pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+             <am3d:model3d r:embed=\"rIdModel\"/></nvPr></nvPicPr></pic></mc:Choice>\
+             <mc:Fallback><pic><spPr><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <aink:ink r:embed=\"rIdInk\"/></mc:Choice>\
+             <mc:Fallback><a:noFill/></mc:Fallback></mc:AlternateContent></spPr></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let rels = BTreeMap::from([
+            ("rIdModel".to_string(), "xl/media/model.glb".to_string()),
+            ("rIdInk".to_string(), "xl/ink/ink1.xml".to_string()),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &[], &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert!(anchor.ink, "{reader}");
+            assert!(!anchor.model, "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_probe_carries_a_groups_fill_into_a_nested_grp_fill_choice() {
+        let xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let group_xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let shape = format!(
+            "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>{xfrm}\
+             <mc:AlternateContent><mc:Choice Requires=\"a14\"><a:grpFill/></mc:Choice>\
+             <mc:Fallback><a:noFill/></mc:Fallback></mc:AlternateContent></spPr></sp>"
+        );
+        let group = format!(
+            "<grpSp><grpSpPr>{group_xfrm}<a:solidFill><a:srgbClr val=\"FF0000\"/>\
+             </a:solidFill></grpSpPr>{shape}</grpSp>"
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{group}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![(
+            "xl/media/fallback.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let rels = BTreeMap::from([(
+            "rIdFallback".to_string(),
+            "xl/media/fallback.png".to_string(),
+        )]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed, None, "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_group_properties_alternate_transform_sets_the_probed_shape_frame() {
+        let zero = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let positive = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let outer = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let properties = format!(
+            "<mc:AlternateContent><mc:Choice Requires=\"a14\">{zero}\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></mc:Choice>\
+             <mc:Fallback>{positive}<a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill>\
+             </mc:Fallback></mc:AlternateContent>"
+        );
+        let shape = "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>\
+             <a:solidFill><a:srgbClr val=\"0000FF\"/></a:solidFill></spPr></sp>";
+        let group = format!(
+            "<grpSp><grpSpPr>{outer}</grpSpPr>\
+             <grpSp><grpSpPr>{properties}</grpSpPr>{shape}</grpSp></grpSp>"
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{group}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![(
+            "xl/media/fallback.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let rels = BTreeMap::from([(
+            "rIdFallback".to_string(),
+            "xl/media/fallback.png".to_string(),
+        )]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_filled_empty_group_does_not_take_a_branch_over_its_fallback() {
+        let group_xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let group = format!(
+            "<grpSp><grpSpPr>{group_xfrm}<a:solidFill><a:srgbClr val=\"FF0000\"/>\
+             </a:solidFill></grpSpPr></grpSp>"
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{group}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![(
+            "xl/media/fallback.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let rels = BTreeMap::from([(
+            "rIdFallback".to_string(),
+            "xl/media/fallback.png".to_string(),
+        )]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn an_object_preview_fallback_names_its_effect_once() {
+        let svg = "<a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip>";
+        let anchor = format!(
+            "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/><nvPr>\
+             <p:oleObj r:id=\"rId2\"><p:pic><p:blipFill>{svg}</p:blipFill></p:pic>\
+             </p:oleObj></nvPr></nvSpPr><spPr>\
+             <a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:blipFill><a:blip r:embed=\"rIdMissing\"/></a:blipFill>\
+             <a:effectLst><a:glow rad=\"63500\"><a:srgbClr val=\"FF0000\"/></a:glow>\
+             </a:effectLst></spPr></sp>"
+        );
+        let mut parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[anchor],
+            &[("rIdMissing", "missing.png"), ("rIdSvg", "image.svg")],
+            &["missing.png", "image.svg"],
+        );
+        real_png(&mut parts, "xl/media/image.svg");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        let effects = page.report.unshown.count(UnshownKind::ShapeEffect)
+            + page.report.unshown.count(UnshownKind::PictureEffect);
+        assert_eq!(effects, 1, "{:?}", page.report.unshown);
+    }
+
+    #[test]
+    fn an_object_preview_fallback_names_a_style_effect_once() {
+        let svg = "<a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip>";
+        let anchor = format!(
+            "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/><nvPr>\
+             <p:oleObj r:id=\"rId2\"><p:pic><p:blipFill>{svg}</p:blipFill></p:pic>\
+             </p:oleObj></nvPr></nvSpPr><spPr>\
+             <a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:blipFill><a:blip r:embed=\"rIdMissing\"/></a:blipFill></spPr>\
+             <style><a:effectRef idx=\"bad\"/></style></sp>"
+        );
+        let mut parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[anchor],
+            &[("rIdMissing", "missing.png"), ("rIdSvg", "image.svg")],
+            &["missing.png", "image.svg"],
+        );
+        real_png(&mut parts, "xl/media/image.svg");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        let effects = page.report.unshown.count(UnshownKind::ShapeEffect)
+            + page.report.unshown.count(UnshownKind::PictureEffect);
+        assert_eq!(effects, 1, "{:?}", page.report.unshown);
+    }
+
+    #[test]
+    fn a_grp_fill_choice_inside_a_grouped_shape_requires_a_drawable_group_picture() {
+        let xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let group_xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let shape = format!(
+            "<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>{xfrm}\
+             <mc:AlternateContent><mc:Choice Requires=\"a14\"><a:grpFill/></mc:Choice>\
+             <mc:Fallback><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></mc:Fallback>\
+             </mc:AlternateContent></spPr></sp>"
+        );
+        let group = format!(
+            "<grpSp><grpSpPr>{group_xfrm}<a:blipFill><a:blip r:embed=\"rIdMissing\"/>\
+             </a:blipFill></grpSpPr>{shape}</grpSp>"
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{group}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![(
+            "xl/media/fallback.png".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let rels = BTreeMap::from([
+            ("rIdMissing".to_string(), "xl/media/missing.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdMissing"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_group_picture_fill_zeroed_by_its_enclosing_group_takes_the_fallback() {
+        let zero = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let positive = "<a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>";
+        let inner = format!(
+            "<grpSp><grpSpPr>{positive}<a:blipFill><a:blip r:embed=\"rIdChoice\"/>\
+             </a:blipFill></grpSpPr></grpSp>"
+        );
+        let middle = format!("<grpSp><grpSpPr>{zero}</grpSpPr>{inner}</grpSp>");
+        let outer = format!("<grpSp><grpSpPr>{positive}</grpSpPr>{middle}</grpSp>");
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{outer}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/choice.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn an_object_shape_with_a_non_drawing_own_frame_falls_back_to_its_picture() {
+        let content = format!(
+            "{ANCHOR_BOX}<mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/><nvPr>\
+             <p:oleObj r:id=\"rIdObject\"><p:pic><p:blipFill>\
+             <a:blip r:embed=\"rIdPreview\"/></p:blipFill></p:pic></p:oleObj>\
+             </nvPr></nvSpPr><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/></a:xfrm></spPr></sp></mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/>\
+             </blipFill></pic></mc:Fallback></mc:AlternateContent>"
+        );
+        let parts = vec![
+            (
+                "xl/media/preview.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdPreview".to_string(), "xl/media/preview.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(
+            &drawing_part(&format!("<twoCellAnchor>{content}</twoCellAnchor>")),
+            &parts,
+            &rels,
+        );
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+        let mut parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[content],
+            &[
+                ("rIdPreview", "preview.png"),
+                ("rIdFallback", "fallback.png"),
+            ],
+            &["preview.png", "fallback.png"],
+        );
+        real_png(&mut parts, "xl/media/preview.png");
+        real_png(&mut parts, "xl/media/fallback.png");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Object), 0);
+        assert_eq!(pictures_of(&page.items).len(), 1);
+    }
+
+    #[test]
+    fn a_zero_frame_object_with_only_an_undecodable_svg_preview_names_it_undecodable() {
+        let svg = "<a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvgMissing\"/></a:ext></a:extLst></a:blip>";
+        let anchor = format!(
+            "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/><nvPr>\
+             <p:oleObj r:id=\"rIdObject\"><p:pic><p:blipFill>{svg}</p:blipFill></p:pic>\
+             </p:oleObj></nvPr></nvSpPr><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/></a:xfrm></spPr></sp>"
+        );
+        let parts = drawing_book(
+            &object_stating("shapeId=\"1025\""),
+            &[anchor],
+            &[
+                ("rIdMissing", "missing.png"),
+                ("rIdSvgMissing", "missing.svg"),
+            ],
+            &["missing.png", "missing.svg"],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let mark = vocabulary().marks.get("render_object_preview_undecodable");
+        assert!(page.report.notes.iter().any(|note| note == mark));
+    }
+
+    #[test]
+    fn a_picture_with_a_decodable_svg_part_draws_it() {
+        let choice = "<pic><nvPicPr><cNvPr id=\"1\" name=\"Picture\" descr=\"Choice\"/>\
+             </nvPicPr><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></spPr>\
+             <blipFill><a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></blipFill></pic>";
+        let fallback = "<pic><nvPicPr><cNvPr id=\"2\" name=\"Picture\" descr=\"Fallback\"/>\
+             </nvPicPr><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></spPr>\
+             <blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>";
+        let mut parts = drawing_book(
+            "",
+            &[format!(
+                "{ANCHOR_BOX}<mc:AlternateContent><mc:Choice Requires=\"a14\">{choice}</mc:Choice>\
+                 <mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"
+            )],
+            &[
+                ("rIdMissing", "missing.png"),
+                ("rIdSvg", "image.svg"),
+                ("rIdFallback", "fallback.png"),
+            ],
+            &["image.svg", "fallback.png"],
+        );
+        real_png(&mut parts, "xl/media/image.svg");
+        real_png(&mut parts, "xl/media/fallback.png");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(
+            page.report.notes.iter().any(|note| note.contains("Choice")),
+            "{:?}",
+            page.report.notes
+        );
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .all(|note| !note.contains("Fallback")),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn a_nested_alternate_in_a_grouped_picture_reads_the_complete_frame() {
+        let picture = "<pic><blipFill><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <a:blip r:embed=\"rIdChoice\"/></mc:Choice>\
+             <mc:Fallback><a:blip r:embed=\"rIdFallback\"/></mc:Fallback>\
+             </mc:AlternateContent></blipFill><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/></a:xfrm></spPr></pic>";
+        let shape = "<sp><nvSpPr><cNvPr id=\"9\"/></nvSpPr><spPr>\
+             <a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>";
+        let group = format!(
+            "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>{shape}{picture}</grpSp>"
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{group}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/choice.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_deep_picture_property_subtree_clips_like_the_tree() {
+        let mut deep = String::new();
+        for _ in 0..140 {
+            deep.push_str("<a:e>");
+        }
+        for _ in 0..140 {
+            deep.push_str("</a:e>");
+        }
+        let picture = format!(
+            "<pic><blipFill><mc:AlternateContent><mc:Choice Requires=\"a14\">\
+             <a:blip r:embed=\"rIdChoice\"/></mc:Choice>\
+             <mc:Fallback><a:blip r:embed=\"rIdFallback\"/></mc:Fallback>\
+             </mc:AlternateContent></blipFill><spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"0\" cy=\"0\"/></a:xfrm>{deep}</spPr></pic>"
+        );
+        let group = format!(
+            "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>{picture}</grpSp>"
+        );
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}{group}</twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/choice.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdChoice".to_string(), "xl/media/choice.png".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let package = Package::new(&parts);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let (anchors, fault) = anchors(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(fault, Some(crate::render::PartBound::Depth));
+        assert_eq!(anchors.len(), 1);
+        let (root, _) = crate::render::xml::tree(xml.as_bytes()).expect("a drawing tree");
+        let planned = planned_anchors(
+            &root,
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+        );
+        assert_eq!(planned.len(), 1);
+        for (reader, anchor) in [("streamed", &anchors[0]), ("tree", &planned[0].anchor)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdFallback"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_group_picture_fill_with_an_svg_part_is_understood() {
+        let group = "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:blipFill><a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></a:blipFill></grpSpPr></grpSp>";
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{group}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/image.svg".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdMissing".to_string(), "xl/media/missing.png".to_string()),
+            ("rIdSvg".to_string(), "xl/media/image.svg".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.embed.as_deref(), Some("rIdMissing"), "{reader}");
+            assert_eq!(anchor.svg_embed.as_deref(), Some("rIdSvg"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn an_am3d_blip_svg_is_read_by_both_probes() {
+        let model = "<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+             <am3d:model3d r:embed=\"rIdModel\"/></nvPr></nvPicPr>\
+             <blipFill><am3d:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></am3d:blip></blipFill></pic>";
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}{model}</twoCellAnchor>"
+        ));
+        let rels = BTreeMap::from([
+            ("rIdModel".to_string(), "xl/media/model.glb".to_string()),
+            ("rIdMissing".to_string(), "xl/media/missing.png".to_string()),
+            ("rIdSvg".to_string(), "xl/media/image.svg".to_string()),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &[], &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert_eq!(anchor.poster.as_deref(), Some("rIdMissing"), "{reader}");
+            assert_eq!(anchor.svg_embed.as_deref(), Some("rIdSvg"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_still_markup_choice_with_an_svg_part_is_understood() {
+        let ink = "<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+             <aink:ink r:embed=\"rIdInk\"/></nvPr></nvPicPr>\
+             <blipFill><a:blip r:embed=\"rIdMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></blipFill></pic>";
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{ink}</mc:Choice>\
+             <mc:Fallback><pic><blipFill><a:blip r:embed=\"rIdFallback\"/></blipFill></pic>\
+             </mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![
+            (
+                "xl/media/image.svg".to_string(),
+                crate::test_support::build::png(),
+            ),
+            (
+                "xl/media/fallback.png".to_string(),
+                crate::test_support::build::png(),
+            ),
+        ];
+        let rels = BTreeMap::from([
+            ("rIdInk".to_string(), "xl/ink/ink1.xml".to_string()),
+            ("rIdMissing".to_string(), "xl/media/missing.png".to_string()),
+            ("rIdSvg".to_string(), "xl/media/image.svg".to_string()),
+            (
+                "rIdFallback".to_string(),
+                "xl/media/fallback.png".to_string(),
+            ),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert!(anchor.ink, "{reader}");
+            assert_eq!(anchor.embed.as_deref(), Some("rIdMissing"), "{reader}");
+            assert_eq!(anchor.svg_embed.as_deref(), Some("rIdSvg"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_still_markup_choice_with_an_svg_fallback_still_is_understood() {
+        let ink = "<pic><nvPicPr><cNvPr id=\"1\"/><nvPr>\
+             <aink:ink r:embed=\"rIdInk\"/></nvPr></nvPicPr></pic>";
+        let fallback = "<pic><blipFill><a:blip r:embed=\"rIdFallbackMissing\"><a:extLst><a:ext \
+             uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\">\
+             <asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" \
+             r:embed=\"rIdSvg\"/></a:ext></a:extLst></a:blip></blipFill></pic>";
+        let xml = drawing_part(&format!(
+            "<twoCellAnchor>{ANCHOR_BOX}<mc:AlternateContent>\
+             <mc:Choice Requires=\"a14\">{ink}</mc:Choice>\
+             <mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent></twoCellAnchor>"
+        ));
+        let parts = vec![(
+            "xl/media/image.svg".to_string(),
+            crate::test_support::build::png(),
+        )];
+        let rels = BTreeMap::from([
+            ("rIdInk".to_string(), "xl/ink/ink1.xml".to_string()),
+            (
+                "rIdFallbackMissing".to_string(),
+                "xl/media/missing.png".to_string(),
+            ),
+            ("rIdSvg".to_string(), "xl/media/image.svg".to_string()),
+        ]);
+        let (streamed, tree) = both_probe_anchors(&xml, &parts, &rels);
+        for (reader, anchor) in [("streamed", streamed), ("tree", tree)] {
+            assert!(anchor.ink, "{reader}");
+            assert_eq!(
+                anchor.embed.as_deref(),
+                Some("rIdFallbackMissing"),
+                "{reader}"
+            );
+            assert_eq!(anchor.svg_embed.as_deref(), Some("rIdSvg"), "{reader}");
+        }
+    }
+
+    #[test]
+    fn a_streamed_probe_refuses_a_part_past_the_element_bound() {
+        let xml = drawing_part(&format!("<twoCellAnchor>{ANCHOR_BOX}<sp/></twoCellAnchor>"));
+        let package = Package::new(&[]);
+        let theme = paint::ThemeScheme::default();
+        let map = BTreeMap::new();
+        let context = paint::Context::plain(&theme, &map);
+        let rels = BTreeMap::new();
+        let (anchors, fault) = anchors_within(
+            xml.as_bytes(),
+            &package,
+            &rels,
+            &context,
+            Faces::carried(),
+            &SheetMetrics::default(),
+            3,
+        );
+        assert!(anchors.is_empty());
+        assert_eq!(fault, Some(crate::render::PartBound::Elements));
+    }
+
+    #[test]
+    fn an_effect_only_shape_is_named_not_drawn() {
+        let parts = drawing_book(
+            "",
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"2\" name=\"Effect\"/></nvSpPr>\
+                 <spPr><a:effectLst><a:outerShdw blurRad=\"0\" dist=\"0\" dir=\"0\">\
+                 <a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst></spPr></sp>"
+            )],
+            &[],
+            &[],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 1);
     }
 }

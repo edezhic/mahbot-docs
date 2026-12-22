@@ -110,6 +110,18 @@ pub(crate) fn page_differences(
             recorded.height_pt
         ));
     }
+    if recorded.kind != observed.kind {
+        out.push(format!(
+            "page {} is now declared {:?} (the record states {:?})",
+            observed.page, observed.kind, recorded.kind
+        ));
+    }
+    if recorded.chart_frame != observed.chart_frame {
+        out.push(format!(
+            "page {}'s declared chart frame has changed",
+            observed.page
+        ));
+    }
     if recorded.faces != observed.faces {
         out.push(format!(
             "page {} is now drawn in {} (the record states {})",

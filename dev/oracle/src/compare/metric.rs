@@ -594,6 +594,10 @@ named_all! {
         Path => "path",
         /// Two overlapping elements are painted in another order than the record paints them.
         Order => "order",
+        /// A page the corpus declares a chart page does not draw its chart in the declared frame.
+        ChartFrame => "chart-frame",
+        /// A page the corpus declares a chart page draws nothing.
+        ChartBlank => "chart-blank",
     }
 }
 

@@ -597,6 +597,33 @@ pub struct ReadingOrder {
     pub rule_aspect: f64,
 }
 
+/// The chart features the drawing names when it does not draw them as the document states.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChartFeatures {
+    pub trendline: String,
+    pub error_bars: String,
+    pub data_table: String,
+    pub legend_keys: String,
+    pub workbook_values: String,
+    pub plot: String,
+    pub plots: String,
+    pub series: String,
+    pub points: String,
+    pub labels: String,
+    pub axes: String,
+    pub pie_of_pie: String,
+    pub bar_of_pie: String,
+    pub stock: String,
+    pub surface: String,
+    pub pattern_fill: String,
+    pub fill: String,
+    pub outline: String,
+    pub smooth: String,
+    pub label_format: String,
+    pub chart_sheet_scale: String,
+}
+
 /// The page renderer's bounds.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -794,6 +821,24 @@ pub struct RenderBounds {
     /// The most effects a shape may state and be drawn with: 64. An effect list stating more keeps
     /// the first entries and names the effect.
     pub shape_effects_max: usize,
+    /// The most plot areas one chart may state and be drawn with: 8. Plots past the bound are
+    /// named rather than laid out.
+    pub chart_draw_plots_max: usize,
+    /// The most series one chart plot may state and be drawn with: 32. Series past the bound are
+    /// named rather than laid out.
+    pub chart_draw_series_max: usize,
+    /// The most points one chart series may state and be drawn with: 512. Points past the bound
+    /// are named rather than laid out.
+    pub chart_draw_points_max: usize,
+    /// The most text labels one chart may draw: 128. Labels past the bound are not drawn and are
+    /// named.
+    pub chart_draw_texts_max: usize,
+    /// The most axes one chart plot area may state and be drawn with: 16. Axes past the bound are
+    /// named rather than laid out.
+    pub chart_draw_axes_max: usize,
+    /// What a chart states and the drawing does not draw, named through
+    /// `render_chart_feature`.
+    pub chart_features: ChartFeatures,
     /// How deeply a table may nest inside another table or a text box: 8. A table past this depth
     /// is not descended into.
     pub table_depth_max: usize,

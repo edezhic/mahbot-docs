@@ -31,7 +31,7 @@ use crate::vocabulary::vocabulary;
 /// One element of a part: its name, its attributes and its children, with the text it holds.
 ///
 /// Its name and its attributes' names are the ones [`crate::names`] answers for them.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq)]
 pub(crate) struct Node {
     pub(crate) name: String,
     attributes: Vec<(String, String)>,
@@ -58,6 +58,16 @@ impl Node {
     /// The first child of this name.
     pub(crate) fn child(&self, name: &str) -> Option<&Node> {
         self.children.iter().find(|child| child.name == name)
+    }
+
+    /// A copy of this node with `children` in place of its own.
+    pub(crate) fn with_children(&self, children: Vec<Node>) -> Node {
+        Node {
+            name: self.name.clone(),
+            attributes: self.attributes.clone(),
+            children,
+            text: self.text.clone(),
+        }
     }
 
     /// Every child of this name, in order.
@@ -320,7 +330,7 @@ pub(crate) fn entity(reference: &quick_xml::events::BytesRef<'_>) -> Option<char
 /// not kept: [`Scopes`] has already read it. The writer's own tree reader builds its nodes the same
 /// way in `writing::docx::layout::read`; the two node types are separate, so the short walk is
 /// stated once beside each rather than shared.
-fn element(scopes: &Scopes, start: &BytesStart<'_>) -> Node {
+pub(crate) fn element(scopes: &Scopes, start: &BytesStart<'_>) -> Node {
     let mut node = Node {
         name: scopes.element(start.name().as_ref()),
         ..Node::default()

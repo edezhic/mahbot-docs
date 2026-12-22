@@ -3312,8 +3312,73 @@ pub const RENDER_WITNESSES: &[Witness] = &[
     },
     Witness {
         mark: "render_unshown_chart",
-        document: "chart.docx",
+        document: "chart-unreadable.docx",
         witness: "1 chart not drawn",
+    },
+    Witness {
+        mark: "render_unshown_model",
+        document: "model.pptx",
+        witness: "1 3-D model not drawn",
+    },
+    Witness {
+        mark: "render_unshown_ink",
+        document: "ink.pptx",
+        witness: "1 ink drawing not drawn",
+    },
+    Witness {
+        mark: "render_unshown_media_frame",
+        document: "media-frame.pptx",
+        witness: "1 embedded media frame not drawn",
+    },
+    Witness {
+        mark: "render_chart_unreadable",
+        document: "chart-unreadable.docx",
+        witness: "the chart part chart1.xml is missing or unreadable",
+    },
+    Witness {
+        mark: "render_chart_workbook",
+        document: "chart-workbook.docx",
+        witness: "the chart's values live only in its attached workbook",
+    },
+    Witness {
+        mark: "render_chart_extended",
+        document: "chart-extended.docx",
+        witness: "the chart is an extended kind this renderer does not draw",
+    },
+    Witness {
+        mark: "render_chart_3d_flat",
+        document: "every-chart-kind.docx",
+        witness: "the chart is three-dimensional and is drawn flat",
+    },
+    Witness {
+        mark: "render_chart_feature",
+        document: "chart-frame.docx",
+        witness: "the chart could not draw its trendline",
+    },
+    Witness {
+        mark: "render_diagram_unreadable",
+        document: "diagram-media.pptx",
+        witness: "the diagram part data2.xml is missing or unreadable",
+    },
+    Witness {
+        mark: "render_diagram_no_cache",
+        document: "diagram-no-cache.pptx",
+        witness: "the diagram carries no cached drawing this renderer can draw",
+    },
+    Witness {
+        mark: "render_object_preview_undecodable",
+        document: "media.xlsx",
+        witness: "the embedded object's preview cannot be decoded",
+    },
+    Witness {
+        mark: "render_object_kind",
+        document: "objects-named.pptx",
+        witness: "the embedded object is Excel.Sheet.12 and is not drawn",
+    },
+    Witness {
+        mark: "render_object_plain",
+        document: "objects-named.pptx",
+        witness: "the embedded object is not drawn",
     },
     Witness {
         mark: "render_unshown_formula",
@@ -3438,7 +3503,7 @@ pub const RENDER_WITNESSES: &[Witness] = &[
     Witness {
         mark: "render_unshown_missing_part",
         document: "media.xlsx",
-        witness: "3 frames whose part is not drawn",
+        witness: "1 frame whose part is not drawn",
     },
     Witness {
         mark: "render_page_declined",
@@ -3499,11 +3564,6 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         mark: "render_names_more",
         document: "many-sheets.xlsx",
         witness: ", and 3 more",
-    },
-    Witness {
-        mark: "render_unshown_chart_sheet",
-        document: "rich.xlsx",
-        witness: "1 chart sheet not drawn",
     },
     Witness {
         mark: "render_unshown_shape",
@@ -3923,5 +3983,9 @@ pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
         reason: "no corpus document states more than the report cap of unknown symbol codes on one page; the render arm's own test builds one",
         marks: &["render_symbol_more"],
+    },
+    Unproducible {
+        reason: "no corpus chart leaves a series unnamed, so no corpus legend draws the fallback label; the chart drawer's own test draws one",
+        marks: &["render_chart_series_name"],
     },
 ];

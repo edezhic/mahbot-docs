@@ -209,6 +209,7 @@ pub fn record_paint(page: &PageRecord) -> (Vec<Area>, Vec<PathMark>) {
                 order: fill.order,
             }),
             page_area,
+            false,
             &mut areas,
         );
     }
@@ -245,6 +246,7 @@ pub fn record_paint(page: &PageRecord) -> (Vec<Area>, Vec<PathMark>) {
             path.alpha,
             path.order,
             page_area,
+            false,
             &mut areas,
             &mut paths,
         );
@@ -258,6 +260,7 @@ pub fn engine_paint(
     fills: &[MarkedFill],
     paths: &[MarkedPath],
     page_area: f64,
+    keep_paper: bool,
 ) -> (Vec<Area>, Vec<PathMark>) {
     let mut areas = Vec::new();
     let mut out_paths = Vec::new();
@@ -280,6 +283,7 @@ pub fn engine_paint(
                 order: fill.order,
             }),
             page_area,
+            keep_paper,
             &mut areas,
         );
     }
@@ -322,6 +326,7 @@ pub fn engine_paint(
             alpha_channel(path.alpha),
             path.order,
             page_area,
+            keep_paper,
             &mut areas,
             &mut out_paths,
         );
@@ -442,14 +447,20 @@ fn bounds_of(mut area: Area) -> Area {
     area
 }
 
-/// Add one filled area unless it is empty or the page's own paper. A full-page fill in the paper's
-/// colour is the paper; one in another colour is the page's background and is kept.
-fn push_area(area: Area, page_area: f64, out: &mut Vec<Area>) {
+/// Add one filled area unless it is empty or, when `keep_paper` is false, the page's own paper. A
+/// full-page fill in the paper's colour is the paper; one in another colour is the page's
+/// background and is kept, and `keep_paper` keeps a full-page paper-coloured fill that is a chart
+/// area rather than the paper.
+fn push_area(area: Area, page_area: f64, keep_paper: bool, out: &mut Vec<Area>) {
     if area.width <= 0.0 || area.height <= 0.0 {
         return;
     }
     let paper = area.colour == [255, 255, 255] && area.alpha == 255;
-    if paper && page_area > 0.0 && area.width * area.height >= BACKGROUND_FRACTION * page_area {
+    if !keep_paper
+        && paper
+        && page_area > 0.0
+        && area.width * area.height >= BACKGROUND_FRACTION * page_area
+    {
         return;
     }
     out.push(area);
@@ -471,6 +482,7 @@ fn push_stroke(
     alpha: u8,
     order: u32,
     page_area: f64,
+    keep_paper: bool,
     areas: &mut Vec<Area>,
     paths: &mut Vec<PathMark>,
 ) {
@@ -519,6 +531,7 @@ fn push_stroke(
                     order,
                 },
                 page_area,
+                keep_paper,
                 areas,
             );
         }
@@ -813,6 +826,8 @@ mod tests {
             page: 1,
             width_pt: 100.0,
             height_pt: 100.0,
+            kind: None,
+            chart_frame: None,
             faces: Vec::new(),
             lines: Vec::new(),
             pictures: Vec::new(),

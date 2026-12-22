@@ -186,7 +186,7 @@ fn table_frame(table: &Table) -> String {
             "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"{name}\"/>",
             "<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr>",
             "  <p:nvPr><p:extLst><p:ext uri=\"{{D42A27DB-BD31-4B8C-83A1-F6EECF244321}}\">",
-            "<p14:modId xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" val=\"1579011935\"/>",
+            "<p14:modId xmlns:p14=\"{p14}\" val=\"1579011935\"/>",
             "</p:ext></p:extLst></p:nvPr></p:nvGraphicFramePr>",
             "<p:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></p:xfrm>",
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\">",
@@ -198,6 +198,7 @@ fn table_frame(table: &Table) -> String {
         y = js_number(table.y),
         cx = js_number(table.w),
         cy = js_number(EMU_PER_INCH),
+        p14 = vocabulary().namespaces.uri("p14", 0),
     );
     for _ in 0..table.columns {
         write!(xml_text, "<a:gridCol w=\"{width}\"/>").expect("writing to a string cannot fail");
@@ -275,12 +276,13 @@ pub(super) fn notes_slide(number: u64, notes: &str) -> String {
             "<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id=\"{SLIDE_NUMBER_FIELD}\" type=\"slidenum\"><a:rPr lang=\"{lang}\"/><a:t>{number}</a:t></a:fld>",
             "<a:endParaRPr lang=\"{lang}\"/></a:p></p:txBody></p:sp></p:spTree>",
             "<p:extLst><p:ext uri=\"{{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}}\">",
-            "<p14:creationId xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" val=\"1024086991\"/></p:ext></p:extLst></p:cSld>",
+            "<p14:creationId xmlns:p14=\"{p14}\" val=\"1024086991\"/></p:ext></p:extLst></p:cSld>",
             "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>",
         ),
         vocabulary().namespaces.uri("a", 0),
         vocabulary().namespaces.uri("r", 0),
         vocabulary().namespaces.uri("p", 0),
+        p14 = vocabulary().namespaces.uri("p14", 0),
         lang = SLIDE_LANG,
         text = xml::xml_escape(notes),
         SLIDE_NUMBER_FIELD = SLIDE_NUMBER_FIELD,

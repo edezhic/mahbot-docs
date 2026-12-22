@@ -67,6 +67,7 @@ output; a file the engine did not write is not its business here.
 | line text, position, size and colour | each recorded line against an engine line whose words are the same words in the same order — a run of whitespace counts as one space, and a word glued to its neighbour is a different line — and whose start is within `office.line_position_tolerance_pt` and size within `office.line_size_tolerance_pt`. A line drawn somewhere else is a `moved` divergence and one drawn at another size is a `resized` divergence, so one that both moved and resized is both; one drawn in another colour is a `colour` divergence, its eight-bit channels required to be equal. Matching is one-to-one, greedy by nearest position, so two identical lines on a page are never counted twice. An empty line is not compared |
 | pictures drawn | every picture's box, matched one-to-one within `office.picture_position_tolerance_pt` and `office.picture_size_tolerance_pt` |
 | painted areas | every rule, border and filled area, normalised to one model — extent, eight-bit colour and alpha — matched one-to-one within `office.fill_position_tolerance_pt` and `office.fill_extent_tolerance_pt`. An area the engine paints that the record does not hold is a `fill` divergence of the sub-quantity `extra`. A full-page fill in the paper's white is the paper and is dropped; a full-page fill in any other colour is the page's background and is compared as a paint of its own |
+| a chart page | a page the corpus declares a chart page must exist, have its stated size, draw its chart inside the declared frame — an area covering the frame within the fill tolerances, or chart paint or text occupying at least half its width and height — and not be blank, page background fills not counting while a full-bleed chart area with other chart paint does; the record carries the page's declared kind and chart frame, and a divergence in either is its own `chart-frame` or `chart-blank` kind |
 | stroked paths | every stroked path that still carries geometry, after collinear segments merge and an axis-aligned stroke becomes the area it paints; geometry compared within `office.path_geometry_tolerance_pt`, width within `office.stroke_width_tolerance_pt`, colour and alpha exactly |
 | draw order | the relative order of matched elements whose boxes overlap on both sides; two elements painted in the same operation are unordered on that side and are not compared |
 | faces used | whether a page drew text at all, not counting the faces in `office.symbol_faces` (a bullet or a check box is a symbol, and its own face is a substitution rather than a difference) |
@@ -218,8 +219,8 @@ no slide size (the reference cannot export one, so its pages are recorded empty 
 compared with that reason), a workbook's page order, centring, black-and-white, printed headings,
 fit-to-page, first-page numbering and header/footer variants (the reference ignores black-and-white
 in PDF export and no recorded workbook exercises the rest; the renderer's own tests witness each), a
-slide master placeholder (a created deck places its text in frames of its own), charts, diagrams and
-OLE objects (the writer emits none), equations (the writer emits none), floating or rotated pictures
+slide master placeholder (a created deck places its text in frames of its own), equations (the writer
+emits none), floating or rotated pictures
 (the writer places a picture inline and never rotates one), and what the record's painted model
 cannot express — picture crop and picture-fill clipping, gradient and pattern fills, shadings and
 inline images, a line whose runs draw in more than one colour, clipping narrower than a fill or
@@ -503,6 +504,21 @@ attaches to:
   comment's text as not drawn, where the reference draws a comment box at the cell and no comment
   text; the engine also keeps an overflowing cell's text whole and clips it at the cell edge where
   the reference truncates it to the column.
+- **`docx/chart`, `xlsx/chart-sheet` (page 2)** — `out-of-scope`, cause `unexplained` or
+  `words-agree`. The reference lays the chart out with its own chart engine, so the two charts'
+  marks, labels and frame differ. A page the corpus declares a chart page is judged on its
+  existence, its size, its declared chart frame and that it is not blank; the pixel fraction is
+  recorded and the class target stays the instrument's target, not a pass bar.
+- **`docx/chart-workbook`, `docx/chart-unreadable`** — `out-of-scope`. The chart's values live only
+  in its attached workbook, or its part cannot be read, so the engine names the chart not drawn on
+  its page while the reference draws its own chart.
+- **`docx/chart-extended`** — `out-of-scope`. The inline frame takes its stated space in the flow
+  even when the reference does not draw the extended chart, so the text after it sits lower.
+- **`xlsx/chart-sheet/1`** — `out-of-scope`, cause `words-agree`. The workbook states no column
+  widths or row heights, so each side lays its cells out on its own defaults; the cell comparison
+  judges the values.
+- **`pptx/diagram`** — `outside-quirk`. The reference does not draw the diagram's cached drawing, so
+  the engine's shapes, paths and labels have no counterpart in the record.
 Every divergence a decision or statement covers attaches to one of them, and each decision states
 how many of its kind it accounts for. The first run's generated allowance also carries the
 painted-area gaps the drawing work has not closed: the table borders and cell fills on

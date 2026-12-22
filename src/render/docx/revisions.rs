@@ -67,7 +67,7 @@ pub(super) struct RevisionMark {
 
 /// The revisions a document read met: the author colours assigned in first-appearance order, the
 /// next identity, and the revision containers open around the content being read.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct RevisionState {
     /// The colour each named author is drawn in, assigned the next palette entry on first
     /// appearance.

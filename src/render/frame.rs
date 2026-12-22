@@ -23,6 +23,52 @@ const DIAGRAM_ELEMENT: &str = "dgm:relIds";
 /// The content a text box holds: what the box draws, never what the frame around it holds.
 pub(crate) const TEXT_BOX_CONTENT: &str = "w:txbxContent";
 
+/// The elements that state an ink drawing, in the order they are looked for.
+const INK_ELEMENTS: [&str; 3] = ["aink:ink", "p:contentPart", "o:ink"];
+
+/// The element that states a three-dimensional model.
+pub(crate) const MODEL_ELEMENT: &str = "am3d:model3d";
+
+/// The element that states an embedded media frame.
+pub(crate) const MEDIA_ELEMENT: &str = "p14:media";
+
+/// The still kind a shape-tree element names, when it is itself a model, ink or media element.
+pub(crate) fn still_markup_kind(name: &str) -> Option<UnshownKind> {
+    let (namespace, local) = name
+        .split_once(':')
+        .map_or((None, name), |(namespace, local)| (Some(namespace), local));
+    still_markup_named(namespace, local)
+}
+
+/// The still kind an element with `namespace` and `local` names, when it is a model, ink or media
+/// element.
+pub(crate) fn still_markup_named(namespace: Option<&str>, local: &str) -> Option<UnshownKind> {
+    let named = |element: &str| {
+        element
+            .split_once(':')
+            .is_some_and(|(ns, name)| Some(ns) == namespace && name == local)
+    };
+    if named(MODEL_ELEMENT) {
+        Some(UnshownKind::Model)
+    } else if INK_ELEMENTS.iter().any(|element| named(element)) {
+        Some(UnshownKind::Ink)
+    } else if named(MEDIA_ELEMENT) {
+        Some(UnshownKind::MediaFrame)
+    } else {
+        None
+    }
+}
+
+/// The first ink element a node is or holds, never one a text box holds.
+pub(crate) fn ink_element(node: &Node) -> Option<&Node> {
+    if INK_ELEMENTS.contains(&node.name.as_str()) {
+        return Some(node);
+    }
+    INK_ELEMENTS
+        .iter()
+        .find_map(|name| node.find_skipping(TEXT_BOX_CONTENT, name))
+}
+
 /// The elements that state a video or an audio part a frame links to, and the attribute each names
 /// it by: the newer DrawingML pair, and the older VML video, which states no id of its own.
 const LINKED_ELEMENTS: &[(&str, Option<&str>)] = &[
@@ -39,19 +85,23 @@ const DIAGRAM_URI: &str = "diagram";
 /// The content a frame names, in the terms every family shares.
 pub(crate) enum Content<'a> {
     /// A chart, by the relationship that names its part — or none, for a frame that states a chart
-    /// and names no relationship at all. A chart is never drawn: its part is the document's loss,
-    /// however many frames name it, and the census counts the part itself, not a frame's reference
-    /// to it.
+    /// and names no relationship at all. The page draws the chart or names it on the page.
     Chart(Option<&'a str>),
     /// A diagram, the same way, by the relationship that names its data part.
     Diagram(Option<&'a str>),
+    /// A three-dimensional model, drawn from its still picture and named once.
+    Model,
+    /// An ink drawing, drawn from its still picture and named once.
+    Ink,
+    /// An embedded media frame, drawn from its still picture and named once.
+    MediaFrame,
     /// A video or an audio part the frame links to. This renderer plays neither, so the page names
     /// it — unless the link resolves to a part the document's report counts, which is the loss
     /// instead. Either way the still picture the same frame carries is a part of its own, which the
     /// page draws unless the report counts that too.
     Linked(Option<&'a str>),
-    /// No chart, no diagram and no linked media: the frame's content is the media it embeds, or
-    /// nothing this renderer names.
+    /// No chart, no diagram, no model, no ink and no linked media: the frame's content is the media
+    /// it embeds, or nothing this renderer names.
     Other,
 }
 
@@ -75,12 +125,48 @@ pub(crate) enum Linked<'a> {
     Named(&'a str),
 }
 
+/// The branch of an `mc:AlternateContent` a family reads: the first `mc:Choice` the family
+/// understands, the `mc:Fallback` beside it when none is understood, or the last choice when there is
+/// no fallback so nothing is silently dropped. A rejected choice's part refusals are rolled back.
+pub(crate) fn chosen_branch<'a>(
+    node: &'a Node,
+    package: &Package<'_>,
+    mut understood: impl FnMut(&'a Node) -> bool,
+) -> Option<&'a Node> {
+    let choices = || {
+        node.children
+            .iter()
+            .filter(|child| child.name == "mc:Choice")
+    };
+    for choice in choices() {
+        let mark = package.refused_mark();
+        if understood(choice) {
+            return Some(choice);
+        }
+        package.refused_restore(mark);
+    }
+    if let Some(fallback) = node
+        .children
+        .iter()
+        .find(|child| child.name == "mc:Fallback")
+    {
+        return Some(fallback);
+    }
+    choices().next_back()
+}
+
 /// What a frame's own markup names, in the terms every family shares.
 pub(crate) struct Names<'a> {
     /// The relationship the frame's chart element names.
     pub(crate) chart: Option<&'a str>,
     /// The relationship its diagram element names its data part by.
     pub(crate) diagram: Option<&'a str>,
+    /// Whether the frame holds a three-dimensional model.
+    pub(crate) model: bool,
+    /// Whether the frame holds an ink drawing.
+    pub(crate) ink: bool,
+    /// Whether the frame holds an embedded media frame.
+    pub(crate) media_frame: bool,
     /// The part it links to as a video or an audio file.
     pub(crate) linked: Linked<'a>,
     /// The content type its `<a:graphicData>` states.
@@ -88,14 +174,24 @@ pub(crate) struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    /// The content the frame states: the first of a chart, a diagram and a linked part it names
-    /// wins, and the content type names the content when the frame states no relationship at all.
+    /// The content the frame states: the first of a chart, a diagram, a model, an ink drawing, a
+    /// media frame and a linked part it names wins, and the content type names the content when
+    /// the frame states no relationship at all.
     pub(crate) fn content(self) -> Content<'a> {
         if let Some(chart) = self.chart {
             return Content::Chart(Some(chart));
         }
         if let Some(diagram) = self.diagram {
             return Content::Diagram(Some(diagram));
+        }
+        if self.model {
+            return Content::Model;
+        }
+        if self.ink {
+            return Content::Ink;
+        }
+        if self.media_frame {
+            return Content::MediaFrame;
         }
         match self.linked {
             Linked::Named(id) => return Content::Linked(Some(id)),
@@ -124,6 +220,11 @@ pub(crate) fn content_of(node: &Node) -> Content<'_> {
         diagram: node
             .find_skipping(TEXT_BOX_CONTENT, DIAGRAM_ELEMENT)
             .and_then(|ids| ids.attribute("r:dm")),
+        model: node
+            .find_skipping(TEXT_BOX_CONTENT, MODEL_ELEMENT)
+            .is_some(),
+        ink: ink_element(node).is_some(),
+        media_frame: node.find_skipping(TEXT_BOX_CONTENT, "p14:media").is_some(),
         linked: LINKED_ELEMENTS
             .iter()
             .find_map(|(name, attribute)| {
@@ -139,6 +240,17 @@ pub(crate) fn content_of(node: &Node) -> Content<'_> {
     .content()
 }
 
+/// The kind an embedded object's markup states by ProgID, or `None` when it states none.
+pub(crate) fn object_kind(node: &Node) -> Option<String> {
+    node.find("o:OLEObject")
+        .and_then(|object| object.attribute("ProgID"))
+        .or_else(|| {
+            node.find("p:oleObj")
+                .and_then(|object| object.attribute("progId"))
+        })
+        .map(str::to_string)
+}
+
 /// What one frame states, in the terms every family shares.
 pub(crate) struct Stated<'a> {
     /// Its content: a chart, a diagram, linked media, or the media it embeds.
@@ -148,10 +260,8 @@ pub(crate) struct Stated<'a> {
     /// The part the document says this frame's embedded object is, when it names the frame as one —
     /// a workbook's `<oleObject shapeId>`, a Word `o:OLEObject`, a slide's `p:oleObj` — or, when
     /// the reference it names resolves to no part at all, the reference itself — a relationship id,
-    /// which names no part in a well-formed package. Only a part the census counts makes the frame
-    /// the object's, and then the object is the loss: the frame is no page's loss and the image it
-    /// holds is no second part. A part the census does not count is no object the document report
-    /// names: what the frame holds is what it says, and that can be the page's loss.
+    /// which names no part in a well-formed package. The frame is the page's: the page draws its
+    /// preview where the document carries one and names the object there where none can be drawn.
     pub(crate) object: Option<&'a str>,
 }
 
@@ -159,8 +269,18 @@ pub(crate) struct Stated<'a> {
 pub(crate) enum Holds {
     /// The document's report counts everything the frame holds, so the page names nothing.
     Counted,
-    /// An embedded object's frame: the object is the document's loss.
+    /// A chart's frame: the page draws the chart or names it on the page.
+    Chart,
+    /// A diagram's frame: the page draws its cached drawing or names it on the page.
+    Diagram,
+    /// An embedded object's frame: the page draws its preview or names it on the page.
     Object,
+    /// A three-dimensional model's frame: the page draws its still picture and names the model once.
+    Model,
+    /// An ink drawing's frame: the page draws its still picture and names the ink once.
+    Ink,
+    /// An embedded media frame: the page draws its still picture and names the frame once.
+    MediaFrame,
     /// A picture at its anchor — a frame's own, or the still a video or an audio link carries: drawn
     /// when the part is one this renderer can embed, and named as a picture when it cannot.
     Picture,
@@ -191,27 +311,19 @@ impl Stated<'_> {
         root: &str,
         rels: &BTreeMap<String, String>,
     ) -> Holds {
-        // An object's frame the census does not count, carrying no preview, holds nothing the
-        // document report counts: the page names the missing part.
-        if let Some(part) = self.object {
-            if counted_by_census(package, root, part) {
-                return Holds::Object;
-            }
-            if matches!(self.media, Media::None) {
-                return Holds::Unshown(UnshownKind::MissingPart);
-            }
+        // An object's frame is the page's: its preview is drawn where the document carries one, and
+        // the object is named on the page where none can be drawn.
+        if self.object.is_some() {
+            return Holds::Object;
         }
         match self.content {
-            // A chart or a diagram is the document's when the census counts the part it names: the
-            // census counts the part itself, not a frame's reference to it. A frame naming a part the
-            // census does not count, or naming no relationship at all, has nothing to draw and is the
-            // page's.
-            Content::Chart(id) | Content::Diagram(id) => {
-                return match id.and_then(|id| rels.get(id)) {
-                    Some(part) if counted_by_census(package, root, part) => Holds::Counted,
-                    _ => Holds::Unshown(UnshownKind::MissingPart),
-                };
-            }
+            // A chart, a diagram, a model, an ink drawing and a media frame are each the page's: the
+            // page draws what the package holds or names the loss on the page that holds it.
+            Content::Chart(_) => return Holds::Chart,
+            Content::Diagram(_) => return Holds::Diagram,
+            Content::Model => return Holds::Model,
+            Content::Ink => return Holds::Ink,
+            Content::MediaFrame => return Holds::MediaFrame,
             // A link is the census's when the census counts the part it resolves to, and that part is
             // the loss; the still picture the same frame carries is a part of its own, which the page
             // draws unless the census counts that too. A link naming nothing the census counts is the

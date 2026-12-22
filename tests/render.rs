@@ -1009,22 +1009,94 @@ fn a_file_the_engine_cannot_read_is_refused_with_a_class() {
 }
 
 #[test]
-fn a_document_with_a_chart_renders_and_names_the_gap() {
+fn a_document_with_a_chart_draws_its_chart() {
     let directory = scratch();
     let path = write(
         directory.path(),
         "chart.docx",
         &(documents::CHART_DOCX.build)(),
     );
-    let Rendered::Pages { unshown, .. } = render(&path, "chart.docx", faces()) else {
+    let Rendered::Pages { pages, unshown, .. } = render(&path, "chart.docx", faces()) else {
         panic!("chart.docx renders");
     };
-    // A chart is a part of the package, so its loss is the document's: one sentence however many
-    // drawings name it.
     assert!(
-        unshown.iter().any(|line| line.contains("chart")),
-        "the chart is named in the document's report: {unshown:?}"
+        unshown.is_empty(),
+        "the drawn chart is no loss: {unshown:?}"
     );
+    let page = pages.first().expect("one page");
+    assert!(
+        page.lines
+            .iter()
+            .any(|line| line.text.contains("Quarterly sales")),
+        "the chart's title is drawn: {:?}",
+        page.lines
+    );
+    assert!(
+        page.unshown.is_empty(),
+        "the chart names nothing not drawn: {:?}",
+        page.unshown
+    );
+}
+
+#[test]
+fn a_chart_diagram_model_or_still_is_named_on_its_page_not_also_at_document_level() {
+    let directory = scratch();
+    let cases = [
+        ("chart-frame.docx", None),
+        ("chart-sheet.xlsx", None),
+        ("diagram-cached.pptx", None),
+        ("object-preview.pptx", None),
+        ("chart-workbook.docx", Some("1 chart not drawn")),
+        ("chart-unreadable.docx", Some("1 chart not drawn")),
+        ("chart-extended.docx", Some("1 chart not drawn")),
+        ("diagram-no-cache.pptx", Some("1 diagram not drawn")),
+        ("model.pptx", Some("1 3-D model not drawn")),
+        ("ink.pptx", Some("1 ink drawing not drawn")),
+        ("media-frame.pptx", Some("1 embedded media frame not drawn")),
+    ];
+    for (name, expected) in cases {
+        let document = documents::document(name)
+            .unwrap_or_else(|| panic!("`{name}` is not a corpus document"));
+        let path = write(directory.path(), name, &(document.build)());
+        let Rendered::Pages {
+            pages,
+            unshown,
+            notes,
+            ..
+        } = render(&path, name, faces())
+        else {
+            panic!("{name} renders");
+        };
+        for mark in PLACED_KINDS {
+            let pattern = sentence(vocabulary().marks.get(mark)).expect("a kind's own sentence");
+            for line in unshown.iter().chain(notes.iter()) {
+                assert!(
+                    !pattern.is_match(line),
+                    "{name}: `{mark}` is a page's loss, but the document names {line:?}"
+                );
+            }
+        }
+        let page_unshown: Vec<&str> = pages
+            .iter()
+            .flat_map(|page| page.unshown.iter().map(String::as_str))
+            .collect();
+        match expected {
+            Some(line) => assert!(
+                page_unshown.contains(&line),
+                "{name}: the page names {line:?}: {page_unshown:?}"
+            ),
+            None => {
+                assert!(
+                    page_unshown.is_empty(),
+                    "{name}: a drawn part is no page loss: {page_unshown:?}"
+                );
+                assert!(
+                    unshown.is_empty(),
+                    "{name}: a drawn part leaves no document loss: {unshown:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1043,27 +1115,45 @@ fn a_workbook_names_its_embedded_object_once_and_its_frames_on_their_page() {
         panic!("media.xlsx renders");
     };
     let document: Vec<&str> = unshown.iter().map(String::as_str).collect();
-    for line in ["1 embedded object part not drawn", "1 chart not drawn"] {
-        assert!(
-            document.contains(&line),
-            "the document report names {line:?}: {document:?}"
-        );
-    }
-    assert!(
-        !document
-            .iter()
-            .any(|line| line.contains("embedded drawing")),
-        "a placed vector drawing is the page's picture, not a document-level line: {document:?}"
+    assert_eq!(
+        document,
+        vec!["1 chart not drawn"],
+        "the chart part no drawing names is the document's own loss"
     );
     let page: Vec<&str> = pages
         .iter()
         .flat_map(|page| page.unshown.iter().map(String::as_str))
         .collect();
-    assert_eq!(
-        page,
-        vec!["3 frames whose part is not drawn", "3 pictures not drawn"],
-        "the frames whose vector, chart and diagram parts the package lacks, and the three \
-         pictures the page cannot draw, are the page's own losses"
+    for line in [
+        "1 chart not drawn",
+        "1 diagram not drawn",
+        "1 embedded object part not drawn",
+        "1 frame whose part is not drawn",
+        "3 pictures not drawn",
+    ] {
+        assert!(page.contains(&line), "the page names {line:?}: {page:?}");
+    }
+    let notes: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| page.notes.iter().map(String::as_str))
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|line| line.contains("the embedded object is Package and is not drawn")),
+        "the object is named by the kind the document states: {notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|line| line.contains("the chart part gone.xml is missing or unreadable")),
+        "the chart frame naming a missing part is named on the page: {notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|line| line.contains("the diagram part data1.xml is missing or unreadable")),
+        "the diagram frame naming a missing part is named on the page: {notes:?}"
     );
 }
 
@@ -1450,7 +1540,11 @@ fn a_mark_recorded_unrendered_is_not_printed_by_a_corpus_render() {
 /// The marks [`sentence`] cannot recognise among those recorded unrendered: each names a value rather
 /// than a sentence. Listing them keeps the blind spot stated instead of silent — a short mark added to
 /// the ledger must be added here.
-const UNRECOGNISABLE: [&str; 2] = ["xlsx_boolean_false", "xlsx_boolean_true"];
+const UNRECOGNISABLE: [&str; 3] = [
+    "render_chart_series_name",
+    "xlsx_boolean_false",
+    "xlsx_boolean_true",
+];
 
 /// Every line one corpus document's render prints: its report, its notes, each page's report, or
 /// the reason it was refused.
@@ -1501,14 +1595,21 @@ fn render_parts(
 /// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
 /// hand, so the test below also checks the other direction — every line a corpus render puts in its
 /// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 51] = [
+const NOTES: [&str; 61] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
     "render_autofit_unscaled",
+    "render_chart_3d_flat",
+    "render_chart_extended",
+    "render_chart_feature",
+    "render_chart_unreadable",
+    "render_chart_workbook",
     "render_comment_document",
     "render_comment_note",
     "render_comment_text",
+    "render_diagram_no_cache",
+    "render_diagram_unreadable",
     "render_face_absent",
     "render_face_boxes",
     "render_face_no_outline",
@@ -1528,6 +1629,9 @@ const NOTES: [&str; 51] = [
     "render_note_separator_custom",
     "render_note_undefined",
     "render_numbering_fallback",
+    "render_object_kind",
+    "render_object_plain",
+    "render_object_preview_undecodable",
     "render_page_count_unsettled",
     "render_page_number_fallback",
     "render_page_size_ignored",
@@ -1731,21 +1835,26 @@ fn pdf_pages_then_a_composite_font(count: usize, side: u32) -> Vec<u8> {
 // ── the honesty of the report ────────────────────────────────────────────────────────────────
 
 /// The marks a package part owns: the document's report names each once, from the parts themselves,
-/// and no page ever names one. An object is a part the document states, never a frame's content, so
-/// no page names an object either.
+/// and no page ever names one.
 ///
 /// Only the three Office families are listed: this test skips every other file, and a PDF's own
 /// losses — an attached file, a media annotation — are witnessed where a PDF is rendered, by
 /// `every_rendering_mark_is_witnessed_or_recorded_unexercised` over the corpus.
-const DOCUMENT_KINDS: [&str; 8] = [
-    "render_unshown_chart",
-    "render_unshown_chart_sheet",
-    "render_unshown_diagram",
+const DOCUMENT_KINDS: [&str; 4] = [
     "render_unshown_drawing",
-    "render_unshown_object",
     "render_unshown_media",
     "render_unshown_video",
     "render_unshown_audio",
+];
+
+/// The kinds a placed part names on its page; a part no page places stays the document's own loss.
+const PLACED_KINDS: [&str; 6] = [
+    "render_unshown_chart",
+    "render_unshown_diagram",
+    "render_unshown_object",
+    "render_unshown_model",
+    "render_unshown_ink",
+    "render_unshown_media_frame",
 ];
 
 /// The marks content on a page owns: a page names each, and the document's report never does.
@@ -1967,18 +2076,20 @@ fn a_deck_counts_an_equation_that_draws_nothing_and_gives_it_no_line() {
 }
 
 #[test]
-fn a_deck_draws_a_choice_it_cannot_render_once_by_its_fallback() {
+fn a_deck_draws_the_first_choice_it_understands_once() {
     let directory = scratch();
     let pages = rendered(&directory, "math.pptx");
     let drawn: Vec<&str> = lines_of(&pages)
         .iter()
         .map(|line| line.text.as_str())
-        .filter(|line| line.contains("choice") || line.contains("fallback"))
+        .filter(|line| {
+            line.contains("choice") || line.contains("fallback") || line.contains("branch")
+        })
         .collect();
     assert_eq!(
         drawn,
-        ["plain fallback"],
-        "the fallback is drawn once, and neither the choice this arm cannot render nor the later one"
+        ["later choice", "first branch"],
+        "the first branch the engine understands is drawn once, and the fallback is not"
     );
 }
 
@@ -2311,6 +2422,37 @@ fn every_word_a_document_holds_is_drawn_or_named() {
                 );
             }
         }
+        for mark in PLACED_KINDS {
+            let pattern = sentence(marks.get(mark)).expect("a kind's own sentence");
+            for line in &notes {
+                assert!(
+                    !pattern.is_match(line),
+                    "{}: `{mark}` is a page loss, not a document note: {line:?}",
+                    document.name
+                );
+            }
+            for page in &pages {
+                for line in &page.notes {
+                    assert!(
+                        !pattern.is_match(line),
+                        "{}: `{mark}` is a loss, not a note: {line:?}",
+                        document.name
+                    );
+                }
+            }
+            let on_page = page_report.iter().any(|line| pattern.is_match(line));
+            let in_document = unshown.iter().any(|line| pattern.is_match(line));
+            if on_page && in_document {
+                // A kind can be named at both levels when the package holds two distinct sources:
+                // media.xlsx has an unreferenced chart part and a chart frame whose part is
+                // missing, witnessed by `a_workbook_names_its_embedded_object_once_and_its_frames_on_their_page`.
+                assert_eq!(
+                    document.name, "media.xlsx",
+                    "{}: `{mark}` is named on a page and in the document's report",
+                    document.name
+                );
+            }
+        }
         let truncated = vocabulary().marks.format(
             "render_pages_truncated",
             &[("max", &vocabulary().render.pages_max.to_string())],
@@ -2391,6 +2533,14 @@ fn every_word_a_document_holds_is_drawn_or_named() {
                 missing.retain(|word| !(numeric(word) && hashed_numeric.contains(word.as_str())));
             }
         }
+        // A block where the reading and the renderer may take different branches: the reading takes
+        // the fallback when the first choice prints nothing, while the renderer takes the first
+        // branch it can draw. Excuse the fallback's own words only where the renderer drew another
+        // branch of the same block.
+        if !missing.is_empty() {
+            let fallback = fallback_words(&path, &drawn);
+            missing.retain(|word| !fallback.contains(*word));
+        }
         assert!(
             missing.is_empty(),
             "{}: the reading gives {missing:?}, which no page draws and no line of either report \
@@ -2409,6 +2559,119 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             "the rule covers every Office family ({families:?})"
         );
     }
+}
+
+/// The words a document states inside an `mc:Fallback` for the blocks whose renderer drew another
+/// branch: the reading took that fallback while the renderer took a choice. A word a choice branch
+/// also states is never excused.
+fn fallback_words(
+    path: &Path,
+    drawn: &std::collections::BTreeSet<String>,
+) -> std::collections::BTreeSet<String> {
+    #[derive(Default)]
+    struct Block {
+        choice_words: Vec<std::collections::BTreeSet<String>>,
+        fallback: std::collections::BTreeSet<String>,
+        branch: Option<(bool, String)>,
+    }
+    fn flush(block: &mut Block) {
+        let Some((choice, text)) = block.branch.take() else {
+            return;
+        };
+        let words = tokens(&text);
+        if choice {
+            if let Some(last) = block.choice_words.last_mut() {
+                last.extend(words);
+            }
+        } else {
+            block.fallback.extend(words);
+        }
+    }
+    fn local(name: &str) -> &str {
+        name.rsplit(':').next().unwrap_or(name)
+    }
+    let mut words = std::collections::BTreeSet::new();
+    let Ok(bytes) = std::fs::read(path) else {
+        return words;
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
+        return words;
+    };
+    for index in 0..archive.len() {
+        let Ok(mut file) = archive.by_index(index) else {
+            continue;
+        };
+        let Ok(name) = file.name() else {
+            continue;
+        };
+        if !name.ends_with(".xml") {
+            continue;
+        }
+        let mut xml = String::new();
+        if std::io::Read::read_to_string(&mut file, &mut xml).is_err() {
+            continue;
+        }
+        let mut reader = quick_xml::Reader::from_reader(xml.as_bytes());
+        let mut buffer = Vec::new();
+        let mut blocks: Vec<Block> = Vec::new();
+        loop {
+            match reader.read_event_into(&mut buffer) {
+                Ok(quick_xml::events::Event::Start(event))
+                | Ok(quick_xml::events::Event::Empty(event)) => {
+                    match local(event.name().as_ref()) {
+                        "AlternateContent" => blocks.push(Block::default()),
+                        "Choice" => {
+                            if let Some(block) = blocks.last_mut() {
+                                flush(block);
+                                block.choice_words.push(std::collections::BTreeSet::new());
+                                block.branch = Some((true, String::new()));
+                            }
+                        }
+                        "Fallback" => {
+                            if let Some(block) = blocks.last_mut() {
+                                flush(block);
+                                block.branch = Some((false, String::new()));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(quick_xml::events::Event::Text(text)) => {
+                    let text = text.as_ref();
+                    for block in &mut blocks {
+                        if let Some((_, branch)) = block.branch.as_mut() {
+                            branch.push_str(text);
+                        }
+                    }
+                }
+                Ok(quick_xml::events::Event::End(event)) => {
+                    if local(event.name().as_ref()) == "AlternateContent"
+                        && let Some(mut block) = blocks.pop()
+                    {
+                        flush(&mut block);
+                        let drew_choice = block
+                            .choice_words
+                            .iter()
+                            .any(|choice| choice.iter().any(|word| drawn.contains(word)));
+                        if drew_choice {
+                            let chosen: std::collections::BTreeSet<&String> =
+                                block.choice_words.iter().flatten().collect();
+                            words.extend(
+                                block
+                                    .fallback
+                                    .into_iter()
+                                    .filter(|word| !chosen.contains(word)),
+                            );
+                        }
+                    }
+                }
+                Ok(quick_xml::events::Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+            buffer.clear();
+        }
+    }
+    words
 }
 
 /// Whether the page spells `word` across line breaks: the break falls inside the word, so a line

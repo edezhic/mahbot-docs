@@ -2,6 +2,97 @@
   "schema": 1,
   "decisions": [
     {
+      "key": "docx/chart-extended/1/text/moved",
+      "count": 1,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The inline chart frame takes its stated space in the flow even when the reference does not draw the extended chart, so the text after it sits lower than the record's."
+    },
+    {
+      "key": "docx/chart-unreadable/1/fill/missing",
+      "count": 4,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The chart part cannot be read, so the engine names the chart not drawn while the reference draws its own empty chart frame."
+    },
+    {
+      "key": "docx/chart-workbook/1/faces",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The chart's values live only in its attached workbook, so the engine names the chart not drawn on its page while the reference draws the chart from the workbook."
+    },
+    {
+      "key": "docx/chart-workbook/1/fill/missing",
+      "count": 4,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The chart's values live only in its attached workbook, so the engine names the chart not drawn on its page while the reference draws the chart from the workbook."
+    },
+    {
+      "key": "docx/chart-workbook/1/text/missing",
+      "count": 7,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The chart's values live only in its attached workbook, so the engine names the chart not drawn on its page while the reference draws the chart from the workbook."
+    },
+    {
+      "key": "docx/chart/1/fill/colour",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "docx/chart/1/fill/extra",
+      "count": 23,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "docx/chart/1/fill/missing",
+      "count": 16,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "docx/chart/1/fill/resized",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "docx/chart/1/text/extra",
+      "count": 7,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "docx/chart/1/text/missing",
+      "count": 8,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "docx/chart/1/text/moved",
+      "count": 7,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "docx/chart/1/text/resized",
+      "count": 5,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
       "key": "docx/clipped-word/1/text/extra",
       "count": 1,
       "cause": "declared-departure",
@@ -161,57 +252,57 @@
       "key": "docx/footnote-heavy/3/text/missing",
       "count": 2,
       "cause": "declared-departure",
+      "observed_cause": "unexplained",
       "category": "out-of-scope",
-      "reason": "the engine separates a footnote mark from the word it belongs to with a space where the reference glues them, and its footnote reflow splits the note at its own point",
-      "observed_cause": "unexplained"
+      "reason": "the engine separates a footnote mark from the word it belongs to with a space where the reference glues them, and its footnote reflow splits the note at its own point"
     },
     {
       "key": "docx/footnote-heavy/3/text/moved",
       "count": 11,
       "cause": "declared-departure",
+      "observed_cause": "unexplained",
       "category": "out-of-scope",
-      "reason": "the engine reflows the body above a footnote area reserved at the page bottom and continues a note that does not fit on the next page with the continuation separator; the reference splits the same notes at its own point and page count",
-      "observed_cause": "unexplained"
+      "reason": "the engine reflows the body above a footnote area reserved at the page bottom and continues a note that does not fit on the next page with the continuation separator; the reference splits the same notes at its own point and page count"
     },
     {
       "key": "docx/footnote-heavy/4/fill/missing",
       "count": 4,
       "cause": "declared-departure",
+      "observed_cause": "unexplained",
       "category": "out-of-scope",
-      "reason": "the engine draws the footnote separator as the stated two-inch rule and reflows the body above the note area; the reference also strokes the rule at 0.1 pt and splits the note at its own point",
-      "observed_cause": "unexplained"
+      "reason": "the engine draws the footnote separator as the stated two-inch rule and reflows the body above the note area; the reference also strokes the rule at 0.1 pt and splits the note at its own point"
     },
     {
       "key": "docx/footnote-heavy/4/text/extra",
       "count": 2,
       "cause": "declared-departure",
+      "observed_cause": "unexplained",
       "category": "out-of-scope",
-      "reason": "the engine restarts footnote numbering at the section boundary as the section states and separates a mark from its word with a space, where the reference continues its numbering and glues the mark",
-      "observed_cause": "unexplained"
+      "reason": "the engine restarts footnote numbering at the section boundary as the section states and separates a mark from its word with a space, where the reference continues its numbering and glues the mark"
     },
     {
       "key": "docx/footnote-heavy/4/text/missing",
       "count": 2,
       "cause": "declared-departure",
+      "observed_cause": "unexplained",
       "category": "out-of-scope",
-      "reason": "the engine restarts footnote numbering at the section boundary as the section states and separates a mark from its word with a space, where the reference continues its numbering and glues the mark",
-      "observed_cause": "unexplained"
+      "reason": "the engine restarts footnote numbering at the section boundary as the section states and separates a mark from its word with a space, where the reference continues its numbering and glues the mark"
     },
     {
       "key": "docx/hidden-run/1/text/extra",
       "count": 1,
       "cause": "declared-departure",
+      "observed_cause": "unexplained",
       "category": "out-of-scope",
-      "reason": "the engine does not draw a hidden run, whether hidden directly, through a character style or through a paragraph style, and the reading marks it hidden; the reference export draws the hidden text",
-      "observed_cause": "unexplained"
+      "reason": "the engine does not draw a hidden run, whether hidden directly, through a character style or through a paragraph style, and the reading marks it hidden; the reference export draws the hidden text"
     },
     {
       "key": "docx/hidden-run/1/text/missing",
       "count": 2,
       "cause": "declared-departure",
+      "observed_cause": "unexplained",
       "category": "out-of-scope",
-      "reason": "the engine does not draw a hidden run, whether hidden directly, through a character style or through a paragraph style, and the reading marks it hidden; the reference export draws the hidden text",
-      "observed_cause": "unexplained"
+      "reason": "the engine does not draw a hidden run, whether hidden directly, through a character style or through a paragraph style, and the reading marks it hidden; the reference export draws the hidden text"
     },
     {
       "key": "docx/numbering-fallback/1/text/extra",
@@ -559,6 +650,34 @@
       "reason": "the engine honours only a stored font scale and draws a frame asking to shrink without one at its stated size, naming the missing scale; the reference shrinks the text to fit"
     },
     {
+      "key": "pptx/diagram/1/faces",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference does not draw the diagram's cached drawing, so the engine's shapes, paths and labels have no counterpart in the record."
+    },
+    {
+      "key": "pptx/diagram/1/fill/extra",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference does not draw the diagram's cached drawing, so the engine's shapes, paths and labels have no counterpart in the record."
+    },
+    {
+      "key": "pptx/diagram/1/path/extra",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference does not draw the diagram's cached drawing, so the engine's shapes, paths and labels have no counterpart in the record."
+    },
+    {
+      "key": "pptx/diagram/1/text/extra",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference does not draw the diagram's cached drawing, so the engine's shapes, paths and labels have no counterpart in the record."
+    },
+    {
       "key": "pptx/flipped-picture/1/picture/orientation",
       "count": 2,
       "cause": "unexplained",
@@ -578,6 +697,13 @@
       "cause": "unexplained",
       "category": "outside-quirk",
       "reason": "The reference exports a DrawingML gradient fill as 91 clipped filled bands whose colours interpolate between the stops; the engine records the same gradient as one filled area at its first stop, and draws it as one PDF shading, which the record's filled-area model cannot equate with the remaining bands. The page's pixels judge the gradient (first-run fraction 0.001316 of the shapes class), and the structure comparison compares every other painted area."
+    },
+    {
+      "key": "pptx/ink/1/picture/extra",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference does not draw the ink drawing's fallback still picture, so the picture the engine draws from the document's own fallback has no counterpart in the record."
     },
     {
       "key": "pptx/master-background/1/text/moved",
@@ -751,6 +877,69 @@
       "observed_cause": "unexplained",
       "category": "outside-quirk",
       "reason": "The reference exports icon-set icons as pictures, truncates the glyphs it clips at a cell edge, reports each glyph of a rotated run on its own baseline and draws its own count of hashes for a wide number; the engine draws the icons as text, clips the whole run at the cell edge, draws the rotated run as one line and fills the cell with its own hashes. The words the page holds otherwise agree."
+    },
+    {
+      "key": "xlsx/chart-sheet/1/text/moved",
+      "count": 4,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The workbook states no column widths or row heights, so each side lays its cells out on its own defaults; the cell comparison judges the values."
+    },
+    {
+      "key": "xlsx/chart-sheet/2/fill/colour",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart-sheet/2/fill/extra",
+      "count": 23,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart-sheet/2/fill/missing",
+      "count": 16,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart-sheet/2/fill/resized",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart-sheet/2/text/extra",
+      "count": 10,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart-sheet/2/text/missing",
+      "count": 8,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart-sheet/2/text/moved",
+      "count": 5,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart-sheet/2/text/resized",
+      "count": 3,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
     },
     {
       "key": "xlsx/comment-cell/1/fill/extra",

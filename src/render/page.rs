@@ -328,6 +328,9 @@ pub(crate) struct PageReport {
     /// The picture parts this page has already named as not drawn, so a repeated reference to one
     /// undrawable picture is one loss on the page.
     pub(crate) named_pictures: BTreeSet<String>,
+    /// The other parts this page has already named as not drawn, each kind once per part, so the
+    /// same unreadable chart placed twice is one loss on the page.
+    pub(crate) named_parts: Vec<(UnshownKind, String)>,
     /// The picture parts this page drew, so a later placement of the same part that draws nothing
     /// is not also counted as not drawn.
     pub(crate) drawn_pictures: BTreeSet<String>,
@@ -366,6 +369,56 @@ impl PageReport {
     /// The number of distinct symbol pairs past the report cap.
     pub(crate) fn symbols_beyond(&self) -> usize {
         self.symbols_beyond.len()
+    }
+
+    /// Fold another report's unshown counts and per-part findings into this one, keeping one
+    /// finding per part.
+    fn merge_unshown(&mut self, other: &mut Self) {
+        let other_named = std::mem::take(&mut other.named_pictures);
+        let other_drawn = std::mem::take(&mut other.drawn_pictures);
+        let other_parts = std::mem::take(&mut other.named_parts);
+        other
+            .unshown
+            .remove(UnshownKind::Picture, other_named.len());
+        for (kind, _) in &other_parts {
+            other.unshown.remove(*kind, 1);
+        }
+        self.unshown.merge(&other.unshown);
+        self.absorb_named(&other_named, &other_drawn, other_parts);
+    }
+
+    /// Fold another report's per-part picture and part findings into this one, keeping one finding
+    /// per part.
+    fn absorb_named(
+        &mut self,
+        named_pictures: &BTreeSet<String>,
+        drawn_pictures: &BTreeSet<String>,
+        named_parts: Vec<(UnshownKind, String)>,
+    ) {
+        for part in named_pictures {
+            if self.drawn_pictures.contains(part) {
+                continue;
+            }
+            if self.named_pictures.insert(part.clone()) {
+                self.unshown.add(UnshownKind::Picture, 1);
+            }
+        }
+        for (kind, part) in named_parts {
+            if !self
+                .named_parts
+                .iter()
+                .any(|(held, name)| *held == kind && *name == part)
+            {
+                self.named_parts.push((kind, part));
+                self.unshown.add(kind, 1);
+            }
+        }
+        for part in drawn_pictures {
+            if self.named_pictures.remove(part) {
+                self.unshown.remove(UnshownKind::Picture, 1);
+            }
+            self.drawn_pictures.insert(part.clone());
+        }
     }
 
     /// Fold another report's symbol pairs into this one.
@@ -411,27 +464,7 @@ impl PageSlice {
     /// drawn by both is one finding.
     pub(crate) fn merge(&mut self, other: Self) {
         let mut other = other;
-        let other_named = std::mem::take(&mut other.report.named_pictures);
-        let other_drawn = std::mem::take(&mut other.report.drawn_pictures);
-        other
-            .report
-            .unshown
-            .remove(UnshownKind::Picture, other_named.len());
-        self.report.unshown.merge(&other.report.unshown);
-        for part in &other_named {
-            if self.report.drawn_pictures.contains(part) {
-                continue;
-            }
-            if self.report.named_pictures.insert(part.clone()) {
-                self.report.unshown.add(UnshownKind::Picture, 1);
-            }
-        }
-        for part in &other_drawn {
-            if self.report.named_pictures.remove(part) {
-                self.report.unshown.remove(UnshownKind::Picture, 1);
-            }
-            self.report.drawn_pictures.insert(part.clone());
-        }
+        self.report.merge_unshown(&mut other.report);
         self.report.merge_symbols(&other.report);
         self.report.stated.extend(other.report.stated);
         self.report.notes.extend(other.report.notes);
@@ -1628,6 +1661,13 @@ pub(crate) struct Frame {
     pub(crate) height: f64,
 }
 
+impl Frame {
+    /// Whether the frame states a positive, finite extent the page can draw in.
+    pub(crate) fn draws(self) -> bool {
+        self.width.is_finite() && self.height.is_finite() && self.width > 0.0 && self.height > 0.0
+    }
+}
+
 /// The units a DrawingML rotation is stated in: 60 000 to a degree.
 pub(crate) const ROTATION_UNITS: f64 = 60_000.0;
 
@@ -1706,6 +1746,7 @@ impl Page {
                 defaulted: 0,
                 named_outside: 0,
                 named_pictures: BTreeSet::new(),
+                named_parts: Vec::new(),
                 drawn_pictures: BTreeSet::new(),
                 boxed: 0,
             },
@@ -1739,18 +1780,7 @@ impl Page {
     /// Fold another page's findings and faces into this one.
     pub(crate) fn absorb_report_at(&mut self, faces: &Faces, other: PageSlice) {
         let mut report = other.report;
-        let other_named = std::mem::take(&mut report.named_pictures);
-        let other_drawn = std::mem::take(&mut report.drawn_pictures);
-        report
-            .unshown
-            .remove(UnshownKind::Picture, other_named.len());
-        self.report.unshown.merge(&report.unshown);
-        for part in &other_named {
-            self.add_picture_unshown(part);
-        }
-        for part in &other_drawn {
-            self.add_picture_drawn(part);
-        }
+        self.report.merge_unshown(&mut report);
         self.report.merge_symbols(&report);
         for line in report.stated {
             self.state(line);
@@ -1783,6 +1813,11 @@ impl Page {
         }
         self.items.push(item);
         true
+    }
+
+    /// Note `count` things the page's item bound left out.
+    pub(crate) fn count_dropped(&mut self, count: usize) {
+        self.report.dropped = self.report.dropped.saturating_add(count);
     }
 
     /// Whether the page holds as many things as it may.
@@ -1973,6 +2008,21 @@ impl Page {
     pub(crate) fn add_unshown(&mut self, kind: UnshownKind, count: usize) {
         self.report.unshown.add(kind, count);
     }
+
+    /// Note one part of `kind` this page could not draw, once per part.
+    pub(crate) fn add_part_unshown(&mut self, kind: UnshownKind, part: &str) {
+        if self
+            .report
+            .named_parts
+            .iter()
+            .any(|(held, name)| *held == kind && name == part)
+        {
+            return;
+        }
+        self.report.named_parts.push((kind, part.to_string()));
+        self.add_unshown(kind, 1);
+    }
+
     /// Note a picture part this page drew.
     pub(crate) fn add_picture_drawn(&mut self, part: &str) {
         if self.report.named_pictures.remove(part) {

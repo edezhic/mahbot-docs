@@ -24,7 +24,7 @@ pub(crate) const ANGLE_UNITS: f64 = crate::render::page::ROTATION_UNITS;
 pub(crate) const PERCENT_UNITS: f64 = 100_000.0;
 
 /// A theme's colour scheme, by each slot's local name (`dk1`, `lt1`, `accent1`, …).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Scheme {
     slots: BTreeMap<String, Colour>,
 }

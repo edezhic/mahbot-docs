@@ -1,0 +1,945 @@
+{
+  "shape": "sha256-dfb1814d346d0d2efd71f06931a526c07d483d6b34ba334ff1d9fc7ce89a0636",
+  "id": "docx/chart",
+  "format": "docx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-95a63b6315c6a549dad729f948fc03048225a76baff4e597b44b9309a7248565",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-995bfd2a5cee80bc335f88a15eb05d2599ab43dac00c2e046b59bce6a4a9de35"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "kind": "chart",
+        "chart_frame": {
+          "x_pt": 72.0,
+          "y_pt": 72.0,
+          "width_pt": 300.0,
+          "height_pt": 200.0
+        },
+        "faces": [
+          "Carlito",
+          "LiberationSans",
+          "LiberationSans-Bold"
+        ],
+        "lines": [
+          {
+            "text": "Quarterly sales",
+            "runs": [
+              {
+                "text": "Quarterly sales",
+                "face": "LiberationSans-Bold"
+              }
+            ],
+            "x_pt": 170.6,
+            "y_pt": 96.465,
+            "size_pt": 13.889,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 102.263,
+            "order": 30
+          },
+          {
+            "text": "40",
+            "runs": [
+              {
+                "text": "40",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 109.512,
+            "y_pt": 116.028,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 10.958,
+            "order": 19
+          },
+          {
+            "text": "30",
+            "runs": [
+              {
+                "text": "30",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 220.24,
+            "y_pt": 134.18,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 10.958,
+            "order": 22
+          },
+          {
+            "text": "30",
+            "runs": [
+              {
+                "text": "30",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 109.512,
+            "y_pt": 142.621,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 10.958,
+            "order": 18
+          },
+          {
+            "text": "f(x) = 10 x Revenue",
+            "runs": [
+              {
+                "text": "f(x) = 10 x Revenue",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 155.335,
+            "y_pt": 151.74,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 170.827,
+            "order": 26
+          },
+          {
+            "text": "R² = 120",
+            "runs": [
+              {
+                "text": "R² = 120",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 155.335,
+            "y_pt": 162.947,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 34.167,
+            "order": 21
+          },
+          {
+            "text": "D 20 16 Linear (Revenue)",
+            "runs": [
+              {
+                "text": "D ",
+                "face": "LiberationSans-Bold"
+              },
+              {
+                "text": "20 16 Linear (Revenue)",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 97.724,
+            "y_pt": 168.255,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 264.575,
+            "order": 17
+          },
+          {
+            "text": "S",
+            "runs": [
+              {
+                "text": "S",
+                "face": "LiberationSans-Bold"
+              }
+            ],
+            "x_pt": 97.724,
+            "y_pt": 175.397,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 0.0,
+            "order": 39
+          },
+          {
+            "text": "U 12 Cost",
+            "runs": [
+              {
+                "text": "U ",
+                "face": "LiberationSans-Bold"
+              },
+              {
+                "text": "12 Cost",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 97.724,
+            "y_pt": 182.313,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 209.434,
+            "order": 24
+          },
+          {
+            "text": "10 f(x) = 4 x + 4",
+            "runs": [
+              {
+                "text": "10 f(x) = 4 x + 4",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 136.876,
+            "y_pt": 188.948,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 73.16,
+            "order": 20
+          },
+          {
+            "text": "10 8",
+            "runs": [
+              {
+                "text": "10 8",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 109.512,
+            "y_pt": 195.808,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 47.543,
+            "order": 16
+          },
+          {
+            "text": "R² = 1 Linear (Cost)",
+            "runs": [
+              {
+                "text": "R² = 1 Linear (Cost)",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 155.335,
+            "y_pt": 196.372,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 188.04,
+            "order": 29
+          },
+          {
+            "text": "0",
+            "runs": [
+              {
+                "text": "0",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 114.94,
+            "y_pt": 222.401,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 5.564,
+            "order": 15
+          },
+          {
+            "text": "Jan Feb Mar",
+            "runs": [
+              {
+                "text": "Jan Feb Mar",
+                "face": "LiberationSans"
+              }
+            ],
+            "x_pt": 140.409,
+            "y_pt": 235.02,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 99.629,
+            "order": 12
+          },
+          {
+            "text": "Month",
+            "runs": [
+              {
+                "text": "Month",
+                "face": "LiberationSans-Bold"
+              }
+            ],
+            "x_pt": 166.388,
+            "y_pt": 253.878,
+            "size_pt": 9.994,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 29.302,
+            "order": 37
+          },
+          {
+            "text": "After the chart",
+            "runs": [
+              {
+                "text": "After the chart",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 72.1,
+            "y_pt": 280.251,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 65.439,
+            "order": 41
+          }
+        ],
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 136.3,
+            "y_pt": 192.401,
+            "width_pt": 11.95,
+            "height_pt": 26.6,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 136.3,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 148.25,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 148.25,
+                  "y_pt": 192.401
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 136.3,
+                  "y_pt": 192.401
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 136.3,
+                  "y_pt": 219.001
+                }
+              }
+            ],
+            "order": 6
+          },
+          {
+            "x_pt": 178.0,
+            "y_pt": 165.801,
+            "width_pt": 11.9,
+            "height_pt": 53.2,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 178.0,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 189.9,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 189.9,
+                  "y_pt": 165.801
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 178.0,
+                  "y_pt": 165.801
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 178.0,
+                  "y_pt": 219.001
+                }
+              }
+            ],
+            "order": 7
+          },
+          {
+            "x_pt": 219.65,
+            "y_pt": 139.201,
+            "width_pt": 11.95,
+            "height_pt": 79.8,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 219.65,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 231.6,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 231.6,
+                  "y_pt": 139.201
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 219.65,
+                  "y_pt": 139.201
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 219.65,
+                  "y_pt": 219.001
+                }
+              }
+            ],
+            "order": 8
+          },
+          {
+            "x_pt": 148.25,
+            "y_pt": 197.701,
+            "width_pt": 11.9,
+            "height_pt": 21.3,
+            "colour": [
+              237,
+              125,
+              49
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 148.25,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 160.15,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 160.15,
+                  "y_pt": 197.701
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 148.25,
+                  "y_pt": 197.701
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 148.25,
+                  "y_pt": 219.001
+                }
+              }
+            ],
+            "order": 9
+          },
+          {
+            "x_pt": 189.9,
+            "y_pt": 187.051,
+            "width_pt": 11.9,
+            "height_pt": 31.95,
+            "colour": [
+              237,
+              125,
+              49
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 189.9,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 201.8,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 201.8,
+                  "y_pt": 187.051
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 189.9,
+                  "y_pt": 187.051
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 189.9,
+                  "y_pt": 219.001
+                }
+              }
+            ],
+            "order": 10
+          },
+          {
+            "x_pt": 231.6,
+            "y_pt": 176.401,
+            "width_pt": 11.9,
+            "height_pt": 42.6,
+            "colour": [
+              237,
+              125,
+              49
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 231.6,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 243.5,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 243.5,
+                  "y_pt": 176.401
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 231.6,
+                  "y_pt": 176.401
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 231.6,
+                  "y_pt": 219.001
+                }
+              }
+            ],
+            "order": 11
+          },
+          {
+            "x_pt": 261.7,
+            "y_pt": 147.851,
+            "width_pt": 22.6,
+            "height_pt": 5.95,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 273.0,
+                  "y_pt": 153.801
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 261.7,
+                  "y_pt": 153.801
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 261.7,
+                  "y_pt": 147.851
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 284.3,
+                  "y_pt": 147.851
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 284.3,
+                  "y_pt": 153.801
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 273.0,
+                  "y_pt": 153.801
+                }
+              }
+            ],
+            "order": 31
+          },
+          {
+            "x_pt": 261.7,
+            "y_pt": 175.951,
+            "width_pt": 22.6,
+            "height_pt": 6.0,
+            "colour": [
+              237,
+              125,
+              49
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 273.0,
+                  "y_pt": 181.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 261.7,
+                  "y_pt": 181.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 261.7,
+                  "y_pt": 175.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 284.3,
+                  "y_pt": 175.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 284.3,
+                  "y_pt": 181.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 273.0,
+                  "y_pt": 181.951
+                }
+              }
+            ],
+            "order": 32
+          }
+        ],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 221.95,
+                  "y_pt": 271.551
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.35,
+                  "y_pt": 271.551
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.35,
+                  "y_pt": 72.351
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 371.55,
+                  "y_pt": 72.351
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 371.55,
+                  "y_pt": 271.551
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 221.95,
+                  "y_pt": 271.551
+                }
+              }
+            ],
+            "width_pt": 0.735,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 0
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 252.45,
+                  "y_pt": 219.001
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 127.4,
+                  "y_pt": 219.001
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 1
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 252.45,
+                  "y_pt": 192.401
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 127.4,
+                  "y_pt": 192.401
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 2
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 252.45,
+                  "y_pt": 165.801
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 127.4,
+                  "y_pt": 165.801
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 3
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 252.45,
+                  "y_pt": 139.201
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 127.4,
+                  "y_pt": 139.201
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 4
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 252.45,
+                  "y_pt": 112.601
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 127.4,
+                  "y_pt": 112.601
+                }
+              }
+            ],
+            "width_pt": 0.509,
+            "colour": [
+              217,
+              217,
+              217
+            ],
+            "alpha": 255,
+            "order": 5
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's styles",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito",
+      "LiberationSans",
+      "LiberationSans-Bold"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [
+      {
+        "face": "Liberation Sans",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      }
+    ],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}
