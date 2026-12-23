@@ -13,13 +13,11 @@
 //! package layer's two vocabulary bounds ([`crate::package`]), and an artifact is named from the
 //! entry's base name alone, so a crafted `../` path cannot escape `out_dir`.
 //!
-//! A name is resolved by the one rule [`crate::names`] states, and every walk here keeps the part's
-//! scopes so a package that binds another prefix to the same namespace — or spells it with the
-//! default declaration, or in the strict dialect — reads exactly as one written conventionally. The
-//! comment and author walks are the exception stated here: they read parts the page view never draws
-//! and match their entries by local name alone ([`crate::support::scan_names`]). A part whose bytes
-//! are not readable XML is named with the part and the fault the reader found rather than passed off
-//! as an unreadable file; one the package cut short answers what it does carry, and the loss is named
+//! A name is resolved by [`crate::names`], and every walk here keeps the part's scopes. The comment
+//! and author walks are the exception stated here: they read parts the page view never draws and
+//! match their entries by local name alone ([`crate::support::scan_names`]). A part whose bytes are
+//! not readable XML is named with the part and the fault the reader found rather than passed off as
+//! an unreadable file; one the package cut short answers what it does carry, and the loss is named
 //! with the part ([`crate::support::xml_cut_short`] states why a reader answers a cut part that way
 //! and a writer refuses it).
 
@@ -230,7 +228,7 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
             described.extend(chart_described);
             lines
         });
-        let shown = slide_diagrams(archive, base, &xml, rels, &mut diagrams);
+        let shown = slide_diagrams(archive, base, &xml, rels, &mut diagrams, &mut notes);
         blocks.push(slide_block(
             number,
             slide_hidden(&xml),
@@ -251,6 +249,7 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         PPT_EMBEDDINGS_PREFIX,
         None, // a PowerPoint package has no chart sheets
         &described,
+        &mut notes,
     ));
     notes.extend(skipped.notes());
     let text = blocks.join("\n\n").trim_end().to_string();
@@ -302,6 +301,7 @@ pub(crate) fn pptx_diagram_text(bytes: &[u8]) -> HashMap<String, Vec<String>> {
             &xml,
             rels.as_deref(),
             &mut cache,
+            &mut notes,
         )
         .into_iter()
         .filter_map(|diagram| match diagram {
@@ -431,11 +431,12 @@ fn fallback_slide_parts<R: Read + Seek>(archive: &Package<R>) -> Vec<Option<Stri
 enum SlideNotes {
     /// The slide declares no notes part — the usual case.
     None,
-    /// The notes part's text lines, and the line naming a chunk of it that is not valid UTF-8 when
-    /// it held one: the lines around the hole are delivered, and the loss is named with the part.
+    /// The notes part's text lines, and the lines naming a cut or a chunk that is not valid UTF-8
+    /// when it held one: the lines around the loss are delivered, and the loss is named with the
+    /// part.
     Text {
         lines: Vec<String>,
-        lost_chunk: Option<String>,
+        losses: Vec<String>,
     },
     /// The slide declares a notes part, but the package does not hold it or it could not be read.
     /// A relationships part that could not be read names no notes part here: the caller states
@@ -469,12 +470,14 @@ fn slide_notes<R: Read + Seek>(
     let part = resolve_part(base, target);
     match archive.read(&part).unwrap_or(Entry::Unreadable) {
         Entry::Bytes(xml) => match slide_text(&xml, |_, _| false) {
-            Ok(text) => SlideNotes::Text {
-                lines: text.lines,
-                lost_chunk: text
-                    .lost_chunk
-                    .then(|| crate::support::part_lost_chunk_note(&part)),
-            },
+            Ok(text) => {
+                let mut losses = Vec::new();
+                crate::support::note_ending(&mut losses, &part, text.cut, text.lost_chunk);
+                SlideNotes::Text {
+                    lines: text.lines,
+                    losses,
+                }
+            }
             Err(reason) => SlideNotes::Malformed(part, reason),
         },
         Entry::Missing | Entry::Unreadable => SlideNotes::Unreadable,
@@ -488,14 +491,14 @@ struct SlideComments {
     /// One line per comment or reply, in document order: its author when the deck's
     /// registry resolves the entry's id, then its text flattened to one line.
     lines: Vec<String>,
-    /// Whether a comments part the slide declares could not be read.
+    /// Whether a comments part the slide declares is missing or is not a comments document.
     lost: bool,
     /// The line naming a comments part whose declaration cannot be unescaped, with the part and the
     /// fault, when one was: the part is named rather than reported as a slide with no comments.
     malformed: Option<String>,
-    /// The lines naming the comments parts that hold a chunk which is not valid UTF-8: the entries
-    /// around the hole are shown, and the loss is named with each part.
-    holes: Vec<String>,
+    /// The lines naming the comments parts cut short or holding a chunk that is not valid UTF-8:
+    /// the entries around the loss are shown, and the loss is named with each part.
+    losses: Vec<String>,
 }
 
 impl SlideComments {
@@ -510,15 +513,15 @@ impl SlideComments {
         } else if self.lost {
             notes.push(slide_note("note_slide_comments_unreadable", number));
         }
-        notes.extend(self.holes.iter().cloned());
+        notes.extend(self.losses.iter().cloned());
     }
 }
 
 /// The comments and replies a slide declares through `rels` — either encoding, in the
 /// order its relationships name them — with each entry's author resolved through the
-/// deck's registry. A declared part the package does not hold, or one unreadable whole,
-/// sets [`SlideComments::lost`]: losing a comment is said, not passed off as a slide
-/// with none. A slide declaring both encodings shows both.
+/// deck's registry. A declared part the package does not hold, or one that is not a comments
+/// document, sets [`SlideComments::lost`]; a part that could not be read is named among
+/// [`SlideComments::losses`]. A slide declaring both encodings shows both.
 fn slide_comments<R: Read + Seek>(
     archive: &mut Package<R>,
     base: &str,
@@ -533,22 +536,23 @@ fn slide_comments<R: Read + Seek>(
     // reads either, so both are collected here in the order the slide names them.
     for rel in rels.iter().filter(|rel| rel.kind.ends_with(REL_COMMENTS)) {
         let part = resolve_part(base, &rel.target);
-        match archive
-            .read(&part)
-            .unwrap_or(Entry::Unreadable)
-            .bytes()
-            .map(|xml| comment_lines(&xml, authors))
-        {
-            Some(Ok(Some((lines, lost_chunk)))) => {
-                comments.lines.extend(lines);
-                if lost_chunk {
-                    comments
-                        .holes
-                        .push(crate::support::part_lost_chunk_note(&part));
+        match archive.read(&part).unwrap_or(Entry::Unreadable) {
+            Entry::Bytes(xml) => match comment_lines(&xml, authors) {
+                Ok(Some(CommentWalk {
+                    lines,
+                    cut,
+                    lost_chunk,
+                })) => {
+                    comments.lines.extend(lines);
+                    crate::support::note_ending(&mut comments.losses, &part, cut, lost_chunk);
                 }
-            }
-            Some(Err(fault)) => comments.malformed = Some(part_note(&part, &fault)),
-            Some(Ok(None)) | None => comments.lost = true,
+                Ok(None) => comments.lost = true,
+                Err(fault) => comments.malformed = Some(part_note(&part, &fault)),
+            },
+            Entry::Missing => comments.lost = true,
+            Entry::Unreadable => comments
+                .losses
+                .push(crate::support::part_unreadable_note(&part)),
         }
     }
     comments
@@ -586,19 +590,26 @@ impl CommentEntry {
     }
 }
 
+/// What a comments part's walk answered: the entries it reached, whether its bytes stopped before
+/// the part did, and whether a chunk of it is not valid UTF-8. A cut part delivers what it states,
+/// and the caller names each loss with the part.
+struct CommentWalk {
+    lines: Vec<String>,
+    cut: bool,
+    lost_chunk: bool,
+}
+
 /// The comments and replies a comments part holds, one line each, in document order. One
 /// walk serves both encodings: legacy ISO 29500 and the 2018 threaded one.
 ///
-/// `Ok(None)` when the part cannot be read as XML, is cut short, or is no comments document, and
-/// `Err` with what stopped the walk — a declaration in it cannot be unescaped, or it nests past
-/// the depth bound — so the caller names the part with the fault rather than passing the comments
-/// off as a slide with none. The answer's second value says whether a chunk of the part is not
-/// valid UTF-8 and was skipped: the entries around it are shown, and the caller names the hole with
-/// the part.
+/// `Ok(None)` when the part is no comments document, and `Err` with what stopped the walk — a
+/// declaration in it cannot be unescaped, or it nests past the depth bound — so the caller names
+/// the part with the fault rather than passing the comments off as a slide with none. A part cut
+/// short delivers the entries it reached and says so.
 fn comment_lines(
     xml: &[u8],
     authors: &HashMap<String, String>,
-) -> Result<Option<(Vec<String>, bool)>, crate::names::Fault> {
+) -> Result<Option<CommentWalk>, crate::names::Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -612,6 +623,7 @@ fn comment_lines(
     let mut open: Vec<CommentEntry> = Vec::new();
     let mut entries: Vec<CommentEntry> = Vec::new();
     let mut order = 0usize;
+    let mut stopped = false;
     let mut lost_chunk = false;
     loop {
         // A part cut inside a tag is a cut, not a malformed one: what was read before it stands, as
@@ -622,12 +634,15 @@ fn comment_lines(
                 lost_chunk = true;
                 continue;
             }
-            Step::Cut(_) => return Ok(None),
+            Step::Cut => {
+                stopped = true;
+                break;
+            }
             Step::Malformed(reason) => {
                 return Err(crate::names::Fault::Malformed(reason));
             }
         };
-        let closes = scopes.note(&event)?;
+        scopes.advance(&event)?;
         if runs.note(&event, &scopes) {
             flush_paragraph(&mut runs, &mut open);
         }
@@ -661,20 +676,19 @@ fn comment_lines(
             Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         buffer.clear();
     }
     // A part cut short delivers the entries it reached, and its caller names the cut with the part.
-    if scopes.still_open() || !part.is_the_part() {
+    let cut = crate::support::cut_short(stopped, &scopes, lost_chunk);
+    if !part.is_the_part() && !cut {
         return Ok(None);
     }
     entries.sort_by_key(|entry| entry.order);
-    Ok(Some((
-        entries.iter().map(|entry| entry.line(authors)).collect(),
+    Ok(Some(CommentWalk {
+        lines: entries.iter().map(|entry| entry.line(authors)).collect(),
+        cut,
         lost_chunk,
-    )))
+    }))
 }
 
 /// Hand the paragraph `runs` has finished to the innermost open entry, separated from
@@ -711,8 +725,13 @@ fn read_ppt_authors<R: Read + Seek>(
     );
     let mut authors = HashMap::new();
     for part in [legacy, modern] {
-        let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
-            continue;
+        let xml = match archive.read(&part).unwrap_or(Entry::Unreadable) {
+            Entry::Bytes(xml) => xml,
+            Entry::Unreadable => {
+                notes.push(crate::support::part_unreadable_note(&part));
+                continue;
+            }
+            Entry::Missing => continue,
         };
         let (names, ending) = scan_names(&xml, &["cmAuthor", "author"], author_entry);
         if ending.report(notes, &part) {
@@ -879,9 +898,7 @@ impl TextRuns {
 /// the walk that names it. Every walk that reads a slide's paragraphs — the body and a table's cells
 /// — reads its equations here.
 ///
-/// A slide's equation is wrapped in `a14:m` (the 2010 drawing markup's own element), so the wrapper
-/// is recognised by its namespace and local name together: an element merely called `m` in another
-/// namespace is not an equation.
+/// A slide's equation is wrapped in `a14:m` (the 2010 drawing markup's own element).
 fn slide_equation(
     reader: &mut Reader<&[u8]>,
     event: &Event<'_>,
@@ -930,12 +947,12 @@ fn slide_equation(
 /// as every other walk ends where the bytes do.
 ///
 /// The subtree's own scopes are followed as it is consumed, so only an `a:tbl` is counted, and the
-/// scope of the element whose start tag opened the subtree is closed on its matching end.
+/// scope of the element whose start tag opened the subtree closes before the next event.
 ///
 /// # Errors
 ///
 /// The part nests past the depth bound or states a declaration this reader cannot unescape, as
-/// [`Scopes::open`] states them: the caller names the part with the fault.
+/// [`Scopes::advance`] states them: the caller names the part with the fault.
 fn skip_subtree(
     reader: &mut Reader<&[u8]>,
     buffer: &mut Vec<u8>,
@@ -946,35 +963,35 @@ fn skip_subtree(
     let mut lost_chunk = false;
     loop {
         match step(reader, buffer) {
-            Step::Event(Event::Start(event)) => {
-                scopes.open(&event)?;
-                depth += 1;
-                if scopes.namespace(event.name().as_ref()) == Some("a")
-                    && event.local_name().as_ref() == "tbl"
-                {
-                    tables += 1;
+            Step::Event(event) => {
+                scopes.advance(&event)?;
+                match event {
+                    Event::Start(event) => {
+                        depth += 1;
+                        if scopes.namespace(event.name().as_ref()) == Some("a")
+                            && event.local_name().as_ref() == "tbl"
+                        {
+                            tables += 1;
+                        }
+                    }
+                    Event::Empty(event) => {
+                        if scopes.namespace(event.name().as_ref()) == Some("a")
+                            && event.local_name().as_ref() == "tbl"
+                        {
+                            tables += 1;
+                        }
+                    }
+                    Event::End(_) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok((tables, lost_chunk));
+                        }
+                    }
+                    Event::Eof => return Ok((tables, lost_chunk)),
+                    _ => {}
                 }
             }
-            Step::Event(Event::Empty(event)) => {
-                scopes.open(&event)?;
-                if scopes.namespace(event.name().as_ref()) == Some("a")
-                    && event.local_name().as_ref() == "tbl"
-                {
-                    tables += 1;
-                }
-                scopes.close();
-            }
-            Step::Event(Event::End(_)) => {
-                scopes.close();
-                depth -= 1;
-                if depth == 0 {
-                    return Ok((tables, lost_chunk));
-                }
-            }
-            Step::Event(Event::Eof) | Step::Cut(_) | Step::Malformed(_) => {
-                return Ok((tables, lost_chunk));
-            }
-            Step::Event(_) => {}
+            Step::Cut | Step::Malformed(_) => return Ok((tables, lost_chunk)),
             Step::LostChunk => lost_chunk = true,
         }
         buffer.clear();
@@ -1103,7 +1120,7 @@ fn slide_text(
             }
             // A part cut short states the text it reached, and the caller names the cut with the
             // part; a fault that is no cut names the part and the fault instead.
-            Step::Cut(_) => {
+            Step::Cut => {
                 cut = true;
                 break;
             }
@@ -1111,20 +1128,17 @@ fn slide_text(
                 return Err(reason);
             }
         };
-        // The scopes open before the name is resolved: an element's own declarations apply to its
-        // own name as well as to everything below it, which is what `Scopes::note` does.
+        // The scopes advance before the name is resolved: an element's own declarations apply to its
+        // own name as well as to everything below it. A part whose scope cannot be resolved stops
+        // the walk here, and is named with its part and fault. A part nested past the bound is read
+        // down to it and named by the caller; a declaration that cannot be unescaped leaves no name
+        // below it resolvable, so the walk stops there.
+        if let Err(fault) = scopes.advance(&event)
+            && let Some(reason) = crate::support::scope_fault(&fault)
+        {
+            return Err(reason);
+        }
         let printed = (runs.paragraph.len(), lines.len(), title.len());
-        // Whether this event closes an element, and so closes the scope opened for it. A part whose
-        // scope cannot be resolved stops the walk here, and is named with its part and fault.
-        // A part nested past the bound is read down to it and named by the caller; a declaration
-        // that cannot be unescaped leaves no name below it resolvable, so the walk stops there.
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => match crate::support::scope_fault(&fault) {
-                Some(reason) => return Err(reason),
-                None => matches!(&event, Event::Empty(_)),
-            },
-        };
         match &event {
             // A later choice, and a fallback beside a choice that printed something, are walked
             // over: their tables are still tables of the part, so the walk keeps counting them.
@@ -1149,8 +1163,8 @@ fn slide_text(
         if let Some(holed) = slide_equation(&mut reader, &event, &mut runs, &scopes) {
             lost_chunk |= holed;
             // The equation's own subtree is consumed through its matching end, so the wrapper's
-            // scope is closed here, exactly once.
-            scopes.close();
+            // scope closes before the next event.
+            scopes.consumed();
             continue;
         }
         // Note the runs first, so a paragraph accumulates whichever event is
@@ -1200,9 +1214,6 @@ fn slide_text(
             Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         if ended {
             // The shape a paragraph sits in is still open here, so its title flag is paragraph's
             // own. A table's cell text is printed by its block, not as a body line.
@@ -1221,7 +1232,7 @@ fn slide_text(
         lost,
         fields,
         deep: scopes.too_deep(),
-        cut: cut || scopes.still_open(),
+        cut: crate::support::cut_short(cut, &scopes, lost_chunk),
         lost_chunk,
     })
 }
@@ -1238,11 +1249,11 @@ fn slide_notes_block<R: Read + Seek>(
     notes: &mut Vec<String>,
 ) {
     match slide_notes(archive, base, rels) {
-        SlideNotes::Text { lines, lost_chunk } => {
+        SlideNotes::Text { lines, losses } => {
             if !lines.is_empty() {
                 blocks.push(text_lines(&slide_notes_header(number), &lines));
             }
-            notes.extend(lost_chunk);
+            notes.extend(losses);
         }
         SlideNotes::Unreadable => notes.push(slide_note("note_slide_notes_unreadable", number)),
         SlideNotes::Malformed(part, reason) => notes.push(part_malformed_note(&part, &reason)),
@@ -1526,12 +1537,8 @@ fn read_layout_title_indices<R: Read + Seek>(
 /// What reading one diagram on a slide produced.
 #[derive(Clone)]
 enum DiagramRead {
-    /// The visible text of the diagram's data model, in the model's own order, with the line naming
-    /// a chunk of the part that is not valid UTF-8 when it held one.
-    Text {
-        lines: Vec<String>,
-        lost_chunk: Option<String>,
-    },
+    /// The visible text of the diagram's data model, in the model's own order.
+    Text { lines: Vec<String> },
     /// The diagram's data could not be read: its text is lost, and the slide says so.
     Lost,
     /// The diagram's part states a declaration that cannot be unescaped, with the line naming the
@@ -1546,26 +1553,77 @@ struct DiagramCache(HashMap<String, DiagramRead>);
 
 impl DiagramCache {
     /// The text of one diagram's data part, read on first use: `Lost` for a part
-    /// the package does not hold or one [`diagram_text_lines`] cannot read.
-    fn read<R: Read + Seek>(&mut self, archive: &mut Package<R>, part: &str) -> DiagramRead {
+    /// the package does not hold or one [`diagram_text_lines`] cannot read. A part cut short
+    /// delivers the text it reached and names the cut with the part; the cached drawing part the
+    /// data part's relationships name is checked too, so a cut or malformed drawing is named here
+    /// as the page view names it.
+    fn read<R: Read + Seek>(
+        &mut self,
+        archive: &mut Package<R>,
+        part: &str,
+        notes: &mut Vec<String>,
+    ) -> DiagramRead {
         if let Some(read) = self.0.get(part) {
             return read.clone();
         }
-        let read = match archive
-            .read(part)
-            .unwrap_or(Entry::Unreadable)
-            .bytes()
-            .map(|xml| diagram_text_lines(&xml))
-        {
-            Some(Ok(Some((lines, lost_chunk)))) => DiagramRead::Text {
-                lines,
-                lost_chunk: lost_chunk.then(|| crate::support::part_lost_chunk_note(part)),
-            },
-            Some(Err(fault)) => DiagramRead::Malformed(part_note(part, &fault)),
-            Some(Ok(None)) | None => DiagramRead::Lost,
+        let read = match archive.read(part).unwrap_or(Entry::Unreadable) {
+            Entry::Bytes(xml) => {
+                note_drawing_losses(archive, part, notes);
+                match diagram_text_lines(&xml) {
+                    Ok(Some(DiagramWalk {
+                        lines,
+                        part: is_part,
+                        cut,
+                        lost_chunk,
+                    })) => {
+                        crate::support::note_ending(notes, part, cut, lost_chunk);
+                        if is_part && !(cut && lines.is_empty()) {
+                            DiagramRead::Text { lines }
+                        } else {
+                            DiagramRead::Lost
+                        }
+                    }
+                    Ok(None) => DiagramRead::Lost,
+                    Err(fault) => DiagramRead::Malformed(part_note(part, &fault)),
+                }
+            }
+            Entry::Missing | Entry::Unreadable => DiagramRead::Lost,
         };
         self.0.insert(part.to_owned(), read.clone());
         read
+    }
+}
+
+/// Note the loss a diagram data part's cached drawing part states, when the data part's
+/// relationships name one: a drawing part the package cannot read whole is named with its part, as
+/// the page view names it when it draws the cached drawing.
+fn note_drawing_losses<R: Read + Seek>(
+    archive: &mut Package<R>,
+    data: &str,
+    notes: &mut Vec<String>,
+) {
+    let rels_part = rels_part_for(data);
+    let Some(declared) =
+        crate::package::rels::reported(read_relationships(archive, &rels_part), &rels_part, notes)
+    else {
+        return;
+    };
+    let entries = declared.entries.unwrap_or_default();
+    let Some(drawing) =
+        crate::package::rels::target_where(&entries, part_directory(data), |kind| {
+            kind.ends_with("/diagramDrawing")
+        })
+    else {
+        return;
+    };
+    match archive.read(&drawing).unwrap_or(Entry::Unreadable) {
+        Entry::Bytes(xml) => {
+            if let Some(line) = crate::support::scan_part(&drawing, &xml) {
+                notes.push(line);
+            }
+        }
+        Entry::Unreadable => notes.push(crate::support::part_unreadable_note(&drawing)),
+        Entry::Missing => {}
     }
 }
 
@@ -1582,6 +1640,7 @@ fn slide_diagrams<R: Read + Seek>(
     xml: &[u8],
     rels: Option<&[Relationship]>,
     cache: &mut DiagramCache,
+    notes: &mut Vec<String>,
 ) -> Vec<DiagramRead> {
     // A `dgm:relIds` carries `r:dm`, `r:lo`, `r:qs` and `r:cs`; the conventional `r:dm` is the
     // data-model reference, whatever prefix the part binds the relationships namespace to. Every
@@ -1613,7 +1672,7 @@ fn slide_diagrams<R: Read + Seek>(
             continue;
         }
         let read = match part {
-            Some(part) => cache.read(archive, &part),
+            Some(part) => cache.read(archive, &part, notes),
             None => DiagramRead::Lost,
         };
         diagrams.push(read);
@@ -1628,15 +1687,23 @@ struct DiagramPoint {
     lines: Vec<String>,
 }
 
+/// What reading one diagram data part answered: its lines, whether it is a data model, whether the
+/// part stopped short, and whether a chunk of it is not valid UTF-8. A cut part delivers what it
+/// states, and the caller names the loss with the part.
+struct DiagramWalk {
+    lines: Vec<String>,
+    part: bool,
+    cut: bool,
+    lost_chunk: bool,
+}
+
 /// The text a person sees in a diagram's data model: the `<dgm:t>` text of every
 /// `<dgm:pt>` not flagged as an editor placeholder, flat, in document order (the
 /// `dgm:cxn` structure is not reproduced). `Ok(None)` for a part that is not a diagram's data
-/// model, one cut short, or one left empty — the slide states the loss — and `Err` with what stopped
-/// the walk — a declaration in it cannot be unescaped, or it nests past the depth bound — so
-/// the caller names the part with the fault. The answer's second value says whether a chunk of the
-/// part is not valid UTF-8 and was skipped, so the caller names the hole with the part beside the
-/// text around it.
-fn diagram_text_lines(xml: &[u8]) -> Result<Option<(Vec<String>, bool)>, crate::names::Fault> {
+/// model and states nothing — the slide states the loss — and `Err` with what stopped the walk — a
+/// declaration in it cannot be unescaped, or it nests past the depth bound — so the caller names
+/// the part with the fault. A part cut short delivers the text it reached and says so.
+fn diagram_text_lines(xml: &[u8]) -> Result<Option<DiagramWalk>, crate::names::Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -1644,6 +1711,7 @@ fn diagram_text_lines(xml: &[u8]) -> Result<Option<(Vec<String>, bool)>, crate::
     let mut runs = TextRuns::default();
     let mut scopes = Scopes::new();
     let mut lines = Vec::new();
+    let mut stopped = false;
     let mut lost_chunk = false;
     loop {
         // A part cut inside a tag is a cut, not a malformed one: what was read before it stands, as
@@ -1654,12 +1722,15 @@ fn diagram_text_lines(xml: &[u8]) -> Result<Option<(Vec<String>, bool)>, crate::
                 lost_chunk = true;
                 continue;
             }
-            Step::Cut(_) => return Ok(None),
+            Step::Cut => {
+                stopped = true;
+                break;
+            }
             Step::Malformed(reason) => {
                 return Err(crate::names::Fault::Malformed(reason));
             }
         };
-        let closes = scopes.note(&event)?;
+        scopes.advance(&event)?;
         let ended = runs.note(&event, &scopes);
         match event {
             Event::Start(event) => match (
@@ -1699,9 +1770,6 @@ fn diagram_text_lines(xml: &[u8]) -> Result<Option<(Vec<String>, bool)>, crate::
             Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         if ended {
             // A paragraph read with no point open belongs to no node and must not leak onward.
             match points.last_mut() {
@@ -1711,7 +1779,17 @@ fn diagram_text_lines(xml: &[u8]) -> Result<Option<(Vec<String>, bool)>, crate::
         }
         buffer.clear();
     }
-    Ok((!scopes.still_open() && part.is_the_part() && !blank(xml)).then_some((lines, lost_chunk)))
+    let cut = crate::support::cut_short(stopped, &scopes, lost_chunk);
+    let is_part = part.is_the_part() && !blank(xml);
+    if !is_part && !cut {
+        return Ok(None);
+    }
+    Ok(Some(DiagramWalk {
+        lines,
+        part: is_part,
+        cut,
+        lost_chunk,
+    }))
 }
 
 /// Mark the innermost open `<dgm:pt>` a placeholder from its `<dgm:prSet>`: the point's
@@ -1762,15 +1840,9 @@ fn slide_block(
         match diagram {
             DiagramRead::Lost => lines.push(marks.diagram_text_lost.clone()),
             DiagramRead::Malformed(line) => lines.push(line.clone()),
-            DiagramRead::Text {
-                lines: nodes,
-                lost_chunk,
-            } => {
+            DiagramRead::Text { lines: nodes } => {
                 lines.push(marks.diagram_text.clone());
                 lines.extend(nodes.iter().map(|node| format!("  {node}")));
-                if let Some(line) = lost_chunk {
-                    lines.push(line.clone());
-                }
             }
         }
     }
@@ -1973,6 +2045,7 @@ fn chart_data_parts<R: Read + Seek>(
     archive: &mut Package<R>,
     charts: &str,
     embedded: &[String],
+    notes: &mut Vec<String>,
 ) -> usize {
     let chart_parts: Vec<String> = archive
         .names()
@@ -1982,11 +2055,15 @@ fn chart_data_parts<R: Read + Seek>(
     let counted: HashSet<&str> = embedded.iter().map(String::as_str).collect();
     let mut data_parts: HashSet<String> = HashSet::new();
     for part in chart_parts {
-        let rels = read_relationships(archive, &rels_part_for(&part))
-            .ok()
-            .and_then(|declared| declared.entries)
-            .unwrap_or_default();
-        for rel in rels {
+        let rels_part = rels_part_for(&part);
+        let Some(declared) = crate::package::rels::reported(
+            read_relationships(archive, &rels_part),
+            &rels_part,
+            notes,
+        ) else {
+            continue;
+        };
+        for rel in declared.entries.unwrap_or_default() {
             let target = resolve_part(part_directory(&part), &rel.target);
             if counted.contains(target.as_str()) {
                 data_parts.insert(target);
@@ -2007,6 +2084,7 @@ fn unopened_parts<R: Read + Seek>(
     embeddings: &str,
     chart_sheets: Option<&HashSet<String>>,
     described: &HashSet<String>,
+    notes: &mut Vec<String>,
 ) -> Unshown {
     let mut unshown = Unshown::default();
     unshown.add(
@@ -2022,7 +2100,7 @@ fn unopened_parts<R: Read + Seek>(
     let embedded = parts_under(archive, embeddings);
     // A chart's own data workbook is the chart's, not a part of its own: what is left of the
     // counted parts is what the document embeds.
-    let data_parts = chart_data_parts(archive, charts, &embedded);
+    let data_parts = chart_data_parts(archive, charts, &embedded, notes);
     unshown.add(UnshownKind::Object, embedded.len() - data_parts);
     unshown
 }

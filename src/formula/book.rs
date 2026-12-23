@@ -269,33 +269,11 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
     if book.failed {
         return book;
     }
+    // Each sheet's part, in workbook order, resolved before anything is parsed.
+    let entries = sheet_entries(&workbook, &rels);
     book.date1904 = workbook.date1904;
     book.names = workbook.names;
     book.iterate = workbook.iterate;
-
-    // Each sheet's part, in workbook order, resolved before anything is parsed.
-    let entries: Vec<(String, String, bool)> = workbook
-        .sheets
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let relationship = rels.iter().find(|rel| rel.id == entry.id);
-            let sheet_part = relationship.map_or_else(
-                || {
-                    format!(
-                        "{XLSX_WORKSHEETS_PREFIX}sheet{}.xml",
-                        index.saturating_add(1)
-                    )
-                },
-                |rel| resolve_part(XLSX_BASE, &rel.target),
-            );
-            let macro_sheet = sheet_part
-                .to_ascii_lowercase()
-                .starts_with(XLSX_MACROSHEETS_PREFIX)
-                || relationship.is_some_and(|rel| rel.kind.ends_with(REL_XL_MACROSHEET));
-            (entry.name.clone(), sheet_part, macro_sheet)
-        })
-        .collect();
 
     // A workbook whose every sheet states no formula costs one walk per part and no cell parse:
     // no cell is read into the model, the shared-string table is not opened and no table is read,
@@ -348,10 +326,7 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
         }
     }
     let shared = if formula {
-        let shared_part = crate::package::rels::target_where(&rels, XLSX_BASE, |kind| {
-            kind.ends_with(REL_SHARED_STRINGS)
-        })
-        .unwrap_or_else(|| SHARED_STRINGS_PART.to_owned());
+        let shared_part = shared_strings_part_in(&rels);
         match read_part(package, &shared_part, &mut book) {
             Some(xml) if !book.failed => {
                 let (strings, ending) = shared_strings(&xml);
@@ -439,6 +414,77 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
         }
     }
     book
+}
+
+/// Each sheet's part, in workbook order, resolved by the workbook's relationships the way [`read`]
+/// reads it.
+fn sheet_entries(
+    workbook: &Workbook,
+    rels: &[crate::package::rels::Relationship],
+) -> Vec<(String, String, bool)> {
+    workbook
+        .sheets
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let relationship = rels.iter().find(|rel| rel.id == entry.id);
+            let sheet_part = relationship.map_or_else(
+                || {
+                    format!(
+                        "{XLSX_WORKSHEETS_PREFIX}sheet{}.xml",
+                        index.saturating_add(1)
+                    )
+                },
+                |rel| resolve_part(XLSX_BASE, &rel.target),
+            );
+            let macro_sheet = sheet_part
+                .to_ascii_lowercase()
+                .starts_with(XLSX_MACROSHEETS_PREFIX)
+                || relationship.is_some_and(|rel| rel.kind.ends_with(REL_XL_MACROSHEET));
+            (entry.name.clone(), sheet_part, macro_sheet)
+        })
+        .collect()
+}
+
+/// The part each sheet a workbook states lives in, resolved by its relationships as [`read`]
+/// resolves them.
+pub(crate) fn sheet_parts(parts: &[(String, Vec<u8>)]) -> Vec<String> {
+    let Some((_, bytes)) = parts.iter().find(|(name, _)| name == WORKBOOK_PART) else {
+        return Vec::new();
+    };
+    let (workbook, _) = workbook(bytes);
+    let rels = workbook_rels(parts);
+    sheet_entries(&workbook, &rels)
+        .into_iter()
+        .map(|(_, part, _)| part)
+        .collect()
+}
+
+/// The part the workbook's shared strings live in, resolved by its relationships as [`read`]
+/// resolves them, or the conventional name when no relationship names one.
+pub(crate) fn shared_strings_part(parts: &[(String, Vec<u8>)]) -> String {
+    shared_strings_part_in(&workbook_rels(parts))
+}
+
+/// The shared-strings part `rels` names, or the conventional name when none does.
+fn shared_strings_part_in(rels: &[crate::package::rels::Relationship]) -> String {
+    crate::package::rels::related_part(
+        rels,
+        XLSX_BASE,
+        |kind| kind.ends_with(REL_SHARED_STRINGS),
+        SHARED_STRINGS_PART,
+    )
+}
+
+/// The workbook's relationships, as the package states them.
+fn workbook_rels(parts: &[(String, Vec<u8>)]) -> Vec<crate::package::rels::Relationship> {
+    let rels_part = rels_part_for(WORKBOOK_PART);
+    parts
+        .iter()
+        .find(|(name, _)| *name == rels_part)
+        .and_then(|(_, bytes)| crate::package::rels::parse(bytes).ok())
+        .and_then(|declared| declared.entries)
+        .unwrap_or_default()
 }
 
 /// One part's bytes, or `None` when the package does not hold it, cannot read it, or a bound

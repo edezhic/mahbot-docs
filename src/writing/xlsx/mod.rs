@@ -154,24 +154,18 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
     let pivots = names
         .iter()
         .any(|name| PIVOT_TABLE_PART.is_match(name) || PIVOT_CACHE_PART.is_match(name));
-    // The styles part is taken into hand before any edit runs, whatever the edit is: the part the
+    // The styles part is taken into hand only by the edits that write a style: the part the
     // workbook's own relationships name, a root a child can be written into, and a part the
     // workbook does not name yet (best effort here, while a styles-writing edit refuses a workbook
-    // whose relationships cannot name one — see [`styles::styles_text`]). The read is charged, as
-    // is the one the edit that grows the part makes itself, so a styles-writing call counts the
-    // part twice: the bound is on the work a call does, not on the distinct bytes it touches.
-    let styles_name = styles::styles_part(editor)?;
-    if let Some(styles) = editor.read(&styles_name)? {
-        styles::require_styles_root(&styles)?;
-        styles::name_styles_part(editor, &styles_name)?;
-    }
+    // whose relationships cannot name one — see [`styles::styles_text`]).
+    let mut styles_name: Option<String> = None;
     let mut stale = shift::Stale::default();
     for edit in edits {
         let operation = edit.get("op").and_then(Value::as_str).unwrap_or_default();
         match operation {
-            "set_cell" => set_cell(editor, edit, &styles_name)?,
+            "set_cell" => set_cell(editor, edit, &mut styles_name)?,
             "clear_cell" => clear_cell(editor, edit)?,
-            "format_cells" => styles::format_cells_edit(editor, edit, &styles_name)?,
+            "format_cells" => styles::format_cells_edit(editor, edit, &mut styles_name)?,
             "insert_row" => shift::insert_row(editor, edit, &mut stale)?,
             "delete_row" => shift::delete_row(editor, edit, &mut stale)?,
             "insert_column" => shift::insert_column(editor, edit, &mut stale)?,
@@ -1016,7 +1010,11 @@ pub(super) fn value_cell(
 ///
 /// The sheet or the address cannot be read, the edit names no value, or the number format cannot
 /// be written into the workbook's styles part.
-fn set_cell(editor: &mut Editor, edit: &Value, styles_name: &str) -> Result<(), Failure> {
+fn set_cell(
+    editor: &mut Editor,
+    edit: &Value,
+    styles_name: &mut Option<String>,
+) -> Result<(), Failure> {
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let address = cell_address(edit.get("cell"), "cell")?;
     let reference = format!("{}{}", column_letters(address.column), address.row);
@@ -1037,17 +1035,19 @@ fn set_cell(editor: &mut Editor, edit: &Value, styles_name: &str) -> Result<(), 
     };
     // A workbook that never saved styles gets the part written rather than a refusal: setting a
     // number format is exactly the edit that needs one.
-    let styles = if format.is_none() {
-        None
+    let (styles, resolved) = if format.is_none() {
+        (None, None)
     } else {
+        let name = styles::prepared_styles(editor, styles_name)?;
         let input = editor.input().to_path_buf();
-        Some(styles::styles_text(editor, &input, styles_name)?)
+        let styles = styles::styles_text(editor, &input, &name)?;
+        (Some(styles), Some(name))
     };
     let part = sheet.part;
     let value = value.clone();
     sheet_edit(editor, &part, |sheet_text, editor| {
         let mut style = None;
-        if let (Some(format), Some(styles)) = (&format, &styles) {
+        if let (Some(format), Some(styles), Some(styles_name)) = (&format, &styles, &resolved) {
             let rows = sheet_rows(sheet_text)?;
             let row = rows
                 .iter()

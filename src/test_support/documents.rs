@@ -426,6 +426,12 @@ pub const DOCX_NUMBERING_BROKEN: Document = Document {
     build: build::docx_numbering_root_unclosed,
 };
 
+/// A Word document whose numbering part is well-formed but carries no `<w:numbering>` root.
+pub const DOCX_NUMBERING_MISSING_ROOT: Document = Document {
+    name: "numbering-missing-root.docx",
+    build: build::docx_numbering_root_missing,
+};
+
 /// The Word input for the refusals a document without a body earns, which name the block the
 /// caller asked for.
 pub const DOCX_BODYLESS: Document = Document {
@@ -2328,6 +2334,73 @@ pub const XLSX_MALFORMED_WORKBOOK: Document = Document {
     build: build::xlsx_malformed_workbook,
 };
 
+/// A Word document whose unrelated theme part cannot be rewritten safely: the edit of the body
+/// still runs.
+pub const DOCX_UNRELATED_UNSAFE: Document = Document {
+    name: "unrelated-unsafe.docx",
+    build: build::docx_unrelated_unsafe_part,
+};
+
+/// A Word document whose chart relationship list is not readable XML.
+pub const DOCX_CHART_RELS_MALFORMED: Document = Document {
+    name: "chart-rels-malformed.docx",
+    build: build::docx_chart_rels_malformed,
+};
+
+/// A deck whose comments part is cut inside its last tag.
+pub const PPTX_COMMENTS_CUT: Document = Document {
+    name: "comments-cut.pptx",
+    build: build::pptx_comments_cut,
+};
+
+/// A deck whose comment-author registry entry cannot be read.
+pub const PPTX_AUTHORS_UNREADABLE: Document = Document {
+    name: "authors-unreadable.pptx",
+    build: build::pptx_authors_unreadable,
+};
+
+/// A deck whose diagram data part is cut inside its last tag.
+pub const PPTX_DIAGRAM_CUT: Document = Document {
+    name: "diagram-cut.pptx",
+    build: build::pptx_diagram_cut,
+};
+
+/// A deck whose cached diagram drawing is cut inside its last tag.
+pub const PPTX_DIAGRAM_DRAWING_CUT: Document = Document {
+    name: "diagram-drawing-cut.pptx",
+    build: build::pptx_diagram_drawing_cut,
+};
+
+/// A workbook whose legacy comments part is cut inside its last tag.
+pub const XLSX_COMMENTS_CUT: Document = Document {
+    name: "comments-cut.xlsx",
+    build: build::xlsx_comments_cut,
+};
+
+/// A workbook whose threaded-comments part is cut inside its last tag.
+pub const XLSX_THREADED_COMMENTS_CUT: Document = Document {
+    name: "threaded-comments-cut.xlsx",
+    build: build::xlsx_threaded_comments_cut,
+};
+
+/// A workbook whose person registry entry cannot be read.
+pub const XLSX_PERSONS_UNREADABLE: Document = Document {
+    name: "persons-unreadable.xlsx",
+    build: build::xlsx_persons_unreadable,
+};
+
+/// A workbook whose styles part is cut inside its root start tag.
+pub const XLSX_STYLES_ROOT_CUT: Document = Document {
+    name: "styles-root-cut.xlsx",
+    build: build::xlsx_styles_root_cut,
+};
+
+/// A workbook whose shared-string table is cut inside its root start tag.
+pub const XLSX_SHARED_STRINGS_ROOT_CUT: Document = Document {
+    name: "shared-strings-root-cut.xlsx",
+    build: build::xlsx_shared_strings_root_cut,
+};
+
 /// A Word document stating more tabs than one paragraph may hold.
 pub const DOCX_MANY_TABS: Document = Document {
     name: "many-tabs.docx",
@@ -2796,6 +2869,14 @@ pub fn render_documents() -> Vec<Document> {
         INK_PPTX,
         MEDIA_FRAME_PPTX,
         OBJECTS_NAMED_PPTX,
+        DOCX_CHART_RELS_MALFORMED,
+        PPTX_COMMENTS_CUT,
+        PPTX_DIAGRAM_CUT,
+        PPTX_DIAGRAM_DRAWING_CUT,
+        XLSX_COMMENTS_CUT,
+        XLSX_THREADED_COMMENTS_CUT,
+        XLSX_STYLES_ROOT_CUT,
+        XLSX_SHARED_STRINGS_ROOT_CUT,
     ]
 }
 
@@ -3090,8 +3171,10 @@ pub fn writer_documents() -> Vec<Document> {
         DOCX_BODYLESS,
         DOCX_BREAKS,
         DOCX_BROKEN,
+        DOCX_UNRELATED_UNSAFE,
         DOCX_RUN_PROPERTIES_BROKEN,
         DOCX_NUMBERING_BROKEN,
+        DOCX_NUMBERING_MISSING_ROOT,
         DOCX_COLUMNS,
         DOCX_EDIT,
         DOCX_MACRO,

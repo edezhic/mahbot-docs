@@ -763,7 +763,7 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         )));
     }
     let part = next_slide_part(editor);
-    let content = editor.peek(&source).unwrap_or_default();
+    let content = editor.read(&source)?.unwrap_or_default();
     editor.add(&part, content)?;
     let notes_copy = match notes.as_deref() {
         None => None,
@@ -771,7 +771,7 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     };
     let rels = rels_part_for(&source);
     if editor.holds(&rels) {
-        let text = editor.peek(&rels).unwrap_or_default();
+        let text = editor.read(&rels)?.unwrap_or_default();
         let written = match notes_copy.as_deref() {
             None => text,
             Some(copy) => opc::with_relationship_target(
@@ -804,11 +804,11 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
 /// leaves the other's alone.
 fn duplicate_notes(editor: &mut Editor, notes: &str, slide_part: &str) -> Result<String, Failure> {
     let part = next_notes_part(editor);
-    let content = editor.peek(notes).unwrap_or_default();
+    let content = editor.read(notes)?.unwrap_or_default();
     editor.add(&part, content)?;
     let rels = rels_part_for(notes);
     if editor.holds(&rels) {
-        let text = editor.peek(&rels).unwrap_or_default();
+        let text = editor.read(&rels)?.unwrap_or_default();
         editor.add(
             &rels_part_for(&part),
             opc::with_relationship_target(

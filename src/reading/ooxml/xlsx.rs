@@ -35,8 +35,8 @@
 use super::chart;
 use super::{
     Part, Rels, append_entity, bound_unreadable, discard_artifacts, flatten, malformed,
-    part_malformed_note, read_relationships, relationships_noted, resolve_part, scan_names,
-    unopened_parts, unreadable, write_media_parts,
+    part_malformed_note, part_note, read_relationships, relationships_noted, resolve_part,
+    scan_names, unopened_parts, unreadable, write_media_parts,
 };
 use crate::names::Scopes;
 use crate::numfmt;
@@ -96,6 +96,10 @@ pub(crate) fn convert_xlsx(
 }
 
 /// [`convert_xlsx`] over a package already opened under both bounds.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workbook's parts are read in order, each loss named where it is found"
+)]
 fn convert_xlsx_package<R: Read + Seek>(
     archive: &mut Package<R>,
     out_dir: &Path,
@@ -116,9 +120,15 @@ fn convert_xlsx_package<R: Read + Seek>(
                 workbook
             }
             // A workbook part that is present but not readable XML is refused with its own name
-            // and the fault the reader found; one that is absent or holds no workbook element is
+            // and the fault the reader found; one cut before its workbook element is declined whole
+            // and names the cut with the part; one that is absent or holds no workbook element is
             // the file that could not be read.
             Err(PartFault::Malformed(reason)) => return malformed(WORKBOOK_PART, &reason),
+            Err(PartFault::Cut) => {
+                return DocOutcome::Unreadable {
+                    reason: crate::support::part_cut_note(WORKBOOK_PART),
+                };
+            }
             Err(PartFault::NotThePart) => return unreadable(Family::Xlsx),
         },
         None => return unreadable(Family::Xlsx),
@@ -200,6 +210,7 @@ fn convert_xlsx_package<R: Read + Seek>(
         XLSX_EMBEDDINGS_PREFIX,
         Some(&chart_sheets),
         &described,
+        &mut notes,
     ));
     // Defined names are workbook-level: they follow every sheet, never repeated into one.
     if !workbook.defined_names.is_empty() {
@@ -289,7 +300,7 @@ fn sheet_blocks<R: Read + Seek>(
         // sheet's tab carries them under it, and a sheet whose own rows are delivered carries them
         // beside them. A chart a chart sheet draws is the sheet's and a described chart was
         // delivered, so the census counts only the charts in neither list.
-        let rows_delivered = matches!(&rows, Some(Ok(Some(_))));
+        let rows_delivered = matches!(&rows, Some(Ok(_)));
         if is_chart_sheet || rows_delivered {
             described.extend(chart_described);
         }
@@ -299,8 +310,10 @@ fn sheet_blocks<R: Read + Seek>(
         match rows {
             // A part cut before its `<worksheet>` element states no cell: the cut is named with the
             // part, as the page view names it, and no block says the sheet held nothing.
-            Some(Ok(None)) => notes.push(crate::support::part_cut_note(&part)),
-            Some(Ok(Some(read))) => {
+            Some(Err(PartFault::Cut)) => {
+                notes.push(crate::support::part_cut_note(&part));
+            }
+            Some(Ok(read)) => {
                 crate::support::note_depth(notes, &scopes, &part);
                 crate::support::note_ending(notes, &part, read.cut, read.lost_chunk);
                 lost += read.lost_strings;
@@ -433,21 +446,32 @@ impl SheetEntry {
 }
 
 /// Why a part a workbook's reader came for did not read: its bytes are not readable XML with the
-/// fault the reader found, or the part parses but is not the part it is read as — an error page a
-/// producer left in its place, an empty entry, bytes that are no document.
+/// fault the reader found, the part is cut before the element it is read for, or the part parses
+/// but is not the part it is read as — an error page a producer left in its place, an empty entry,
+/// bytes that are no document.
 enum PartFault {
     /// The part's bytes are not readable XML, with the fault the reader found.
     Malformed(String),
+    /// The part is cut short before the element the reader reads it for.
+    Cut,
     /// The part parses but carries no element of the kind the reader reads it for.
     NotThePart,
 }
 
+impl PartFault {
+    /// The fault for a part whose expected element was not reached: [`Self::Cut`] when the part
+    /// stopped short, otherwise [`Self::NotThePart`].
+    fn missing(cut: bool) -> Self {
+        if cut { Self::Cut } else { Self::NotThePart }
+    }
+}
+
 /// The workbook part, or why it did not read: [`PartFault::NotThePart`] when it carries no workbook
-/// element (an empty entry, an error page, bytes that are no document) and
-/// [`PartFault::Malformed`] when its bytes are not readable XML. Every `<sheet>` element is
-/// kept, even one this reader cannot fully place: a sheet that vanished here would lose its cells
-/// and shift the position every later sheet's scoped defined name is matched by.
-#[expect(clippy::too_many_lines)] // one arm per workbook element, in a single streaming pass
+/// element (an empty entry, an error page, bytes that are no document), [`PartFault::Cut`] when it
+/// is cut before that element, and [`PartFault::Malformed`] when its bytes are not readable XML.
+/// Every `<sheet>` element is kept, even one this reader cannot fully place: a sheet that vanished
+/// here would lose its cells and shift the position every later sheet's scoped defined name is
+/// matched by.
 fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -470,7 +494,7 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
             }
             // A part cut inside a tag is a cut, not a malformed part: the sheets and names read
             // before it stand, exactly as they do for a part that ends at an element boundary.
-            Step::Cut(_) => {
+            Step::Cut => {
                 stopped = true;
                 break;
             }
@@ -478,18 +502,15 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
                 return Err(PartFault::Malformed(reason));
             }
         };
-        // The scopes open before the name is resolved: an element's own declarations apply to its
-        // own name as well as to everything below it, which is what `Scopes::note` does.
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            // A part nested past the bound is read down to it and named by the caller; a
-            // declaration that cannot be unescaped leaves no name below it resolvable, so the
-            // walk stops there.
-            Err(fault) => match crate::support::scope_fault(&fault) {
-                Some(reason) => return Err(PartFault::Malformed(reason)),
-                None => matches!(&event, Event::Empty(_)),
-            },
-        };
+        // The scopes advance before the name is resolved: an element's own declarations apply to its
+        // own name as well as to everything below it. A part nested past the bound is read down to
+        // it and named by the caller; a declaration that cannot be unescaped leaves no name below it
+        // resolvable, so the walk stops there.
+        if let Err(fault) = scopes.advance(&event)
+            && let Some(reason) = crate::support::scope_fault(&fault)
+        {
+            return Err(PartFault::Malformed(reason));
+        }
         match event {
             Event::Start(event) => match (
                 scopes.namespace(event.name().as_ref()),
@@ -549,17 +570,15 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
             Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         buffer.clear();
     }
     // A part carrying no workbook element is read like one the package does not carry — every sheet
-    // comes from the element that never opened, so a cut before it has nothing to deliver either; a
-    // part cut short after it still yields the sheets and names it got to, with `cut` saying so.
+    // comes from the element that never opened, so a cut before it is declined whole and names the
+    // cut with the part; a part cut short after it still yields the sheets and names it got to, with
+    // `cut` saying so.
     let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
     if !read_workbook {
-        return Err(PartFault::NotThePart);
+        return Err(PartFault::missing(cut));
     }
     Ok(Workbook {
         sheets,
@@ -640,36 +659,37 @@ fn defined_name_lines(names: &[DefinedName], sheets: &[SheetEntry]) -> Vec<Strin
 
 /// Read `xl/sharedStrings.xml` into the strings a `t="s"` cell indexes: each `<si>` is the
 /// concatenation of its `<t>` texts, rich-text runs included and a phonetic run — a reading of
-/// the cell, drawn above it rather than being part of its text — left out. An element is recognised
-/// by the namespace the part binds and its local name, so a foreign `<si>` occupies no index.
+/// the cell, drawn above it rather than being part of its text — left out. Names are resolved by
+/// [`crate::names`], so a foreign `<si>` occupies no index.
 ///
-/// The answer's second value says whether a chunk of the part was not valid UTF-8 and was skipped:
-/// the strings around it are still read, and the caller names the hole with the part.
+/// The answer says whether the part stopped short and whether a chunk of it was not valid UTF-8 and
+/// was skipped: the strings around either loss are still read, and the caller names the loss with
+/// the part.
 ///
 /// # Errors
 ///
 /// The part is not readable XML, with the fault the reader found.
-fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool), String> {
+fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool, bool), String> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut strings = Vec::new();
     let mut current = String::new();
     let mut phonetic = 0usize;
     let mut in_text = false;
+    let mut stopped = false;
     let mut lost_chunk = false;
     loop {
         match step(&mut reader, &mut buffer) {
             Step::Event(event) => {
-                let closes = match scopes.note(&event) {
-                    Ok(closes) => closes,
-                    // A part nested past the bound is read down to it and named by the caller; a
-                    // declaration that cannot be unescaped leaves no name below it resolvable, so
-                    // the walk stops there.
-                    Err(fault) => match crate::support::scope_fault(&fault) {
-                        Some(reason) => return Err(reason),
-                        None => matches!(&event, Event::Empty(_)),
-                    },
-                };
+                // The scopes advance before the name is resolved: an element's own declarations
+                // apply to its own name as well as to everything below it. A part nested past the
+                // bound is read down to it and named by the caller; a declaration that cannot be
+                // unescaped leaves no name below it resolvable, so the walk stops there.
+                if let Err(fault) = scopes.advance(&event)
+                    && let Some(reason) = crate::support::scope_fault(&fault)
+                {
+                    return Err(reason);
+                }
                 match event {
                     Event::Start(event) => {
                         match (
@@ -714,19 +734,20 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool)
                     Event::Eof => break,
                     _ => {}
                 }
-                if closes {
-                    scopes.close();
-                }
             }
             Step::LostChunk => lost_chunk = true,
             // A part cut inside a tag is a cut, not a malformed part: the strings read before
             // it stand, and the cells that reach past it are counted as lost.
-            Step::Cut(_) => break,
+            Step::Cut => {
+                stopped = true;
+                break;
+            }
             Step::Malformed(reason) => return Err(reason),
         }
         buffer.clear();
     }
-    Ok((strings, lost_chunk))
+    let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
+    Ok((strings, cut, lost_chunk))
 }
 
 /// The workbook's shared-string table: the strings it states, with a part cut short delivering the
@@ -743,8 +764,8 @@ fn read_shared_strings<R: Read + Seek>(
     };
     let mut scopes = Scopes::new();
     match shared_strings(&xml, &mut scopes) {
-        Ok((strings, lost_chunk)) => {
-            crate::support::note_ending(notes, part, scopes.still_open(), lost_chunk);
+        Ok((strings, cut, lost_chunk)) => {
+            crate::support::note_ending(notes, part, cut, lost_chunk);
             crate::support::note_depth(notes, &scopes, part);
             strings
         }
@@ -795,16 +816,17 @@ impl Styles {
 /// [`PartFault::NotThePart`] when it carries anything but a stylesheet element — an error page parses
 /// as XML just as happily — or declares a format but no cell format to name it from, because a
 /// workbook whose formats were not read is not one to pass its cells off as unformatted. A part cut
-/// short answers the formats it reached, and its caller names the cut with the part; so does one
-/// holding a chunk that is not valid UTF-8, whose formats around it are read.
+/// short answers the formats it reached and says so, and its caller names the cut with the part; so
+/// does one holding a chunk that is not valid UTF-8, whose formats around it are read.
 #[expect(clippy::too_many_lines)] // one arm per stylesheet element, in a single streaming pass
-fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> {
+fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool, bool), PartFault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut num_fmts = HashMap::new();
     // Whether a chunk of the part is not valid UTF-8 and was skipped: the formats around it are
     // read, and the caller names the hole with the part.
+    let mut stopped = false;
     let mut lost_chunk = false;
     // The base styles a cell format may inherit from, and the cell formats as the things each
     // declares: its own `numFmtId` and `fontId`, the base style it names, and whether it applies
@@ -826,19 +848,21 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
             }
             // A part cut inside a tag is a cut: the formats it reached are delivered, as they are
             // for a part that ends at an element boundary.
-            Step::Cut(_) => break,
+            Step::Cut => {
+                stopped = true;
+                break;
+            }
             Step::Malformed(reason) => return Err(PartFault::Malformed(reason)),
         };
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            // A part nested past the bound is read down to it and named by the caller; a
-            // declaration that cannot be unescaped leaves no name below it resolvable, so the
-            // walk stops there.
-            Err(fault) => match crate::support::scope_fault(&fault) {
-                Some(reason) => return Err(PartFault::Malformed(reason)),
-                None => matches!(&event, Event::Empty(_)),
-            },
-        };
+        // The scopes advance before the name is resolved: an element's own declarations apply to its
+        // own name as well as to everything below it. A part nested past the bound is read down to
+        // it and named by the caller; a declaration that cannot be unescaped leaves no name below it
+        // resolvable, so the walk stops there.
+        if let Err(fault) = scopes.advance(&event)
+            && let Some(reason) = crate::support::scope_fault(&fault)
+        {
+            return Err(PartFault::Malformed(reason));
+        }
         match event {
             Event::Start(event) => {
                 match (
@@ -920,20 +944,18 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
             Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         buffer.clear();
     }
+    let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
     // A cut styles part, or one carrying anything but a stylesheet element, would otherwise
     // leave every cell at the schema's default with nothing said.
     if !part.is_the_part() {
-        return Err(PartFault::NotThePart);
+        return Err(PartFault::missing(cut));
     }
     // A stylesheet declaring a format but no cell format to name it from loses its formats
     // rather than reading as a workbook that declares no format for any cell.
     if cell_xfs.is_empty() && declares_formats {
-        return Err(PartFault::NotThePart);
+        return Err(PartFault::missing(cut));
     }
     // A cell format declaring no format of its own and not applying it shows the one its base
     // style holds. Resolving here keeps every cell lookup a plain index into `cell_xfs`.
@@ -954,6 +976,7 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
             fonts,
             lost: false,
         },
+        cut,
         lost_chunk,
     ))
 }
@@ -1117,9 +1140,9 @@ fn read_styles<R: Read + Seek>(
         ..Styles::default()
     };
     match read {
-        Some(Ok((styles, lost_chunk))) => {
+        Some(Ok((styles, cut, lost_chunk))) => {
             // A part cut short delivers the formats it reached; the loss is named with the part.
-            crate::support::note_ending(notes, &part, scopes.still_open(), lost_chunk);
+            crate::support::note_ending(notes, &part, cut, lost_chunk);
             crate::support::note_depth(notes, &scopes, &part);
             styles
         }
@@ -1127,9 +1150,9 @@ fn read_styles<R: Read + Seek>(
             notes.push(part_malformed_note(&part, &reason));
             lost()
         }
-        // A cut part that declares formats but reached no cell format is named with its cut: the
-        // part's own loss is what it states after the point it stops, not that it declares none.
-        Some(Err(PartFault::NotThePart)) | None if scopes.still_open() => {
+        // A cut part before its stylesheet element, or one that declares formats but reached no
+        // cell format, is named with its cut rather than as a workbook declaring no format.
+        Some(Err(PartFault::Cut)) => {
             notes.push(crate::support::part_cut_note(&part));
             lost()
         }
@@ -1153,7 +1176,8 @@ fn sheet_relationships<R: Read + Seek>(
     let rels_part = rels_part_for(part);
     match read_relationships(archive, &rels_part) {
         Ok(mut declared) => {
-            if let Some(rels) = declared.entries.take() {
+            if declared.entries.is_some() || declared.cut || declared.lost_chunk {
+                let rels = declared.entries.take().unwrap_or_default();
                 declared.report(notes, &rels_part);
                 rels
             } else {
@@ -1223,8 +1247,13 @@ fn read_persons<R: Read + Seek>(
     else {
         return HashMap::new();
     };
-    let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
-        return HashMap::new();
+    let xml = match archive.read(&part).unwrap_or(Entry::Unreadable) {
+        Entry::Bytes(xml) => xml,
+        Entry::Unreadable => {
+            notes.push(crate::support::part_unreadable_note(&part));
+            return HashMap::new();
+        }
+        Entry::Missing => return HashMap::new(),
     };
     let (persons, ending) = scan_names(&xml, &["person"], person_entry);
     if ending.report(notes, &part) {
@@ -1326,7 +1355,7 @@ struct Comments {
     reason = "one walk of a comments part, whose state is the authors, the entry and the text open \
               and the part's own scopes"
 )]
-fn legacy_comments(xml: &[u8]) -> Option<Comments> {
+fn legacy_comments(xml: &[u8]) -> Result<Option<Comments>, crate::names::Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -1337,6 +1366,7 @@ fn legacy_comments(xml: &[u8]) -> Option<Comments> {
     let mut text = String::new();
     let mut in_text = false;
     let mut comments = Vec::new();
+    let mut stopped = false;
     let mut lost_chunk = false;
     // This walk matches its entries by local name alone (the module doc's exception), so its
     // attributes are the unprefixed ones the format writes; a fresh scope resolves a bare name
@@ -1350,11 +1380,20 @@ fn legacy_comments(xml: &[u8]) -> Option<Comments> {
                 lost_chunk = true;
                 continue;
             }
-            Step::Cut(_) | Step::Malformed(_) => return None,
+            Step::Cut => {
+                stopped = true;
+                break;
+            }
+            Step::Malformed(reason) => {
+                return Err(crate::names::Fault::Malformed(reason));
+            }
         };
-        let Ok(closes) = scopes.note(&event) else {
-            return None;
-        };
+        if let Err(fault) = scopes.advance(&event) {
+            if fault.malformed().is_some() {
+                return Err(fault);
+            }
+            return Ok(None);
+        }
         match event {
             Event::Start(event) => match event.local_name().as_ref() {
                 "comments" => part.kind_seen(),
@@ -1425,28 +1464,30 @@ fn legacy_comments(xml: &[u8]) -> Option<Comments> {
             Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         buffer.clear();
     }
     // A part that is no comments document is declined whole — an error page parses as happily as
-    // the real thing — while an empty entry declares none; a cut one delivers what it reached.
-    if !part.is_the_part() {
-        return None;
+    // the real thing — while an empty entry declares none; a cut one delivers what it reached and
+    // names the cut with the part.
+    let cut = crate::support::cut_short(stopped, &scopes, lost_chunk);
+    if !part.is_the_part() && !cut {
+        return Ok(None);
     }
-    Some(Comments {
+    Ok(Some(Comments {
         entries: comments,
-        cut: crate::support::cut_short(false, &scopes, lost_chunk),
+        cut,
         lost_chunk,
-    })
+    }))
 }
 
 /// The comments in a modern `xl/threadedComments/threadedComment<N>.xml` part, each with the
 /// name its `personId` maps to — [`Author::Lost`] when the person names do not hold it.
 ///
 /// A chunk that is not valid UTF-8 costs the entries it holds and no others, as in the legacy walk.
-fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Comments> {
+fn threaded_comments(
+    xml: &[u8],
+    persons: &HashMap<String, String>,
+) -> Result<Option<Comments>, crate::names::Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -1454,6 +1495,7 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Co
     let mut text = String::new();
     let mut in_text = false;
     let mut comments = Vec::new();
+    let mut stopped = false;
     let mut lost_chunk = false;
     // As in the legacy walk: entries by local name alone, attributes the unprefixed ones, with
     // the scope stack still following every element so it answers whether the part stopped short.
@@ -1465,11 +1507,20 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Co
                 lost_chunk = true;
                 continue;
             }
-            Step::Cut(_) | Step::Malformed(_) => return None,
+            Step::Cut => {
+                stopped = true;
+                break;
+            }
+            Step::Malformed(reason) => {
+                return Err(crate::names::Fault::Malformed(reason));
+            }
         };
-        let Ok(closes) = scopes.note(&event) else {
-            return None;
-        };
+        if let Err(fault) = scopes.advance(&event) {
+            if fault.malformed().is_some() {
+                return Err(fault);
+            }
+            return Ok(None);
+        }
         match event {
             Event::Start(event) => match event.local_name().as_ref() {
                 "ThreadedComments" => part.kind_seen(),
@@ -1508,21 +1559,19 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Co
             Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         buffer.clear();
     }
     // As for the legacy part: a discussion that is no threaded-comment list is declined whole, and
-    // one cut short delivers the entries it reached.
-    if !part.is_the_part() {
-        return None;
+    // one cut short delivers the entries it reached and names the cut with the part.
+    let cut = crate::support::cut_short(stopped, &scopes, lost_chunk);
+    if !part.is_the_part() && !cut {
+        return Ok(None);
     }
-    Some(Comments {
+    Ok(Some(Comments {
         entries: comments,
-        cut: crate::support::cut_short(false, &scopes, lost_chunk),
+        cut,
         lost_chunk,
-    })
+    }))
 }
 
 /// The sheet's cell comments: its threaded comments and its legacy ones, a thread replacing
@@ -1541,63 +1590,70 @@ fn cell_comments<R: Read + Seek>(
     if let Some(part) =
         crate::package::rels::target_where(rels, SHEET_BASE, |kind| kind.ends_with(REL_COMMENTS))
     {
-        match archive
-            .read(&part)
-            .unwrap_or(Entry::Unreadable)
-            .bytes()
-            .and_then(|xml| legacy_comments(&xml))
-        {
-            Some(Comments {
-                entries,
-                cut,
-                lost_chunk,
-            }) => {
-                crate::support::note_ending(notes, &part, cut, lost_chunk);
-                for comment in entries {
-                    by_cell
-                        .entry(comment.reference.clone())
-                        .or_default()
-                        .push(comment);
+        match archive.read(&part).unwrap_or(Entry::Unreadable) {
+            Entry::Bytes(xml) => match legacy_comments(&xml) {
+                Ok(Some(Comments {
+                    entries,
+                    cut,
+                    lost_chunk,
+                })) => {
+                    crate::support::note_ending(notes, &part, cut, lost_chunk);
+                    for comment in entries {
+                        by_cell
+                            .entry(comment.reference.clone())
+                            .or_default()
+                            .push(comment);
+                    }
                 }
+                Ok(None) => {
+                    notes.push(note("note_xlsx_comments_unreadable", &[("name", name)]));
+                }
+                Err(fault) => notes.push(part_note(&part, &fault)),
+            },
+            Entry::Missing => {
+                notes.push(note("note_xlsx_comments_unreadable", &[("name", name)]));
             }
-            None => notes.push(note("note_xlsx_comments_unreadable", &[("name", name)])),
+            Entry::Unreadable => notes.push(crate::support::part_unreadable_note(&part)),
         }
     }
     if let Some(part) = crate::package::rels::target_where(rels, SHEET_BASE, |kind| {
         kind.ends_with(REL_THREADED_COMMENT)
     }) {
-        match archive
-            .read(&part)
-            .unwrap_or(Entry::Unreadable)
-            .bytes()
-            .and_then(|xml| threaded_comments(&xml, persons))
-        {
-            Some(Comments {
-                entries,
-                cut,
-                lost_chunk,
-            }) => {
-                crate::support::note_ending(notes, &part, cut, lost_chunk);
-                let mut threaded: BTreeMap<String, Vec<Comment>> = BTreeMap::new();
-                for comment in entries {
-                    threaded
-                        .entry(comment.reference.clone())
-                        .or_default()
-                        .push(comment);
+        match archive.read(&part).unwrap_or(Entry::Unreadable) {
+            Entry::Bytes(xml) => match threaded_comments(&xml, persons) {
+                Ok(Some(Comments {
+                    entries,
+                    cut,
+                    lost_chunk,
+                })) => {
+                    crate::support::note_ending(notes, &part, cut, lost_chunk);
+                    let mut threaded: BTreeMap<String, Vec<Comment>> = BTreeMap::new();
+                    for comment in entries {
+                        threaded
+                            .entry(comment.reference.clone())
+                            .or_default()
+                            .push(comment);
+                    }
+                    for (reference, thread) in threaded {
+                        let cell = by_cell.entry(reference).or_default();
+                        // A real workbook keeps the discussion's own text in the legacy
+                        // part as a stub; a legacy comment the thread does not carry is a
+                        // comment of its own, so it keeps its line.
+                        cell.retain(|comment| !is_the_stub_of(comment, &thread));
+                        cell.extend(thread);
+                    }
                 }
-                for (reference, thread) in threaded {
-                    let cell = by_cell.entry(reference).or_default();
-                    // A real workbook keeps the discussion's own text in the legacy
-                    // part as a stub; a legacy comment the thread does not carry is a
-                    // comment of its own, so it keeps its line.
-                    cell.retain(|comment| !is_the_stub_of(comment, &thread));
-                    cell.extend(thread);
-                }
-            }
-            None => notes.push(note(
+                Ok(None) => notes.push(note(
+                    "note_xlsx_threaded_comments_unreadable",
+                    &[("name", name)],
+                )),
+                Err(fault) => notes.push(part_note(&part, &fault)),
+            },
+            Entry::Missing => notes.push(note(
                 "note_xlsx_threaded_comments_unreadable",
                 &[("name", name)],
             )),
+            Entry::Unreadable => notes.push(crate::support::part_unreadable_note(&part)),
         }
     }
     by_cell.into_values().flatten().collect()
@@ -1731,9 +1787,8 @@ struct SheetRead {
 /// The lines of one worksheet: hidden-geometry annotations first, then one line per valued
 /// cell, then a line per hyperlink its cells do not show. [`PartFault::Malformed`] on an XML error
 /// that is not a cut, with the fault the reader found; [`PartFault::NotThePart`] when the part is
-/// not a worksheet — an error page a producer left in its place. `Ok(None)` for a part cut before
-/// its `<worksheet>` element: it states no cell, so there is nothing to deliver, and the caller
-/// names the cut with the part.
+/// not a worksheet — an error page a producer left in its place; [`PartFault::Cut`] for a part cut
+/// before its `<worksheet>` element, which states no cell.
 #[expect(clippy::too_many_lines)] // one arm per worksheet element, in a single streaming pass
 fn sheet_rows(
     xml: &[u8],
@@ -1741,7 +1796,7 @@ fn sheet_rows(
     link_targets: &HashMap<String, String>,
     computed: Option<&formula::SheetComputed>,
     scopes: &mut Scopes,
-) -> Result<Option<SheetRead>, PartFault> {
+) -> Result<SheetRead, PartFault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -1777,24 +1832,21 @@ fn sheet_rows(
             }
             // A part cut inside a tag is a cut: the rows it reached are delivered, as they are for
             // a part that ends at an element boundary.
-            Step::Cut(_) => {
+            Step::Cut => {
                 stopped = true;
                 break;
             }
             Step::Malformed(reason) => return Err(PartFault::Malformed(reason)),
         };
-        // The scopes open before the name is resolved: an element's own declarations apply to its
-        // own name as well as to everything below it, which is what `Scopes::note` does.
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            // A part nested past the bound is read down to it and named by the caller; a
-            // declaration that cannot be unescaped leaves no name below it resolvable, so the
-            // walk stops there.
-            Err(fault) => match crate::support::scope_fault(&fault) {
-                Some(reason) => return Err(PartFault::Malformed(reason)),
-                None => matches!(&event, Event::Empty(_)),
-            },
-        };
+        // The scopes advance before the name is resolved: an element's own declarations apply to its
+        // own name as well as to everything below it. A part nested past the bound is read down to
+        // it and named by the caller; a declaration that cannot be unescaped leaves no name below it
+        // resolvable, so the walk stops there.
+        if let Err(fault) = scopes.advance(&event)
+            && let Some(reason) = crate::support::scope_fault(&fault)
+        {
+            return Err(PartFault::Malformed(reason));
+        }
         match event {
             Event::Start(event) => match (
                 scopes.namespace(event.name().as_ref()),
@@ -1963,22 +2015,15 @@ fn sheet_rows(
             Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         buffer.clear();
     }
     // A part that is no sheet — an error page a producer left in its place — is declined whole; a
     // part cut short states the rows it reached, and the caller names the cut with the part. One cut
-    // before its `<worksheet>` element states no row at all: it answers `None`, so the caller names
-    // the cut rather than a sheet that held nothing.
+    // before its `<worksheet>` element states no row at all: it answers `Err(PartFault::Cut)`, so the
+    // caller names the cut rather than a sheet that held nothing.
     let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
     if !part.is_the_part() {
-        return if cut {
-            Ok(None)
-        } else {
-            Err(PartFault::NotThePart)
-        };
+        return Err(PartFault::missing(cut));
     }
     let columns = columns.unwrap_or_else(|| resolve_columns(&column_ranges));
     // A `<col>` the sheet writes after its data reaches no cell of it: the columns
@@ -1987,7 +2032,7 @@ fn sheet_rows(
     let late_columns = settled_columns.map_or(0, |at| column_ranges.len() - at);
     let (rendered, dropped_marks) =
         render_lines(&cells, &hidden_rows, &columns.hidden, &merges, &links);
-    Ok(Some(SheetRead {
+    Ok(SheetRead {
         lines: rendered,
         lost_strings: lost,
         lost_links,
@@ -1998,7 +2043,7 @@ fn sheet_rows(
         dropped_marks,
         cut,
         lost_chunk,
-    }))
+    })
 }
 
 /// The number of a `<row>`: its `r`, or one past `previous` when it has none.
@@ -3170,11 +3215,12 @@ mod tests {
     /// so it must not join the string a `t="s"` cell shows.
     #[test]
     fn xlsx_leaves_a_phonetic_run_out_of_the_string() {
-        let (strings, lost_chunk) = shared_strings(
+        let (strings, cut, lost_chunk) = shared_strings(
             br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si><si><rPh><t>kana</t></rPh><t>plain</t></si></sst>"#,
             &mut Scopes::new(),
         )
         .expect("a readable part");
+        assert!(!cut);
         assert!(!lost_chunk);
         assert_eq!(strings, ["東京", "plain"]);
     }
@@ -5205,6 +5251,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
               <comment ref=\"A3\" authorId=\"0\"><text><t>words</t></text></comment>\
               </commentList></comments>",
         )
+        .expect("a readable part")
         .expect("a comments part");
         assert!(comments.lost_chunk, "the part names its hole");
         assert!(!comments.cut, "a hole is not a cut");

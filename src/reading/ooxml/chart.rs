@@ -99,8 +99,7 @@ pub(crate) enum ChartRead {
 /// Why a chart part's content is not described.
 #[derive(Debug)]
 pub(crate) enum ChartLoss {
-    /// The part is no classic chart: its root is another schema, it stops inside an element, or the
-    /// package does not hold it.
+    /// The part is no classic chart: its root is another schema, or the package does not hold it.
     Part,
     /// The part is a modern extended chart, whose `cx:` schema this reading does not parse.
     Extended,
@@ -108,6 +107,8 @@ pub(crate) enum ChartLoss {
     /// nesting past the depth bound — with the part and the fault, which the reading names where the
     /// chart sits.
     Fault { part: String, fault: Fault },
+    /// The part is cut short before its chart element, with the part.
+    Cut { part: String },
 }
 
 impl ChartLoss {
@@ -128,6 +129,7 @@ impl ChartLoss {
             ),
             Self::Extended => note("chart_unreadable_line", &[("mark", mark("chart_extended"))]),
             Self::Fault { part, fault } => crate::support::part_note(part, fault),
+            Self::Cut { part } => crate::support::part_cut_note(part),
         }
     }
 }
@@ -233,7 +235,7 @@ pub(crate) fn lines(
 fn read_part(part: &str, xml: &[u8], date1904: bool) -> ChartRead {
     let mut parser = Parser::new(date1904);
     match parser.run(part, xml) {
-        Ok(lost_chunk) => parser.finish(part, lost_chunk),
+        Ok((lost_chunk, cut)) => parser.finish(part, lost_chunk, cut),
         Err(loss) => ChartRead::Unreadable(loss),
     }
 }
@@ -401,11 +403,9 @@ struct Parser {
     /// Whether the part's root was a chart space — a part that is no chart at all is not a chart
     /// with no values.
     root: bool,
-    /// The open elements, innermost last: the namespace the part binds and the local name, so an
-    /// ancestor is compared by both.
+    /// The open elements, innermost last: the namespace the part binds and the local name.
     stack: Vec<(Option<&'static str>, String)>,
-    /// The prefixes in scope, so an element is recognised by its namespace and local name rather
-    /// than by the prefix the part happens to bind.
+    /// The prefixes in scope.
     scopes: crate::names::Scopes,
     kinds: Vec<String>,
     kind: Option<KindBuilder>,
@@ -451,62 +451,73 @@ impl Parser {
         }
     }
 
-    /// The part's content, and whether a chunk of it was not valid UTF-8 and was skipped: the chart
-    /// around the hole is read, and the caller names the hole with the part.
-    fn run(&mut self, part: &str, xml: &[u8]) -> Result<bool, ChartLoss> {
+    /// The part's content, and whether it stopped short or held a chunk that is not valid UTF-8:
+    /// the chart around either loss is read, and the caller names the loss with the part.
+    fn run(&mut self, part: &str, xml: &[u8]) -> Result<(bool, bool), ChartLoss> {
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
+        let mut stopped = false;
         let mut lost_chunk = false;
         loop {
             match step(&mut reader, &mut buffer) {
-                Step::Event(Event::Start(event)) => {
-                    if let Err(fault) = self.scopes.open(&event) {
+                Step::Event(event) => {
+                    if let Err(fault) = self.scopes.advance(&event) {
                         return Err(ChartLoss::fault(part, fault));
                     }
-                    let namespace = self.scopes.namespace(event.name().as_ref());
-                    let name = event.local_name().as_ref().to_owned();
-                    self.stack.push((namespace, name.clone()));
-                    self.start(&event, &name, namespace)?;
-                }
-                Step::Event(Event::Empty(event)) => {
-                    if let Err(fault) = self.scopes.open(&event) {
-                        return Err(ChartLoss::fault(part, fault));
+                    match &event {
+                        Event::Start(start) => {
+                            let namespace = self.scopes.namespace(start.name().as_ref());
+                            let name = start.local_name().as_ref().to_owned();
+                            self.stack.push((namespace, name.clone()));
+                            self.start(start, &name, namespace)?;
+                        }
+                        Event::Empty(start) => {
+                            let namespace = self.scopes.namespace(start.name().as_ref());
+                            let name = start.local_name().as_ref().to_owned();
+                            self.stack.push((namespace, name.clone()));
+                            self.start(start, &name, namespace)?;
+                            self.stack.pop();
+                            self.end();
+                        }
+                        Event::Text(text) => {
+                            self.text(&text.xml10_content());
+                        }
+                        Event::CData(data) => {
+                            self.text(&data.xml10_content());
+                        }
+                        Event::GeneralRef(reference) => self.entity(reference),
+                        Event::End(_) => {
+                            self.stack.pop();
+                            self.end();
+                        }
+                        Event::Eof => break,
+                        _ => {}
                     }
-                    let namespace = self.scopes.namespace(event.name().as_ref());
-                    let name = event.local_name().as_ref().to_owned();
-                    self.stack.push((namespace, name.clone()));
-                    self.start(&event, &name, namespace)?;
-                    self.scopes.close();
-                    self.stack.pop();
-                    self.end();
                 }
-                Step::Event(Event::Text(event)) => {
-                    self.text(&event.xml10_content());
-                }
-                Step::Event(Event::CData(event)) => {
-                    self.text(&event.xml10_content());
-                }
-                Step::Event(Event::GeneralRef(reference)) => self.entity(&reference),
-                Step::Event(Event::End(_)) => {
-                    self.scopes.close();
-                    self.stack.pop();
-                    self.end();
-                }
-                Step::Event(Event::Eof) => break,
-                Step::Event(_) => {}
                 Step::LostChunk => lost_chunk = true,
-                Step::Cut(reason) | Step::Malformed(reason) => {
+                Step::Cut => {
+                    stopped = true;
+                    break;
+                }
+                Step::Malformed(reason) => {
                     return Err(ChartLoss::fault(part, Fault::Malformed(reason)));
                 }
             }
             buffer.clear();
         }
-        // A part that ended inside an element was cut short, and what it did not reach is a loss
-        // rather than a chart with nothing else.
-        if !self.root || !self.stack.is_empty() {
-            return Err(ChartLoss::Part);
+        // A part that ended inside an element was cut short; what it states is delivered and the
+        // cut is named with the part. A part cut before its chart element has no content at all.
+        let cut = crate::support::cut_short(stopped, &self.scopes, lost_chunk);
+        if !self.root {
+            return Err(if cut {
+                ChartLoss::Cut {
+                    part: part.to_owned(),
+                }
+            } else {
+                ChartLoss::Part
+            });
         }
-        Ok(lost_chunk)
+        Ok((lost_chunk, cut))
     }
 
     fn ancestor(&self, back: usize) -> Option<(Option<&'static str>, &str)> {
@@ -835,7 +846,7 @@ impl Parser {
 
     /// The part's content: the header's kind and the lines under it — its title, its other text and
     /// one line per series, or the mark standing in for the values a series does not carry.
-    fn finish(self, part: &str, lost_chunk: bool) -> ChartRead {
+    fn finish(self, part: &str, lost_chunk: bool, cut: bool) -> ChartRead {
         let date1904 = self.part_date1904.unwrap_or(self.date1904);
         let kind = (!self.kinds.is_empty()).then(|| self.kinds.join(" + "));
         let mut body = Vec::new();
@@ -865,9 +876,7 @@ impl Parser {
             // values does.
             body.push(values_mark(self.attached).to_owned());
         }
-        if lost_chunk {
-            body.push(crate::support::part_lost_chunk_note(part));
-        }
+        crate::support::note_ending(&mut body, part, cut, lost_chunk);
         ChartRead::Content {
             kind,
             body,
@@ -1268,8 +1277,12 @@ mod tests {
         );
         assert_eq!(
             read_part(PART, cut.as_bytes(), false).lines(),
-            ["Chart: (the chart part could not be read)"],
-            "a part cut short"
+            [
+                "Chart:",
+                "  (no values in the chart part)",
+                "  the part word/charts/chart1.xml is cut short, so what it states after that point is not read",
+            ],
+            "a part cut short delivers what it states and names the cut"
         );
         assert_eq!(
             read_part(PART, deep.as_bytes(), false).lines(),

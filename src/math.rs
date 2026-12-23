@@ -357,7 +357,7 @@ pub(crate) fn read(
             }
             Step::LostChunk => lost_chunk = true,
             Step::Event(_) => {}
-            Step::Cut(_) | Step::Malformed(_) => return None,
+            Step::Cut | Step::Malformed(_) => return None,
         }
         buffer.clear();
     }
@@ -494,7 +494,7 @@ pub(crate) fn part_states(xml: &[u8], find: &str) -> bool {
                     return true;
                 }
             }
-            Step::Event(Event::Eof) | Step::Cut(_) | Step::Malformed(_) => return false,
+            Step::Event(Event::Eof) | Step::Cut | Step::Malformed(_) => return false,
             Step::Event(_) | Step::LostChunk => {}
         }
         buffer.clear();

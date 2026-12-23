@@ -303,6 +303,13 @@ pub(crate) fn render(
             ));
         }
     }
+    // The media, diagram, chart and embedded-object parts the package holds and no page draws are
+    // counted from the parts themselves, as a reading of the same package counts them; an object's
+    // preview image is the object, not a drawing of its own, where the census counts the object's
+    // own part.
+    for line in super::package::unopened(&package, PPT_BASE, &previews).drawn() {
+        laid.unshown.push(line);
+    }
     // An auxiliary part refused for reaching one of its bounds is named, not passed off as absent —
     // each one, as the reading half names each. A slide the loop above named where it stood is
     // already stated, so it is not named a second time here.
@@ -313,13 +320,6 @@ pub(crate) fn render(
             .into_iter()
             .filter(|line| !named.contains(line)),
     );
-    // The media, diagram, chart and embedded-object parts the package holds and no page draws are
-    // counted from the parts themselves, as a reading of the same package counts them; an object's
-    // preview image is the object, not a drawing of its own, where the census counts the object's
-    // own part.
-    for line in super::package::unopened(&package, PPT_BASE, &previews).drawn() {
-        laid.unshown.push(line);
-    }
     Ok(laid)
 }
 
@@ -2872,11 +2872,9 @@ fn content(node: &Node, stated: &Declared, deck: &Deck<'_>) -> Vec<Content> {
             }
         }
         // An equation is wrapped in `a14:m` (the 2010 drawing markup's own element), and the
-        // `m:oMath` it holds is what is laid out. The wrapper is matched by its conventional name —
-        // namespace and local name together — so an element merely called `m` in another namespace
-        // is not an equation, and a wrapper from a namespace this arm does not know is math only
-        // when it really holds one. An element that states no construct and no character is drawn
-        // as nothing, as the Word arm draws it.
+        // `m:oMath` it holds is what is laid out; [`crate::names`] states how the tree names it. An
+        // element that states no construct and no character is drawn as nothing, as the Word arm
+        // draws it.
         "a14:m" => node
             .find("m:oMathPara")
             .or_else(|| node.find("m:oMath"))

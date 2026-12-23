@@ -31,11 +31,13 @@
 //! value that is present but not a formula input is refused.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
+use sha2::Digest as _;
 
 use crate::operation::{Failure, Outcome, Request};
 use crate::support::one_line;
@@ -576,12 +578,24 @@ pub(crate) struct Finished {
     pub(crate) losses: Vec<String>,
 }
 
+/// A part the refresh may rewrite that the operation cannot safely read back, with the digest of
+/// its bytes before the refresh and the reason.
+struct HeldPart {
+    name: String,
+    digest: [u8; 32],
+    reason: package::HeldReason,
+}
+
 /// A package opened for editing, with the edits' notes and the call's work budget.
 pub(crate) struct Editor {
     /// The path the package was opened from, for a refusal that names the file it could not edit.
     input: PathBuf,
-    /// Every part, in the archive's own order. A folder entry is not a part and is not here.
+    /// Every part, in the archive's own order, safe XML parts in the vocabulary's conventional
+    /// spelling. A folder entry is not a part and is not here.
     parts: Vec<(String, Vec<u8>)>,
+    /// The parts that cannot be read back safely, with why: left as the package states them, and
+    /// refused only when the operation reads or rewrites them.
+    held: HashMap<String, package::HeldReason>,
     /// The user-facing notes, once each, in the order first raised.
     notes: Vec<String>,
     /// The entries the answer carries in its loss field; each is a note as well.
@@ -640,9 +654,11 @@ impl Editor {
             .parts
             .iter()
             .any(|(part, _)| part.starts_with("_xmlsignatures/"));
+        let package::Canonical { parts, held } = package::canonical_parts(opened.parts);
         Ok(Self {
             input: input.to_path_buf(),
-            parts: opened.parts,
+            parts,
+            held,
             notes: Vec::new(),
             losses: Vec::new(),
             changed: false,
@@ -673,7 +689,9 @@ impl Editor {
     }
 
     /// A part's bytes without charging the walk over them: what [`Editor::peek`] reads, for the one
-    /// caller that scans a part as the package holds it rather than as text.
+    /// caller that scans a part as the package holds it rather than as text. A part an edit rewrites
+    /// is read and refused by [`Editor::read`]; a part only looked at to address the operation is
+    /// answered as the package holds it.
     #[must_use]
     pub(crate) fn peek_bytes(&self, part: &str) -> Option<&[u8]> {
         let (_, bytes) = self.parts.iter().find(|(name, _)| name == part)?;
@@ -725,12 +743,40 @@ impl Editor {
     }
 
     /// Read a part's text and charge the walk over it. `None` for a part the package does not hold,
-    /// so a caller can tell "no part" from "an empty one".
+    /// so a caller can tell "no part" from "an empty one". A part the rewrite cannot spell safely or
+    /// that is not well-formed XML is refused, naming that part.
+    ///
+    /// # Errors
+    ///
+    /// The walk takes the call past its work budget, or the part cannot be rewritten safely or is
+    /// not well-formed XML.
+    pub(crate) fn read(&mut self, part: &str) -> Result<Option<String>, Failure> {
+        if let Some(reason) = self.held.get(part) {
+            return Err(reason.failure(part));
+        }
+        let Some((_, bytes)) = self.parts.iter().find(|(name, _)| name == part) else {
+            return Ok(None);
+        };
+        let text = match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_owned(),
+            Err(error) => {
+                return Err(package::malformed_failure(
+                    part,
+                    &crate::support::utf8_fault(error),
+                ));
+            }
+        };
+        self.charge(code_units(&text))?;
+        Ok(Some(text))
+    }
+
+    /// Read a part's text for a refusal check, charging the walk but not refusing a part the
+    /// operation never rewrites. A part that is not valid UTF-8 is read lossily.
     ///
     /// # Errors
     ///
     /// The walk takes the call past its work budget.
-    pub(crate) fn read(&mut self, part: &str) -> Result<Option<String>, Failure> {
+    pub(crate) fn scan(&mut self, part: &str) -> Result<Option<String>, Failure> {
         let Some((_, bytes)) = self.parts.iter().find(|(name, _)| name == part) else {
             return Ok(None);
         };
@@ -852,6 +898,7 @@ impl Editor {
     pub(crate) fn remove(&mut self, part: &str) {
         let before = self.parts.len();
         self.parts.retain(|(name, _)| name != part);
+        self.held.remove(part);
         if self.parts.len() != before {
             self.changed = true;
         }
@@ -915,7 +962,30 @@ impl Editor {
             .limits
             .edit_work_max_code_units
             .saturating_sub(self.work());
+        let held: Vec<HeldPart> = self
+            .held
+            .iter()
+            .filter_map(|(name, reason)| {
+                let (_, bytes) = self.parts.iter().find(|(held, _)| held == name)?;
+                Some(HeldPart {
+                    name: name.clone(),
+                    digest: sha2::Sha256::digest(bytes).into(),
+                    reason: reason.clone(),
+                })
+            })
+            .collect();
         let refreshed = xlsx::refresh(&mut self.parts, input, remaining);
+        if let Some(held) = held.iter().find(|held| {
+            self.parts
+                .iter()
+                .find(|(name, _)| *name == held.name)
+                .is_some_and(|(_, after)| {
+                    let digest: [u8; 32] = sha2::Sha256::digest(after).into();
+                    digest != held.digest
+                })
+        }) {
+            return Err(held.reason.failure(&held.name));
+        }
         self.charge(usize::try_from(refreshed.work).unwrap_or(usize::MAX))?;
         if refreshed.changed {
             self.changed = true;
@@ -970,6 +1040,7 @@ impl Editor {
         } else {
             self.parts.push((part.to_string(), bytes));
         }
+        self.held.remove(part);
     }
 }
 

@@ -35,6 +35,11 @@ use crate::support::{column_letters, escaped_x_string};
 use crate::writing::xlsx::style_of;
 use crate::writing::{interpolated, xml};
 
+/// Whether `name` is a worksheet part this path fills: `xl/worksheets/sheet<digits>.xml`.
+pub(super) fn is_worksheet(name: &str) -> bool {
+    WORKSHEET.is_match(name)
+}
+
 /// Fill every worksheet and then the shared-string table, recording what the sample declared. A
 /// structure where one value is expected is refused by [`render::plain_text`], the rule the rendered
 /// path applies, though the strict value check refuses one before the sample is opened: the rule is

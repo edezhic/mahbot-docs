@@ -20,10 +20,9 @@
 //! the grid it sits in, so a crafted span cannot loop.
 //!
 //! The module reads XML bytes alone: it resolves no relationships, does not know which part it was
-//! given, and does not depend on the writing half. A name is recognised by the namespace the part
-//! binds and its local name together ([`crate::names`]), so a foreign `a:tc` is not a cell. A chunk
-//! that is not valid UTF-8 costs itself alone ([`crate::support::step`]), so the tables around
-//! it are still read.
+//! given, and does not depend on the writing half. Names are resolved by [`crate::names`], so a
+//! foreign `a:tc` is not a cell. A chunk that is not valid UTF-8 costs itself alone
+//! ([`crate::support::step`]), so the tables around it are still read.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -120,17 +119,17 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
             // A hole is skipped and the scan goes on past it: the slide walk names the part for the
             // same bytes, so the table walk needs no note of its own.
             Step::LostChunk => continue,
-            Step::Cut(_) | Step::Malformed(_) => break,
+            Step::Cut | Step::Malformed(_) => break,
         };
         let after = consumed(xml, &reader);
-        // The scopes open before the name is resolved: a table's own declarations apply to its own
-        // name as well as to everything below it, which is what `Scopes::note` does. A part whose
-        // scope cannot be resolved stops the walk here; the slide walk that owns the part names it.
-        let Ok(closes) = scopes.note(&event) else {
+        // The scopes advance before the name is resolved: a table's own declarations apply to its own
+        // name as well as to everything below it. A part whose scope cannot be resolved stops the
+        // walk here; the slide walk that owns the part names it.
+        if scopes.advance(&event).is_err() {
             break;
-        };
+        }
         if super::slide_equation(&mut reader, &event, &mut runs, &scopes).is_some() {
-            scopes.close();
+            scopes.consumed();
             continue;
         }
         let ended = runs.note(&event, &scopes);
@@ -205,9 +204,6 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
             },
             Event::Eof => break,
             _ => {}
-        }
-        if closes {
-            scopes.close();
         }
         if ended {
             let owner = bodies.last().and_then(|(owner, _)| *owner);

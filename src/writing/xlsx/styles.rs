@@ -718,7 +718,7 @@ pub(super) fn cell_style_index(
 /// # Errors
 ///
 /// The walk over the relationship list takes the call past its work budget.
-pub(super) fn styles_part(editor: &mut Editor) -> Result<String, Failure> {
+fn styles_part(editor: &mut Editor) -> Result<String, Failure> {
     let rels = editor.read(WORKBOOK_RELS)?.unwrap_or_default();
     Ok(relationships(&rels)
         .into_iter()
@@ -727,6 +727,30 @@ pub(super) fn styles_part(editor: &mut Editor) -> Result<String, Failure> {
             || super::STYLES.to_string(),
             |rel| resolve_part(part_directory(WORKBOOK), &rel.target),
         ))
+}
+
+/// The styles part taken into hand for an edit that writes a style, resolved once per call: the
+/// part the workbook's relationships name, its root writable, and the relationship that names it
+/// written when the workbook states none. A call that writes no style never takes it into hand.
+///
+/// # Errors
+///
+/// The relationship list or the styles part cannot be read or rewritten, or the part has no root a
+/// style can be written into.
+pub(super) fn prepared_styles(
+    editor: &mut Editor,
+    slot: &mut Option<String>,
+) -> Result<String, Failure> {
+    if let Some(name) = slot {
+        return Ok(name.clone());
+    }
+    let name = styles_part(editor)?;
+    if let Some(styles) = editor.read(&name)? {
+        require_styles_root(&styles)?;
+        name_styles_part(editor, &name)?;
+    }
+    *slot = Some(name.clone());
+    Ok(name)
 }
 
 /// The refusal a styles part whose root cannot be written into states: a self-closing
@@ -1459,9 +1483,11 @@ fn format_row(editor: &mut Editor, part: &str, edit: &Value) -> Result<(), Failu
 pub(super) fn format_cells_edit(
     editor: &mut Editor,
     edit: &Value,
-    styles_name: &str,
+    styles_slot: &mut Option<String>,
 ) -> Result<(), Failure> {
     let marks = &vocabulary().marks;
+    let styles_name = prepared_styles(editor, styles_slot)?;
+    let styles_name = styles_name.as_str();
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let targets: Vec<&str> = [RANGE, COLUMN, ROW]
         .into_iter()

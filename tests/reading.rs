@@ -1549,3 +1549,126 @@ fn a_cut_relationship_list_in_a_deck_states_its_layouts_and_names_the_cut() {
         "a cut part is not a part that is not readable XML: {notes:?}"
     );
 }
+
+#[test]
+fn a_cut_comments_part_delivers_its_entries_and_names_the_cut() {
+    // A comments part cut inside its last tag states the entries before the cut: both the reading
+    // and the page view deliver them and name the part cut, rather than dropping the part whole for
+    // a generic slide or sheet sentence.
+    let dir = scratch();
+    for (document, part, entry) in [
+        (
+            documents::XLSX_COMMENTS_CUT,
+            "xl/comments1.xml",
+            "legacy one",
+        ),
+        (
+            documents::XLSX_THREADED_COMMENTS_CUT,
+            "xl/threadedComments/threadedComment1.xml",
+            "threaded one",
+        ),
+        (
+            documents::PPTX_COMMENTS_CUT,
+            "ppt/comments/comment1.xml",
+            "Needs a shorter title",
+        ),
+    ] {
+        let path = document_in(dir.path(), document);
+        let Reading::Text { text, notes, .. } = read(&path, document.name, dir.path()) else {
+            panic!("{}: a cut comments part is still read", document.name);
+        };
+        assert!(text.contains(entry), "{}: {text:?}", document.name);
+        let cut = vocabulary().marks.format("part_cut", &[("name", part)]);
+        assert!(
+            notes.contains(&cut),
+            "{}: the cut is named with its part: {notes:?}",
+            document.name
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_author_registry_is_named_with_its_part() {
+    let dir = scratch();
+    for (document, part) in [
+        (documents::XLSX_PERSONS_UNREADABLE, "xl/persons/person.xml"),
+        (documents::PPTX_AUTHORS_UNREADABLE, "ppt/commentAuthors.xml"),
+    ] {
+        let path = document_in(dir.path(), document);
+        let Reading::Text { notes, .. } = read(&path, document.name, dir.path()) else {
+            panic!("{}: the document is still read", document.name);
+        };
+        let line = vocabulary()
+            .marks
+            .format("part_unreadable", &[("name", part)]);
+        assert!(
+            notes.contains(&line),
+            "{}: the unreadable registry is named: {notes:?}",
+            document.name
+        );
+    }
+}
+
+#[test]
+fn styles_and_shared_strings_cut_before_their_root_are_named_with_their_part() {
+    let dir = scratch();
+    for (document, part) in [
+        (documents::XLSX_STYLES_ROOT_CUT, "xl/styles.xml"),
+        (
+            documents::XLSX_SHARED_STRINGS_ROOT_CUT,
+            "xl/sharedStrings.xml",
+        ),
+    ] {
+        let path = document_in(dir.path(), document);
+        let Reading::Text { notes, .. } = read(&path, document.name, dir.path()) else {
+            panic!("{}: the workbook is still read", document.name);
+        };
+        let cut = vocabulary().marks.format("part_cut", &[("name", part)]);
+        assert!(
+            notes.contains(&cut),
+            "{}: the cut is named with its part: {notes:?}",
+            document.name
+        );
+    }
+}
+
+#[test]
+fn a_cut_diagram_part_and_its_cached_drawing_are_named_with_their_part() {
+    let dir = scratch();
+    let document = documents::PPTX_DIAGRAM_CUT;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { text, notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a deck with a cut diagram is still read");
+    };
+    assert!(text.contains("North"), "the diagram text reached: {text:?}");
+    let cut = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "ppt/diagrams/data1.xml")]);
+    assert!(notes.contains(&cut), "{notes:?}");
+
+    let document = documents::PPTX_DIAGRAM_DRAWING_CUT;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a deck with a cut cached drawing is still read");
+    };
+    let cut = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "ppt/diagrams/drawing1.xml")]);
+    assert!(notes.contains(&cut), "{notes:?}");
+}
+
+#[test]
+fn a_chart_relationship_list_that_cannot_be_read_is_named_by_the_census() {
+    let dir = scratch();
+    let document = documents::DOCX_CHART_RELS_MALFORMED;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a document with a chart relationship fault is still read");
+    };
+    assert!(
+        notes.iter().any(|line| {
+            line.contains("word/charts/_rels/chart1.xml.rels") && line.contains("not readable XML")
+        }),
+        "the census names the relationship list and its fault: {notes:?}"
+    );
+}

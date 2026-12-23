@@ -87,6 +87,35 @@ pub(crate) fn fill_operation(
     }
 }
 
+/// The workbook parts the fill and its formula refresh read or rewrite, in the vocabulary's
+/// conventional spelling: the workbook, its relationships, the content types, the shared-string
+/// table and every worksheet — each by conventional name and by the relationship the refresh
+/// follows. A part none of them touches is left as the sample states it.
+fn canonicalise_xlsx(parts: &mut [(String, Vec<u8>)]) -> Result<(), Failure> {
+    for part in [
+        package::CONTENT_TYPES,
+        crate::package::family::WORKBOOK_PART,
+        crate::package::family::WORKBOOK_RELS_PART,
+        crate::reading::ooxml::SHARED_STRINGS_PART,
+    ] {
+        package::canonicalise_part(parts, part)?;
+    }
+    let shared = crate::formula::shared_strings_part(parts);
+    if shared != crate::reading::ooxml::SHARED_STRINGS_PART {
+        package::canonicalise_part(parts, &shared)?;
+    }
+    let mut sheets = crate::formula::sheet_parts(parts);
+    for (name, _) in parts.iter() {
+        if workbook::is_worksheet(name) && !sheets.contains(name) {
+            sheets.push(name.clone());
+        }
+    }
+    for sheet in &sheets {
+        package::canonicalise_part(parts, sheet)?;
+    }
+    Ok(())
+}
+
 /// The operation's body: the values, the sample, and the filled package.
 fn run(
     request: &Request,
@@ -146,13 +175,28 @@ fn run(
     let mut answer = Filling::default();
     let mut refresh_notes = Vec::new();
     if family == Family::Xlsx {
+        canonicalise_xlsx(&mut filled)?;
         workbook::fill(&mut filled, &scope, &mut answer)?;
         // A filled workbook's formula caches are refreshed from one computation of the whole
         // package, exactly as the edit path refreshes them. The fill path walks no other part of
         // its own, so the refresh is held to the whole edit-work budget.
         refresh_notes = super::xlsx::refresh_within_budget(&mut filled, formula)?.notes();
     } else {
+        package::canonicalise_part(&mut filled, package::CONTENT_TYPES)?;
         let selection = content::select(&filled).map_err(|reason| fill_failure([reason]))?;
+        for (part, _) in &selection.templated {
+            package::canonicalise_part(&mut filled, part)?;
+        }
+        if selection.config.family == Family::Pptx {
+            let notes: Vec<String> = filled
+                .iter()
+                .map(|(name, _)| name.clone())
+                .filter(|name| is_notes_slide(name))
+                .collect();
+            for part in &notes {
+                package::canonicalise_part(&mut filled, part)?;
+            }
+        }
         let lexed = lex_parts(&filled, &selection)?;
         let compiled = compile_parts(lexed, &selection, &mut answer)?;
         render_parts(compiled, &mut filled, &selection, &mut scope, &mut answer)?;

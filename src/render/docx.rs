@@ -9,10 +9,10 @@
 //! embeds, so a run's placement, its line's breaking and the gap between two runs are measured on
 //! the glyphs that are drawn.
 //!
-//! Every name this arm asks for is the one the tree ([`super::xml`]) stores, which [`crate::names`]
-//! resolves. The strict spelling is the same vocabulary under other URIs, and the names strict spells
-//! differently — an indent's `w:start` and `w:end`, a `w:jc` of `start` and `end` — are read beside
-//! their transitional forms ([`crate::names::EDGE_START`]).
+//! Every name this arm asks for is the one the tree ([`super::xml`]) stores; [`crate::names`] states
+//! what a name means. A name the strict spelling writes differently — an indent's `w:start` and
+//! `w:end`, a `w:jc` of `start` and `end` — is read beside its transitional form
+//! ([`crate::names::EDGE_START`]).
 //!
 //! # What it lays out
 //!
@@ -521,9 +521,6 @@ pub(crate) fn render(
         let ignored = vocabulary().marks.get("render_page_size_ignored");
         notes.push(ignored.to_string());
     }
-    // An auxiliary part — a header, a style table, a footnote list — refused for reaching one of its
-    // bounds is named rather than passed off as absent, each one the reading half names too.
-    unshown.extend(package.refused_lines());
     // The media, diagram and embedded-object parts the package holds and no page draws are counted
     // from the parts themselves, as a reading counts them, rather than from where the body references
     // them: one part is one loss however many drawings name it, and an object's preview is skipped
@@ -531,6 +528,9 @@ pub(crate) fn render(
     for line in super::package::unopened(&package, DOCX_BASE, &previews).drawn() {
         unshown.push(line);
     }
+    // An auxiliary part — a header, a style table, a footnote list — refused for reaching one of its
+    // bounds is named rather than passed off as absent, each one the reading half names too.
+    unshown.extend(package.refused_lines());
     Ok(Laid {
         faces: Some(faces.clone()),
         pages: layout.pages,

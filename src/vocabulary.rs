@@ -1015,9 +1015,7 @@ pub struct Namespace {
 }
 
 /// The namespaces the engine recognises, each with its conventional prefix and every URI that means
-/// it. The rule they serve — a name is recognised by its namespace and local name together, the
-/// transitional and strict URIs are one namespace, and a name in any other namespace is content the
-/// engine does not recognise — is `crate::names`'s, stated there and not here.
+/// it. What a name means in them is `crate::names`'s rule, stated there.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(transparent)]
 pub struct Namespaces(Vec<Namespace>);

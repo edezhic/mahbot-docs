@@ -56,8 +56,8 @@ enum PeripheralHold {
 ///
 /// # Errors
 ///
-/// Reading a part takes the call past its work budget, or a part holds more paragraphs open at once
-/// than the engine walks.
+/// Reading a part takes the call past its work budget, or a peripheral part holds more paragraphs
+/// open at once than the engine walks.
 fn docx_peripheral_holds(
     editor: &mut Editor,
     needle: &str,
@@ -68,7 +68,7 @@ fn docx_peripheral_holds(
         let mut equation = false;
         let mut holds = false;
         for at in document_parts(editor, &part.rel, part.part.as_deref())? {
-            let Some(part_text) = editor.read(&at)? else {
+            let Some(part_text) = editor.scan(&at)? else {
                 continue;
             };
             // The part's paragraphs joined the way the reader prints them, so a fragment copied
@@ -108,8 +108,8 @@ fn docx_peripheral_holds(
 ///
 /// # Errors
 ///
-/// Reading a part takes the call past its work budget, or a part holds more paragraphs open at once
-/// than the engine walks.
+/// Reading a part takes the call past its work budget, or a peripheral part holds more paragraphs
+/// open at once than the engine walks.
 fn peripheral_refusal(
     editor: &mut Editor,
     needle: &str,
@@ -155,8 +155,8 @@ fn peripheral_refusal(
 ///
 /// # Errors
 ///
-/// Reading a part the refusal names takes the call past its work budget, or the body holds more
-/// paragraphs open at once than the engine walks.
+/// Reading a part takes the call past its work budget, or the body holds more paragraphs open at
+/// once than the engine walks.
 pub(super) fn docx_find_refusal(
     editor: &mut Editor,
     xml_text: &str,

@@ -1,15 +1,15 @@
 {
   "note": "Recorded from the engine's own writer and reader by the gate's `record_baseline` mode. The harness never rewrites this file: recording is a deliberate act, and a behaviour change is accepted by re-recording and reviewing the difference. The gate compares the engine with what was recorded last time, not with another implementation. The digest of the face set the run drew with is recorded so the file says which faces its transcripts were recorded under; a case that declares itself machine-dependent, and a reading whose page picture was rasterised, are reported as not compared when the set differs.",
-  "recorded_at_unix": 1797840310,
+  "recorded_at_unix": 1798040566,
   "writer": {
     "engine": "document-engine",
-    "build": "6cdcb10af27c4d11456cfd9a734f4f386698a8d419b19e9fd72f79f2c070616b",
+    "build": "97e68647b777e16b2f83814f4ce0341e63a87181486a063eee90008a5b119619",
     "components": {
+      "assets:NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "canonical:mod.rs": "6f8210841b0e62933b68d17b29abb7366e623e7d7a3cf9a363ad1e6a3fb79689",
       "canonical:ooxml.rs": "f16533528c1c05b862a192e85876c0f16a166394702d2f9c13c61338a3f7ddde",
       "canonical:pdf.rs": "162d3d2e2eca215f552b847fd6726246716a0133792dbea0e98e408a6c119adc",
       "codecs": "c2dbf8c83832c6c5c0d8f2235cd7e1940266ce61cbe4a3b67ad6df85823849a1",
-      "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "document-engine/src/contained.rs": "4a0b2a4a0942890d6fcd5084a92c798557087037146da45e66b22313151a30ea",
       "document-engine/src/deck.rs": "6c0766b000d52d08fd3e58664e51c4302340e39fabc85ef715eff0806c8dd6da",
       "document-engine/src/detect.rs": "61c315fb15303044122a0f2d9f5032b307753869a52dacaa72fe52149a104eac",
@@ -22,10 +22,11 @@
       "document-engine/src/font/mod.rs": "a6ea4e9e5f14f205c231ab3ee6b91ba530772fb8617f3922cf3f97c26b48d0bf",
       "document-engine/src/font/name.rs": "02e86d334d28b47c4e96fda37e6dbddf7acfb0beeb8fbb907b29cdbff9561ed9",
       "document-engine/src/font/order.rs": "5072e1214b89d9e793242c4be55d5d4d20e2b45bb23952d3e34e71766b041240",
-      "document-engine/src/font/pdf/draw.rs": "0cc3f486b82657ded756f0763b9ec41427a1e26b97a64a6b3cd29871a75edce1",
-      "document-engine/src/font/pdf/mod.rs": "5539e2bb274a73242a949c5d00cb47f84ce9da2bb068886d1baac068b6329907",
+      "document-engine/src/font/pdf/draw.rs": "9a31dd6a84679c9d3f6423d1e1f29364fb11913886c80bdded0442bddf21f7e8",
+      "document-engine/src/font/pdf/mod.rs": "8d29a5705228c84e93182a76cad2bca68ece88b8e4ad03c857485cb953ed9c8a",
       "document-engine/src/font/pdf/names.rs": "d33c81232b6a7208c75a634e8ec6ae580b5bf6ff6ae5011e965d193b34d90e7b",
       "document-engine/src/font/pdf/synth.rs": "cd6f36a6c810fa76e2f1b0c37ef391582895047e48bd99150fe3f79210c0efe7",
+      "document-engine/src/font/pdf/warnings.rs": "0f3d85e445d275e0ad1a4bda83b0c8de032eeac76f6c7cfe724f1ba333ee3933",
       "document-engine/src/font/set.rs": "30db312f70e3670788e93099d657b7ca99188a24ad670fccca34aabf9b9662cd",
       "document-engine/src/font/sfnt.rs": "89b0c67a6ef05b8936ace6b3f0f01058a869ffa10d42c81017a510684993c628",
       "document-engine/src/font/shape.rs": "ffa9fe88e39941b2fb86f73ee0592558e52ec48e65a3e35d5759329ea011905c",
@@ -33,7 +34,7 @@
       "document-engine/src/font/tables.rs": "9c2fe3ed557d04d7d91834f624040573cbb8914621b77479c6647120c4e75921",
       "document-engine/src/font/unicode.rs": "3879bc5e97f875e2dcca1df6faaca9bdd33bb352ae9cef99506065aafba50783",
       "document-engine/src/formula/ast.rs": "3390f97404f6a577d582eefd1fc7bf03acb2b1ef9a28a6d5186646a90766c162",
-      "document-engine/src/formula/book.rs": "ec88bde5931494db74c4cd03d9246afd88689fa82e106a7f5e9e500526f1e4e1",
+      "document-engine/src/formula/book.rs": "6f97aba5f27ba352a715f958d423c62c4a7fdc2bd499753f2a80ba967056cf9b",
       "document-engine/src/formula/criteria.rs": "c505215f8c60146debb814b5582a15ab885c7c7b9554584f6f5cda41fdc784b6",
       "document-engine/src/formula/dates.rs": "47ce000bc2540b9a3b6e038309cf1d8806631bfd2990560de6a59a7dd7b5fbbe",
       "document-engine/src/formula/eval.rs": "266f8cb20a1bc5dc9c8e0ef9e45cd3f5db9d35fff78ae3c17efb0caa0d3fcacb",
@@ -50,16 +51,16 @@
       "document-engine/src/formula/functions/text.rs": "a7ff0514274e93014bd55ccd738f9d2d04fab473699e892316f2d45c3c0706e2",
       "document-engine/src/formula/lexer.rs": "9c74fcdc2b91ba364a97abfeb1ff4ba3e2785985713534f722a26fbeeb50807a",
       "document-engine/src/formula/manifest.rs": "2c1227b5ad4dfd7ff744e296db90d7b9b3e4751ae5da5f8b4dab469c10117857",
-      "document-engine/src/formula/mod.rs": "86f9a98fd8be5a00d65a91dfed1e98cb5a7211cf847404c97910a9c1a0787540",
+      "document-engine/src/formula/mod.rs": "83bfc8a196c8c7a9ccef01b430f4ceb79b619ba787e767b698e107be72a3b535",
       "document-engine/src/formula/parser.rs": "713ee010c69ceefbdbc6a4ea879e8cf9f04e7cef35090caf18e9bdd20d43e213",
       "document-engine/src/formula/refs.rs": "417d007bbf880a7b4db3a80b9512345ec371a00441636bf9cec7084e1825aa7f",
       "document-engine/src/lib.rs": "92111ca911db9dc26c6f466cfb9648dcb00ea81d6f55a5d4e26e9667d4988235",
-      "document-engine/src/math.rs": "b848be78d3deec5e117731365cfee3c2da08c15a15bcd37fc432437c4e6bc8f7",
-      "document-engine/src/names.rs": "bc48bd1786f2263eaa6e6edd928ec3bcfa5f0f62a64f720d19a6cd77b3fd561a",
+      "document-engine/src/math.rs": "4863325fb42b58fec27dba7c9442cd93cb6795970f8da833f2742991fd873878",
+      "document-engine/src/names.rs": "b012af4adca322f9e5f4d91dd8f6f886e95fb54cb4adbdc19e2d16baf9efc8fc",
       "document-engine/src/number.rs": "1915c54610dd520b4f4dc0969ebfaa9aebfdbcaa50b604337be061d0898e940a",
       "document-engine/src/numbering.rs": "ad1b61ff9f353ff556f14df4643c32f72c4b5bcf86cffbd991aad277cc9e6d6e",
       "document-engine/src/numfmt.rs": "70e4219a0ee22d9a2bc5ac475e07f6f2c6da830d4cf5aba67201f8b1e7589020",
-      "document-engine/src/operation.rs": "745189de7c214bca8e772e2fb57f74debb1828e9fbdc50c60dc9c0c229c26dab",
+      "document-engine/src/operation.rs": "d194b01ad7404be9777eda8f6b1d7ca5009bc89fc03e1287211fbcc6270f49cb",
       "document-engine/src/package/address.rs": "7b8829dc71ecb316aeb0463e6803fdf51973d25e7a1f1a1ab081b637762a57fd",
       "document-engine/src/package/content_types.rs": "5f5f30563f84ef626bbe5e0c0059ca5bde9389977331e33160d85c8f1ef6f20b",
       "document-engine/src/package/family.rs": "a0b3ac0f79830c5af3611ca71653d8f382d337c781196ef50dbf96e55c99aa65",
@@ -67,129 +68,136 @@
       "document-engine/src/package/rels.rs": "7573a51e7a47d872ffb116d81553f4354fa773537f0c4bf39a6abca7bdb1a985",
       "document-engine/src/picture.rs": "04702ac6264616a7d5baf82c437d7568d94d5c657fe9404629d7dab7dd309ce0",
       "document-engine/src/reading/legacy.rs": "2797a35b4569e9cfc6d7ab0f1c23508154623753563a27d1fc64deda11784902",
-      "document-engine/src/reading/marks.rs": "c68d57960dab9a78d849b16bf89738eedf985b27353c54c86bfb9cf4c1083652",
-      "document-engine/src/reading/mod.rs": "dc32e4476c37a5f5a51b996b18dfd7846c382852448e9911fcd86af83ef4b1d4",
-      "document-engine/src/reading/ooxml.rs": "3fd712d11611a654b509a37493298999a53329a9887017b4b72042dc2eb1455e",
-      "document-engine/src/reading/ooxml/chart.rs": "e5c082be40da8ea6ec5e07ebb4c4d76cd541fb7683dc50db3258736f2258f597",
-      "document-engine/src/reading/ooxml/docx.rs": "858664368ad9b85bcdc969fc1e73793abc4cdc12fe65c0076dcce4366cc0c957",
-      "document-engine/src/reading/ooxml/pptx_table.rs": "7da5c9384be6cdd157e390748f09e8cd12e3bf1a28a83faaa1f1825a824a4ddf",
-      "document-engine/src/reading/ooxml/xlsx.rs": "5a11ea558a82c124f768f00ecbea7cf3eb910e4358d138221f031e14b79fadee",
+      "document-engine/src/reading/marks.rs": "7a5270b6fddc1462ac39c2a62d5138d6c7e23d453c9b25689cbfc6384bb7d64b",
+      "document-engine/src/reading/mod.rs": "c1ea193049a0a083dd82c8e4f1f0d39b3a7866e8eb98204542ddd01eff393ccc",
+      "document-engine/src/reading/ooxml.rs": "882d6c50b243615510983952657fe00038042f8704ade506e74156ff079198f2",
+      "document-engine/src/reading/ooxml/chart.rs": "c4bc12a9bbc20d9d56ee5972cf2cd8d370c579f7e1d21ab543565ec1fec2f529",
+      "document-engine/src/reading/ooxml/docx.rs": "430fac14b9bcf869b1547ab6a4555b3ec5fb4bdb02367c95df48232ab9504761",
+      "document-engine/src/reading/ooxml/pptx_table.rs": "77e7a3e895e269b3c3b23860a18c03dd04180cdcbba724f465916b6a843ed07e",
+      "document-engine/src/reading/ooxml/xlsx.rs": "3c4bd1b8b131dd321c144f2dd6258b96beacba786445caac0d7ed80a8edd826c",
       "document-engine/src/reading/output.rs": "bc82c1301145d003cbf5928797ca0ef348784c597b2a60a6c60695a2837b0d42",
       "document-engine/src/reading/page_order.rs": "29477dc2e46d90faef0d693af65b7298bb4ebeddb73b1f127440c3648d05d441",
       "document-engine/src/reading/page_tree.rs": "47c79548fa3d23d5bd210bbedcc418a7177ce1a8b6692061fcda5241ecf044c2",
-      "document-engine/src/render/colour.rs": "17dd4dc3800719e35af7aa70d3b7167530231d554545d02645ec50a8e86f318d",
-      "document-engine/src/render/docx.rs": "8f16da5727b64ffa82c87b8c90329e1a58fb67378a5adc66c1f5af66af74ee63",
+      "document-engine/src/render/chart/draw.rs": "dc4f18333d3e17377661ca9d967c3b21588a70d06ba330cdea2efe7be699ef78",
+      "document-engine/src/render/chart/mod.rs": "021f8beceb82238c0ff6beb531c6888d20cbec6d98f577a354db78e3e23d9bfb",
+      "document-engine/src/render/chart/read.rs": "15b9c6311d9a4afaf4deaf5d5bb95db7594c6c4d887e95067b20f291f4f53ecc",
+      "document-engine/src/render/colour.rs": "0d0c157feb6402c6625d1593f631c50bcdebf4c34b3034b04b8e347d6b22ba30",
+      "document-engine/src/render/diagram.rs": "d726bd95c6a2c8531fd1dc670510023926e7d87878095748943b6fb77ae8b798",
+      "document-engine/src/render/docx.rs": "3dbbc7722e8c9fcc908c9f2425305edfe4c641616a0c8b055e4cef01124a7f5e",
       "document-engine/src/render/docx/comments.rs": "6db9bae810eadc74573048bec413e4f7eaebc7a819fcdfae5d9fabeeb4a35b13",
-      "document-engine/src/render/docx/notes.rs": "202583622f9cdd7cfbc132bb3d863941d98dae3a0c60404e28cf14cd8e3f4098",
-      "document-engine/src/render/docx/revisions.rs": "ba3f12edfe9449edd4a3b240d5c0afac57465a362949ca95af78b36cf693b095",
+      "document-engine/src/render/docx/notes.rs": "4878d07c6ff37cc92e6cc3473d4717a7bdd90480927ab0314cf8ee55cf5d6d84",
+      "document-engine/src/render/docx/revisions.rs": "d9fe41d84ec5dff59284df4aeccb8a1708985712eb141ba30d0fa428548e3b6e",
       "document-engine/src/render/docx/sections.rs": "e7a63719edf03ebf15c992ffb6ea4b548b57b6565040530a0cbf22028ca8784e",
       "document-engine/src/render/docx/word.rs": "dd3b1f963f128eaa73e959a8b2c3c125a33c08810d6c24bedea8e975e946a1ca",
       "document-engine/src/render/draw.rs": "69acfe0c478e29fb652d05b00ac3b14fac14f1ca44cc9ef2918622e9e1e8fd6d",
       "document-engine/src/render/finish.rs": "c090e428846bb28d9e920eefcc3a5225fbc52cfe54e4dc1a5924c6e4c4f68692",
-      "document-engine/src/render/frame.rs": "3062437c97dffeab08f87909257f445367bfa2517b6460d62654e8f7e9bae1c1",
+      "document-engine/src/render/frame.rs": "0e4d0f0a697cd3821be26128447fa64fc7e3a489380e54a8a7f63cc879d44335",
+      "document-engine/src/render/graphic.rs": "634aae047ceef8e6552677c719d2c1952185e6f5fd85b305ec92b41d58567f66",
       "document-engine/src/render/math.rs": "49165f6ff2c419f89cdd76875b116bd322e9c8c7fd9bba5f093a5e4b3269a3e8",
-      "document-engine/src/render/mod.rs": "ea341b0ff4acd82ee524c4b592240108d6c9cdd2f4e42bfb5586d9131a7d2f2a",
-      "document-engine/src/render/package.rs": "794997b6a8a137d2babc3351c33768413b54246d63b216de81f13713dd7ccb09",
-      "document-engine/src/render/page.rs": "3d0060281bbdac3adcf875693773a4146690d86b35657c72227799e2db8af3a4",
-      "document-engine/src/render/pdf.rs": "19dec4e7f3c6ad77880c7a5c44f3db6d3ae18d25f737b128df3fd0859311fccf",
-      "document-engine/src/render/picture.rs": "c45ae8dc56c2c6815d0cea87ed675b37f6b5c6c30e9928d61b508b48b2f96f98",
-      "document-engine/src/render/pptx.rs": "0c25f513388fc9dfe3d53a02c13d79a019c4d934de95eb136d9c3c7a4065026f",
+      "document-engine/src/render/mod.rs": "0917a08c9363dffb70f8220cfed9e0d8fb4ee8bb6f798fae627bb7a68e7c01f4",
+      "document-engine/src/render/package.rs": "e69a29d5b4f3a00fe1a3435ff10294a1bdb4babbad187b108742d2bb7b2c9785",
+      "document-engine/src/render/page.rs": "a39ba4a5f467ac6a80937de5e13dfede76be381afb88d526cc8598fbc4786c9f",
+      "document-engine/src/render/pdf.rs": "f33f48030f46a40db28d2282c344d0a124d46e8bbd08103267ad3dfe3bfb3e4f",
+      "document-engine/src/render/pdf_encoding.rs": "b02e9c86f37139ba9c3fa43cc09d238fb79cac019ca07206209bb66893fdd0aa",
+      "document-engine/src/render/pdf_scan.rs": "755d86c2ac3485c8ef62d0a7157696347fb9e0bf857bedd53588b2185bfdb4ec",
+      "document-engine/src/render/picture.rs": "3b8bf7c058277042ee78f0efdf33ec312b5ef432a3bdd30a2808b71d73ef3ca4",
+      "document-engine/src/render/pptx.rs": "ec7898f45a768fed5721403a489fe4db6b2c7af297422d4306f9e0d15f5326ad",
       "document-engine/src/render/shape/definitions.rs": "be6ac0e31893cb9291d111226fb8b579b6660812fc756eb230700247982a0a2e",
       "document-engine/src/render/shape/geometry.rs": "6bf86e169d38bde087aa7317810abf1f9ac6940cbed695b17e057c74db19ad78",
-      "document-engine/src/render/shape/mod.rs": "9cc8582e5e04de8a3938ef0a3417fb2abc76d6cc4a7b06350258c68dc377e5b9",
-      "document-engine/src/render/shape/paint.rs": "0f32cb30e684db04f6763ee36e31f3ceed55779f2d1512c56a88d5eebe13b834",
+      "document-engine/src/render/shape/mod.rs": "129ed2dbed066e9a7da6c9f35f751926a5445fe72602783f3e28b5b4b68bb6be",
+      "document-engine/src/render/shape/paint.rs": "a493b01229c1cbc7a64f38c250b98637d64795ede9b8731b519fb0262e1c7dc7",
       "document-engine/src/render/symbol.rs": "5c75a63b9f3c20491984bfb060357991e8ad609f87bd0dac8e6a984bea3977db",
       "document-engine/src/render/table.rs": "d46ee43d2cdaecb82cfa010debdba928e28fb8645b9afd538998a0da31f057ef",
       "document-engine/src/render/text.rs": "900962bc73955f70639621abe444a9a03ddb1d067db27308ce66ce1327445187",
-      "document-engine/src/render/theme.rs": "681652857c16ceaa3a562f1a148710cab3197394b031fc730cc9a2dd97280b3d",
-      "document-engine/src/render/xlsx.rs": "fad08a821fc2f655db357388981b273df36268f0a93af3705f4a57144318d35f",
-      "document-engine/src/render/xml.rs": "e0cd8f6304f2d5bcdf44994bd9f815536e8d7dadd4a92bcf126437c218e097ea",
-      "document-engine/src/support.rs": "98787ed1d7cb57424096a7229a7374cb21dce4731da18ed9f883e64b919691fa",
+      "document-engine/src/render/theme.rs": "7decda4cc1d6c06a8a54c63db73b3973e6eab6e239306ad0070860a34ffda717",
+      "document-engine/src/render/xlsx.rs": "1b9614a31cef360218f56873a4326fce657a120c85204e5af18f268929af6145",
+      "document-engine/src/render/xml.rs": "52cf335d39c21a9d3cef3edbcdb5cac829600647861222b85c2b0bee08691f16",
+      "document-engine/src/support.rs": "2f4cceb9ae344d19428344d67429ea97136f264779aec09e936245d6a7e8137a",
       "document-engine/src/symbols.rs": "3a436002d5eebddd8f840edbd394dd69970761d33b5adeabe551d1c3c428e97d",
-      "document-engine/src/test_support/build.rs": "849474e69b5fe150c6e2a29cab7e1c54e0a3c7904b18f1352436687503c9e726",
-      "document-engine/src/test_support/coverage.rs": "886d03035d4337fe9e7d1436adb80e0b235d1ea8f97b7835f2604bfbfad786ad",
-      "document-engine/src/test_support/documents.rs": "5738aa6844382aa6ee26a2609f94d9a20862341597e426fb0cb500fad4643927",
-      "document-engine/src/test_support/docx_fixture.rs": "588e53dfb20e1c6513d7fa70718a17641e5b54e871dbf1909332f40084349f7c",
-      "document-engine/src/test_support/drawn.rs": "73adb925d222a2121b3b08f884378f11118fac42a7acf4a4d5baf358589cc3d0",
+      "document-engine/src/test_support/build.rs": "ce0b5172b749e232d4a57cad9ac29a9ffcbc89f8e9e2387c3c4bcff321182c8d",
+      "document-engine/src/test_support/coverage.rs": "962a4d3a1472428d8172dfccd4bbbe6d737dd5835b4eeec1cf338ca0a7d8fa11",
+      "document-engine/src/test_support/documents.rs": "40b5c0ee9ce13b9ef7fe3213321b4789132cc24f384ddcf4055ac9fe75a1460c",
+      "document-engine/src/test_support/docx_fixture.rs": "a0be5d40f64e52b7da09a39b1664bf2f4655d13ec21898b1cc74538b5e1560b9",
+      "document-engine/src/test_support/drawn.rs": "5c46ff92813c83ab9d73d0b89418bc2f7ee6939e7327835c20f5078e7e82d9cc",
       "document-engine/src/test_support/font.rs": "17e746d2a74259e3471e32c4cbe70cd51e29a2f055bcf4e126b830c28e71127d",
       "document-engine/src/test_support/formulas/a_to_l.rs": "753ca362c23877f93492149e36f77e2d1347f8f116d949b64a9002b8dd92e220",
       "document-engine/src/test_support/formulas/m_to_z.rs": "5c9ad05e15697c94c05356609fe5e8d394d17b8291ffb7456711203598535834",
-      "document-engine/src/test_support/formulas/mod.rs": "856355e7599f13a555f38246067676f8aca16aa3589c7bb100ea3066186543b7",
+      "document-engine/src/test_support/formulas/mod.rs": "bd70d8fbe50447cf94a7039aaec289fffde5c121d382428a10ad5c70bffb4301",
       "document-engine/src/test_support/layout.rs": "081a1d7c8cd3f8a3e33d864c947f20d186a9d491e68609096eaec3756d0e213a",
       "document-engine/src/test_support/legacy_formats.rs": "5963ab59b092910c05ce8e1a96ee08290c969fa6bf209595340804135edb57cd",
       "document-engine/src/test_support/marks.rs": "ee1e9cc050311f478e930ff62b3faf88852fdefed3dda273dc9122feaed76d71",
-      "document-engine/src/test_support/measure.rs": "4aca80c79cad9964e157064a591c9588a73af8fe1ee461592acf749f8ec95ce3",
-      "document-engine/src/test_support/mod.rs": "4a131086c748d64e7ae507b964429f460c77c11ccd87db56cc6971090e0dd61b",
+      "document-engine/src/test_support/measure.rs": "e6962e6f40a50b15c497ef9f73a8984699944324c686905c5029b109d1e5a88a",
+      "document-engine/src/test_support/mod.rs": "2546598d699a06f73b1f2752752cbc70cb68d59a78dc810d70ff94d50b121c68",
       "document-engine/src/testing.rs": "803f5be551939589ccbc0001899cf5c8bdecde626c89e8ddbc22d9b5c8d12d53",
-      "document-engine/src/unshown.rs": "9d36fce357d3b0403f79a40d89c55005ab0c9cf09627cf5775f2011998ee6665",
-      "document-engine/src/vocabulary.rs": "83b18e8f243252d3dafadacb45745984c51ba0700610cdcde9bda76f71f6b6db",
+      "document-engine/src/unshown.rs": "c840b5101c5441299d2c08518161e8bd78d7a68d33870a8dfed0df7dd0dd9029",
+      "document-engine/src/vocabulary.rs": "3eb80ebf59e7369744810e577aa938979881aa0d001d799417829346a221bbd7",
       "document-engine/src/writing/create.rs": "cb1e52395a358f99184678a21ae62aac3eeb9a43627e19837b07e55787de7b88",
       "document-engine/src/writing/date.rs": "b898ad2b9f21032debe01d75940882abf9b63b3d3556eb0de999151efe028b09",
       "document-engine/src/writing/docx/blocks.rs": "47266d9e97b9fbac580c8b47e52c3edb3f68406c4bca21c940215a24ae2cebf2",
       "document-engine/src/writing/docx/contents.rs": "dbcb1021a1c6219b79f36302c1f52a273f16dff688cb9bccaba07574e7adbae3",
-      "document-engine/src/writing/docx/create/body.rs": "24b955033085acad8788101c12305f6bdb08f85070c23e465a9599f37818aa24",
+      "document-engine/src/writing/docx/create/body.rs": "fd0a75ce1656de13bdd81e7ada05f564d3c573f829d53b23e78419750da09f5e",
       "document-engine/src/writing/docx/create/fields.rs": "517666bb0b9f9d1f76de8eccf1938991741dfd6344599f9b2b892452c6b0e31c",
       "document-engine/src/writing/docx/create/link.rs": "5f25116e7f90383be2fef9c3040e10434b9d1f5e43c4972e489dbbbe03369ec2",
-      "document-engine/src/writing/docx/create/mod.rs": "90f7406cc74e245b249d53e0cc7f38e34751042619f5405782cdb1e7e375e112",
-      "document-engine/src/writing/docx/create/parts.rs": "49effe19c0767c14add629c40b3bc34a245a0c2104a8f43680635259e552989f",
-      "document-engine/src/writing/docx/create/serialise.rs": "dc4a90c6a8085490337c57a1740756a2339a7a7a622624ae227849987b9bf426",
-      "document-engine/src/writing/docx/create/xml.rs": "806699e5d2ea5ca62c60c5afd05e00cabdf6a845176e6e4e90764b2dd14f5396",
-      "document-engine/src/writing/docx/find.rs": "89700ca50de66e4567e9be077e3434a511d4e7eb666da2472ac17aeabe7e8634",
+      "document-engine/src/writing/docx/create/mod.rs": "7052223ac10b234608d73c3e06c932c1d693b79c167d594082d6c0466c7f29ea",
+      "document-engine/src/writing/docx/create/parts.rs": "176ca55726549c3012862fad3ce34c4cc97fb6a9b52ec0d45ee5a0e23403d36a",
+      "document-engine/src/writing/docx/create/serialise.rs": "e28d5cd6c9ff7db6c03bdba9c156081cf53cc74ac084f70bdf788e29cb25212f",
+      "document-engine/src/writing/docx/create/xml.rs": "dff62b8f290c1a96fb1337496d8163a73da1e68a3be4a7fe632621fcc2eecbda",
+      "document-engine/src/writing/docx/find.rs": "63916bcc9df49895f1aa7767063941413385d76208ef0f23c2ab68812e64d06f",
       "document-engine/src/writing/docx/format.rs": "58e30caffb560afc00a3ec38f988dbda26fda6f8c3b165a5f1f83c234e757354",
-      "document-engine/src/writing/docx/layout/breaks.rs": "5e5ef264f848f571ef4d1b79d1fb7d9a6ad65ffdd49685e4f98a2be71c25864c",
-      "document-engine/src/writing/docx/layout/constants.rs": "fafb0df18722507acdf1910a6264fcfcdbe196b3558ad0c7edb543a4f6b8d680",
-      "document-engine/src/writing/docx/layout/disposition.rs": "decaae18141c40d23efc7a485af8f0ff8384c539abef2710b041152dac3c36ca",
-      "document-engine/src/writing/docx/layout/mod.rs": "030fa1bc776afc6b7aeabe339845d1e11c0536f7828bd6c66c6a455691c4020e",
-      "document-engine/src/writing/docx/layout/paginate.rs": "c9c6f454757dcc4529b3597701952c4e7921bcc891437eb9c0f1c7ed44ed3266",
-      "document-engine/src/writing/docx/layout/read.rs": "ef196e0f91fc6b7a5f895dd9b6814f99505432015746cb3f450877c229681c9a",
-      "document-engine/src/writing/docx/layout/text.rs": "39bcf930bad74f0bd382cd45f737e2a7c5e8cba6d44f7890a7418af3420c30eb",
-      "document-engine/src/writing/docx/marks.rs": "0c21bc9bb562043507134287e572170357dc15f542fd6cfc3c32431928ff9386",
-      "document-engine/src/writing/docx/mod.rs": "eedc7b5b438e36b24ea5de8314ed11eb4ee915b56cfdd6086aff9fa03a23113e",
+      "document-engine/src/writing/docx/layout/breaks.rs": "63cb57caea7640ac207d5e2e9735d0f42fc48fcb1f51c3136ae163e54a7c4c3d",
+      "document-engine/src/writing/docx/layout/constants.rs": "a2ad32955e4ccb18f41e7e01a4d2d7e6bffd368de066e9d42bafb76a97ec2992",
+      "document-engine/src/writing/docx/layout/disposition.rs": "058b9df0a1decc2c2d696400b53a1410d122331f5a960b80c70186611f53ba01",
+      "document-engine/src/writing/docx/layout/mod.rs": "895f1a87c549f7f6b6e2fd45fbcdcba4e77eb0392cf732985720048c95f71d30",
+      "document-engine/src/writing/docx/layout/paginate.rs": "debdbed54feefcb7d4eb5b5a79f242eac8cac45d9fd0b564955ac1d1c67e7ef9",
+      "document-engine/src/writing/docx/layout/read.rs": "660de43ea966b6dcccc097f9a9404b7e867059de06d8cceec3aaa1e887b6b2bd",
+      "document-engine/src/writing/docx/layout/text.rs": "6db40d05388ae8d92b71feadabc130ee877f7fbecb156747b8c162126aaa5449",
+      "document-engine/src/writing/docx/marks.rs": "8962909e77e6219a330ded1acddfc509981cdaaa84c3cc984453c384f7d9e403",
+      "document-engine/src/writing/docx/mod.rs": "eefc902648c582cff265a3dc5eb49b3cef9deed46c2324763716d91a3f33f4be",
       "document-engine/src/writing/docx/numbering.rs": "b4f7931c9af39be9e94e229678f27a303401fba17f095849e0a780a965ff5233",
       "document-engine/src/writing/docx/text.rs": "2d79e617085a1209693b3e6037abfff5d599bdb7c36ed4ff327acd47df73c2bd",
       "document-engine/src/writing/fill/content.rs": "6567ed745f0e4c78324e12603b0b1e75111e61332afe989e8654343325b5eda2",
-      "document-engine/src/writing/fill/errors.rs": "4a0cc73a4e80b1d612a19a317258bc97729e4013453516b13f61d0b622d24c78",
+      "document-engine/src/writing/fill/errors.rs": "8bf118e6caaa2eccac5d146f6cd9461384bd8c3ef41ab7445511daa7aa8abc7d",
       "document-engine/src/writing/fill/lexer.rs": "7d6b2040a756d23144f3b91672c9b4611dc86799c812ba81f9a261d27de2627d",
-      "document-engine/src/writing/fill/mod.rs": "f838e11ae4fe7cf54044ff978d70a640b1b867adfc65399f1c4862e62863573b",
+      "document-engine/src/writing/fill/mod.rs": "b40a15db1a47f790f30d1fecc241022176e5532d0fd6f03bd2bada438b6fab31",
       "document-engine/src/writing/fill/parser.rs": "46bbdef1cdb439bb8380ea0ffc7186e6f0e94103414a605b44527550e25930cf",
       "document-engine/src/writing/fill/parts.rs": "e74d81e0f64d2186d073b74ea494b76c2b190d41d607eee2f15bbb33a3e034e4",
       "document-engine/src/writing/fill/postparse.rs": "3b3fc33c93bd69146c2056c7c2a32b145115c24fd51dc981dd4783d0b978d2e4",
       "document-engine/src/writing/fill/render.rs": "086543f558dfa24125c16dc472b82951f295983bd76673d2d526a8967825edd8",
-      "document-engine/src/writing/fill/workbook.rs": "fe66cb9389e73cad530559dabae808542eb4c62dc06087afcf134d200c2f2bcf",
+      "document-engine/src/writing/fill/workbook.rs": "2f54287c56f6608fbf100de072e51efc98f401e957bc52835e3a3f8062cb3acb",
       "document-engine/src/writing/image.rs": "644cf2bc8881e33ad1aa40701cff7cb0191c42b0e3080bc1bb0e797e43398c5e",
-      "document-engine/src/writing/mod.rs": "cfc4ea335cc8738a8ed2f506fd954e6bb025764ab36a749ddd2c16982b66fd04",
+      "document-engine/src/writing/mod.rs": "481abbb11fefeb7363820ceeac40534abadb748a1889773a41a5a96102f6d66e",
       "document-engine/src/writing/opc.rs": "f41e9a33d5e3db0e464bf2a52246c501fda8175c1df4af823116a04e3a28c207",
-      "document-engine/src/writing/package.rs": "bdd1fe7d307dd52d809d70921e31330cde5d5fd10ea30f6cc40864b858f7be18",
-      "document-engine/src/writing/pdf/create.rs": "19ce30621b1ba84a70d0ec6849381797666fa7ed0588fe982bc2fc8d78ada11b",
+      "document-engine/src/writing/package.rs": "0f93ab6f334e3e1d498b4963e13b5028419573eadaceb946280ab1e27149dcad",
+      "document-engine/src/writing/pdf/create.rs": "48bad9b2f6e8930809e6cc8c7cf1a11060b3e4cc576729470a8ae3010bc8f039",
       "document-engine/src/writing/pdf/draw.rs": "1c3d4ab9a3f293d979cd8649b217054f0374d3e9ba4bc816e0066238ee9e5825",
       "document-engine/src/writing/pdf/font.rs": "3cf263265ac4128724921c8328267578990649d995f12f010e2315e403dcef73",
-      "document-engine/src/writing/pdf/form.rs": "ba979454192941fb3015d4079ffe73f605852a87a21958b19b5398403ba9e6b2",
-      "document-engine/src/writing/pdf/graph.rs": "6719408e7fa07d60804d8ffe482524c7a2d21a1ae4edeec1bd91734715775eb0",
+      "document-engine/src/writing/pdf/form.rs": "dfd76a24f32df87b09da1c94fe84b73e46521b4cd85a735659834da8fa6254e8",
+      "document-engine/src/writing/pdf/graph.rs": "81004bf60460686f78b2eacb7d08186451082df2ca0ab38864ba2bdcb53b5178",
       "document-engine/src/writing/pdf/lzw.rs": "870aa0946b782b33872d15e7c71d846d20a3c54c54e3157283474880185c307f",
-      "document-engine/src/writing/pdf/mod.rs": "4af6b602fbd431029ac9bd77d0eca9e1cfc0b1cee795df9d27852c09690e7c6c",
-      "document-engine/src/writing/pdf/page.rs": "c4e2ead8053272e0dc8c4f05860f1e006f37dca77a2fa0a13862c3feb502bc0f",
+      "document-engine/src/writing/pdf/mod.rs": "bba959d707358a967a83910019ba141ddc572ceed6e98ced3034daad2c09f5e0",
+      "document-engine/src/writing/pdf/page.rs": "da87e5a1384610caeff0d918bf8001776fe5350f87ffa7c8a22c894e88c5b39a",
       "document-engine/src/writing/pdf/picture.rs": "3248b56e2c80460240c90ced7e09c41b534130de1bccd766b12673805c88565d",
       "document-engine/src/writing/pdf/scan.rs": "f7b72ce49230ac835a81455324fc6b71079b1888b5304fa9143723932fdae062",
       "document-engine/src/writing/pdf/serialise.rs": "d0949ba8a145bdb6ee04adc2b75f407a307e9b33b9666cacfe14791bbc5d89c1",
       "document-engine/src/writing/pdf/text.rs": "f5339178c6f47255f6725fbfee6a561660d6c071efa745488261c36f82e9dbeb",
       "document-engine/src/writing/pptx/create/complete.rs": "f38af1a6d7c7e935a8ef4a2cc42c84edbf6beebe6bc8835a72ade358f2ce554a",
-      "document-engine/src/writing/pptx/create/mod.rs": "31e5b5776ad05782bef234f5f5ffb793c5208b4a56b4fc2b186a3bb9716a01f7",
-      "document-engine/src/writing/pptx/create/parts.rs": "0849f343a0efdfedf9aae4f044602c482dfff08f1aca2179a875a6394a2bcc81",
-      "document-engine/src/writing/pptx/create/shapes.rs": "140eade9a2e3236c2394d32a5d2c74495a866727014f877c1373e7390863811b",
+      "document-engine/src/writing/pptx/create/mod.rs": "aa9cee3f14d37422370ab32180742db4aab81679467c935a822675f6b1a641e5",
+      "document-engine/src/writing/pptx/create/parts.rs": "217d817fcbc36421fffedb8f7a60c0830381eafa07c0347662560a41f2390b1c",
+      "document-engine/src/writing/pptx/create/shapes.rs": "249da449b913db2687a4b93206cbc7866e9805a2fc6e629161f9ee1a08450d25",
       "document-engine/src/writing/pptx/create/text.rs": "4236a3fb8eec16948ad194ffc0220f08aeedcd80de2b03a735d600e839755ec7",
       "document-engine/src/writing/pptx/draw.rs": "fb3e1b1ff2f6849a526c867b69a9a383550ff3ba9fc8198fcace54da8a71bebf",
       "document-engine/src/writing/pptx/layout.rs": "2b3a50247689c40ada3e80fa7848cb37ee0a78319976be06b12943862fae2c33",
-      "document-engine/src/writing/pptx/mod.rs": "d2f0c8ef439ec0cdc7dbc3bc243601de68cca64ae6cd051b87de909ea82b9884",
+      "document-engine/src/writing/pptx/mod.rs": "e0c6dc309e8d20396e34557d1089520f2149531fa60b4249738764a11185fb88",
       "document-engine/src/writing/pptx/text.rs": "e2f218439555065a6bdbde37297e23b340d0f9498f0750262cc4069336106b6d",
       "document-engine/src/writing/text.rs": "5af9406507eea9c44bfda6d71f3247b9e0786f7d795ae39da788bc2c0993fa67",
-      "document-engine/src/writing/xlsx/create.rs": "c94c3d8936f12bbeab6df5fcfb1c337f9c9b8c56fac31b69c1d4111c193bdae1",
-      "document-engine/src/writing/xlsx/mod.rs": "e844538d4ece0cdcbdea778f3d7debec79bd569b5a08700d44d15ee814e352f1",
+      "document-engine/src/writing/xlsx/create.rs": "b7369f6b1c9972350fc5d9d69d36a6a8e275bef8e2ad23ab6f6e4cf43607e2db",
+      "document-engine/src/writing/xlsx/mod.rs": "27faf9a065c1956db5ea8e2d669b2390a93725135ba6508b357cd90280f41eb7",
       "document-engine/src/writing/xlsx/refresh.rs": "fe672b51a5d5bbd035fd6a39ae2316e260f6c4a4cd2c4fc7c12e3000a94dbef1",
       "document-engine/src/writing/xlsx/sheets.rs": "26c2572cc7f5716c8d5b52b44f333d8d305d724ae53e05fe8d3c3f6c50cefb68",
       "document-engine/src/writing/xlsx/shift.rs": "c604f386fb9a52e6dfa6c2639cab8d6151c82804934cb80b5240b3b4182214b6",
-      "document-engine/src/writing/xlsx/styles.rs": "e0ccba13835b3294b7c2616349d70d26183b0609dff4f3241d9f7590b692f7a7",
+      "document-engine/src/writing/xlsx/styles.rs": "30d4f50b7831867434c8955c63f01b2efc46e2aee64483fe95a3667f59ab9f01",
       "document-engine/src/writing/xml.rs": "7ffa9c13c8f58cf4657464998f32be49505c23c4cb5ba85c27550ffe40fdf160",
-      "document-engine/vocabulary.json": "d6d5b2b97b9ad6bb3aa8623dbfa6813bb0b27aa07b87fb44f35bae527ec23236",
+      "document-engine/vocabulary.json": "065848822f1f9e2b54c4609e0dd90ca8d2053e6082ef1c3451422de54d6e73b9",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "eaef74a727b9a256e7b421d60e462062a242279ffa26933da035207f9b3fb6e3",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -273,13 +281,13 @@
   },
   "reader": {
     "engine": "document-engine",
-    "build": "6cdcb10af27c4d11456cfd9a734f4f386698a8d419b19e9fd72f79f2c070616b",
+    "build": "97e68647b777e16b2f83814f4ce0341e63a87181486a063eee90008a5b119619",
     "components": {
+      "assets:NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "canonical:mod.rs": "6f8210841b0e62933b68d17b29abb7366e623e7d7a3cf9a363ad1e6a3fb79689",
       "canonical:ooxml.rs": "f16533528c1c05b862a192e85876c0f16a166394702d2f9c13c61338a3f7ddde",
       "canonical:pdf.rs": "162d3d2e2eca215f552b847fd6726246716a0133792dbea0e98e408a6c119adc",
       "codecs": "c2dbf8c83832c6c5c0d8f2235cd7e1940266ce61cbe4a3b67ad6df85823849a1",
-      "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "document-engine/src/contained.rs": "4a0b2a4a0942890d6fcd5084a92c798557087037146da45e66b22313151a30ea",
       "document-engine/src/deck.rs": "6c0766b000d52d08fd3e58664e51c4302340e39fabc85ef715eff0806c8dd6da",
       "document-engine/src/detect.rs": "61c315fb15303044122a0f2d9f5032b307753869a52dacaa72fe52149a104eac",
@@ -292,10 +300,11 @@
       "document-engine/src/font/mod.rs": "a6ea4e9e5f14f205c231ab3ee6b91ba530772fb8617f3922cf3f97c26b48d0bf",
       "document-engine/src/font/name.rs": "02e86d334d28b47c4e96fda37e6dbddf7acfb0beeb8fbb907b29cdbff9561ed9",
       "document-engine/src/font/order.rs": "5072e1214b89d9e793242c4be55d5d4d20e2b45bb23952d3e34e71766b041240",
-      "document-engine/src/font/pdf/draw.rs": "0cc3f486b82657ded756f0763b9ec41427a1e26b97a64a6b3cd29871a75edce1",
-      "document-engine/src/font/pdf/mod.rs": "5539e2bb274a73242a949c5d00cb47f84ce9da2bb068886d1baac068b6329907",
+      "document-engine/src/font/pdf/draw.rs": "9a31dd6a84679c9d3f6423d1e1f29364fb11913886c80bdded0442bddf21f7e8",
+      "document-engine/src/font/pdf/mod.rs": "8d29a5705228c84e93182a76cad2bca68ece88b8e4ad03c857485cb953ed9c8a",
       "document-engine/src/font/pdf/names.rs": "d33c81232b6a7208c75a634e8ec6ae580b5bf6ff6ae5011e965d193b34d90e7b",
       "document-engine/src/font/pdf/synth.rs": "cd6f36a6c810fa76e2f1b0c37ef391582895047e48bd99150fe3f79210c0efe7",
+      "document-engine/src/font/pdf/warnings.rs": "0f3d85e445d275e0ad1a4bda83b0c8de032eeac76f6c7cfe724f1ba333ee3933",
       "document-engine/src/font/set.rs": "30db312f70e3670788e93099d657b7ca99188a24ad670fccca34aabf9b9662cd",
       "document-engine/src/font/sfnt.rs": "89b0c67a6ef05b8936ace6b3f0f01058a869ffa10d42c81017a510684993c628",
       "document-engine/src/font/shape.rs": "ffa9fe88e39941b2fb86f73ee0592558e52ec48e65a3e35d5759329ea011905c",
@@ -303,7 +312,7 @@
       "document-engine/src/font/tables.rs": "9c2fe3ed557d04d7d91834f624040573cbb8914621b77479c6647120c4e75921",
       "document-engine/src/font/unicode.rs": "3879bc5e97f875e2dcca1df6faaca9bdd33bb352ae9cef99506065aafba50783",
       "document-engine/src/formula/ast.rs": "3390f97404f6a577d582eefd1fc7bf03acb2b1ef9a28a6d5186646a90766c162",
-      "document-engine/src/formula/book.rs": "ec88bde5931494db74c4cd03d9246afd88689fa82e106a7f5e9e500526f1e4e1",
+      "document-engine/src/formula/book.rs": "6f97aba5f27ba352a715f958d423c62c4a7fdc2bd499753f2a80ba967056cf9b",
       "document-engine/src/formula/criteria.rs": "c505215f8c60146debb814b5582a15ab885c7c7b9554584f6f5cda41fdc784b6",
       "document-engine/src/formula/dates.rs": "47ce000bc2540b9a3b6e038309cf1d8806631bfd2990560de6a59a7dd7b5fbbe",
       "document-engine/src/formula/eval.rs": "266f8cb20a1bc5dc9c8e0ef9e45cd3f5db9d35fff78ae3c17efb0caa0d3fcacb",
@@ -320,16 +329,16 @@
       "document-engine/src/formula/functions/text.rs": "a7ff0514274e93014bd55ccd738f9d2d04fab473699e892316f2d45c3c0706e2",
       "document-engine/src/formula/lexer.rs": "9c74fcdc2b91ba364a97abfeb1ff4ba3e2785985713534f722a26fbeeb50807a",
       "document-engine/src/formula/manifest.rs": "2c1227b5ad4dfd7ff744e296db90d7b9b3e4751ae5da5f8b4dab469c10117857",
-      "document-engine/src/formula/mod.rs": "86f9a98fd8be5a00d65a91dfed1e98cb5a7211cf847404c97910a9c1a0787540",
+      "document-engine/src/formula/mod.rs": "83bfc8a196c8c7a9ccef01b430f4ceb79b619ba787e767b698e107be72a3b535",
       "document-engine/src/formula/parser.rs": "713ee010c69ceefbdbc6a4ea879e8cf9f04e7cef35090caf18e9bdd20d43e213",
       "document-engine/src/formula/refs.rs": "417d007bbf880a7b4db3a80b9512345ec371a00441636bf9cec7084e1825aa7f",
       "document-engine/src/lib.rs": "92111ca911db9dc26c6f466cfb9648dcb00ea81d6f55a5d4e26e9667d4988235",
-      "document-engine/src/math.rs": "b848be78d3deec5e117731365cfee3c2da08c15a15bcd37fc432437c4e6bc8f7",
-      "document-engine/src/names.rs": "bc48bd1786f2263eaa6e6edd928ec3bcfa5f0f62a64f720d19a6cd77b3fd561a",
+      "document-engine/src/math.rs": "4863325fb42b58fec27dba7c9442cd93cb6795970f8da833f2742991fd873878",
+      "document-engine/src/names.rs": "b012af4adca322f9e5f4d91dd8f6f886e95fb54cb4adbdc19e2d16baf9efc8fc",
       "document-engine/src/number.rs": "1915c54610dd520b4f4dc0969ebfaa9aebfdbcaa50b604337be061d0898e940a",
       "document-engine/src/numbering.rs": "ad1b61ff9f353ff556f14df4643c32f72c4b5bcf86cffbd991aad277cc9e6d6e",
       "document-engine/src/numfmt.rs": "70e4219a0ee22d9a2bc5ac475e07f6f2c6da830d4cf5aba67201f8b1e7589020",
-      "document-engine/src/operation.rs": "745189de7c214bca8e772e2fb57f74debb1828e9fbdc50c60dc9c0c229c26dab",
+      "document-engine/src/operation.rs": "d194b01ad7404be9777eda8f6b1d7ca5009bc89fc03e1287211fbcc6270f49cb",
       "document-engine/src/package/address.rs": "7b8829dc71ecb316aeb0463e6803fdf51973d25e7a1f1a1ab081b637762a57fd",
       "document-engine/src/package/content_types.rs": "5f5f30563f84ef626bbe5e0c0059ca5bde9389977331e33160d85c8f1ef6f20b",
       "document-engine/src/package/family.rs": "a0b3ac0f79830c5af3611ca71653d8f382d337c781196ef50dbf96e55c99aa65",
@@ -337,129 +346,136 @@
       "document-engine/src/package/rels.rs": "7573a51e7a47d872ffb116d81553f4354fa773537f0c4bf39a6abca7bdb1a985",
       "document-engine/src/picture.rs": "04702ac6264616a7d5baf82c437d7568d94d5c657fe9404629d7dab7dd309ce0",
       "document-engine/src/reading/legacy.rs": "2797a35b4569e9cfc6d7ab0f1c23508154623753563a27d1fc64deda11784902",
-      "document-engine/src/reading/marks.rs": "c68d57960dab9a78d849b16bf89738eedf985b27353c54c86bfb9cf4c1083652",
-      "document-engine/src/reading/mod.rs": "dc32e4476c37a5f5a51b996b18dfd7846c382852448e9911fcd86af83ef4b1d4",
-      "document-engine/src/reading/ooxml.rs": "3fd712d11611a654b509a37493298999a53329a9887017b4b72042dc2eb1455e",
-      "document-engine/src/reading/ooxml/chart.rs": "e5c082be40da8ea6ec5e07ebb4c4d76cd541fb7683dc50db3258736f2258f597",
-      "document-engine/src/reading/ooxml/docx.rs": "858664368ad9b85bcdc969fc1e73793abc4cdc12fe65c0076dcce4366cc0c957",
-      "document-engine/src/reading/ooxml/pptx_table.rs": "7da5c9384be6cdd157e390748f09e8cd12e3bf1a28a83faaa1f1825a824a4ddf",
-      "document-engine/src/reading/ooxml/xlsx.rs": "5a11ea558a82c124f768f00ecbea7cf3eb910e4358d138221f031e14b79fadee",
+      "document-engine/src/reading/marks.rs": "7a5270b6fddc1462ac39c2a62d5138d6c7e23d453c9b25689cbfc6384bb7d64b",
+      "document-engine/src/reading/mod.rs": "c1ea193049a0a083dd82c8e4f1f0d39b3a7866e8eb98204542ddd01eff393ccc",
+      "document-engine/src/reading/ooxml.rs": "882d6c50b243615510983952657fe00038042f8704ade506e74156ff079198f2",
+      "document-engine/src/reading/ooxml/chart.rs": "c4bc12a9bbc20d9d56ee5972cf2cd8d370c579f7e1d21ab543565ec1fec2f529",
+      "document-engine/src/reading/ooxml/docx.rs": "430fac14b9bcf869b1547ab6a4555b3ec5fb4bdb02367c95df48232ab9504761",
+      "document-engine/src/reading/ooxml/pptx_table.rs": "77e7a3e895e269b3c3b23860a18c03dd04180cdcbba724f465916b6a843ed07e",
+      "document-engine/src/reading/ooxml/xlsx.rs": "3c4bd1b8b131dd321c144f2dd6258b96beacba786445caac0d7ed80a8edd826c",
       "document-engine/src/reading/output.rs": "bc82c1301145d003cbf5928797ca0ef348784c597b2a60a6c60695a2837b0d42",
       "document-engine/src/reading/page_order.rs": "29477dc2e46d90faef0d693af65b7298bb4ebeddb73b1f127440c3648d05d441",
       "document-engine/src/reading/page_tree.rs": "47c79548fa3d23d5bd210bbedcc418a7177ce1a8b6692061fcda5241ecf044c2",
-      "document-engine/src/render/colour.rs": "17dd4dc3800719e35af7aa70d3b7167530231d554545d02645ec50a8e86f318d",
-      "document-engine/src/render/docx.rs": "8f16da5727b64ffa82c87b8c90329e1a58fb67378a5adc66c1f5af66af74ee63",
+      "document-engine/src/render/chart/draw.rs": "dc4f18333d3e17377661ca9d967c3b21588a70d06ba330cdea2efe7be699ef78",
+      "document-engine/src/render/chart/mod.rs": "021f8beceb82238c0ff6beb531c6888d20cbec6d98f577a354db78e3e23d9bfb",
+      "document-engine/src/render/chart/read.rs": "15b9c6311d9a4afaf4deaf5d5bb95db7594c6c4d887e95067b20f291f4f53ecc",
+      "document-engine/src/render/colour.rs": "0d0c157feb6402c6625d1593f631c50bcdebf4c34b3034b04b8e347d6b22ba30",
+      "document-engine/src/render/diagram.rs": "d726bd95c6a2c8531fd1dc670510023926e7d87878095748943b6fb77ae8b798",
+      "document-engine/src/render/docx.rs": "3dbbc7722e8c9fcc908c9f2425305edfe4c641616a0c8b055e4cef01124a7f5e",
       "document-engine/src/render/docx/comments.rs": "6db9bae810eadc74573048bec413e4f7eaebc7a819fcdfae5d9fabeeb4a35b13",
-      "document-engine/src/render/docx/notes.rs": "202583622f9cdd7cfbc132bb3d863941d98dae3a0c60404e28cf14cd8e3f4098",
-      "document-engine/src/render/docx/revisions.rs": "ba3f12edfe9449edd4a3b240d5c0afac57465a362949ca95af78b36cf693b095",
+      "document-engine/src/render/docx/notes.rs": "4878d07c6ff37cc92e6cc3473d4717a7bdd90480927ab0314cf8ee55cf5d6d84",
+      "document-engine/src/render/docx/revisions.rs": "d9fe41d84ec5dff59284df4aeccb8a1708985712eb141ba30d0fa428548e3b6e",
       "document-engine/src/render/docx/sections.rs": "e7a63719edf03ebf15c992ffb6ea4b548b57b6565040530a0cbf22028ca8784e",
       "document-engine/src/render/docx/word.rs": "dd3b1f963f128eaa73e959a8b2c3c125a33c08810d6c24bedea8e975e946a1ca",
       "document-engine/src/render/draw.rs": "69acfe0c478e29fb652d05b00ac3b14fac14f1ca44cc9ef2918622e9e1e8fd6d",
       "document-engine/src/render/finish.rs": "c090e428846bb28d9e920eefcc3a5225fbc52cfe54e4dc1a5924c6e4c4f68692",
-      "document-engine/src/render/frame.rs": "3062437c97dffeab08f87909257f445367bfa2517b6460d62654e8f7e9bae1c1",
+      "document-engine/src/render/frame.rs": "0e4d0f0a697cd3821be26128447fa64fc7e3a489380e54a8a7f63cc879d44335",
+      "document-engine/src/render/graphic.rs": "634aae047ceef8e6552677c719d2c1952185e6f5fd85b305ec92b41d58567f66",
       "document-engine/src/render/math.rs": "49165f6ff2c419f89cdd76875b116bd322e9c8c7fd9bba5f093a5e4b3269a3e8",
-      "document-engine/src/render/mod.rs": "ea341b0ff4acd82ee524c4b592240108d6c9cdd2f4e42bfb5586d9131a7d2f2a",
-      "document-engine/src/render/package.rs": "794997b6a8a137d2babc3351c33768413b54246d63b216de81f13713dd7ccb09",
-      "document-engine/src/render/page.rs": "3d0060281bbdac3adcf875693773a4146690d86b35657c72227799e2db8af3a4",
-      "document-engine/src/render/pdf.rs": "19dec4e7f3c6ad77880c7a5c44f3db6d3ae18d25f737b128df3fd0859311fccf",
-      "document-engine/src/render/picture.rs": "c45ae8dc56c2c6815d0cea87ed675b37f6b5c6c30e9928d61b508b48b2f96f98",
-      "document-engine/src/render/pptx.rs": "0c25f513388fc9dfe3d53a02c13d79a019c4d934de95eb136d9c3c7a4065026f",
+      "document-engine/src/render/mod.rs": "0917a08c9363dffb70f8220cfed9e0d8fb4ee8bb6f798fae627bb7a68e7c01f4",
+      "document-engine/src/render/package.rs": "e69a29d5b4f3a00fe1a3435ff10294a1bdb4babbad187b108742d2bb7b2c9785",
+      "document-engine/src/render/page.rs": "a39ba4a5f467ac6a80937de5e13dfede76be381afb88d526cc8598fbc4786c9f",
+      "document-engine/src/render/pdf.rs": "f33f48030f46a40db28d2282c344d0a124d46e8bbd08103267ad3dfe3bfb3e4f",
+      "document-engine/src/render/pdf_encoding.rs": "b02e9c86f37139ba9c3fa43cc09d238fb79cac019ca07206209bb66893fdd0aa",
+      "document-engine/src/render/pdf_scan.rs": "755d86c2ac3485c8ef62d0a7157696347fb9e0bf857bedd53588b2185bfdb4ec",
+      "document-engine/src/render/picture.rs": "3b8bf7c058277042ee78f0efdf33ec312b5ef432a3bdd30a2808b71d73ef3ca4",
+      "document-engine/src/render/pptx.rs": "ec7898f45a768fed5721403a489fe4db6b2c7af297422d4306f9e0d15f5326ad",
       "document-engine/src/render/shape/definitions.rs": "be6ac0e31893cb9291d111226fb8b579b6660812fc756eb230700247982a0a2e",
       "document-engine/src/render/shape/geometry.rs": "6bf86e169d38bde087aa7317810abf1f9ac6940cbed695b17e057c74db19ad78",
-      "document-engine/src/render/shape/mod.rs": "9cc8582e5e04de8a3938ef0a3417fb2abc76d6cc4a7b06350258c68dc377e5b9",
-      "document-engine/src/render/shape/paint.rs": "0f32cb30e684db04f6763ee36e31f3ceed55779f2d1512c56a88d5eebe13b834",
+      "document-engine/src/render/shape/mod.rs": "129ed2dbed066e9a7da6c9f35f751926a5445fe72602783f3e28b5b4b68bb6be",
+      "document-engine/src/render/shape/paint.rs": "a493b01229c1cbc7a64f38c250b98637d64795ede9b8731b519fb0262e1c7dc7",
       "document-engine/src/render/symbol.rs": "5c75a63b9f3c20491984bfb060357991e8ad609f87bd0dac8e6a984bea3977db",
       "document-engine/src/render/table.rs": "d46ee43d2cdaecb82cfa010debdba928e28fb8645b9afd538998a0da31f057ef",
       "document-engine/src/render/text.rs": "900962bc73955f70639621abe444a9a03ddb1d067db27308ce66ce1327445187",
-      "document-engine/src/render/theme.rs": "681652857c16ceaa3a562f1a148710cab3197394b031fc730cc9a2dd97280b3d",
-      "document-engine/src/render/xlsx.rs": "fad08a821fc2f655db357388981b273df36268f0a93af3705f4a57144318d35f",
-      "document-engine/src/render/xml.rs": "e0cd8f6304f2d5bcdf44994bd9f815536e8d7dadd4a92bcf126437c218e097ea",
-      "document-engine/src/support.rs": "98787ed1d7cb57424096a7229a7374cb21dce4731da18ed9f883e64b919691fa",
+      "document-engine/src/render/theme.rs": "7decda4cc1d6c06a8a54c63db73b3973e6eab6e239306ad0070860a34ffda717",
+      "document-engine/src/render/xlsx.rs": "1b9614a31cef360218f56873a4326fce657a120c85204e5af18f268929af6145",
+      "document-engine/src/render/xml.rs": "52cf335d39c21a9d3cef3edbcdb5cac829600647861222b85c2b0bee08691f16",
+      "document-engine/src/support.rs": "2f4cceb9ae344d19428344d67429ea97136f264779aec09e936245d6a7e8137a",
       "document-engine/src/symbols.rs": "3a436002d5eebddd8f840edbd394dd69970761d33b5adeabe551d1c3c428e97d",
-      "document-engine/src/test_support/build.rs": "849474e69b5fe150c6e2a29cab7e1c54e0a3c7904b18f1352436687503c9e726",
-      "document-engine/src/test_support/coverage.rs": "886d03035d4337fe9e7d1436adb80e0b235d1ea8f97b7835f2604bfbfad786ad",
-      "document-engine/src/test_support/documents.rs": "5738aa6844382aa6ee26a2609f94d9a20862341597e426fb0cb500fad4643927",
-      "document-engine/src/test_support/docx_fixture.rs": "588e53dfb20e1c6513d7fa70718a17641e5b54e871dbf1909332f40084349f7c",
-      "document-engine/src/test_support/drawn.rs": "73adb925d222a2121b3b08f884378f11118fac42a7acf4a4d5baf358589cc3d0",
+      "document-engine/src/test_support/build.rs": "ce0b5172b749e232d4a57cad9ac29a9ffcbc89f8e9e2387c3c4bcff321182c8d",
+      "document-engine/src/test_support/coverage.rs": "962a4d3a1472428d8172dfccd4bbbe6d737dd5835b4eeec1cf338ca0a7d8fa11",
+      "document-engine/src/test_support/documents.rs": "40b5c0ee9ce13b9ef7fe3213321b4789132cc24f384ddcf4055ac9fe75a1460c",
+      "document-engine/src/test_support/docx_fixture.rs": "a0be5d40f64e52b7da09a39b1664bf2f4655d13ec21898b1cc74538b5e1560b9",
+      "document-engine/src/test_support/drawn.rs": "5c46ff92813c83ab9d73d0b89418bc2f7ee6939e7327835c20f5078e7e82d9cc",
       "document-engine/src/test_support/font.rs": "17e746d2a74259e3471e32c4cbe70cd51e29a2f055bcf4e126b830c28e71127d",
       "document-engine/src/test_support/formulas/a_to_l.rs": "753ca362c23877f93492149e36f77e2d1347f8f116d949b64a9002b8dd92e220",
       "document-engine/src/test_support/formulas/m_to_z.rs": "5c9ad05e15697c94c05356609fe5e8d394d17b8291ffb7456711203598535834",
-      "document-engine/src/test_support/formulas/mod.rs": "856355e7599f13a555f38246067676f8aca16aa3589c7bb100ea3066186543b7",
+      "document-engine/src/test_support/formulas/mod.rs": "bd70d8fbe50447cf94a7039aaec289fffde5c121d382428a10ad5c70bffb4301",
       "document-engine/src/test_support/layout.rs": "081a1d7c8cd3f8a3e33d864c947f20d186a9d491e68609096eaec3756d0e213a",
       "document-engine/src/test_support/legacy_formats.rs": "5963ab59b092910c05ce8e1a96ee08290c969fa6bf209595340804135edb57cd",
       "document-engine/src/test_support/marks.rs": "ee1e9cc050311f478e930ff62b3faf88852fdefed3dda273dc9122feaed76d71",
-      "document-engine/src/test_support/measure.rs": "4aca80c79cad9964e157064a591c9588a73af8fe1ee461592acf749f8ec95ce3",
-      "document-engine/src/test_support/mod.rs": "4a131086c748d64e7ae507b964429f460c77c11ccd87db56cc6971090e0dd61b",
+      "document-engine/src/test_support/measure.rs": "e6962e6f40a50b15c497ef9f73a8984699944324c686905c5029b109d1e5a88a",
+      "document-engine/src/test_support/mod.rs": "2546598d699a06f73b1f2752752cbc70cb68d59a78dc810d70ff94d50b121c68",
       "document-engine/src/testing.rs": "803f5be551939589ccbc0001899cf5c8bdecde626c89e8ddbc22d9b5c8d12d53",
-      "document-engine/src/unshown.rs": "9d36fce357d3b0403f79a40d89c55005ab0c9cf09627cf5775f2011998ee6665",
-      "document-engine/src/vocabulary.rs": "83b18e8f243252d3dafadacb45745984c51ba0700610cdcde9bda76f71f6b6db",
+      "document-engine/src/unshown.rs": "c840b5101c5441299d2c08518161e8bd78d7a68d33870a8dfed0df7dd0dd9029",
+      "document-engine/src/vocabulary.rs": "3eb80ebf59e7369744810e577aa938979881aa0d001d799417829346a221bbd7",
       "document-engine/src/writing/create.rs": "cb1e52395a358f99184678a21ae62aac3eeb9a43627e19837b07e55787de7b88",
       "document-engine/src/writing/date.rs": "b898ad2b9f21032debe01d75940882abf9b63b3d3556eb0de999151efe028b09",
       "document-engine/src/writing/docx/blocks.rs": "47266d9e97b9fbac580c8b47e52c3edb3f68406c4bca21c940215a24ae2cebf2",
       "document-engine/src/writing/docx/contents.rs": "dbcb1021a1c6219b79f36302c1f52a273f16dff688cb9bccaba07574e7adbae3",
-      "document-engine/src/writing/docx/create/body.rs": "24b955033085acad8788101c12305f6bdb08f85070c23e465a9599f37818aa24",
+      "document-engine/src/writing/docx/create/body.rs": "fd0a75ce1656de13bdd81e7ada05f564d3c573f829d53b23e78419750da09f5e",
       "document-engine/src/writing/docx/create/fields.rs": "517666bb0b9f9d1f76de8eccf1938991741dfd6344599f9b2b892452c6b0e31c",
       "document-engine/src/writing/docx/create/link.rs": "5f25116e7f90383be2fef9c3040e10434b9d1f5e43c4972e489dbbbe03369ec2",
-      "document-engine/src/writing/docx/create/mod.rs": "90f7406cc74e245b249d53e0cc7f38e34751042619f5405782cdb1e7e375e112",
-      "document-engine/src/writing/docx/create/parts.rs": "49effe19c0767c14add629c40b3bc34a245a0c2104a8f43680635259e552989f",
-      "document-engine/src/writing/docx/create/serialise.rs": "dc4a90c6a8085490337c57a1740756a2339a7a7a622624ae227849987b9bf426",
-      "document-engine/src/writing/docx/create/xml.rs": "806699e5d2ea5ca62c60c5afd05e00cabdf6a845176e6e4e90764b2dd14f5396",
-      "document-engine/src/writing/docx/find.rs": "89700ca50de66e4567e9be077e3434a511d4e7eb666da2472ac17aeabe7e8634",
+      "document-engine/src/writing/docx/create/mod.rs": "7052223ac10b234608d73c3e06c932c1d693b79c167d594082d6c0466c7f29ea",
+      "document-engine/src/writing/docx/create/parts.rs": "176ca55726549c3012862fad3ce34c4cc97fb6a9b52ec0d45ee5a0e23403d36a",
+      "document-engine/src/writing/docx/create/serialise.rs": "e28d5cd6c9ff7db6c03bdba9c156081cf53cc74ac084f70bdf788e29cb25212f",
+      "document-engine/src/writing/docx/create/xml.rs": "dff62b8f290c1a96fb1337496d8163a73da1e68a3be4a7fe632621fcc2eecbda",
+      "document-engine/src/writing/docx/find.rs": "63916bcc9df49895f1aa7767063941413385d76208ef0f23c2ab68812e64d06f",
       "document-engine/src/writing/docx/format.rs": "58e30caffb560afc00a3ec38f988dbda26fda6f8c3b165a5f1f83c234e757354",
-      "document-engine/src/writing/docx/layout/breaks.rs": "5e5ef264f848f571ef4d1b79d1fb7d9a6ad65ffdd49685e4f98a2be71c25864c",
-      "document-engine/src/writing/docx/layout/constants.rs": "fafb0df18722507acdf1910a6264fcfcdbe196b3558ad0c7edb543a4f6b8d680",
-      "document-engine/src/writing/docx/layout/disposition.rs": "decaae18141c40d23efc7a485af8f0ff8384c539abef2710b041152dac3c36ca",
-      "document-engine/src/writing/docx/layout/mod.rs": "030fa1bc776afc6b7aeabe339845d1e11c0536f7828bd6c66c6a455691c4020e",
-      "document-engine/src/writing/docx/layout/paginate.rs": "c9c6f454757dcc4529b3597701952c4e7921bcc891437eb9c0f1c7ed44ed3266",
-      "document-engine/src/writing/docx/layout/read.rs": "ef196e0f91fc6b7a5f895dd9b6814f99505432015746cb3f450877c229681c9a",
-      "document-engine/src/writing/docx/layout/text.rs": "39bcf930bad74f0bd382cd45f737e2a7c5e8cba6d44f7890a7418af3420c30eb",
-      "document-engine/src/writing/docx/marks.rs": "0c21bc9bb562043507134287e572170357dc15f542fd6cfc3c32431928ff9386",
-      "document-engine/src/writing/docx/mod.rs": "eedc7b5b438e36b24ea5de8314ed11eb4ee915b56cfdd6086aff9fa03a23113e",
+      "document-engine/src/writing/docx/layout/breaks.rs": "63cb57caea7640ac207d5e2e9735d0f42fc48fcb1f51c3136ae163e54a7c4c3d",
+      "document-engine/src/writing/docx/layout/constants.rs": "a2ad32955e4ccb18f41e7e01a4d2d7e6bffd368de066e9d42bafb76a97ec2992",
+      "document-engine/src/writing/docx/layout/disposition.rs": "058b9df0a1decc2c2d696400b53a1410d122331f5a960b80c70186611f53ba01",
+      "document-engine/src/writing/docx/layout/mod.rs": "895f1a87c549f7f6b6e2fd45fbcdcba4e77eb0392cf732985720048c95f71d30",
+      "document-engine/src/writing/docx/layout/paginate.rs": "debdbed54feefcb7d4eb5b5a79f242eac8cac45d9fd0b564955ac1d1c67e7ef9",
+      "document-engine/src/writing/docx/layout/read.rs": "660de43ea966b6dcccc097f9a9404b7e867059de06d8cceec3aaa1e887b6b2bd",
+      "document-engine/src/writing/docx/layout/text.rs": "6db40d05388ae8d92b71feadabc130ee877f7fbecb156747b8c162126aaa5449",
+      "document-engine/src/writing/docx/marks.rs": "8962909e77e6219a330ded1acddfc509981cdaaa84c3cc984453c384f7d9e403",
+      "document-engine/src/writing/docx/mod.rs": "eefc902648c582cff265a3dc5eb49b3cef9deed46c2324763716d91a3f33f4be",
       "document-engine/src/writing/docx/numbering.rs": "b4f7931c9af39be9e94e229678f27a303401fba17f095849e0a780a965ff5233",
       "document-engine/src/writing/docx/text.rs": "2d79e617085a1209693b3e6037abfff5d599bdb7c36ed4ff327acd47df73c2bd",
       "document-engine/src/writing/fill/content.rs": "6567ed745f0e4c78324e12603b0b1e75111e61332afe989e8654343325b5eda2",
-      "document-engine/src/writing/fill/errors.rs": "4a0cc73a4e80b1d612a19a317258bc97729e4013453516b13f61d0b622d24c78",
+      "document-engine/src/writing/fill/errors.rs": "8bf118e6caaa2eccac5d146f6cd9461384bd8c3ef41ab7445511daa7aa8abc7d",
       "document-engine/src/writing/fill/lexer.rs": "7d6b2040a756d23144f3b91672c9b4611dc86799c812ba81f9a261d27de2627d",
-      "document-engine/src/writing/fill/mod.rs": "f838e11ae4fe7cf54044ff978d70a640b1b867adfc65399f1c4862e62863573b",
+      "document-engine/src/writing/fill/mod.rs": "b40a15db1a47f790f30d1fecc241022176e5532d0fd6f03bd2bada438b6fab31",
       "document-engine/src/writing/fill/parser.rs": "46bbdef1cdb439bb8380ea0ffc7186e6f0e94103414a605b44527550e25930cf",
       "document-engine/src/writing/fill/parts.rs": "e74d81e0f64d2186d073b74ea494b76c2b190d41d607eee2f15bbb33a3e034e4",
       "document-engine/src/writing/fill/postparse.rs": "3b3fc33c93bd69146c2056c7c2a32b145115c24fd51dc981dd4783d0b978d2e4",
       "document-engine/src/writing/fill/render.rs": "086543f558dfa24125c16dc472b82951f295983bd76673d2d526a8967825edd8",
-      "document-engine/src/writing/fill/workbook.rs": "fe66cb9389e73cad530559dabae808542eb4c62dc06087afcf134d200c2f2bcf",
+      "document-engine/src/writing/fill/workbook.rs": "2f54287c56f6608fbf100de072e51efc98f401e957bc52835e3a3f8062cb3acb",
       "document-engine/src/writing/image.rs": "644cf2bc8881e33ad1aa40701cff7cb0191c42b0e3080bc1bb0e797e43398c5e",
-      "document-engine/src/writing/mod.rs": "cfc4ea335cc8738a8ed2f506fd954e6bb025764ab36a749ddd2c16982b66fd04",
+      "document-engine/src/writing/mod.rs": "481abbb11fefeb7363820ceeac40534abadb748a1889773a41a5a96102f6d66e",
       "document-engine/src/writing/opc.rs": "f41e9a33d5e3db0e464bf2a52246c501fda8175c1df4af823116a04e3a28c207",
-      "document-engine/src/writing/package.rs": "bdd1fe7d307dd52d809d70921e31330cde5d5fd10ea30f6cc40864b858f7be18",
-      "document-engine/src/writing/pdf/create.rs": "19ce30621b1ba84a70d0ec6849381797666fa7ed0588fe982bc2fc8d78ada11b",
+      "document-engine/src/writing/package.rs": "0f93ab6f334e3e1d498b4963e13b5028419573eadaceb946280ab1e27149dcad",
+      "document-engine/src/writing/pdf/create.rs": "48bad9b2f6e8930809e6cc8c7cf1a11060b3e4cc576729470a8ae3010bc8f039",
       "document-engine/src/writing/pdf/draw.rs": "1c3d4ab9a3f293d979cd8649b217054f0374d3e9ba4bc816e0066238ee9e5825",
       "document-engine/src/writing/pdf/font.rs": "3cf263265ac4128724921c8328267578990649d995f12f010e2315e403dcef73",
-      "document-engine/src/writing/pdf/form.rs": "ba979454192941fb3015d4079ffe73f605852a87a21958b19b5398403ba9e6b2",
-      "document-engine/src/writing/pdf/graph.rs": "6719408e7fa07d60804d8ffe482524c7a2d21a1ae4edeec1bd91734715775eb0",
+      "document-engine/src/writing/pdf/form.rs": "dfd76a24f32df87b09da1c94fe84b73e46521b4cd85a735659834da8fa6254e8",
+      "document-engine/src/writing/pdf/graph.rs": "81004bf60460686f78b2eacb7d08186451082df2ca0ab38864ba2bdcb53b5178",
       "document-engine/src/writing/pdf/lzw.rs": "870aa0946b782b33872d15e7c71d846d20a3c54c54e3157283474880185c307f",
-      "document-engine/src/writing/pdf/mod.rs": "4af6b602fbd431029ac9bd77d0eca9e1cfc0b1cee795df9d27852c09690e7c6c",
-      "document-engine/src/writing/pdf/page.rs": "c4e2ead8053272e0dc8c4f05860f1e006f37dca77a2fa0a13862c3feb502bc0f",
+      "document-engine/src/writing/pdf/mod.rs": "bba959d707358a967a83910019ba141ddc572ceed6e98ced3034daad2c09f5e0",
+      "document-engine/src/writing/pdf/page.rs": "da87e5a1384610caeff0d918bf8001776fe5350f87ffa7c8a22c894e88c5b39a",
       "document-engine/src/writing/pdf/picture.rs": "3248b56e2c80460240c90ced7e09c41b534130de1bccd766b12673805c88565d",
       "document-engine/src/writing/pdf/scan.rs": "f7b72ce49230ac835a81455324fc6b71079b1888b5304fa9143723932fdae062",
       "document-engine/src/writing/pdf/serialise.rs": "d0949ba8a145bdb6ee04adc2b75f407a307e9b33b9666cacfe14791bbc5d89c1",
       "document-engine/src/writing/pdf/text.rs": "f5339178c6f47255f6725fbfee6a561660d6c071efa745488261c36f82e9dbeb",
       "document-engine/src/writing/pptx/create/complete.rs": "f38af1a6d7c7e935a8ef4a2cc42c84edbf6beebe6bc8835a72ade358f2ce554a",
-      "document-engine/src/writing/pptx/create/mod.rs": "31e5b5776ad05782bef234f5f5ffb793c5208b4a56b4fc2b186a3bb9716a01f7",
-      "document-engine/src/writing/pptx/create/parts.rs": "0849f343a0efdfedf9aae4f044602c482dfff08f1aca2179a875a6394a2bcc81",
-      "document-engine/src/writing/pptx/create/shapes.rs": "140eade9a2e3236c2394d32a5d2c74495a866727014f877c1373e7390863811b",
+      "document-engine/src/writing/pptx/create/mod.rs": "aa9cee3f14d37422370ab32180742db4aab81679467c935a822675f6b1a641e5",
+      "document-engine/src/writing/pptx/create/parts.rs": "217d817fcbc36421fffedb8f7a60c0830381eafa07c0347662560a41f2390b1c",
+      "document-engine/src/writing/pptx/create/shapes.rs": "249da449b913db2687a4b93206cbc7866e9805a2fc6e629161f9ee1a08450d25",
       "document-engine/src/writing/pptx/create/text.rs": "4236a3fb8eec16948ad194ffc0220f08aeedcd80de2b03a735d600e839755ec7",
       "document-engine/src/writing/pptx/draw.rs": "fb3e1b1ff2f6849a526c867b69a9a383550ff3ba9fc8198fcace54da8a71bebf",
       "document-engine/src/writing/pptx/layout.rs": "2b3a50247689c40ada3e80fa7848cb37ee0a78319976be06b12943862fae2c33",
-      "document-engine/src/writing/pptx/mod.rs": "d2f0c8ef439ec0cdc7dbc3bc243601de68cca64ae6cd051b87de909ea82b9884",
+      "document-engine/src/writing/pptx/mod.rs": "e0c6dc309e8d20396e34557d1089520f2149531fa60b4249738764a11185fb88",
       "document-engine/src/writing/pptx/text.rs": "e2f218439555065a6bdbde37297e23b340d0f9498f0750262cc4069336106b6d",
       "document-engine/src/writing/text.rs": "5af9406507eea9c44bfda6d71f3247b9e0786f7d795ae39da788bc2c0993fa67",
-      "document-engine/src/writing/xlsx/create.rs": "c94c3d8936f12bbeab6df5fcfb1c337f9c9b8c56fac31b69c1d4111c193bdae1",
-      "document-engine/src/writing/xlsx/mod.rs": "e844538d4ece0cdcbdea778f3d7debec79bd569b5a08700d44d15ee814e352f1",
+      "document-engine/src/writing/xlsx/create.rs": "b7369f6b1c9972350fc5d9d69d36a6a8e275bef8e2ad23ab6f6e4cf43607e2db",
+      "document-engine/src/writing/xlsx/mod.rs": "27faf9a065c1956db5ea8e2d669b2390a93725135ba6508b357cd90280f41eb7",
       "document-engine/src/writing/xlsx/refresh.rs": "fe672b51a5d5bbd035fd6a39ae2316e260f6c4a4cd2c4fc7c12e3000a94dbef1",
       "document-engine/src/writing/xlsx/sheets.rs": "26c2572cc7f5716c8d5b52b44f333d8d305d724ae53e05fe8d3c3f6c50cefb68",
       "document-engine/src/writing/xlsx/shift.rs": "c604f386fb9a52e6dfa6c2639cab8d6151c82804934cb80b5240b3b4182214b6",
-      "document-engine/src/writing/xlsx/styles.rs": "e0ccba13835b3294b7c2616349d70d26183b0609dff4f3241d9f7590b692f7a7",
+      "document-engine/src/writing/xlsx/styles.rs": "30d4f50b7831867434c8955c63f01b2efc46e2aee64483fe95a3667f59ab9f01",
       "document-engine/src/writing/xml.rs": "7ffa9c13c8f58cf4657464998f32be49505c23c4cb5ba85c27550ffe40fdf160",
-      "document-engine/vocabulary.json": "d6d5b2b97b9ad6bb3aa8623dbfa6813bb0b27aa07b87fb44f35bae527ec23236",
+      "document-engine/vocabulary.json": "065848822f1f9e2b54c4609e0dd90ca8d2053e6082ef1c3451422de54d6e73b9",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "eaef74a727b9a256e7b421d60e462062a242279ffa26933da035207f9b3fb6e3",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -307227,10 +307243,15 @@
       "class": "usage",
       "reason": "format_paragraph needs at least one of align, style, indent_left, indent_right, indent_first_line, spacing_before, spacing_after, line_spacing or list"
     },
-    "docx/docx_edit/format_paragraph@numbering_root_unclosed": {
+    "docx/docx_edit/format_paragraph@numbering_root_missing": {
       "status": "refused",
       "class": "usage",
       "reason": "the document's numbering part cannot be written into: its <w:numbering> root is missing or never closed"
+    },
+    "docx/docx_edit/format_paragraph@numbering_root_unclosed": {
+      "status": "refused",
+      "class": "usage",
+      "reason": "the part word/numbering.xml is not readable XML: ill-formed document: start tag not closed: `</w:numbering>` not found before end of input"
     },
     "docx/docx_edit/format_paragraph@properties_unclosed": {
       "status": "refused",
@@ -346741,6 +346762,726 @@
                   }
                 ],
                 "name": "w:styles"
+              }
+            }
+          }
+        }
+      }
+    },
+    "docx/docx_edit/replace_text@unrelated_unsafe_part": {
+      "status": "produced",
+      "outputs": {
+        "edited.docx": {
+          "format": "docx",
+          "parts": {
+            "[Content_Types].xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns": "http://schemas.openxmlformats.org/package/2006/content-types"
+                },
+                "children": [
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+                      "PartName": "/word/document.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+                      "PartName": "/word/footer1.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+                      "PartName": "/word/footnotes.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+                      "PartName": "/word/header1.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
+                      "PartName": "/word/numbering.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml",
+                      "PartName": "/word/styles.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-package.relationships+xml",
+                      "Extension": "rels"
+                    },
+                    "name": "Default"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/xml",
+                      "Extension": "xml"
+                    },
+                    "name": "Default"
+                  }
+                ],
+                "name": "Types"
+              }
+            },
+            "_rels/.rels": {
+              "kind": "xml",
+              "tree": {
+                "children": [
+                  {
+                    "attrs": {
+                      "Target": "word/document.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+                    },
+                    "name": "Relationship"
+                  }
+                ],
+                "name": "Relationships"
+              }
+            },
+            "word/_rels/document.xml.rels": {
+              "kind": "xml",
+              "tree": {
+                "children": [
+                  {
+                    "attrs": {
+                      "Target": "word/footer1.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer"
+                    },
+                    "name": "Relationship"
+                  },
+                  {
+                    "attrs": {
+                      "Target": "word/footnotes.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes"
+                    },
+                    "name": "Relationship"
+                  },
+                  {
+                    "attrs": {
+                      "Target": "word/header1.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
+                    },
+                    "name": "Relationship"
+                  },
+                  {
+                    "attrs": {
+                      "Target": "word/numbering.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering"
+                    },
+                    "name": "Relationship"
+                  },
+                  {
+                    "attrs": {
+                      "Target": "word/styles.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"
+                    },
+                    "name": "Relationship"
+                  }
+                ],
+                "name": "Relationships"
+              }
+            },
+            "word/document.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "w:val": "Heading1"
+                                },
+                                "name": "w:pStyle"
+                              }
+                            ],
+                            "name": "w:pPr"
+                          },
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Alpha section one"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      },
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "children": [
+                                  {
+                                    "attrs": {
+                                      "w:val": "Strong"
+                                    },
+                                    "name": "w:rStyle"
+                                  }
+                                ],
+                                "name": "w:rPr"
+                              },
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Beta section two"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      },
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "children": [
+                                  {
+                                    "attrs": {
+                                      "w:val": "0"
+                                    },
+                                    "name": "w:ilvl"
+                                  },
+                                  {
+                                    "attrs": {
+                                      "w:val": "1"
+                                    },
+                                    "name": "w:numId"
+                                  }
+                                ],
+                                "name": "w:numPr"
+                              }
+                            ],
+                            "name": "w:pPr"
+                          },
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Gamma section three"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      },
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Delta section four"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          },
+                          {
+                            "children": [
+                              {
+                                "children": [
+                                  {
+                                    "attrs": {
+                                      "w:val": "FootnoteReference"
+                                    },
+                                    "name": "w:rStyle"
+                                  }
+                                ],
+                                "name": "w:rPr"
+                              },
+                              {
+                                "attrs": {
+                                  "w:id": "1"
+                                },
+                                "name": "w:footnoteReference"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      },
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/header|word/header1.xml)",
+                              "w:type": "default"
+                            },
+                            "name": "w:headerReference"
+                          },
+                          {
+                            "attrs": {
+                              "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer|word/footer1.xml)",
+                              "w:type": "default"
+                            },
+                            "name": "w:footerReference"
+                          },
+                          {
+                            "attrs": {
+                              "w:h": "16838",
+                              "w:w": "11906"
+                            },
+                            "name": "w:pgSz"
+                          },
+                          {
+                            "attrs": {
+                              "w:bottom": "1418",
+                              "w:footer": "709",
+                              "w:gutter": "0",
+                              "w:header": "709",
+                              "w:left": "1418",
+                              "w:right": "1418",
+                              "w:top": "1418"
+                            },
+                            "name": "w:pgMar"
+                          }
+                        ],
+                        "name": "w:sectPr"
+                      }
+                    ],
+                    "name": "w:body"
+                  }
+                ],
+                "name": "w:document"
+              }
+            },
+            "word/footer1.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "xml:space": "preserve"
+                            },
+                            "children": [
+                              {
+                                "text": "Footer text"
+                              }
+                            ],
+                            "name": "w:t"
+                          }
+                        ],
+                        "name": "w:r"
+                      }
+                    ],
+                    "name": "w:p"
+                  }
+                ],
+                "name": "w:ftr"
+              }
+            },
+            "word/footnotes.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                },
+                "children": [
+                  {
+                    "attrs": {
+                      "w:id": "-1",
+                      "w:type": "separator"
+                    },
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "name": "w:separator"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      }
+                    ],
+                    "name": "w:footnote"
+                  },
+                  {
+                    "attrs": {
+                      "w:id": "0",
+                      "w:type": "continuationSeparator"
+                    },
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "name": "w:continuationSeparator"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      }
+                    ],
+                    "name": "w:footnote"
+                  },
+                  {
+                    "attrs": {
+                      "w:id": "1"
+                    },
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Footnote one text"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      }
+                    ],
+                    "name": "w:footnote"
+                  }
+                ],
+                "name": "w:footnotes"
+              }
+            },
+            "word/header1.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "xml:space": "preserve"
+                            },
+                            "children": [
+                              {
+                                "text": "Header text"
+                              }
+                            ],
+                            "name": "w:t"
+                          }
+                        ],
+                        "name": "w:r"
+                      }
+                    ],
+                    "name": "w:p"
+                  }
+                ],
+                "name": "w:hdr"
+              }
+            },
+            "word/numbering.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                },
+                "children": [
+                  {
+                    "attrs": {
+                      "w:abstractNumId": "0"
+                    },
+                    "children": [
+                      {
+                        "attrs": {
+                          "w:ilvl": "0"
+                        },
+                        "children": [
+                          {
+                            "attrs": {
+                              "w:val": "1"
+                            },
+                            "name": "w:start"
+                          },
+                          {
+                            "attrs": {
+                              "w:val": "decimal"
+                            },
+                            "name": "w:numFmt"
+                          },
+                          {
+                            "attrs": {
+                              "w:val": "%1."
+                            },
+                            "name": "w:lvlText"
+                          },
+                          {
+                            "attrs": {
+                              "w:val": "left"
+                            },
+                            "name": "w:lvlJc"
+                          }
+                        ],
+                        "name": "w:lvl"
+                      }
+                    ],
+                    "name": "w:abstractNum"
+                  },
+                  {
+                    "attrs": {
+                      "w:numId": "1"
+                    },
+                    "children": [
+                      {
+                        "attrs": {
+                          "w:val": "0"
+                        },
+                        "name": "w:abstractNumId"
+                      }
+                    ],
+                    "name": "w:num"
+                  }
+                ],
+                "name": "w:numbering"
+              }
+            },
+            "word/styles.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "w:ascii": "Calibri",
+                                  "w:hAnsi": "Calibri"
+                                },
+                                "name": "w:rFonts"
+                              },
+                              {
+                                "attrs": {
+                                  "w:val": "22"
+                                },
+                                "name": "w:sz"
+                              }
+                            ],
+                            "name": "w:rPr"
+                          }
+                        ],
+                        "name": "w:rPrDefault"
+                      }
+                    ],
+                    "name": "w:docDefaults"
+                  },
+                  {
+                    "attrs": {
+                      "w:default": "1",
+                      "w:styleId": "Normal",
+                      "w:type": "paragraph"
+                    },
+                    "children": [
+                      {
+                        "attrs": {
+                          "w:val": "Normal"
+                        },
+                        "name": "w:name"
+                      }
+                    ],
+                    "name": "w:style"
+                  },
+                  {
+                    "attrs": {
+                      "w:styleId": "Heading1",
+                      "w:type": "paragraph"
+                    },
+                    "children": [
+                      {
+                        "attrs": {
+                          "w:val": "heading 1"
+                        },
+                        "name": "w:name"
+                      },
+                      {
+                        "attrs": {
+                          "w:val": "Normal"
+                        },
+                        "name": "w:basedOn"
+                      },
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "w:val": "0"
+                            },
+                            "name": "w:outlineLvl"
+                          }
+                        ],
+                        "name": "w:pPr"
+                      },
+                      {
+                        "children": [
+                          {
+                            "name": "w:b"
+                          },
+                          {
+                            "attrs": {
+                              "w:val": "32"
+                            },
+                            "name": "w:sz"
+                          }
+                        ],
+                        "name": "w:rPr"
+                      }
+                    ],
+                    "name": "w:style"
+                  },
+                  {
+                    "attrs": {
+                      "w:styleId": "Strong",
+                      "w:type": "character"
+                    },
+                    "children": [
+                      {
+                        "attrs": {
+                          "w:val": "Strong"
+                        },
+                        "name": "w:name"
+                      },
+                      {
+                        "children": [
+                          {
+                            "name": "w:b"
+                          }
+                        ],
+                        "name": "w:rPr"
+                      }
+                    ],
+                    "name": "w:style"
+                  },
+                  {
+                    "attrs": {
+                      "w:styleId": "FootnoteReference",
+                      "w:type": "character"
+                    },
+                    "children": [
+                      {
+                        "attrs": {
+                          "w:val": "footnote reference"
+                        },
+                        "name": "w:name"
+                      },
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "w:val": "superscript"
+                            },
+                            "name": "w:vertAlign"
+                          }
+                        ],
+                        "name": "w:rPr"
+                      }
+                    ],
+                    "name": "w:style"
+                  }
+                ],
+                "name": "w:styles"
+              }
+            },
+            "word/theme/theme1.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:w": "urn:other"
+                },
+                "children": [
+                  {
+                    "name": "w:x"
+                  }
+                ],
+                "name": "w:theme"
               }
             }
           }
@@ -936750,15 +937491,16 @@
       "document": "broken-parts.xlsx",
       "reading": {
         "outcome": "text",
-        "text": "Sheet \"Data\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadRels\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadComments\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadThread\":\n  A1: 1 (stored number, format not shown)",
+        "text": "Sheet \"Data\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadRels\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadComments\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadThread\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadRelsPage\":\n  A1: 1 (stored number, format not shown)",
         "images": [],
         "notes": [
           "the part xl/_rels/workbook.xml.rels is cut short, so what it states after that point is not read",
           "the workbook's cell formats could not be read, so values are shown as stored",
           "sheet \"Broken\" could not be read",
-          "sheet \"BadRels\": its relationships could not be read",
+          "the part xl/worksheets/_rels/sheet3.xml.rels is cut short, so what it states after that point is not read",
           "sheet \"BadComments\": its comments could not be read",
-          "sheet \"BadThread\": its threaded comments could not be read"
+          "sheet \"BadThread\": its threaded comments could not be read",
+          "sheet \"BadRelsPage\": its relationships could not be read"
         ],
         "unshown": [],
         "all_page_text_lost": false,

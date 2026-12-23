@@ -3447,6 +3447,7 @@ pub fn xlsx_broken_parts() -> Vec<u8> {
         r#"<sheet name="BadRels" sheetId="3" r:id="rId3"/>"#,
         r#"<sheet name="BadComments" sheetId="4" r:id="rId4"/>"#,
         r#"<sheet name="BadThread" sheetId="5" r:id="rId5"/>"#,
+        r#"<sheet name="BadRelsPage" sheetId="6" r:id="rId6"/>"#,
         r#"</sheets></workbook>"#,
     );
     // The workbook's own list is cut mid-tag, so the parts are read by their conventional names.
@@ -3461,6 +3462,7 @@ pub fn xlsx_broken_parts() -> Vec<u8> {
         ("/xl/worksheets/sheet3.xml", XLSX_WORKSHEET_TYPE),
         ("/xl/worksheets/sheet4.xml", XLSX_WORKSHEET_TYPE),
         ("/xl/worksheets/sheet5.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet6.xml", XLSX_WORKSHEET_TYPE),
         ("/xl/comments1.xml", XLSX_COMMENTS_TYPE),
         (
             "/xl/threadedComments/threadedComment1.xml",
@@ -3502,6 +3504,8 @@ pub fn xlsx_broken_parts() -> Vec<u8> {
                 threaded_rels.as_bytes(),
             ),
             ("xl/worksheets/sheet5.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet6.xml.rels", error_page.as_slice()),
+            ("xl/worksheets/sheet6.xml", sheet.as_bytes()),
             ("xl/comments1.xml", error_page),
             ("xl/threadedComments/threadedComment1.xml", error_page),
             ("xl/styles.xml", error_page),
@@ -16622,6 +16626,29 @@ pub fn docx_numbering_root_unclosed() -> Vec<u8> {
     )
 }
 
+/// A Word document whose numbering part is well-formed XML but carries no `<w:numbering>` root.
+#[must_use]
+pub fn docx_numbering_root_missing() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Gamma list target</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+    );
+    let numbering = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:other xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#,
+    );
+    let rels = docx_rels(&[("rId1", "numbering", "numbering.xml")]);
+    let content_types = docx_content_types(&[], &[("/word/numbering.xml", DOCX_NUMBERING_TYPE)]);
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &rels,
+        &content_types,
+        &[("word/numbering.xml", numbering.as_bytes())],
+    )
+}
+
 /// A Word document whose only word is wider than the narrow column its indents leave: the renderer
 /// clips it at the column's edge while the line keeps the word, and reports no loss.
 #[must_use]
@@ -17007,6 +17034,22 @@ pub fn docx_prefix_renamed() -> Vec<u8> {
     )
 }
 
+/// The same re-prefixed document with an MCE attribute whose value is a qualified name in the
+/// renamed prefix: the rewrite must follow the declaration it renames.
+#[must_use]
+pub fn docx_prefix_renamed_qname() -> Vec<u8> {
+    let body = PREFIX_BODY.replace("w:", "q:");
+    let document = format!(
+        "{DECLARATION}<q:document xmlns:q=\"{PREFIX_WORD_NS}\" xmlns:s=\"{PREFIX_REL_NS}\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" mc:ProcessContent=\"q:p\"><q:body>{body}</q:body></q:document>"
+    );
+    docx_package_of(
+        &document,
+        &docx_rels(&[]),
+        &docx_content_types(&[], &[]),
+        &[],
+    )
+}
+
 /// The same document spelled with the default namespace: no prefix at all, which is the case a
 /// prefix-stripping reader is most likely to miss.
 #[must_use]
@@ -17048,12 +17091,11 @@ pub fn docx_prefix_strict() -> Vec<u8> {
 /// `q:`, `b:`, `z:` or `s:` for these vocabularies.
 const RENAMED: [(&str, &str); 4] = [("w", "q"), ("a", "b"), ("p", "z"), ("r", "s")];
 
-/// `archive_bytes` with `map` applied to every part, by name: the one walk the fixtures take when
-/// they state a package differently while saying the same thing.
-fn map_parts(archive_bytes: Vec<u8>, mut map: impl FnMut(&str, Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+/// Every part of `archive_bytes`, in archive order.
+fn archive_parts(archive_bytes: Vec<u8>) -> Vec<(String, Vec<u8>)> {
     let mut archive =
         zip::ZipArchive::new(Cursor::new(archive_bytes)).expect("a package is a ZIP archive");
-    let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut parts = Vec::new();
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -17066,14 +17108,31 @@ fn map_parts(archive_bytes: Vec<u8>, mut map: impl FnMut(&str, Vec<u8>) -> Vec<u
         entry
             .read_to_end(&mut bytes)
             .expect("an entry the archive holds");
-        let mapped = map(&name, bytes);
-        parts.push((name, mapped));
+        parts.push((name, bytes));
     }
+    parts
+}
+
+/// `parts` packed into a package in the order given.
+fn pack_parts(parts: Vec<(String, Vec<u8>)>) -> Vec<u8> {
     let entries: Vec<(&str, &[u8])> = parts
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect();
     package(&entries)
+}
+
+/// `archive_bytes` with `map` applied to every part, by name: the one walk the fixtures take when
+/// they state a package differently while saying the same thing.
+fn map_parts(archive_bytes: Vec<u8>, mut map: impl FnMut(&str, Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    let parts = archive_parts(archive_bytes)
+        .into_iter()
+        .map(|(name, bytes)| {
+            let mapped = map(&name, bytes);
+            (name, mapped)
+        })
+        .collect();
+    pack_parts(parts)
 }
 
 /// `package` with every namespace it spells spelled by another prefix, in every element name,
@@ -17125,6 +17184,267 @@ fn cut_part_before_root(archive_bytes: Vec<u8>, name: &str) -> Vec<u8> {
             .find(|character: char| character.is_ascii_whitespace() || character == '>')
             .expect("the root's name ends");
         text.as_bytes()[..open + name_end].to_vec()
+    })
+}
+
+/// The package with `name` added as a part, replacing one of the same name.
+fn add_part(archive_bytes: Vec<u8>, name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut parts = archive_parts(archive_bytes);
+    if let Some((_, held)) = parts.iter_mut().find(|(part, _)| part == name) {
+        *held = bytes.to_vec();
+    } else {
+        parts.push((name.to_string(), bytes.to_vec()));
+    }
+    pack_parts(parts)
+}
+
+/// The package with `name` stored uncompressed and one byte of its payload flipped, so reading the
+/// entry fails its checksum and the reader answers an unreadable entry rather than its bytes.
+fn corrupt_part(archive_bytes: Vec<u8>, name: &str) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (part, bytes) in archive_parts(archive_bytes) {
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(if part == name {
+                zip::CompressionMethod::Stored
+            } else {
+                zip::CompressionMethod::Deflated
+            });
+        writer
+            .start_file(part, options)
+            .expect("a part name a ZIP writer accepts");
+        writer
+            .write_all(&bytes)
+            .expect("a part's bytes fit the archive");
+    }
+    let mut bytes = writer
+        .finish()
+        .expect("a ZIP writer closes the archive it built")
+        .into_inner();
+    let needle = name.as_bytes();
+    let mut offset = 0;
+    while let Some(found) = bytes[offset..]
+        .windows(4)
+        .position(|window| window == b"PK\x03\x04")
+    {
+        let header = offset + found;
+        let name_len = usize::from(u16::from_le_bytes([bytes[header + 26], bytes[header + 27]]));
+        let extra_len = usize::from(u16::from_le_bytes([bytes[header + 28], bytes[header + 29]]));
+        let name_at = header + 30;
+        if bytes.get(name_at..name_at + name_len) == Some(needle) {
+            let payload = name_at + name_len + extra_len;
+            bytes[payload] ^= 0xFF;
+            return bytes;
+        }
+        offset = header + 4;
+    }
+    panic!("the archive holds {name}");
+}
+
+/// A Word document whose unrelated theme part binds the conventional `w` prefix to a namespace the
+/// engine does not know: the edit that names only the body still runs.
+#[must_use]
+pub fn docx_unrelated_unsafe_part() -> Vec<u8> {
+    add_part(
+        docx_basic(),
+        "word/theme/theme1.xml",
+        br#"<w:theme xmlns:w="urn:other"><w:x/></w:theme>"#,
+    )
+}
+
+/// A deck whose comments part is cut inside its last tag, after the comment it states.
+#[must_use]
+pub fn pptx_comments_cut() -> Vec<u8> {
+    cut_part(pptx_comment_slide(), "ppt/comments/comment1.xml")
+}
+
+/// A deck whose comment-author registry entry cannot be read.
+#[must_use]
+pub fn pptx_authors_unreadable() -> Vec<u8> {
+    corrupt_part(pptx_comment_slide(), "ppt/commentAuthors.xml")
+}
+
+/// A deck whose diagram data part is cut inside its last tag, after the text it states.
+#[must_use]
+pub fn pptx_diagram_cut() -> Vec<u8> {
+    cut_part(pptx_diagram_record(), "ppt/diagrams/data1.xml")
+}
+
+/// A deck whose cached diagram drawing is cut inside its last tag.
+#[must_use]
+pub fn pptx_diagram_drawing_cut() -> Vec<u8> {
+    cut_part(pptx_diagram_record(), "ppt/diagrams/drawing1.xml")
+}
+
+/// A workbook whose legacy comments part is cut inside its last tag, after the comments it states.
+#[must_use]
+pub fn xlsx_comments_cut() -> Vec<u8> {
+    cut_part(xlsx_with_comments(), "xl/comments1.xml")
+}
+
+/// A workbook whose threaded-comments part is cut inside its last tag, after the comments it states.
+#[must_use]
+pub fn xlsx_threaded_comments_cut() -> Vec<u8> {
+    cut_part(
+        xlsx_with_comments(),
+        "xl/threadedComments/threadedComment1.xml",
+    )
+}
+
+/// A workbook whose person registry entry cannot be read.
+#[must_use]
+pub fn xlsx_persons_unreadable() -> Vec<u8> {
+    corrupt_part(xlsx_with_comments(), "xl/persons/person.xml")
+}
+
+/// A workbook whose styles part is cut inside its root start tag, before `<styleSheet>` opens.
+#[must_use]
+pub fn xlsx_styles_root_cut() -> Vec<u8> {
+    cut_part_before_root(xlsx_basic(), "xl/styles.xml")
+}
+
+/// A workbook whose shared-string table is cut inside its root start tag, before `<sst>` opens.
+#[must_use]
+pub fn xlsx_shared_strings_root_cut() -> Vec<u8> {
+    cut_part_before_root(xlsx_cut_strings(), "xl/sharedStrings.xml")
+}
+
+/// A Word document whose chart's relationship list is not readable XML: the census that counts the
+/// chart's companion parts names the list with its fault.
+#[must_use]
+pub fn docx_chart_rels_malformed() -> Vec<u8> {
+    add_part(
+        docx_with_chart(),
+        "word/charts/_rels/chart1.xml.rels",
+        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><!x</Relationships>"#,
+    )
+}
+
+/// A Word document whose body holds a bare `&` in its text: reading and rendering name the part
+/// with the fault, and an edit must refuse it too rather than write it back.
+#[must_use]
+pub fn docx_body_bare_amp() -> Vec<u8> {
+    let document = format!(
+        "{DECLARATION}<w:document {DOCX_NAMESPACES}><w:body><w:p><w:r><w:t>a & b</w:t></w:r></w:p></w:body></w:document>"
+    );
+    add_part(docx_basic(), "word/document.xml", document.as_bytes())
+}
+
+/// A Word document whose styles part is not well-formed XML.
+#[must_use]
+pub fn docx_malformed_styles() -> Vec<u8> {
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:style w:type="paragraph"></w:styles></w:style>"#,
+    );
+    add_part(docx_basic(), "word/styles.xml", styles.as_bytes())
+}
+
+/// A Word document whose header is not well-formed XML while its body is whole.
+#[must_use]
+pub fn docx_malformed_header() -> Vec<u8> {
+    map_parts(docx_header_kinds(), |part, bytes| {
+        if part != "word/header1.xml" {
+            return bytes;
+        }
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:p></w:hdr>"#,
+        )
+        .as_bytes()
+        .to_vec()
+    })
+}
+
+/// A Word document whose header binds the conventional `w` prefix to a namespace the engine does
+/// not know, while its body is conventional.
+#[must_use]
+pub fn docx_unsafe_header() -> Vec<u8> {
+    map_parts(docx_header_kinds(), |part, bytes| {
+        if part != "word/header1.xml" {
+            return bytes;
+        }
+        let text = String::from_utf8(bytes).expect("a part is markup");
+        text.replace(
+            r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#,
+            r#"xmlns:w="urn:other""#,
+        )
+        .into_bytes()
+    })
+}
+
+/// A workbook whose second worksheet is not well-formed XML while the first is whole.
+#[must_use]
+pub fn xlsx_malformed_second_sheet() -> Vec<u8> {
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData></worksheet></sheetData>"#,
+    );
+    add_part(xlsx_basic(), "xl/worksheets/sheet2.xml", sheet.as_bytes())
+}
+
+/// A workbook whose one worksheet lives under a name the conventional pattern does not match,
+/// named by the workbook's relationships, and is not well-formed XML.
+#[must_use]
+pub fn xlsx_malformed_other_worksheet() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="First" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/other.xml")]);
+    let types = xlsx_content_types(&[("/xl/worksheets/other.xml", XLSX_WORKSHEET_TYPE)]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData></worksheet></sheetData>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &rels,
+        &types,
+        &[("xl/worksheets/other.xml", sheet.as_bytes())],
+    )
+}
+
+/// A deck whose second slide is not well-formed XML while the first is whole.
+#[must_use]
+pub fn pptx_malformed_second_slide() -> Vec<u8> {
+    let slide = format!(
+        "{DECLARATION}<p:sld {PPTX_NAMESPACES}><p:cSld><p:spTree></p:cSld></p:spTree></p:sld>"
+    );
+    add_part(pptx_basic(), "ppt/slides/slide2.xml", slide.as_bytes())
+}
+
+/// A workbook whose styles part is not well-formed XML.
+#[must_use]
+pub fn xlsx_malformed_styles() -> Vec<u8> {
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<cellXfs></styleSheet></cellXfs>"#,
+    );
+    add_part(xlsx_basic(), "xl/styles.xml", styles.as_bytes())
+}
+
+/// A deck whose presentation part binds the conventional `p` prefix to a namespace the engine does
+/// not know, while its slides are conventional: an edit of a slide must not refuse the presentation
+/// part it only peeks at.
+#[must_use]
+pub fn pptx_unsafe_presentation() -> Vec<u8> {
+    map_parts(pptx_basic(), |part, bytes| {
+        if part != "ppt/presentation.xml" {
+            return bytes;
+        }
+        let text = String::from_utf8(bytes).expect("a part is markup");
+        text.replace(
+            r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main""#,
+            r#"xmlns:p="urn:other""#,
+        )
+        .into_bytes()
     })
 }
 
@@ -19214,6 +19534,64 @@ pub fn xlsx_fill_dot_shared() -> Vec<u8> {
         &content_types,
         &[
             ("xl/sharedStrings.xml", shared.as_bytes()),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose shared-string table is named by the workbook's relationships rather than the
+/// conventional part name, and is spelled with a non-conventional prefix.
+#[must_use]
+pub fn xlsx_fill_shared_named() -> Vec<u8> {
+    let shared = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1">"#,
+        r#"<x:si><x:t>{.}</x:t></x:si>"#,
+        r#"</x:sst>"#,
+    );
+    xlsx_shared_named(shared.as_bytes())
+}
+
+/// The same relationship-named shared-string table, not well-formed XML.
+#[must_use]
+pub fn xlsx_malformed_shared_named() -> Vec<u8> {
+    let shared = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<si></sst></si>"#,
+    );
+    xlsx_shared_named(shared.as_bytes())
+}
+
+/// A workbook whose shared-string table lives in `xl/strings.xml`, named by the workbook's
+/// relationships, holding `shared`.
+fn xlsx_shared_named(shared: &[u8]) -> Vec<u8> {
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="People" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "sharedStrings", "strings.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/strings.xml", XLSX_SHARED_TYPE),
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/strings.xml", shared),
             ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
         ],
     )

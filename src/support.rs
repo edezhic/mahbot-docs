@@ -328,14 +328,12 @@ pub(crate) fn scan_names<T>(
 
 /// Every open or empty element of `local` in `xml` in one of `namespaces`, in one pass, with what
 /// `collect` makes of it — the namespace-aware form of [`scan_names`], for a part a caller scans
-/// rather than walks. An element in another namespace, in no namespace, or under a prefix the part
-/// never binds is not that element, whatever its local name. `namespaces` names the namespaces the
-/// element may be in, by the engine's own name for each ([`crate::names`]) — more than one where the
-/// vocabulary spells one thing two ways (a chart reference is `c` or `cx`). `None` when the part
-/// cannot be read at all; a part cut short answers what it reached and names nothing, and a chunk
-/// that is not valid UTF-8 is left out with the values around it still answered and the answer's
-/// flag saying so — both are for a part whose own walk already names the loss,
-/// [`scan_names_in_checked`] for a scan that has a part to name.
+/// rather than walks. `namespaces` names the namespaces the element may be in, by the engine's own
+/// name for each ([`crate::names`]) — more than one where the vocabulary spells one thing two ways
+/// (a chart reference is `c` or `cx`). `None` when the part cannot be read at all; a part cut short
+/// answers what it reached and names nothing, and a chunk that is not valid UTF-8 is left out with
+/// the values around it still answered and the answer's flag saying so — both are for a part whose
+/// own walk already names the loss, [`scan_names_in_checked`] for a scan that has a part to name.
 pub(crate) fn scan_names_in<T>(
     xml: &[u8],
     namespaces: &[&str],
@@ -414,14 +412,14 @@ impl Ending {
 }
 
 /// One step of a walk: the next event, a chunk that is not valid UTF-8 and was skipped, the part
-/// stopped short, or a fault that stopped it — a cut and a fault carry the reader's fault text.
+/// stopped short, or a fault that stopped it — a fault carries the reader's fault text.
 pub(crate) enum Step<'b> {
     /// The next event of the part.
     Event(Event<'b>),
     /// The construct reached is not valid UTF-8 and was skipped: the walk goes on past it.
     LostChunk,
-    /// The part stops inside a construct, with the reader's fault text.
-    Cut(String),
+    /// The part stops inside a construct.
+    Cut,
     /// The reader found a fault that is no cut, with its text.
     Malformed(String),
 }
@@ -433,14 +431,14 @@ pub(crate) fn step<'b>(reader: &mut Reader<&[u8]>, buffer: &'b mut Vec<u8>) -> S
     match next_event(reader, buffer) {
         Ok(Some(event)) => Step::Event(event),
         Ok(None) => Step::LostChunk,
-        Err(error) if xml_cut_short(&error) => Step::Cut(fault_text(&error)),
+        Err(error) if xml_cut_short(&error) => Step::Cut,
         Err(error) => Step::Malformed(fault_text(&error)),
     }
 }
 
 /// One walk over `xml`'s events: the walk's [`Ending`] and the scopes it kept. `visit` sees every
-/// event but the end and answers whether to continue; a `false` ends the walk at once, closing the
-/// stopped event's own scope. A caller that stops early does not fold the returned scopes with
+/// event and answers whether to continue; a `false` ends the walk at once, closing the stopped
+/// element's own scope. A caller that stops early does not fold the returned scopes with
 /// [`Ending::finish`], which would count ancestors left open as a cut.
 pub(crate) fn events(
     xml: &[u8],
@@ -457,7 +455,7 @@ pub(crate) fn events(
                 ending.lost_chunk = true;
                 continue;
             }
-            Step::Cut(_) => {
+            Step::Cut => {
                 ending.cut = true;
                 break;
             }
@@ -467,21 +465,19 @@ pub(crate) fn events(
             }
         };
         if matches!(event, Event::Eof) {
+            let _ = scopes.advance(&event);
             break;
         }
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => {
-                ending.fault = Some(fault);
-                break;
-            }
-        };
-        let opens = matches!(event, Event::Start(_));
-        let keep_going = visit(&mut scopes, event);
-        if closes || (opens && !keep_going) {
-            scopes.close();
+        if let Err(fault) = scopes.advance(&event) {
+            ending.fault = Some(fault);
+            break;
         }
+        let closes = matches!(event, Event::Start(_) | Event::Empty(_) | Event::End(_));
+        let keep_going = visit(&mut scopes, event);
         if !keep_going {
+            if closes {
+                scopes.consumed();
+            }
             break;
         }
         buffer.clear();
@@ -713,6 +709,13 @@ pub(crate) fn fault_text(fault: impl std::fmt::Display) -> String {
     )
 }
 
+/// The fault a part whose bytes are not valid UTF-8 states, as the shared reader words it.
+pub(crate) fn utf8_fault(error: std::str::Utf8Error) -> String {
+    fault_text(quick_xml::Error::Encoding(
+        quick_xml::encoding::EncodingError::Utf8(error),
+    ))
+}
+
 /// The reason a walk that stopped on `fault` names its part with, when the part is malformed: a
 /// namespace declaration whose value cannot be unescaped leaves every name below it unknown. `None`
 /// for a part that is merely nested past the depth bound, which is named with [`too_deep_note`].
@@ -807,12 +810,17 @@ pub(crate) fn too_deep_note(part: &str) -> String {
 }
 
 /// `part` read as well-formed and complete XML, or the fault its bytes state: every end tag is
-/// checked against the start it closes, every element must close before the bytes end, and every
-/// namespace declaration can be unescaped — what tells a part an editor can rewrite from one it
-/// cannot, because a part that stops with an element still open would be written back unreadable,
-/// and one whose declaration cannot be unescaped states no name the engine could read.
+/// checked against the start it closes, every element must close before the bytes end, every
+/// comment is legal XML, and every namespace declaration can be unescaped — what tells a part an
+/// editor can rewrite from one it cannot, because a part that stops with an element still open
+/// would be written back unreadable, and one whose declaration cannot be unescaped states no name
+/// the engine could read.
 pub(crate) fn xml_well_formed(part: &[u8]) -> Result<(), String> {
+    if let Err(error) = std::str::from_utf8(part) {
+        return Err(utf8_fault(error));
+    }
     let mut reader = quick_xml::Reader::from_reader(part);
+    reader.config_mut().check_comments = true;
     let mut buffer = Vec::new();
     let mut root: Option<String> = None;
     let mut open = 0usize;
@@ -827,6 +835,13 @@ pub(crate) fn xml_well_formed(part: &[u8]) -> Result<(), String> {
             }
             Ok(Event::Empty(event)) => declarations_unescape(&event)?,
             Ok(Event::End(_)) => open = open.saturating_sub(1),
+            Ok(Event::Comment(comment)) => {
+                if comment.xml10_content().ends_with('-') {
+                    return Err(fault_text(quick_xml::Error::IllFormed(
+                        quick_xml::errors::IllFormedError::DoubleHyphenInComment,
+                    )));
+                }
+            }
             // quick-xml reports a part cut at an element boundary as a document that simply ends,
             // so only the count of open elements can tell a half-written part from a finished one.
             Ok(Event::Eof) => {
@@ -900,14 +915,16 @@ pub(crate) fn cut_short(stopped: bool, scopes: &crate::names::Scopes, lost_chunk
 /// This is the one place the two halves' answers are stated together, because it is the one
 /// difference between them. A part cut short *states* everything up to the cut, so a reader — the
 /// reading and the page view alike — delivers what the part states and names the loss with the part,
-/// as it names a page whose text it could not read. The parts this statement settles are the Word
-/// body, a slide, a worksheet, the workbook part and a relationship list. A part cut before the
-/// element it is read for states nothing, and the two halves answer that shape alike too: a worksheet
-/// is delivered with no cell, a relationship list with no entry and a slide with no text of its own,
-/// each naming the cut with the part; a body has no page, so the reading delivers what the document's
-/// other parts state and the page view refuses the document, both naming the cut with the part; and
-/// the workbook part is declined whole, because every sheet comes from the element that never
-/// opened — the reading answers a file it could not read and the page view refuses it.
+/// as it names a page whose text it could not read. The parts this statement settles are every part
+/// either half walks: the Word body, a slide, a worksheet, the workbook part, a relationship list, a
+/// comment or author registry, a styles or shared-string table, a diagram or chart part and a
+/// slide's notes. A part cut before the element it is read for states nothing, and the two halves
+/// answer that shape alike too: a worksheet is delivered with no cell, a relationship list with no
+/// entry and a slide with no text of its own, each naming the cut with the part; a body has no page,
+/// so the reading delivers what the document's other parts state and the page view refuses the
+/// document, both naming the cut with the part; and the workbook part is declined whole, because
+/// every sheet comes from the element that never opened — the reading and the page view both decline
+/// it and both name the cut with the part.
 ///
 /// A writer must produce a file a reader can open, so it refuses a part it would write back
 /// unreadable, naming the part and the fault ([`xml_well_formed`]), and refuses only where it
@@ -1275,6 +1292,14 @@ pub(crate) mod test {
     #[test]
     fn a_fault_is_one_line_with_no_control_character() {
         assert_eq!(fault_text("a\nb\u{1b}[31m"), "a\\nb_[31m");
+    }
+
+    #[test]
+    fn stopping_on_an_empty_element_closes_its_scope() {
+        let (_, scopes) = super::events(br#"<a xmlns="urn:x"/>"#, |_, event| {
+            !matches!(event, quick_xml::events::Event::Empty(_))
+        });
+        assert!(!scopes.still_open());
     }
 
     /// A part's name is folded where its sentence is built, so a name a document states cannot write

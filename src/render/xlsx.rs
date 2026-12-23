@@ -92,9 +92,9 @@
 //!   and the answer's notes say so: a page with no printable area draws nothing of the sheet.
 //!
 //! The bounds it enforces are the vocabulary's: the pages one call may produce, the largest page a
-//! document may state, and the things one page may hold ([`Page::push`]). A name is recognised by
-//! the namespace the part binds and its local name together ([`crate::names`]), so a foreign
-//! element in a sheet, a style or a drawing is carried rather than drawn.
+//! document may state, and the things one page may hold ([`Page::push`]). Names are resolved by
+//! [`crate::names`], so a foreign element in a sheet, a style or a drawing is carried rather than
+//! drawn.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -301,16 +301,18 @@ fn book(package: &Package<'_>) -> Option<Book> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
+    let mut lost_chunk = false;
     loop {
         let event = match step(&mut reader, &mut buffer) {
             Step::Event(event) => event,
             Step::LostChunk => {
+                lost_chunk = true;
                 package.reach(WORKBOOK_PART, super::PartBound::LostChunk);
                 continue;
             }
             // A part cut inside a tag is a cut, not a malformed part: the sheets read before it
             // stand, and the cut is named with the part.
-            Step::Cut(_) => {
+            Step::Cut => {
                 package.reach(WORKBOOK_PART, super::PartBound::CutShort);
                 break;
             }
@@ -319,15 +321,12 @@ fn book(package: &Package<'_>) -> Option<Book> {
                 return None;
             }
         };
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => {
-                // The part reached a bound: the walk stops there, and the part is named with the
-                // bound it reached rather than passed off as a workbook that states no more sheets.
-                package.faulted(WORKBOOK_PART, &fault);
-                break;
-            }
-        };
+        if let Err(fault) = scopes.advance(&event) {
+            // The part reached a bound: the walk stops there, and the part is named with the
+            // bound it reached rather than passed off as a workbook that states no more sheets.
+            package.faulted(WORKBOOK_PART, &fault);
+            break;
+        }
         match &event {
             Event::Start(element) | Event::Empty(element)
                 if stated(&scopes, element.name().as_ref(), "spreadsheetml") =>
@@ -379,11 +378,8 @@ fn book(package: &Package<'_>) -> Option<Book> {
             }
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
         if matches!(event, Event::Eof) {
-            if scopes.still_open() {
+            if crate::support::cut_short(false, &scopes, lost_chunk) {
                 package.reach(WORKBOOK_PART, super::PartBound::CutShort);
             }
             break;
@@ -596,74 +592,80 @@ fn sheet_part(
 /// # Errors
 ///
 /// The part is not readable XML, with the fault the reader found — the caller names the part. A part
-/// cut short after its `<sst>` element is a cut rather than a malformed part: the walk ends there,
-/// answers the strings it read and says it stopped, so the caller names the cut with the part. One
-/// cut before that element states no string and answers whole: it is drawn as a part holding no
-/// table, which is what it states. The answer's second and third values are the losses the part's
-/// own walk met — a cut, and a chunk that is not valid UTF-8 — for the caller to record against the
-/// part.
+/// cut short — after its `<sst>` element or before it — answers the strings it read and says it
+/// stopped, so the caller names the cut with the part. The answer's second and third values are the
+/// losses the part's own walk met — a cut, and a chunk that is not valid UTF-8 — for the caller to
+/// record against the part.
 fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool, bool), super::PartBound> {
     let mut strings = Vec::new();
     let mut current = String::new();
     let mut phonetic = 0usize;
     let mut in_text = false;
+    let mut stopped = false;
     let mut lost_chunk = false;
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
         match step(&mut reader, &mut buffer) {
-            Step::Event(Event::Start(event)) => {
-                if let Err(fault) = scopes.open(&event) {
+            Step::Event(event) => {
+                if let Err(fault) = scopes.advance(&event) {
                     return Err(super::PartBound::of(&fault));
                 }
-                if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
-                    match event.local_name().as_ref() {
-                        "si" => current.clear(),
-                        "rPh" => phonetic += 1,
-                        "t" => in_text = true,
-                        _ => {}
+                match &event {
+                    Event::Start(event) => {
+                        if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                            match event.local_name().as_ref() {
+                                "si" => current.clear(),
+                                "rPh" => phonetic += 1,
+                                "t" => in_text = true,
+                                _ => {}
+                            }
+                        }
                     }
-                }
-            }
-            Step::Event(Event::Text(event)) if in_text && phonetic == 0 => {
-                current.push_str(&event.xml10_content());
-            }
-            Step::Event(Event::GeneralRef(event)) if in_text && phonetic == 0 => {
-                append_entity(&mut current, &event);
-            }
-            Step::Event(Event::End(event)) => {
-                if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
-                    match event.local_name().as_ref() {
-                        "t" => in_text = false,
-                        "rPh" => phonetic = phonetic.saturating_sub(1),
-                        "si" => strings.push(std::mem::take(&mut current)),
-                        _ => {}
+                    Event::Text(event) if in_text && phonetic == 0 => {
+                        current.push_str(&event.xml10_content());
                     }
+                    Event::GeneralRef(event) if in_text && phonetic == 0 => {
+                        append_entity(&mut current, event);
+                    }
+                    Event::End(event) => {
+                        if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                            match event.local_name().as_ref() {
+                                "t" => in_text = false,
+                                "rPh" => phonetic = phonetic.saturating_sub(1),
+                                "si" => strings.push(std::mem::take(&mut current)),
+                                _ => {}
+                            }
+                        }
+                    }
+                    // A self-closed `<si/>` is still a string: it must hold its index rather than
+                    // shift every later one.
+                    Event::Empty(event) => {
+                        if stated(&scopes, event.name().as_ref(), "spreadsheetml")
+                            && event.local_name().as_ref() == "si"
+                        {
+                            strings.push(std::mem::take(&mut current));
+                        }
+                    }
+                    Event::Eof => break,
+                    _ => {}
                 }
-                scopes.close();
             }
-            // A self-closed `<si/>` is still a string: it must hold its index rather than shift
-            // every later one.
-            Step::Event(Event::Empty(event)) => {
-                if let Err(fault) = scopes.open(&event) {
-                    return Err(super::PartBound::of(&fault));
-                }
-                if stated(&scopes, event.name().as_ref(), "spreadsheetml")
-                    && event.local_name().as_ref() == "si"
-                {
-                    strings.push(std::mem::take(&mut current));
-                }
-                scopes.close();
+            Step::Cut => {
+                stopped = true;
+                break;
             }
-            Step::Event(Event::Eof) | Step::Cut(_) => break,
-            Step::Event(_) => {}
             Step::LostChunk => lost_chunk = true,
             Step::Malformed(reason) => return Err(super::PartBound::Malformed(reason)),
         }
         buffer.clear();
     }
-    Ok((strings, scopes.still_open(), lost_chunk))
+    Ok((
+        strings,
+        crate::support::cut_short(stopped, &scopes, lost_chunk),
+        lost_chunk,
+    ))
 }
 
 // ── the styles ────────────────────────────────────────────────────────────────────────────────
@@ -1020,8 +1022,7 @@ struct StyleWalk {
     declares_formats: bool,
     /// Whether the walk found a `<styleSheet>` element.
     kind_seen: bool,
-    /// The prefixes in scope, so an element is read by the namespace the part binds and its local
-    /// name together.
+    /// The prefixes in scope.
     scopes: Scopes,
 }
 
@@ -1063,33 +1064,35 @@ impl StyleWalk {
         };
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
+        let mut stopped = false;
         let mut lost_chunk = false;
         loop {
-            match step(&mut reader, &mut buffer) {
-                Step::Event(Event::Start(event)) => {
-                    if let Err(fault) = walk.scopes.open(&event) {
-                        return Err(super::PartBound::of(&fault));
-                    }
-                    walk.start(&event, false);
+            let event = match step(&mut reader, &mut buffer) {
+                Step::Event(event) => event,
+                Step::LostChunk => {
+                    lost_chunk = true;
+                    buffer.clear();
+                    continue;
                 }
-                Step::Event(Event::Empty(event)) => {
-                    if let Err(fault) = walk.scopes.open(&event) {
-                        return Err(super::PartBound::of(&fault));
-                    }
-                    walk.start(&event, true);
-                    walk.scopes.close();
+                Step::Cut => {
+                    stopped = true;
+                    break;
                 }
-                Step::Event(Event::End(event)) => {
-                    walk.end(&event);
-                    walk.scopes.close();
-                }
-                Step::Event(Event::Eof) | Step::Cut(_) => break,
-                Step::Event(_) => {}
-                Step::LostChunk => lost_chunk = true,
                 Step::Malformed(reason) => return Err(super::PartBound::Malformed(reason)),
+            };
+            if let Err(fault) = walk.scopes.advance(&event) {
+                return Err(super::PartBound::of(&fault));
+            }
+            match event {
+                Event::Start(event) => walk.start(&event, false),
+                Event::Empty(event) => walk.start(&event, true),
+                Event::End(event) => walk.end(&event),
+                Event::Eof => break,
+                _ => {}
             }
             buffer.clear();
         }
+        let cut = crate::support::cut_short(stopped, &walk.scopes, lost_chunk);
         // A stylesheet declaring a format but no cell format to name it from loses its formats, as
         // the reading treats it: no cell takes a face or number format from it.
         let blank = xml
@@ -1104,7 +1107,7 @@ impl StyleWalk {
                     lost: true,
                     ..Styles::default()
                 },
-                walk.scopes.still_open(),
+                cut,
                 lost_chunk,
             ));
         }
@@ -1130,7 +1133,7 @@ impl StyleWalk {
                 };
             }
         }
-        Ok((walk.styles, walk.scopes.still_open(), lost_chunk))
+        Ok((walk.styles, cut, lost_chunk))
     }
 
     /// Whether the walk is inside a `<fonts>` or a `<dxf>`'s `<font>`.
@@ -2391,13 +2394,35 @@ fn worksheet(
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
+    let mut lost_chunk = false;
     loop {
-        match step(&mut reader, &mut buffer) {
-            Step::Event(Event::Start(event)) => {
-                if let Err(fault) = scopes.open(&event) {
-                    package.faulted(target, &fault);
-                    break;
-                }
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
+                lost_chunk = true;
+                package.reach(target, super::PartBound::LostChunk);
+                buffer.clear();
+                continue;
+            }
+            // A part cut inside a tag is a cut, not a malformed part: the rows read before it
+            // stand, and the cut is named with the part.
+            Step::Cut => {
+                package.reach(target, super::PartBound::CutShort);
+                break;
+            }
+            Step::Malformed(reason) => {
+                // The part is present but not readable XML: the fault the reader found is recorded,
+                // so the report names the part instead of the walk stopping in silence.
+                package.malformed(target, reason);
+                break;
+            }
+        };
+        if let Err(fault) = scopes.advance(&event) {
+            package.faulted(target, &fault);
+            break;
+        }
+        match event {
+            Event::Start(event) => {
                 if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     let _ = sparkline_walk.start(&scopes, &event, false);
                     buffer.clear();
@@ -2503,11 +2528,7 @@ fn worksheet(
                     _ => {}
                 }
             }
-            Step::Event(Event::Empty(event)) => {
-                if let Err(fault) = scopes.open(&event) {
-                    package.faulted(target, &fault);
-                    break;
-                }
+            Event::Empty(event) => {
                 if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     settings.read(&event, &scopes);
                     if in_header_footer
@@ -2602,9 +2623,8 @@ fn worksheet(
                 } else {
                     let _ = sparkline_walk.start(&scopes, &event, true);
                 }
-                scopes.close();
             }
-            Step::Event(Event::Text(event)) => {
+            Event::Text(event) => {
                 let chunk = event.xml10_content();
                 if header_slot.is_some() {
                     header_text.push_str(&chunk);
@@ -2619,12 +2639,12 @@ fn worksheet(
                     cell.inline.push_str(&chunk);
                 }
             }
-            Step::Event(Event::CData(event)) => {
+            Event::CData(event) => {
                 if header_slot.is_some() {
                     header_text.push_str(&event.xml10_content());
                 }
             }
-            Step::Event(Event::GeneralRef(event)) => {
+            Event::GeneralRef(event) => {
                 if header_slot.is_some() {
                     append_entity(&mut header_text, &event);
                 } else if sparkline_walk.capture.is_some() {
@@ -2637,10 +2657,9 @@ fn worksheet(
                     }
                 }
             }
-            Step::Event(Event::End(event)) => {
+            Event::End(event) => {
                 if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     sparkline_walk.end(event.local_name().as_ref());
-                    scopes.close();
                     buffer.clear();
                     continue;
                 }
@@ -2755,28 +2774,14 @@ fn worksheet(
                     }
                     _ => {}
                 }
-                scopes.close();
             }
-            Step::Event(Event::Eof) => {
-                if scopes.still_open() {
+            Event::Eof => {
+                if crate::support::cut_short(false, &scopes, lost_chunk) {
                     package.reach(target, super::PartBound::CutShort);
                 }
                 break;
             }
-            Step::Event(_) => {}
-            Step::LostChunk => package.reach(target, super::PartBound::LostChunk),
-            // A part cut inside a tag is a cut, not a malformed part: the rows read before it
-            // stand, and the cut is named with the part.
-            Step::Cut(_) => {
-                package.reach(target, super::PartBound::CutShort);
-                break;
-            }
-            Step::Malformed(reason) => {
-                // The part is present but not readable XML: the fault the reader found is recorded,
-                // so the report names the part instead of the walk stopping in silence.
-                package.malformed(target, reason);
-                break;
-            }
+            _ => {}
         }
         buffer.clear();
     }
@@ -4276,34 +4281,29 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, (String, 
         let mut scopes = Scopes::new();
         let mut lost_chunk = false;
         loop {
-            match step(&mut reader, &mut buffer) {
-                Step::Event(Event::Start(event)) => {
-                    if let Err(fault) = scopes.open(&event) {
-                        package.faulted(target, &fault);
-                        break;
-                    }
+            let event = match step(&mut reader, &mut buffer) {
+                Step::Event(event) => event,
+                Step::Cut | Step::Malformed(_) => break,
+                Step::LostChunk => {
+                    lost_chunk = true;
+                    buffer.clear();
+                    continue;
+                }
+            };
+            if let Err(fault) = scopes.advance(&event) {
+                package.faulted(target, &fault);
+                break;
+            }
+            match event {
+                Event::Start(event) | Event::Empty(event) => {
                     if stated(&scopes, event.name().as_ref(), "spreadsheetml")
                         && event.local_name().as_ref() == "oleObject"
                     {
                         object_frame(&scopes, &event, &relationships, &mut objects);
                     }
                 }
-                Step::Event(Event::Empty(event)) => {
-                    if let Err(fault) = scopes.open(&event) {
-                        package.faulted(target, &fault);
-                        break;
-                    }
-                    if stated(&scopes, event.name().as_ref(), "spreadsheetml")
-                        && event.local_name().as_ref() == "oleObject"
-                    {
-                        object_frame(&scopes, &event, &relationships, &mut objects);
-                    }
-                    scopes.close();
-                }
-                Step::Event(Event::End(_)) => scopes.close(),
-                Step::Event(Event::Eof) | Step::Cut(_) | Step::Malformed(_) => break,
-                Step::LostChunk => lost_chunk = true,
-                Step::Event(_) => {}
+                Event::Eof => break,
+                _ => {}
             }
             buffer.clear();
         }
@@ -4603,74 +4603,73 @@ fn root_properties_ahead(xml: &[u8], scopes: &Scopes) -> Option<Node> {
     let mut skipped = 0_usize;
     loop {
         match step(&mut reader, &mut buffer) {
-            Step::Event(Event::Start(event)) => {
-                if skipped > 0 {
-                    skipped += 1;
-                } else {
-                    match scopes.open(&event) {
-                        Ok(()) => {
-                            elements += 1;
-                            if elements > vocabulary().render.part_elements_max {
-                                return None;
+            Step::Event(event) => {
+                let fault = scopes.advance(&event);
+                match &event {
+                    Event::Start(event) => {
+                        if skipped > 0 {
+                            skipped += 1;
+                        } else {
+                            match fault {
+                                Ok(()) => {
+                                    elements += 1;
+                                    if elements > vocabulary().render.part_elements_max {
+                                        return None;
+                                    }
+                                    let properties = depth == 1
+                                        && scopes.namespace(event.name().as_ref()) == Some("xdr")
+                                        && event.local_name().as_ref() == "spPr";
+                                    if properties {
+                                        let root = super::xml::element(&scopes, event);
+                                        return collect_ahead(
+                                            &mut reader,
+                                            &mut buffer,
+                                            &mut scopes,
+                                            vec![root],
+                                            &mut elements,
+                                        );
+                                    }
+                                    depth += 1;
+                                }
+                                Err(Fault::TooDeep) => skipped = 1,
+                                Err(Fault::Malformed(_)) => return None,
                             }
-                            let properties = depth == 1
-                                && scopes.namespace(event.name().as_ref()) == Some("xdr")
-                                && event.local_name().as_ref() == "spPr";
-                            if properties {
-                                let root = super::xml::element(&scopes, &event);
-                                return collect_ahead(
-                                    &mut reader,
-                                    &mut buffer,
-                                    &mut scopes,
-                                    vec![root],
-                                    &mut elements,
-                                );
-                            }
-                            depth += 1;
                         }
-                        Err(Fault::TooDeep) => skipped = 1,
-                        Err(Fault::Malformed(_)) => return None,
                     }
-                }
-            }
-            Step::Event(Event::Empty(event)) => {
-                if skipped == 0 {
-                    match scopes.open(&event) {
-                        Ok(()) => {
-                            elements += 1;
-                            if elements > vocabulary().render.part_elements_max {
-                                return None;
+                    Event::Empty(event) => {
+                        if skipped == 0 {
+                            match fault {
+                                Ok(()) => {
+                                    elements += 1;
+                                    if elements > vocabulary().render.part_elements_max {
+                                        return None;
+                                    }
+                                    let properties = depth == 1
+                                        && scopes.namespace(event.name().as_ref()) == Some("xdr")
+                                        && event.local_name().as_ref() == "spPr";
+                                    if properties {
+                                        return Some(super::xml::element(&scopes, event));
+                                    }
+                                }
+                                Err(Fault::TooDeep) => {}
+                                Err(Fault::Malformed(_)) => return None,
                             }
-                            let properties = depth == 1
-                                && scopes.namespace(event.name().as_ref()) == Some("xdr")
-                                && event.local_name().as_ref() == "spPr";
-                            if properties {
-                                return Some(super::xml::element(&scopes, &event));
-                            }
-                            scopes.close();
                         }
-                        Err(Fault::TooDeep) => scopes.close(),
-                        Err(Fault::Malformed(_)) => return None,
                     }
+                    Event::End(_) => {
+                        if skipped > 0 {
+                            skipped -= 1;
+                        } else if depth == 1 {
+                            return None;
+                        } else {
+                            depth -= 1;
+                        }
+                    }
+                    Event::Eof => return None,
+                    _ => {}
                 }
             }
-            Step::Event(Event::End(_)) => {
-                if skipped > 0 {
-                    skipped -= 1;
-                    if skipped == 0 {
-                        scopes.close();
-                    }
-                } else if depth == 1 {
-                    return None;
-                } else {
-                    depth -= 1;
-                    scopes.close();
-                }
-            }
-            Step::Event(Event::Eof) | Step::Cut(_) | Step::LostChunk | Step::Malformed(_) => {
-                return None;
-            }
-            Step::Event(_) => {}
+            Step::Cut | Step::LostChunk | Step::Malformed(_) => return None,
         }
         buffer.clear();
     }
@@ -4687,83 +4686,82 @@ fn collect_ahead(
     let mut skipped = 0_usize;
     loop {
         match step(reader, buffer) {
-            Step::Event(Event::Start(event)) => {
-                if skipped > 0 {
-                    skipped += 1;
-                } else {
-                    match scopes.open(&event) {
-                        Ok(()) => {
-                            *elements += 1;
-                            if *elements > vocabulary().render.part_elements_max {
-                                return None;
+            Step::Event(event) => {
+                let fault = scopes.advance(&event);
+                match &event {
+                    Event::Start(event) => {
+                        if skipped > 0 {
+                            skipped += 1;
+                        } else {
+                            match fault {
+                                Ok(()) => {
+                                    *elements += 1;
+                                    if *elements > vocabulary().render.part_elements_max {
+                                        return None;
+                                    }
+                                    stack.push(super::xml::element(scopes, event));
+                                }
+                                Err(Fault::TooDeep) => skipped = 1,
+                                Err(Fault::Malformed(_)) => return None,
                             }
-                            stack.push(super::xml::element(scopes, &event));
                         }
-                        Err(Fault::TooDeep) => skipped = 1,
-                        Err(Fault::Malformed(_)) => return None,
                     }
-                }
-            }
-            Step::Event(Event::Empty(event)) => {
-                if skipped == 0 {
-                    match scopes.open(&event) {
-                        Ok(()) => {
-                            *elements += 1;
-                            if *elements > vocabulary().render.part_elements_max {
-                                return None;
+                    Event::Empty(event) => {
+                        if skipped == 0 {
+                            match fault {
+                                Ok(()) => {
+                                    *elements += 1;
+                                    if *elements > vocabulary().render.part_elements_max {
+                                        return None;
+                                    }
+                                    let node = super::xml::element(scopes, event);
+                                    stack.last_mut()?.children.push(node);
+                                }
+                                Err(Fault::TooDeep) => {}
+                                Err(Fault::Malformed(_)) => return None,
                             }
-                            let node = super::xml::element(scopes, &event);
-                            scopes.close();
-                            stack.last_mut()?.children.push(node);
                         }
-                        Err(Fault::TooDeep) => scopes.close(),
-                        Err(Fault::Malformed(_)) => return None,
                     }
-                }
-            }
-            Step::Event(Event::Text(event)) => {
-                if skipped == 0
-                    && let Some(node) = stack.last_mut()
-                {
-                    node.text.push_str(&event.xml11_content());
-                }
-            }
-            Step::Event(Event::CData(event)) => {
-                if skipped == 0
-                    && let Some(node) = stack.last_mut()
-                {
-                    node.text.push_str(event.as_ref());
-                }
-            }
-            Step::Event(Event::GeneralRef(event)) => {
-                if skipped == 0
-                    && let (Some(node), Some(character)) =
-                        (stack.last_mut(), super::xml::entity(&event))
-                {
-                    let mut bytes = [0_u8; 4];
-                    node.text.push_str(character.encode_utf8(&mut bytes));
-                }
-            }
-            Step::Event(Event::End(_)) => {
-                if skipped > 0 {
-                    skipped -= 1;
-                    if skipped == 0 {
-                        scopes.close();
+                    Event::Text(event) => {
+                        if skipped == 0
+                            && let Some(node) = stack.last_mut()
+                        {
+                            node.text.push_str(&event.xml11_content());
+                        }
                     }
-                } else {
-                    let node = stack.pop()?;
-                    scopes.close();
-                    if let Some(parent) = stack.last_mut() {
-                        parent.children.push(node);
-                    } else {
-                        return Some(node);
+                    Event::CData(event) => {
+                        if skipped == 0
+                            && let Some(node) = stack.last_mut()
+                        {
+                            node.text.push_str(event.as_ref());
+                        }
                     }
+                    Event::GeneralRef(event) => {
+                        if skipped == 0
+                            && let (Some(node), Some(character)) =
+                                (stack.last_mut(), super::xml::entity(event))
+                        {
+                            let mut bytes = [0_u8; 4];
+                            node.text.push_str(character.encode_utf8(&mut bytes));
+                        }
+                    }
+                    Event::End(_) => {
+                        if skipped > 0 {
+                            skipped -= 1;
+                        } else {
+                            let node = stack.pop()?;
+                            if let Some(parent) = stack.last_mut() {
+                                parent.children.push(node);
+                            } else {
+                                return Some(node);
+                            }
+                        }
+                    }
+                    Event::Eof => return None,
+                    _ => {}
                 }
             }
-            Step::Event(Event::Eof) | Step::Cut(_) | Step::LostChunk | Step::Malformed(_) => {
-                return None;
-            }
-            Step::Event(_) => {}
+            Step::Cut | Step::LostChunk | Step::Malformed(_) => return None,
         }
         buffer.clear();
     }
@@ -4818,12 +4816,25 @@ fn anchors_within(
     let mut elements = 0_usize;
     let mut skipped = 0_usize;
     loop {
-        match step(&mut reader, &mut buffer) {
-            Step::Event(Event::Start(event)) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::Cut => break,
+            Step::LostChunk => {
+                bound = bound.or(Some(super::PartBound::LostChunk));
+                buffer.clear();
+                continue;
+            }
+            Step::Malformed(reason) => {
+                return (state.anchors, Some(super::PartBound::Malformed(reason)));
+            }
+        };
+        let fault = scopes.advance(&event);
+        match event {
+            Event::Start(event) => {
                 if skipped > 0 {
                     skipped += 1;
                 } else {
-                    match scopes.open(&event) {
+                    match fault {
                         Ok(()) => {
                             elements += 1;
                             if elements > elements_max {
@@ -4852,9 +4863,9 @@ fn anchors_within(
                     }
                 }
             }
-            Step::Event(Event::Empty(event)) => {
+            Event::Empty(event) => {
                 if skipped == 0 {
-                    match scopes.open(&event) {
+                    match fault {
                         Ok(()) => {
                             elements += 1;
                             if elements > elements_max {
@@ -4867,11 +4878,9 @@ fn anchors_within(
                                 &scopes, &event, package, rels, &context, faces, metrics,
                                 &mut alts, &mut state,
                             );
-                            scopes.close();
                         }
                         Err(Fault::TooDeep) => {
                             bound = bound.or(Some(super::PartBound::Depth));
-                            scopes.close();
                         }
                         Err(fault) => {
                             return (state.anchors, Some(super::PartBound::of(&fault)));
@@ -4879,7 +4888,7 @@ fn anchors_within(
                     }
                 }
             }
-            Step::Event(Event::Text(event)) => {
+            Event::Text(event) => {
                 if skipped == 0 {
                     stream_text(
                         &event.xml11_content(),
@@ -4889,12 +4898,12 @@ fn anchors_within(
                     );
                 }
             }
-            Step::Event(Event::CData(event)) => {
+            Event::CData(event) => {
                 if skipped == 0 {
                     stream_text(event.as_ref(), event.as_ref(), &alts, &mut state);
                 }
             }
-            Step::Event(Event::GeneralRef(event)) => {
+            Event::GeneralRef(event) => {
                 if skipped == 0
                     && let Some(character) = super::xml::entity(&event)
                 {
@@ -4903,53 +4912,43 @@ fn anchors_within(
                     stream_text(text, text, &alts, &mut state);
                 }
             }
-            Step::Event(Event::End(event)) => {
+            Event::End(event) => {
                 if skipped > 0 {
                     skipped -= 1;
-                    if skipped == 0 {
-                        scopes.close();
+                } else if end_anchor_element(
+                    &event, &mut alts, &mut state, &scopes, package, rels, metrics,
+                ) {
+                    if state.building.is_some() {
+                        stream_probe_close_wrapper(&mut state);
                     }
                 } else {
-                    if end_anchor_element(
-                        &event, &mut alts, &mut state, &scopes, package, rels, metrics,
-                    ) {
-                        if state.building.is_some() {
-                            stream_probe_close_wrapper(&mut state);
-                        }
-                    } else {
-                        for alt in &mut alts {
-                            if let Some(depth) = alt.phase.depth_mut() {
-                                *depth = depth.saturating_sub(1);
-                            }
-                        }
-                        let active = alt_active(&alts) && !in_still(&alts);
-                        let namespace = scopes.namespace(event.name().as_ref());
-                        if state.building.is_some() || active {
-                            stream_probe_end(
-                                namespace,
-                                event.local_name().as_ref(),
-                                &mut alts,
-                                &mut state,
-                                package,
-                                rels,
-                                &context,
-                                faces,
-                                metrics,
-                            );
-                        }
-                        if active {
-                            end_anchor_field(&event, namespace, &mut state);
+                    for alt in &mut alts {
+                        if let Some(depth) = alt.phase.depth_mut() {
+                            *depth = depth.saturating_sub(1);
                         }
                     }
-                    scopes.close();
+                    let active = alt_active(&alts) && !in_still(&alts);
+                    let namespace = scopes.namespace(event.name().as_ref());
+                    if state.building.is_some() || active {
+                        stream_probe_end(
+                            namespace,
+                            event.local_name().as_ref(),
+                            &mut alts,
+                            &mut state,
+                            package,
+                            rels,
+                            &context,
+                            faces,
+                            metrics,
+                        );
+                    }
+                    if active {
+                        end_anchor_field(&event, namespace, &mut state);
+                    }
                 }
             }
-            Step::Event(Event::Eof) | Step::Cut(_) => break,
-            Step::Event(_) => {}
-            Step::LostChunk => bound = bound.or(Some(super::PartBound::LostChunk)),
-            Step::Malformed(reason) => {
-                return (state.anchors, Some(super::PartBound::Malformed(reason)));
-            }
+            Event::Eof => break,
+            _ => {}
         }
         buffer.clear();
     }
@@ -6238,13 +6237,13 @@ impl SheetMetrics {
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
         let mut scopes = Scopes::new();
-        loop {
-            match step(&mut reader, &mut buffer) {
-                Step::Event(Event::Start(event)) => {
-                    if let Err(fault) = scopes.open(&event) {
-                        package.faulted(target, &fault);
-                        break;
-                    }
+        while let Step::Event(event) = step(&mut reader, &mut buffer) {
+            if let Err(fault) = scopes.advance(&event) {
+                package.faulted(target, &fault);
+                break;
+            }
+            match event {
+                Event::Start(event) | Event::Empty(event) => {
                     metrics.read_element(
                         &scopes,
                         &event,
@@ -6254,33 +6253,15 @@ impl SheetMetrics {
                         &mut row,
                     );
                 }
-                Step::Event(Event::Empty(event)) => {
-                    if let Err(fault) = scopes.open(&event) {
-                        package.faulted(target, &fault);
-                        break;
-                    }
-                    metrics.read_element(
-                        &scopes,
-                        &event,
-                        &mut settings,
-                        &mut in_columns,
-                        &mut data,
-                        &mut row,
-                    );
-                    scopes.close();
-                }
-                Step::Event(Event::End(event)) => {
+                Event::End(event) => {
                     if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
                         && event.local_name().as_ref() == "cols"
                     {
                         in_columns = false;
                     }
-                    scopes.close();
                 }
-                Step::Event(Event::Eof) | Step::Cut(_) | Step::LostChunk | Step::Malformed(_) => {
-                    break;
-                }
-                Step::Event(_) => {}
+                Event::Eof => break,
+                _ => {}
             }
             buffer.clear();
         }
@@ -7962,9 +7943,12 @@ pub(crate) fn render(
     // A workbook part that is not readable XML is named with its part and the fault the reader
     // found; one the package does not hold, or one that carries no workbook element, is refused as
     // a file that could not be read.
-    let workbook = book(&package).ok_or_else(|| match package.refused() {
-        Some((part, bound)) => bound.failure(&part),
-        None => super::refusal("render_unreadable"),
+    let workbook = book(&package).ok_or_else(|| match package.refused_for(WORKBOOK_PART) {
+        Some(bound) => bound.failure(WORKBOOK_PART),
+        None => match package.refused() {
+            Some((part, bound)) => bound.failure(&part),
+            None => super::refusal("render_unreadable"),
+        },
     })?;
     let relationships = package.relationships(WORKBOOK_PART);
     let mut laid = Laid::default();
@@ -8231,6 +8215,13 @@ pub(crate) fn render(
     if !complete {
         laid.unshown.push(super::finish::truncated_mark());
     }
+    // The media, diagram, chart and embedded-object parts the package holds and no page draws are
+    // counted from the parts themselves, as a reading of the same package counts them; an embedded
+    // object's own preview is the object where the census counts the object's own part, so the parts
+    // its frames name are skipped here.
+    for line in super::package::unopened(&package, XLSX_BASE, &accounted).drawn() {
+        laid.unshown.push(line);
+    }
     // An auxiliary part refused for reaching one of its bounds is named, not passed off as absent —
     // each one, as the reading half names each.
     let named: BTreeSet<String> = laid.unshown.iter().cloned().collect();
@@ -8240,13 +8231,6 @@ pub(crate) fn render(
             .into_iter()
             .filter(|line| !named.contains(line)),
     );
-    // The media, diagram, chart and embedded-object parts the package holds and no page draws are
-    // counted from the parts themselves, as a reading of the same package counts them; an embedded
-    // object's own preview is the object where the census counts the object's own part, so the parts
-    // its frames name are skipped here.
-    for line in super::package::unopened(&package, XLSX_BASE, &accounted).drawn() {
-        laid.unshown.push(line);
-    }
     laid.faces = Some(faces.clone());
     Ok(laid)
 }

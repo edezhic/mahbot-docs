@@ -420,45 +420,48 @@ fn tree(bytes: &[u8]) -> Result<Node, Failure> {
     let mut scopes = crate::names::Scopes::new();
     let max = crate::vocabulary::vocabulary().limits.xml_element_depth_max;
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(start)) => {
-                if stack.len() >= max || scopes.open(&start).is_err() {
+        let Ok(event) = reader.read_event_into(&mut buffer) else {
+            return Err(Failure::engine());
+        };
+        if scopes.advance(&event).is_err() {
+            return Err(Failure::engine());
+        }
+        match event {
+            Event::Start(start) => {
+                if stack.len() >= max {
                     return Err(Failure::engine());
                 }
                 stack.push(element(&scopes, &start));
             }
-            Ok(Event::Empty(start)) => {
-                if stack.len() >= max || scopes.open(&start).is_err() {
+            Event::Empty(start) => {
+                if stack.len() >= max {
                     return Err(Failure::engine());
                 }
                 let node = element(&scopes, &start);
-                scopes.close();
                 if let Some(parent) = stack.last_mut() {
                     parent.children.push(node);
                 }
             }
-            Ok(Event::End(_)) => {
+            Event::End(_) => {
                 if stack.len() > 1 {
-                    scopes.close();
                     let node = stack.pop().expect("a node to close");
                     if let Some(parent) = stack.last_mut() {
                         parent.children.push(node);
                     }
                 }
             }
-            Ok(Event::Text(text)) => {
+            Event::Text(text) => {
                 if let Some(node) = stack.last_mut() {
                     node.text.push_str(text.as_ref());
                 }
             }
-            Ok(Event::CData(text)) => {
+            Event::CData(text) => {
                 if let Some(node) = stack.last_mut() {
                     node.text.push_str(text.as_ref());
                 }
             }
-            Ok(Event::Eof) => break,
-            Ok(_) => {}
-            Err(_) => return Err(Failure::engine()),
+            Event::Eof => break,
+            _ => {}
         }
         buffer.clear();
     }

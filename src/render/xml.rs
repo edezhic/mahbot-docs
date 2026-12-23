@@ -16,10 +16,8 @@
 //! that is not valid UTF-8 answers what it states around the hole, which the arm names with the part
 //! too ([`crate::support::step`]).
 //!
-//! A name is stored in the spelling [`crate::names`] answers for it — that module states the rule
-//! once — so a part that spells a namespace with another prefix, or with the default declaration,
-//! builds the same tree as one that spells it conventionally, and a name the engine does not
-//! recognise is carried so it can never equal a conventional one.
+//! A name is stored in the spelling [`crate::names`] answers for it, so a name the engine does not
+//! recognise is carried and can never equal a conventional one.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -189,101 +187,98 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
     let mut clipped = Clipped::default();
     loop {
         match step(&mut reader, &mut buffer) {
-            Step::Event(Event::Start(start)) => {
-                if skipped > 0 {
-                    skipped += 1;
-                } else {
-                    match scopes.open(&start) {
-                        Ok(()) => {
-                            elements += 1;
-                            if elements > elements_max {
-                                return Err(TreeError::TooMany);
+            Step::Event(event) => {
+                let fault = scopes.advance(&event);
+                match &event {
+                    Event::Start(start) => {
+                        if skipped > 0 {
+                            skipped += 1;
+                        } else {
+                            match fault {
+                                Ok(()) => {
+                                    elements += 1;
+                                    if elements > elements_max {
+                                        return Err(TreeError::TooMany);
+                                    }
+                                    stack.push(element(&scopes, start));
+                                }
+                                // A part that nests past the bound is still a part whose shallow
+                                // content a page can show: what stands below the bound is walked
+                                // over rather than built, and the arm names the bound rather than
+                                // passing the document off as one it cannot read.
+                                Err(Fault::TooDeep) => {
+                                    clipped.depth = true;
+                                    skipped = 1;
+                                }
+                                Err(Fault::Malformed(reason)) => {
+                                    return Err(TreeError::Unreadable(reason));
+                                }
                             }
-                            stack.push(element(&scopes, &start));
-                        }
-                        // A part that nests past the bound is still a part whose shallow content a
-                        // page can show: what stands below the bound is walked over rather than
-                        // built, and the arm names the bound rather than passing the document off
-                        // as one it cannot read.
-                        Err(Fault::TooDeep) => {
-                            clipped.depth = true;
-                            skipped = 1;
-                        }
-                        Err(Fault::Malformed(reason)) => {
-                            return Err(TreeError::Unreadable(reason));
                         }
                     }
-                }
-            }
-            Step::Event(Event::Empty(start)) => {
-                if skipped == 0 {
-                    match scopes.open(&start) {
-                        Ok(()) => {
-                            elements += 1;
-                            if elements > elements_max {
-                                return Err(TreeError::TooMany);
+                    Event::Empty(start) => {
+                        if skipped == 0 {
+                            match fault {
+                                Ok(()) => {
+                                    elements += 1;
+                                    if elements > elements_max {
+                                        return Err(TreeError::TooMany);
+                                    }
+                                    let node = element(&scopes, start);
+                                    if let Some(parent) = stack.last_mut() {
+                                        parent.children.push(node);
+                                    }
+                                }
+                                Err(Fault::TooDeep) => {
+                                    clipped.depth = true;
+                                }
+                                Err(Fault::Malformed(reason)) => {
+                                    return Err(TreeError::Unreadable(reason));
+                                }
                             }
-                            let node = element(&scopes, &start);
-                            scopes.close();
+                        }
+                    }
+                    Event::End(_) => {
+                        if skipped > 0 {
+                            skipped -= 1;
+                        } else if stack.len() > 1 {
+                            let node = stack.pop().expect("a node to close");
                             if let Some(parent) = stack.last_mut() {
                                 parent.children.push(node);
                             }
                         }
-                        Err(Fault::TooDeep) => {
-                            clipped.depth = true;
-                            scopes.close();
+                    }
+                    Event::Text(text) => {
+                        if skipped == 0
+                            && let Some(node) = stack.last_mut()
+                        {
+                            node.text.push_str(&text.xml11_content());
                         }
-                        Err(Fault::Malformed(reason)) => {
-                            return Err(TreeError::Unreadable(reason));
+                    }
+                    Event::CData(data) => {
+                        if skipped == 0
+                            && let Some(node) = stack.last_mut()
+                        {
+                            node.text.push_str(data.as_ref());
                         }
                     }
-                }
-            }
-            Step::Event(Event::End(_)) => {
-                if skipped > 0 {
-                    skipped -= 1;
-                    if skipped == 0 {
-                        // The element whose scope `open` refused closes here, and the scope counts
-                        // the refusal rather than the frame that really opened.
-                        scopes.close();
+                    Event::GeneralRef(reference) => {
+                        if skipped == 0
+                            && let Some(node) = stack.last_mut()
+                            && let Some(character) = entity(reference)
+                        {
+                            node.text.push(character);
+                        }
                     }
-                } else if stack.len() > 1 {
-                    scopes.close();
-                    let node = stack.pop().expect("a node to close");
-                    if let Some(parent) = stack.last_mut() {
-                        parent.children.push(node);
-                    }
+                    Event::Eof => break,
+                    _ => {}
                 }
             }
-            Step::Event(Event::Text(text)) => {
-                if skipped == 0
-                    && let Some(node) = stack.last_mut()
-                {
-                    node.text.push_str(&text.xml11_content());
-                }
-            }
-            Step::Event(Event::CData(text)) => {
-                if skipped == 0
-                    && let Some(node) = stack.last_mut()
-                {
-                    node.text.push_str(text.as_ref());
-                }
-            }
-            Step::Event(Event::GeneralRef(reference)) => {
-                if skipped == 0
-                    && let Some(node) = stack.last_mut()
-                    && let Some(character) = entity(&reference)
-                {
-                    node.text.push(character);
-                }
-            }
-            Step::Event(Event::Eof) => break,
-            Step::Event(_) => {}
             Step::LostChunk => clipped.lost_chunk = true,
             // A part cut short — inside a tag, or at an element boundary — answers the elements it
             // does carry, as the reading of the same bytes does; only a fault that is no cut is a
             // part this reader cannot follow.
-            Step::Cut(_) => {
+            Step::Cut => {
                 clipped.cut = true;
                 break;
             }
@@ -296,10 +291,9 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
     // what the part does state rather than being handed an inner element and answering that the
     // document has no page. A part that ends with an element open is a part cut at an element
     // boundary, which the reader reports as a document that simply ends: the fold is what tells the
-    // two apart, as the reading's own count of open elements does.
-    if stack.len() > 1 {
-        clipped.cut = true;
-    }
+    // two apart, as the reading's own count of open elements does. A lost chunk may have taken the
+    // end tag with it, so the shared rule decides whether the open element is a cut.
+    clipped.cut = crate::support::cut_short(clipped.cut, &scopes, clipped.lost_chunk);
     while stack.len() > 1 {
         let child = stack.pop().expect("an open element");
         if let Some(parent) = stack.last_mut() {

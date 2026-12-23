@@ -11,26 +11,22 @@
 //! `render.package_bytes_max`. The total is sized for one package, not the PDF decoder's
 //! container ceiling, which sits past what a small host holds.
 //!
-//! The writing half opens a package through [`read_named`], which spells every XML part's names the
-//! vocabulary's conventional way ([`crate::names::canonicalise`]). The editors find the tags they
-//! name by that spelling, so a document that binds another prefix to the same namespace is edited
-//! rather than searched blind, and a part already spelled conventionally keeps its own bytes. An
-//! entry whose name is not valid UTF-8 is the archive's own fault, so the package is refused as
-//! unreadable rather than part by part. A part the rewrite cannot spell without changing what a
-//! name means is refused with its name and the reason, and the parts an operation walks — the
-//! family's own part and its sheets or slides — are checked for well-formed XML, so a malformed
-//! body is named rather than edited blind.
+//! The writing half opens a package through [`read_named`]. An editor then spells each XML part's
+//! names the vocabulary's conventional way ([`crate::names::canonicalise`]) in one walk per part,
+//! so a document that binds another prefix to the same namespace is edited rather than searched
+//! blind, and a part already spelled conventionally keeps its own bytes. A part the rewrite cannot
+//! spell without changing what a name means, or that is not well-formed XML, is left as the package
+//! states it and refused only when the operation reads or rewrites it, naming that part and the
+//! fault. An entry whose name is not valid UTF-8 is the archive's own fault, so the package is
+//! refused as unreadable rather than part by part. A fill canonicalises only the parts it renders.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use std::path::Path;
 
 use crate::operation::Failure;
 use crate::package::Package;
-use crate::package::family::{
-    DOCX_BODY_PART, PPTX_SLIDES_PREFIX, PRESENTATION, WORKBOOK_PART, XLSX_CHARTSHEETS_PREFIX,
-    XLSX_WORKSHEETS_PREFIX,
-};
+use crate::package::family::{DOCX_BODY_PART, PRESENTATION, WORKBOOK_PART};
 use crate::vocabulary::{Family, vocabulary};
 
 pub(super) use crate::package::family::CONTENT_TYPES;
@@ -139,12 +135,8 @@ pub(super) struct Opened {
 
 /// Read the package at `path` for `family`, answering the shared open sentence when the file cannot
 /// be read. The wrong-family refusal stays with the caller: an edit and a fill word it differently.
-///
-/// The parts the operation walks are checked for well-formed XML here, so an operation on a body
-/// that is not well-formed — or that states a namespace declaration which cannot be unescaped,
-/// which the reading and the page view refuse too — refuses with the part and the fault rather
-/// than succeeding with an unreadable output or failing to find the text it was asked to change. A
-/// part the rewrite cannot spell the engine's way is refused with its name and the reason.
+/// The parts are answered as the archive holds them; the editor or fill spells the parts it reads
+/// the vocabulary's conventional way ([`canonical_parts`], [`canonicalise_part`]).
 pub(super) fn read_named(path: &Path, family: Family) -> Result<Opened, Failure> {
     let marks = &vocabulary().marks;
     let name = crate::support::file_name_or_path(&path.to_string_lossy()).to_string();
@@ -160,84 +152,125 @@ pub(super) fn read_named(path: &Path, family: Family) -> Result<Opened, Failure>
     };
     let bytes = std::fs::read(path).map_err(|error| unreadable(&error.to_string()))?;
     let parts = read_package(&bytes).map_err(|message| unreadable(&message))?;
-    let parts = canonical_parts(parts).map_err(|(part, reason)| {
-        Failure::usage(marks.format(
-            "edit_part_rewrite_unsafe",
-            &[
-                ("name", &part),
-                ("reason", &crate::support::fault_text(reason)),
-            ],
-        ))
-    })?;
-    let opened = Opened {
+    Ok(Opened {
         name,
         bytes,
         family: package_family(&parts),
         parts,
-    };
-    if let Some((part, fault)) = walked_parts(family, &opened.parts).find_map(|(part, bytes)| {
-        crate::support::xml_well_formed(bytes)
-            .err()
-            .map(|fault| (part, fault))
-    }) {
-        return Err(Failure::usage(crate::support::part_malformed_note(
-            part, &fault,
-        )));
-    }
-    Ok(opened)
-}
-
-/// The parts one operation of `family` walks, and so the ones whose well-formedness [`read_named`]
-/// checks: the family's own part and its sheets or slides. A part the operation does not walk — a
-/// custom-XML item, a theme, an embedded object — is not validated here.
-fn walked_parts(
-    family: Family,
-    parts: &[(String, Vec<u8>)],
-) -> impl Iterator<Item = (&str, &[u8])> + '_ {
-    parts.iter().filter_map(move |(name, bytes)| {
-        let xml = crate::support::is_xml(name);
-        let walked = match family {
-            Family::Docx => name == DOCX_BODY_PART,
-            Family::Xlsx => {
-                name == WORKBOOK_PART
-                    || (xml
-                        && (name.starts_with(XLSX_WORKSHEETS_PREFIX)
-                            || name.starts_with(XLSX_CHARTSHEETS_PREFIX)))
-            }
-            Family::Pptx => name == PRESENTATION || (xml && name.starts_with(PPTX_SLIDES_PREFIX)),
-            Family::Pdf => false,
-        };
-        walked.then_some((name.as_str(), bytes.as_slice()))
     })
 }
 
-/// A part the rewrite cannot spell the engine's way: its name, and the reason the refusal states.
-type PartFault = (String, String);
+/// `name`'s bytes rewritten to the vocabulary's conventional spelling, or why not; `None` when the
+/// part is not XML text this rewrite can follow.
+pub(super) fn rewrite_part(name: &str, bytes: &[u8]) -> Option<crate::names::Rewrite> {
+    if !crate::support::has_extension(std::path::Path::new(name), &["xml", "rels"]) {
+        return None;
+    }
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => {
+            return Some(crate::names::Rewrite::Malformed(
+                crate::support::utf8_fault(error),
+            ));
+        }
+    };
+    Some(crate::names::canonicalise(text))
+}
 
-/// The package's XML parts with their names in the vocabulary's conventional spelling, so every
-/// editor finds the tag it names whatever prefix the document happens to bind the namespace to. A
-/// part that already spells them that way, or that is not XML this crate can follow, keeps its own
-/// bytes; a part in another family's namespace is untouched, because the rewrite only knows the
-/// namespaces the vocabulary states.
+/// The refusal naming `part` as one the rewrite cannot spell safely.
+pub(super) fn unsafe_failure(part: &str, reason: &str) -> Failure {
+    Failure::usage(vocabulary().marks.format(
+        "edit_part_rewrite_unsafe",
+        &[
+            ("name", part),
+            ("reason", &crate::support::fault_text(reason)),
+        ],
+    ))
+}
+
+/// The refusal naming `part` as one that is not well-formed XML.
+pub(super) fn malformed_failure(part: &str, reason: &str) -> Failure {
+    Failure::usage(crate::support::part_malformed_note(part, reason))
+}
+
+/// Why a held part cannot be read back safely.
+#[derive(Clone)]
+pub(super) enum HeldReason {
+    Unsafe(String),
+    Malformed(String),
+}
+
+impl HeldReason {
+    /// The refusal naming `part` with this reason.
+    pub(super) fn failure(&self, part: &str) -> Failure {
+        match self {
+            Self::Unsafe(reason) => unsafe_failure(part, reason),
+            Self::Malformed(reason) => malformed_failure(part, reason),
+        }
+    }
+}
+
+/// One package's parts after the one rewrite pass an edit opens with.
+pub(super) struct Canonical {
+    /// Every part, safe ones in the conventional spelling and the others as the archive held them.
+    pub parts: Vec<(String, Vec<u8>)>,
+    /// The parts that cannot be read back safely, with why.
+    pub held: HashMap<String, HeldReason>,
+}
+
+/// Spell every XML part's names the vocabulary's conventional way in one walk per part, recording
+/// the parts that cannot be rewritten safely or are not well-formed XML rather than refusing the
+/// package: an operation refuses only a part it reads or rewrites, naming that part.
+pub(super) fn canonical_parts(parts: Vec<(String, Vec<u8>)>) -> Canonical {
+    let mut canonical = Canonical {
+        parts: Vec::with_capacity(parts.len()),
+        held: HashMap::new(),
+    };
+    for (name, bytes) in parts {
+        match rewrite_part(&name, &bytes) {
+            None | Some(crate::names::Rewrite::Conventional) => canonical.parts.push((name, bytes)),
+            Some(crate::names::Rewrite::Rewritten(text)) => {
+                canonical.parts.push((name, text.into_bytes()));
+            }
+            Some(crate::names::Rewrite::Unsafe(reason)) => {
+                canonical
+                    .held
+                    .insert(name.clone(), HeldReason::Unsafe(reason));
+                canonical.parts.push((name, bytes));
+            }
+            Some(crate::names::Rewrite::Malformed(reason)) => {
+                canonical
+                    .held
+                    .insert(name.clone(), HeldReason::Malformed(reason));
+                canonical.parts.push((name, bytes));
+            }
+        }
+    }
+    canonical
+}
+
+/// `part` in `parts` rewritten in place to the vocabulary's conventional spelling, refusing the
+/// part when it cannot be rewritten safely or is not well-formed XML.
 ///
 /// # Errors
 ///
-/// A part the rewrite cannot spell safely, with the part's name and the reason: the caller refuses
-/// the package rather than edit it blind.
-fn canonical_parts(parts: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>, PartFault> {
-    let mut rewritten = Vec::with_capacity(parts.len());
-    for (name, bytes) in parts {
-        let markup = crate::support::has_extension(std::path::Path::new(&name), &["xml", "rels"]);
-        let text = markup.then(|| std::str::from_utf8(&bytes).ok()).flatten();
-        match text.map(crate::names::canonicalise) {
-            Some(crate::names::Rewrite::Conventional) | None => rewritten.push((name, bytes)),
-            Some(crate::names::Rewrite::Rewritten(text)) => {
-                rewritten.push((name, text.into_bytes()));
-            }
-            Some(crate::names::Rewrite::Unsafe(reason)) => return Err((name, reason)),
+/// The part cannot be rewritten safely, or is not well-formed XML; the refusal names the part.
+pub(super) fn canonicalise_part(
+    parts: &mut [(String, Vec<u8>)],
+    part: &str,
+) -> Result<(), Failure> {
+    let Some(index) = parts.iter().position(|(name, _)| name == part) else {
+        return Ok(());
+    };
+    match rewrite_part(part, &parts[index].1) {
+        None | Some(crate::names::Rewrite::Conventional) => Ok(()),
+        Some(crate::names::Rewrite::Rewritten(text)) => {
+            parts[index].1 = text.into_bytes();
+            Ok(())
         }
+        Some(crate::names::Rewrite::Unsafe(reason)) => Err(unsafe_failure(part, &reason)),
+        Some(crate::names::Rewrite::Malformed(reason)) => Err(malformed_failure(part, &reason)),
     }
-    Ok(rewritten)
 }
 
 #[cfg(test)]
@@ -251,7 +284,9 @@ mod tests {
         // nothing: an edit's output differs only where the edit changed it.
         let parts = read_package(&build::docx_justified()).expect("a produced package");
         let before = parts.clone();
-        assert_eq!(canonical_parts(parts).as_ref(), Ok(&before));
+        let canonical = canonical_parts(parts);
+        assert_eq!(canonical.parts, before);
+        assert!(canonical.held.is_empty());
     }
 
     /// Whether `[Content_Types].xml` declares `part` through an `<Override>`, the one declaration

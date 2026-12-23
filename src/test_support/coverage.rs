@@ -848,7 +848,7 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "note_xlsx_sheet_rels_unreadable",
         document: "broken-parts.xlsx",
-        witness: "sheet \"BadRels\": its relationships could not be read",
+        witness: "sheet \"BadRelsPage\": its relationships could not be read",
     },
     Witness {
         mark: "note_xlsx_sheet_unreadable",
@@ -1717,7 +1717,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     },
     WritingWitness {
         mark: "edit_docx_numbering_root",
-        case: "docx/docx_edit/format_paragraph@numbering_root_unclosed",
+        case: "docx/docx_edit/format_paragraph@numbering_root_missing",
         witness: "the document's numbering part cannot be written into: its <w:numbering> root is missing or never closed",
     },
     WritingWitness {

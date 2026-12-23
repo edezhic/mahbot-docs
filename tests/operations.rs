@@ -18,8 +18,9 @@ use document_engine::reading::{Kind, Reading, detect, read};
 use document_engine::test_support::documents::{
     BASIC_DOCX, BASIC_PDF, BASIC_PPTX, BASIC_XLSX, DOCX_BODY_UNCLOSED, DOCX_MALFORMED_PART,
     DOCX_MATH_STORY, DOCX_PREFIX_CONVENTIONAL, DOCX_PREFIX_RENAMED, DOCX_PREFIX_STRICT,
-    DOCX_UNDECODABLE_DECLARATION, FORM_PDF, MERGE_A_PDF, MERGE_B_PDF, PICTURE_JPEG, PICTURE_PDF,
-    PPTX_PREFIX_RENAMED, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX, XLSX_PREFIX_RENAMED,
+    DOCX_UNDECODABLE_DECLARATION, DOCX_UNRELATED_UNSAFE, FORM_PDF, MERGE_A_PDF, MERGE_B_PDF,
+    PICTURE_JPEG, PICTURE_PDF, PPTX_PREFIX_RENAMED, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX,
+    XLSX_PREFIX_RENAMED,
 };
 use document_engine::test_support::{Document, build};
 use document_engine::vocabulary::{Family, vocabulary};
@@ -29,6 +30,28 @@ use std::path::{Path, PathBuf};
 /// A fresh directory for one test's files.
 fn scratch() -> tempfile::TempDir {
     tempfile::TempDir::new().expect("a temporary directory")
+}
+
+/// A fresh directory with its `in` and `out` folders made.
+fn workspace() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let directory = scratch();
+    let inputs = directory.path().join("in");
+    let out = directory.path().join("out");
+    std::fs::create_dir_all(&inputs).expect("the input directory");
+    std::fs::create_dir_all(&out).expect("the output directory");
+    (directory, inputs, out)
+}
+
+/// A request with `operation`, its values object and the destination under `out`.
+fn request_with(operation: &str, values: Value, out: &Path, base_name: &str) -> Request {
+    Request {
+        operation: operation.to_string(),
+        values: values.as_object().cloned().expect("a request object"),
+        destination: Destination {
+            directory: out.to_path_buf(),
+            base_name: base_name.to_string(),
+        },
+    }
 }
 
 /// Write `document` into `directory` and answer its path as the request states it.
@@ -259,27 +282,18 @@ fn a_find_aimed_at_an_equation_s_own_text_outside_the_body_is_refused_as_one() {
     // reading prints it as the equation it states, so a find of its characters names the equation
     // rather than reporting the text absent. A header's radical and a footnote's fraction are the
     // two carriers outside the body, and neither part's own text holds the character found.
-    let directory = scratch();
-    let inputs = directory.path().join("in");
-    let output = directory.path().join("out");
-    std::fs::create_dir_all(&inputs).expect("the input directory");
-    std::fs::create_dir_all(&output).expect("the output directory");
+    let (_directory, inputs, out) = workspace();
     let input = fixture(&inputs, DOCX_MATH_STORY);
     for find in ["h", "b"] {
-        let request = Request {
-            operation: "docx_edit".to_string(),
-            values: json!({
+        let request = request_with(
+            "docx_edit",
+            json!({
                 "input": input,
                 "edits": [{ "op": "replace_text", "find": find, "replace": "x" }],
-            })
-            .as_object()
-            .cloned()
-            .expect("a request object"),
-            destination: Destination {
-                directory: output.clone(),
-                base_name: format!("produced-{find}"),
-            },
-        };
+            }),
+            &out,
+            &format!("produced-{find}"),
+        );
         let failure = execute(&request).failure.expect("the find is refused");
         assert!(failure.is_usage(), "{find}: {failure:?}");
         let quoted = serde_json::to_string(find).expect("a quoted find");
@@ -298,11 +312,7 @@ fn an_operation_on_a_malformed_body_names_the_part_and_the_fault() {
     // The body's end tags do not match, it stops with its elements still open, or it states a
     // declaration that cannot be decoded: the fill and the edit both refuse the package with the
     // part and the fault, rather than writing an unreadable file or failing to find the text.
-    let directory = scratch();
-    let inputs = directory.path().join("in");
-    let out = directory.path().join("out");
-    std::fs::create_dir_all(&inputs).expect("the input directory");
-    std::fs::create_dir_all(&out).expect("the output directory");
+    let (_directory, inputs, out) = workspace();
     for document in [
         DOCX_MALFORMED_PART,
         DOCX_BODY_UNCLOSED,
@@ -322,14 +332,12 @@ fn an_operation_on_a_malformed_body_names_the_part_and_the_fault() {
                 }),
             ),
         ] {
-            let request = Request {
-                operation: operation.to_string(),
-                values: values.as_object().cloned().expect("a request object"),
-                destination: Destination {
-                    directory: out.clone(),
-                    base_name: format!("{operation}-{}", document.name),
-                },
-            };
+            let request = request_with(
+                operation,
+                values,
+                &out,
+                &format!("{operation}-{}", document.name),
+            );
             let failure = execute(&request).failure.expect("a refusal");
             assert_eq!(failure.class, "usage", "{}: {failure:?}", document.name);
             assert!(
@@ -353,27 +361,18 @@ fn a_part_the_writer_cannot_rewrite_is_refused_with_its_reason() {
     // The body binds the conventional `w` prefix to a namespace the engine does not know: rewriting
     // it to the engine's spelling would change what its names mean, so the edit refuses it and says
     // which part and why.
-    let directory = scratch();
-    let inputs = directory.path().join("in");
-    let out = directory.path().join("out");
-    std::fs::create_dir_all(&inputs).expect("the input directory");
-    std::fs::create_dir_all(&out).expect("the output directory");
+    let (_directory, inputs, out) = workspace();
     let path = inputs.join("rebound.docx");
     std::fs::write(&path, build::docx_rebound_prefix()).expect("the fixture is written");
-    let request = Request {
-        operation: "docx_edit".to_string(),
-        values: json!({
+    let request = request_with(
+        "docx_edit",
+        json!({
             "input": path.to_string_lossy(),
             "edits": [{ "op": "replace_text", "find": "Text", "replace": "Other" }],
-        })
-        .as_object()
-        .cloned()
-        .expect("a request object"),
-        destination: Destination {
-            directory: out,
-            base_name: "rebound".to_string(),
-        },
-    };
+        }),
+        &out,
+        "rebound",
+    );
     let failure = execute(&request).failure.expect("a refusal");
     assert_eq!(failure.class, "usage", "{failure:?}");
     assert!(
@@ -385,32 +384,85 @@ fn a_part_the_writer_cannot_rewrite_is_refused_with_its_reason() {
 }
 
 #[test]
+fn an_edit_does_not_refuse_an_unrelated_part_it_cannot_rewrite() {
+    // The theme part binds the conventional `w` prefix to a namespace the engine does not know, so
+    // it cannot be rewritten safely; the edit names only the body, which it never reads, and still
+    // runs.
+    let (directory, inputs, out) = workspace();
+    let path = fixture(&inputs, DOCX_UNRELATED_UNSAFE);
+    let request = request_with(
+        "docx_edit",
+        json!({
+            "input": path,
+            "edits": [{ "op": "replace_text", "find": "Alpha paragraph one", "replace": "Changed" }],
+        }),
+        &out,
+        "unrelated",
+    );
+    let outcome = execute(&request);
+    assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+    let output = out.join("unrelated.docx");
+    let Reading::Text { text, .. } = read(&output, "unrelated.docx", directory.path()) else {
+        panic!("the edited document is read");
+    };
+    assert!(text.contains("Changed"), "{text:?}");
+}
+
+#[test]
+fn a_renamed_prefix_is_followed_in_a_qualified_attribute_value() {
+    // The body binds the Word vocabulary to `q` and states an MCE attribute naming `q:p`; rewriting
+    // the part renames the declaration and the element, so the value must follow it or it names a
+    // prefix the rewritten part declares nowhere.
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("qname.docx");
+    std::fs::write(&path, build::docx_prefix_renamed_qname()).expect("the fixture is written");
+    let request = request_with(
+        "docx_edit",
+        json!({
+            "input": path,
+            "edits": [{ "op": "replace_text", "find": "Second paragraph", "replace": "Changed" }],
+        }),
+        &out,
+        "qname",
+    );
+    let outcome = execute(&request);
+    assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+    let written = std::fs::read(out.join("qname.docx")).expect("the output");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(written)).expect("a ZIP archive");
+    let mut body = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("word/document.xml").expect("the body"),
+        &mut body,
+    )
+    .expect("the body is text");
+    assert!(
+        body.contains(r#"mc:ProcessContent="w:p""#),
+        "the qualified value follows the renamed prefix: {body}"
+    );
+    assert!(
+        !body.contains(r#"mc:ProcessContent="q:p""#),
+        "the old prefix is not left dangling: {body}"
+    );
+}
+
+#[test]
 fn a_refusal_cannot_be_written_into_by_the_document_it_names() {
     // A namespace declaration's value is the document's own bytes, and XML lets an attribute value
     // hold a line break and — in a document no parser validates — a terminal escape. A refusal that
     // printed one unchanged would span lines and drive the terminal that showed it, so the value is
     // folded before it joins the sentence, whichever mark prints it.
-    let directory = scratch();
-    let inputs = directory.path().join("in");
-    let out = directory.path().join("out");
-    std::fs::create_dir_all(&inputs).expect("the input directory");
-    std::fs::create_dir_all(&out).expect("the output directory");
+    let (_directory, inputs, out) = workspace();
     let path = inputs.join("hostile.docx");
     std::fs::write(&path, build::docx_hostile_namespace()).expect("the fixture is written");
-    let request = Request {
-        operation: "docx_edit".to_string(),
-        values: json!({
+    let request = request_with(
+        "docx_edit",
+        json!({
             "input": path.to_string_lossy(),
             "edits": [{ "op": "replace_text", "find": "Text", "replace": "Other" }],
-        })
-        .as_object()
-        .cloned()
-        .expect("a request object"),
-        destination: Destination {
-            directory: out,
-            base_name: "hostile".to_string(),
-        },
-    };
+        }),
+        &out,
+        "hostile",
+    );
     let failure = execute(&request).failure.expect("a refusal");
     assert!(
         failure.reason.contains("urn:other"),
@@ -438,11 +490,7 @@ fn a_package_whose_prefixes_are_renamed_or_strict_can_be_edited() {
     // strict spelling keeps the conventional prefix while changing the namespace, so it is edited
     // beside the transitional one rather than trusted to look the same. The workbook's cell is one
     // the sheet does not hold at all, so there the edit is witnessed by the value arriving.
-    let directory = scratch();
-    let inputs = directory.path().join("in");
-    let output = directory.path().join("out");
-    std::fs::create_dir_all(&inputs).expect("the input directory");
-    std::fs::create_dir_all(&output).expect("the output directory");
+    let (_directory, inputs, out) = workspace();
     for (operation, kind, conventional, document, edit, replacement, original) in [
         (
             "docx_edit",
@@ -500,20 +548,15 @@ fn a_package_whose_prefixes_are_renamed_or_strict_can_be_edited() {
             document.name,
             conventional.name
         );
-        let request = Request {
-            operation: operation.to_string(),
-            values: json!({
+        let request = request_with(
+            operation,
+            json!({
                 "input": fixture(&inputs, document),
                 "edits": [edit],
-            })
-            .as_object()
-            .cloned()
-            .expect("a request object"),
-            destination: Destination {
-                directory: output.clone(),
-                base_name: format!("produced-{}", document.name),
-            },
-        };
+            }),
+            &out,
+            &format!("produced-{}", document.name),
+        );
         let outcome = execute(&request);
         assert_eq!(
             outcome.failure, None,
@@ -526,5 +569,275 @@ fn a_package_whose_prefixes_are_renamed_or_strict_can_be_edited() {
         if let Some(original) = original {
             assert!(!text.contains(original), "{}: {text}", document.name);
         }
+    }
+}
+
+#[test]
+fn a_malformed_touched_part_is_refused_with_its_part_and_fault() {
+    let (_directory, inputs, out) = workspace();
+    let cases: Vec<(&str, Vec<u8>, serde_json::Value, &str)> = vec![
+        (
+            "bare-amp.docx",
+            build::docx_body_bare_amp(),
+            json!({
+                "input": "",
+                "edits": [{ "op": "replace_text", "find": "a", "replace": "b" }],
+            }),
+            "word/document.xml",
+        ),
+        (
+            "invalid-utf8.docx",
+            build::docx_undecodable_run(),
+            json!({
+                "input": "",
+                "edits": [{ "op": "replace_text", "find": "Kept", "replace": "Other" }],
+            }),
+            "word/document.xml",
+        ),
+        (
+            "styles.xlsx",
+            build::xlsx_malformed_styles(),
+            json!({
+                "input": "",
+                "edits": [{ "op": "format_cells", "sheet": "First", "range": "A2:B2", "bold": true }],
+            }),
+            "xl/styles.xml",
+        ),
+        (
+            "styles.docx",
+            build::docx_malformed_styles(),
+            json!({
+                "input": "",
+                "edits": [{ "op": "format_paragraph", "find": "Beta paragraph two", "style": "Heading1" }],
+            }),
+            "word/styles.xml",
+        ),
+    ];
+    for (name, bytes, mut values, part) in cases {
+        let path = inputs.join(name);
+        std::fs::write(&path, bytes).expect("the fixture is written");
+        let operation = if name.ends_with(".xlsx") {
+            "xlsx_edit"
+        } else {
+            "docx_edit"
+        };
+        values["input"] = json!(path.to_string_lossy());
+        let request = request_with(operation, values, &out, name);
+        let failure = execute(&request).failure.expect("a refusal");
+        assert_eq!(failure.class, "usage", "{name}: {failure:?}");
+        assert!(failure.reason.contains(part), "{name}: {}", failure.reason);
+        assert!(
+            failure.reason.contains("not readable XML"),
+            "{name}: {}",
+            failure.reason
+        );
+    }
+}
+
+#[test]
+fn a_miss_is_not_reworded_by_an_untouched_malformed_or_unsafe_header() {
+    let (_directory, inputs, out) = workspace();
+    for (name, bytes) in [
+        ("malformed-header.docx", build::docx_malformed_header()),
+        ("unsafe-header.docx", build::docx_unsafe_header()),
+    ] {
+        let path = inputs.join(name);
+        std::fs::write(&path, bytes).expect("the fixture is written");
+        let request = request_with(
+            "docx_edit",
+            json!({
+                "input": path.to_string_lossy(),
+                "edits": [{ "op": "replace_text", "find": "Absent phrase", "replace": "x" }],
+            }),
+            &out,
+            name,
+        );
+        let failure = execute(&request).failure.expect("a refusal");
+        assert_eq!(failure.class, "usage", "{name}: {failure:?}");
+        assert!(
+            failure.reason.contains("not in the document's body"),
+            "{name}: {}",
+            failure.reason
+        );
+        assert!(
+            !failure.reason.contains("not readable XML") && !failure.reason.contains("header1.xml"),
+            "{name}: {}",
+            failure.reason
+        );
+    }
+}
+
+#[test]
+fn fill_canonicalises_a_relationship_named_shared_string_table() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("shared-named.xlsx");
+    std::fs::write(&path, build::xlsx_fill_shared_named()).expect("the fixture is written");
+    let request = request_with(
+        "fill_template",
+        json!({ "template": path.to_string_lossy(), "format": "xlsx", "values": {} }),
+        &out,
+        "shared-named",
+    );
+    let outcome = execute(&request);
+    assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+    let written = std::fs::read(out.join("shared-named.xlsx")).expect("the output");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(written)).expect("a ZIP archive");
+    let mut shared = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/strings.xml").expect("the table"),
+        &mut shared,
+    )
+    .expect("the table is text");
+    assert!(shared.contains("<sst "), "{shared}");
+    assert!(!shared.contains("<x:sst"), "{shared}");
+}
+
+#[test]
+fn fill_refuses_a_malformed_relationship_named_shared_string_table() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("shared-named.xlsx");
+    std::fs::write(&path, build::xlsx_malformed_shared_named()).expect("the fixture is written");
+    let request = request_with(
+        "fill_template",
+        json!({ "template": path.to_string_lossy(), "format": "xlsx", "values": {} }),
+        &out,
+        "shared-named",
+    );
+    let failure = execute(&request).failure.expect("a refusal");
+    assert_eq!(failure.class, "usage", "{failure:?}");
+    assert!(
+        failure.reason.contains("xl/strings.xml"),
+        "{}",
+        failure.reason
+    );
+    assert!(
+        failure.reason.contains("not readable XML"),
+        "{}",
+        failure.reason
+    );
+}
+
+#[test]
+fn fill_refuses_a_malformed_part_it_renders() {
+    let (_directory, inputs, out) = workspace();
+    for (name, bytes, format, part) in [
+        (
+            "bare-amp.docx",
+            build::docx_body_bare_amp(),
+            "docx",
+            "word/document.xml",
+        ),
+        (
+            "second-sheet.xlsx",
+            build::xlsx_malformed_second_sheet(),
+            "xlsx",
+            "xl/worksheets/sheet2.xml",
+        ),
+        (
+            "other-worksheet.xlsx",
+            build::xlsx_malformed_other_worksheet(),
+            "xlsx",
+            "xl/worksheets/other.xml",
+        ),
+    ] {
+        let path = inputs.join(name);
+        std::fs::write(&path, bytes).expect("the fixture is written");
+        let request = request_with(
+            "fill_template",
+            json!({
+                "template": path.to_string_lossy(),
+                "format": format,
+                "values": {},
+            }),
+            &out,
+            name,
+        );
+        let failure = execute(&request).failure.expect("a refusal");
+        assert_eq!(failure.class, "usage", "{name}: {failure:?}");
+        assert!(failure.reason.contains(part), "{name}: {}", failure.reason);
+        assert!(
+            failure.reason.contains("not readable XML"),
+            "{name}: {}",
+            failure.reason
+        );
+    }
+}
+
+#[test]
+fn duplicating_a_slide_refuses_one_it_cannot_read_back() {
+    let (_directory, inputs, out) = workspace();
+    for (name, bytes, slide, part) in [
+        (
+            "invalid-utf8.pptx",
+            build::pptx_undecodable_run(),
+            1,
+            "ppt/slides/slide1.xml",
+        ),
+        (
+            "malformed-second.pptx",
+            build::pptx_malformed_second_slide(),
+            2,
+            "ppt/slides/slide2.xml",
+        ),
+    ] {
+        let path = inputs.join(name);
+        std::fs::write(&path, bytes).expect("the fixture is written");
+        let request = request_with(
+            "pptx_edit",
+            json!({
+                "input": path.to_string_lossy(),
+                "edits": [{ "op": "duplicate_slide", "slide": slide }],
+            }),
+            &out,
+            name,
+        );
+        let failure = execute(&request).failure.expect("a refusal");
+        assert_eq!(failure.class, "usage", "{name}: {failure:?}");
+        assert!(failure.reason.contains(part), "{name}: {}", failure.reason);
+        assert!(
+            failure.reason.contains("not readable XML"),
+            "{name}: {}",
+            failure.reason
+        );
+    }
+}
+
+#[test]
+fn an_edit_is_not_refused_for_a_part_it_only_peeks_at_or_never_touches() {
+    let (_directory, inputs, out) = workspace();
+    for (name, bytes, operation, edit) in [
+        (
+            "second-sheet.xlsx",
+            build::xlsx_malformed_second_sheet(),
+            "xlsx_edit",
+            json!({ "op": "set_cell", "sheet": "First", "cell": "C1", "value": "Set" }),
+        ),
+        (
+            "second-slide.pptx",
+            build::pptx_malformed_second_slide(),
+            "pptx_edit",
+            json!({ "op": "replace_text", "slide": 1, "find": "Alpha", "replace": "Bravo" }),
+        ),
+        (
+            "unsafe-presentation.pptx",
+            build::pptx_unsafe_presentation(),
+            "pptx_edit",
+            json!({ "op": "replace_text", "slide": 1, "find": "Alpha", "replace": "Bravo" }),
+        ),
+    ] {
+        let path = inputs.join(name);
+        std::fs::write(&path, bytes).expect("the fixture is written");
+        let request = request_with(
+            operation,
+            json!({
+                "input": path.to_string_lossy(),
+                "edits": [edit],
+            }),
+            &out,
+            name,
+        );
+        let outcome = execute(&request);
+        assert_eq!(outcome.failure, None, "{name}: {:?}", outcome.failure);
+        assert_eq!(outcome.outputs.len(), 1, "{name}");
     }
 }

@@ -6121,6 +6121,25 @@ fn a_part_cut_short_is_named_by_the_reading_and_the_page() {
             "ppt/_rels/presentation.xml.rels",
         ),
         (documents::CUT_WORKBOOK_XLSX.name, "xl/workbook.xml"),
+        (documents::XLSX_STYLES_ROOT_CUT.name, "xl/styles.xml"),
+        (
+            documents::XLSX_SHARED_STRINGS_ROOT_CUT.name,
+            "xl/sharedStrings.xml",
+        ),
+        (documents::XLSX_COMMENTS_CUT.name, "xl/comments1.xml"),
+        (
+            documents::XLSX_THREADED_COMMENTS_CUT.name,
+            "xl/threadedComments/threadedComment1.xml",
+        ),
+        (
+            documents::PPTX_COMMENTS_CUT.name,
+            "ppt/comments/comment1.xml",
+        ),
+        (documents::PPTX_DIAGRAM_CUT.name, "ppt/diagrams/data1.xml"),
+        (
+            documents::PPTX_DIAGRAM_DRAWING_CUT.name,
+            "ppt/diagrams/drawing1.xml",
+        ),
     ] {
         let document = documents::document(name).expect("a corpus document");
         let path = write(directory.path(), name, &(document.build)());
@@ -6154,25 +6173,39 @@ fn a_body_cut_before_its_root_is_named_by_the_reading_and_refused_by_the_page() 
 
 #[test]
 fn a_workbook_part_cut_before_its_root_is_declined_whole_by_both_halves() {
-    // Every sheet comes from the element that never opened, so the file is declined whole: the
-    // reading answers a file it could not read and the page view refuses it.
+    // Every sheet comes from the element that never opened, so the file is declined whole — and
+    // both halves state the loss with the part and the reason rather than a generic sentence.
     let directory = scratch();
     let document = documents::XLSX_CUT_WORKBOOK_ROOT;
     let path = write(directory.path(), document.name, &(document.build)());
+    let line = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "xl/workbook.xml")]);
     let Reading::Unreadable { reason } =
         document_engine::reading::read(&path, document.name, directory.path())
     else {
         panic!("a workbook part that names no sheet is declined whole");
     };
-    assert_eq!(
-        reason,
-        vocabulary()
-            .marks
-            .format("reason_corrupt_or_unsupported", &[("extension", "xlsx")])
-    );
-    assert_eq!(
-        refusal(&path, document.name).1,
-        vocabulary().marks.get("render_unreadable")
+    assert_eq!(reason, line);
+    assert_eq!(refusal(&path, document.name), ("usage".to_owned(), line));
+}
+
+#[test]
+fn a_chart_relationship_fault_is_named_by_both_halves() {
+    let directory = scratch();
+    let document = documents::DOCX_CHART_RELS_MALFORMED;
+    let path = write(directory.path(), document.name, &(document.build)());
+    let (reports, _, _) = render_parts(&directory, document.name);
+    let notes = reading_notes(&path, document.name, directory.path());
+    let line = notes
+        .iter()
+        .find(|line| {
+            line.contains("word/charts/_rels/chart1.xml.rels") && line.contains("not readable XML")
+        })
+        .unwrap_or_else(|| panic!("the reading names the relationship list: {notes:?}"));
+    assert!(
+        reports.contains(line),
+        "the page view names the same part and fault: {reports:?}"
     );
 }
 

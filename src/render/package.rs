@@ -567,9 +567,7 @@ pub(crate) fn is_object_part(kind: &str) -> bool {
 pub(crate) struct Objects<'a> {
     /// The elements a package states an object by, each as the namespace the engine calls it and its
     /// local name: the one frame each stands for. The census reads the same elements the arm
-    /// classifies its frames by, so a preview written in any of them is the object's — and an element
-    /// of that local name in another namespace, in no namespace or under a prefix the part never
-    /// binds is not one of them, exactly as the arm reads it.
+    /// classifies its frames by, so a preview written in any of them is the object's.
     pub(crate) owners: &'a [(&'a str, &'a str)],
     /// The element that names the object's own part — its namespace and local name — and the
     /// conventional name of the attribute it names it by. The owner itself is read too, when it is
@@ -675,18 +673,15 @@ pub(crate) fn object_previews(
                     lost_chunk = true;
                     continue;
                 }
-                Step::Cut(_) | Step::Malformed(_) => break,
+                Step::Cut | Step::Malformed(_) => break,
             };
             // The part's own declarations are in scope before a name is resolved, so a preview
             // attribute is read in the namespace the part binds it to. A part whose scope cannot be
             // resolved stops the census here, named rather than counted as one holding nothing.
-            let closes = match scopes.note(&event) {
-                Ok(closes) => closes,
-                Err(fault) => {
-                    package.faulted(name, &fault);
-                    break;
-                }
-            };
+            if let Err(fault) = scopes.advance(&event) {
+                package.faulted(name, &fault);
+                break;
+            }
             match &event {
                 Event::Start(event) => {
                     depth += 1;
@@ -716,9 +711,6 @@ pub(crate) fn object_previews(
                     depth = depth.saturating_sub(1);
                 }
                 _ => {}
-            }
-            if closes {
-                scopes.close();
             }
             buffer.clear();
         }

@@ -874,6 +874,13 @@
       ]
     },
     {
+      "name": "xsi",
+      "prefix": "xsi",
+      "uris": [
+        "http://www.w3.org/2001/XMLSchema-instance"
+      ]
+    },
+    {
       "name": "v",
       "prefix": "v",
       "uris": [

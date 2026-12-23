@@ -45,7 +45,7 @@
 
 mod ast;
 mod book;
-pub(crate) use book::holds_formula;
+pub(crate) use book::{holds_formula, shared_strings_part, sheet_parts};
 mod criteria;
 mod dates;
 mod eval;

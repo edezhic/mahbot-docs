@@ -26,9 +26,8 @@
 //!   package [`DocOutcome::Unreadable`] and every other part is skipped and named. A chunk
 //!   that is not valid UTF-8 is the exception, because it costs itself alone: the walk goes
 //!   on past it and the part names the hole ([`crate::support::step`]).
-//! - **Every name is the one [`crate::names`] resolves for it** ([`Elem`] asks that rule), so a
-//!   producer using another prefix — or the strict spelling, or the default declaration — still
-//!   parses, and each walk reads a name only in the namespace it reads that name in.
+//! - **Every name is the one [`crate::names`] resolves for it** ([`Elem`] asks that rule), and each
+//!   walk reads a name only in the namespace it reads that name in.
 //! - **One sink stack**: text lands in the innermost open sink, so a cell or a text box
 //!   renders into its own buffer and is placed into the enclosing flow as one block.
 //! - **The walk's bookkeeping is bounded rather than document-decided**: table geometry
@@ -121,7 +120,7 @@ struct Fault;
 struct Elem {
     /// The conventional prefix of the element's namespace, or `None` when it is in no namespace or
     /// in one the vocabulary does not state. A walk reads a name only in the namespace it reads that
-    /// name in, so a foreign `w:p` is not a paragraph and neither is a drawingml `a:p`.
+    /// name in.
     namespace: Option<&'static str>,
     /// The element's local name.
     name: String,
@@ -185,53 +184,52 @@ enum Ev {
 /// its own declarations and its ancestors state.
 fn event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>, scopes: &mut Scopes, walk: &mut Ending) -> Ev {
     match step(reader, buffer) {
-        Step::Event(Event::Start(event)) => {
-            // A declaration the reader cannot unescape leaves the scope unknown, so no name below
-            // it can be resolved: the part is named with the fault rather than read as one holding
-            // nothing. A part past the depth bound is answered by the walk's own bound, one level on.
-            if let Err(fault) = scopes.open(&event)
-                && let Some(reason) = crate::support::scope_fault(&fault)
-            {
-                return Ev::Fault(reason);
+        Step::Event(event) => {
+            let fault = scopes.advance(&event).err();
+            match &event {
+                Event::Start(start) => {
+                    // A declaration the reader cannot unescape leaves the scope unknown, so no name
+                    // below it can be resolved: the part is named with the fault rather than read as
+                    // one holding nothing. A part past the depth bound is answered by the walk's own
+                    // bound, one level on.
+                    if let Some(fault) = fault
+                        && let Some(reason) = crate::support::scope_fault(&fault)
+                    {
+                        return Ev::Fault(reason);
+                    }
+                    Ev::Start(Elem::of(start, scopes))
+                }
+                Event::Empty(start) => {
+                    if let Some(fault) = fault
+                        && let Some(reason) = crate::support::scope_fault(&fault)
+                    {
+                        return Ev::Fault(reason);
+                    }
+                    Ev::Empty(Elem::of(start, scopes))
+                }
+                Event::End(_) => Ev::End,
+                Event::Text(text) => Ev::Text(text.xml10_content().into_owned()),
+                Event::GeneralRef(reference) => {
+                    let mut text = String::new();
+                    append_entity(&mut text, reference);
+                    Ev::Text(text)
+                }
+                // A part cut short — inside a tag, or at an element boundary — states what it
+                // reached: the walk ends there, and the caller names the cut with the part.
+                Event::Eof => {
+                    if crate::support::cut_short(false, scopes, walk.lost_chunk) {
+                        walk.cut = true;
+                    }
+                    Ev::Eof
+                }
+                _ => Ev::Skip,
             }
-            Ev::Start(Elem::of(&event, scopes))
         }
-        Step::Event(Event::Empty(event)) => {
-            let opened = scopes.open(&event);
-            let elem = Elem::of(&event, scopes);
-            scopes.close();
-            match opened {
-                Ok(()) => Ev::Empty(elem),
-                Err(fault) => match crate::support::scope_fault(&fault) {
-                    Some(reason) => Ev::Fault(reason),
-                    None => Ev::Empty(elem),
-                },
-            }
-        }
-        Step::Event(Event::End(_)) => {
-            scopes.close();
-            Ev::End
-        }
-        Step::Event(Event::Text(event)) => Ev::Text(event.xml10_content().into_owned()),
-        Step::Event(Event::GeneralRef(reference)) => {
-            let mut text = String::new();
-            append_entity(&mut text, &reference);
-            Ev::Text(text)
-        }
-        // A part cut short — inside a tag, or at an element boundary — states what it reached:
-        // the walk ends there, and the caller names the cut with the part.
-        Step::Event(Event::Eof) => {
-            if scopes.still_open() {
-                walk.cut = true;
-            }
-            Ev::Eof
-        }
-        Step::Event(_) => Ev::Skip,
         Step::LostChunk => {
             walk.lost_chunk = true;
             Ev::Skip
         }
-        Step::Cut(_) => {
+        Step::Cut => {
             walk.cut = true;
             Ev::Eof
         }
@@ -381,8 +379,7 @@ struct Word {
     /// it states, one holding a chunk that is not valid UTF-8 delivers what stands around it, and the
     /// caller names either with the part.
     walk: Ending,
-    /// The namespace scopes of the part being walked, so an element is recognised by the namespace
-    /// it is in and not only by its local name.
+    /// The namespace scopes of the part being walked.
     scopes: Scopes,
     /// The notes the walk raised about parts it could not read: a peripheral part that is present
     /// but not readable XML is named with its own name and the fault, rather than vanishing.
@@ -968,11 +965,11 @@ impl Word {
                 start,
                 engine.math_depth_max,
                 engine.math_elements_max,
-            )
-            .ok_or(Fault)?;
+            );
             // The equation's own reader consumed its subtree, the closing tag included, so the
-            // scope frame the walk opened for the equation is closed here.
-            self.scopes.close();
+            // scope frame the walk opened for the equation closes before the next event.
+            self.scopes.consumed();
+            let parsed = parsed.ok_or(Fault)?;
             // The equation's reader walks its bytes itself, so a hole it went on past is the part's
             // own loss: it is named with the part, as every other hole the walk meets is.
             self.walk.lost_chunk |= parsed.lost_chunk;
@@ -2214,8 +2211,13 @@ impl Word {
         // The part is read here rather than held since the body was walked: one
         // notes part at a time is resident, like every other part.
         let part = self.notes(kind).part.clone();
-        let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
-            return;
+        let xml = match archive.read(&part).unwrap_or(Entry::Unreadable) {
+            Entry::Bytes(xml) => xml,
+            Entry::Missing => return,
+            Entry::Unreadable => {
+                self.notes.push(crate::support::part_unreadable_note(&part));
+                return;
+            }
         };
         // A definition's drawing names its chart through the notes part's own
         // relationships, against the part's own directory.
@@ -2633,99 +2635,98 @@ fn table_shape(reader: &Xml<'_>, scopes: &Scopes) -> TableShape {
     };
     loop {
         match step(&mut scan, &mut buffer) {
-            Step::Event(Event::Start(event)) => {
-                let _ = scan_scopes.open(&event);
-                let elem = Elem::of(&event, &scan_scopes);
-                let in_cell = state.in_cell;
-                if state.skip_depth > 0 {
-                    state.skip_depth += 1;
-                } else if elem.in_namespace("w") && is_property_change(&elem.name) {
-                    state.skip_depth = 1;
-                } else if elem.in_namespace("w") {
-                    match elem.name.as_str() {
-                        "tbl" => state.tbl_depth += 1,
-                        "tr" if state.tbl_depth == 1 => state.open_row(),
-                        "trPr" if state.tbl_depth == 1 => state.in_row_props = true,
-                        "tc" if state.tbl_depth == 1 => state.open_cell(),
-                        "tcPr" if state.tbl_depth == 1 && state.in_cell => {
-                            state.in_cell_props = true;
-                        }
-                        "gridBefore" if state.tbl_depth == 1 && state.in_row_props => {
-                            state.set_grid_before(&elem);
-                        }
-                        "gridSpan" if state.tbl_depth == 1 && state.in_cell_props => {
-                            state.set_cell_span(&elem);
-                        }
-                        "vMerge" if state.tbl_depth == 1 && state.in_cell_props => {
-                            state.set_vmerge(&elem);
-                        }
-                        "gridCol" if state.tbl_depth == 1 => state.grid += 1,
-                        _ => {}
-                    }
-                }
-                if in_cell {
-                    state.cell_children = state.cell_children.saturating_add(1);
-                }
-            }
-            Step::Event(Event::Empty(event)) => {
-                let opened = scan_scopes.open(&event);
-                let elem = Elem::of(&event, &scan_scopes);
-                scan_scopes.close();
-                let in_cell = state.in_cell;
-                if state.skip_depth == 0
-                    && opened.is_ok()
-                    && elem.in_namespace("w")
-                    && !is_property_change(&elem.name)
-                {
-                    match elem.name.as_str() {
-                        "tr" if state.tbl_depth == 1 => state.empty_row(),
-                        "gridBefore" if state.tbl_depth == 1 && state.in_row_props => {
-                            state.set_grid_before(&elem);
-                        }
-                        "gridSpan" if state.tbl_depth == 1 && state.in_cell_props => {
-                            state.set_cell_span(&elem);
-                        }
-                        "vMerge" if state.tbl_depth == 1 && state.in_cell_props => {
-                            state.set_vmerge(&elem);
-                        }
-                        "gridCol" if state.tbl_depth == 1 => state.grid += 1,
-                        _ => {}
-                    }
-                }
-                if in_cell {
-                    state.cell_children = state.cell_children.saturating_add(1);
-                }
-            }
-            Step::Event(Event::End(event)) => {
-                let namespace = scan_scopes.namespace(event.name().as_ref());
-                let local = event.local_name();
-                if state.skip_depth > 0 {
-                    state.skip_depth -= 1;
-                    scan_scopes.close();
-                    buffer.clear();
-                    continue;
-                }
-                if namespace == Some("w") {
-                    if state.tbl_depth == 1 {
-                        match local.as_ref() {
-                            "trPr" => state.in_row_props = false,
-                            "tcPr" => state.in_cell_props = false,
-                            "tc" => state.close_cell(),
-                            "tr" => state.close_row(),
-                            "tbl" => {
-                                scan_scopes.close();
-                                break;
+            Step::Event(event) => {
+                let fault = scan_scopes.advance(&event);
+                match &event {
+                    Event::Start(start) => {
+                        let elem = Elem::of(start, &scan_scopes);
+                        let in_cell = state.in_cell;
+                        if state.skip_depth > 0 {
+                            state.skip_depth += 1;
+                        } else if elem.in_namespace("w") && is_property_change(&elem.name) {
+                            state.skip_depth = 1;
+                        } else if elem.in_namespace("w") {
+                            match elem.name.as_str() {
+                                "tbl" => state.tbl_depth += 1,
+                                "tr" if state.tbl_depth == 1 => state.open_row(),
+                                "trPr" if state.tbl_depth == 1 => state.in_row_props = true,
+                                "tc" if state.tbl_depth == 1 => state.open_cell(),
+                                "tcPr" if state.tbl_depth == 1 && state.in_cell => {
+                                    state.in_cell_props = true;
+                                }
+                                "gridBefore" if state.tbl_depth == 1 && state.in_row_props => {
+                                    state.set_grid_before(&elem);
+                                }
+                                "gridSpan" if state.tbl_depth == 1 && state.in_cell_props => {
+                                    state.set_cell_span(&elem);
+                                }
+                                "vMerge" if state.tbl_depth == 1 && state.in_cell_props => {
+                                    state.set_vmerge(&elem);
+                                }
+                                "gridCol" if state.tbl_depth == 1 => state.grid += 1,
+                                _ => {}
                             }
-                            _ => {}
                         }
-                    } else if local.as_ref() == "tbl" {
-                        state.tbl_depth = state.tbl_depth.saturating_sub(1);
+                        if in_cell {
+                            state.cell_children = state.cell_children.saturating_add(1);
+                        }
                     }
+                    Event::Empty(start) => {
+                        let elem = Elem::of(start, &scan_scopes);
+                        let in_cell = state.in_cell;
+                        if state.skip_depth == 0
+                            && fault.is_ok()
+                            && elem.in_namespace("w")
+                            && !is_property_change(&elem.name)
+                        {
+                            match elem.name.as_str() {
+                                "tr" if state.tbl_depth == 1 => state.empty_row(),
+                                "gridBefore" if state.tbl_depth == 1 && state.in_row_props => {
+                                    state.set_grid_before(&elem);
+                                }
+                                "gridSpan" if state.tbl_depth == 1 && state.in_cell_props => {
+                                    state.set_cell_span(&elem);
+                                }
+                                "vMerge" if state.tbl_depth == 1 && state.in_cell_props => {
+                                    state.set_vmerge(&elem);
+                                }
+                                "gridCol" if state.tbl_depth == 1 => state.grid += 1,
+                                _ => {}
+                            }
+                        }
+                        if in_cell {
+                            state.cell_children = state.cell_children.saturating_add(1);
+                        }
+                    }
+                    Event::End(end) => {
+                        let namespace = scan_scopes.namespace(end.name().as_ref());
+                        let local = end.local_name();
+                        if state.skip_depth > 0 {
+                            state.skip_depth -= 1;
+                            buffer.clear();
+                            continue;
+                        }
+                        if namespace == Some("w") {
+                            if state.tbl_depth == 1 {
+                                match local.as_ref() {
+                                    "trPr" => state.in_row_props = false,
+                                    "tcPr" => state.in_cell_props = false,
+                                    "tc" => state.close_cell(),
+                                    "tr" => state.close_row(),
+                                    "tbl" => break,
+                                    _ => {}
+                                }
+                            } else if local.as_ref() == "tbl" {
+                                state.tbl_depth = state.tbl_depth.saturating_sub(1);
+                            }
+                        }
+                    }
+                    Event::Eof => break,
+                    _ => {}
                 }
-                scan_scopes.close();
             }
-            Step::Event(Event::Eof) | Step::Cut(_) | Step::Malformed(_) => break,
-            Step::LostChunk | Step::Event(_) => {}
+            Step::Cut | Step::Malformed(_) => break,
+            Step::LostChunk => {}
         }
         buffer.clear();
     }
@@ -3415,7 +3416,7 @@ impl Styles {
                 }
                 // A part cut inside a tag is a cut: the styles it reached are delivered, as they are
                 // for a part that ends at an element boundary.
-                Step::Cut(_) => {
+                Step::Cut => {
                     walk.cut = true;
                     styles.default_vanish = scan.default_vanish;
                     styles.default_symbol_face = scan.default_symbol_face;
@@ -3425,7 +3426,7 @@ impl Styles {
                     return Err(crate::names::Fault::Malformed(reason));
                 }
             };
-            let closes = scopes.note(&event)?;
+            scopes.advance(&event)?;
             if let Some(closed) = scan.note(&event, &scopes) {
                 if closed.1.default {
                     if closed.1.paragraph {
@@ -3436,15 +3437,12 @@ impl Styles {
                 }
                 styles.defs.insert(closed.0, closed.1);
             }
-            if closes {
-                scopes.close();
-            }
             if matches!(event, Event::Eof) {
                 break;
             }
             buffer.clear();
         }
-        if scopes.still_open() {
+        if crate::support::cut_short(false, &scopes, walk.lost_chunk) {
             walk.cut = true;
         }
         styles.default_vanish = scan.default_vanish;
@@ -4220,6 +4218,7 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
 
     ensure_out_dir(out_dir);
 
+    let mut notes = word.part_notes().to_vec();
     let mut unshown = unopened_parts(
         archive,
         DOCX_CHARTS_PREFIX,
@@ -4227,9 +4226,9 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         DOCX_EMBEDDINGS_PREFIX,
         None, // a Word package has no chart sheets
         &word.described,
+        &mut notes,
     );
     let mut skipped = SkippedImages::default();
-    let mut notes = word.part_notes().to_vec();
     let images = write_media_parts(
         archive,
         DOCX_MEDIA_PREFIX,
@@ -4669,15 +4668,9 @@ mod tests {
         let DocOutcome::Text { notes, .. } = convert_docx(&bytes, dir.path()) else {
             panic!("the body is readable");
         };
-        let reason = crate::support::xml_well_formed(declared(malformed).as_bytes())
-            .expect_err("an end tag that closes no start is not well-formed");
-        assert_eq!(
-            notes,
-            [crate::support::part_malformed_note(
-                "word/numbering.xml",
-                &reason
-            )]
-        );
+        let line = crate::support::scan_part("word/numbering.xml", malformed.as_bytes())
+            .expect("an end tag that closes no start is named");
+        assert_eq!(notes, [line]);
     }
 
     /// A table is one block: a labelled header, one line per row, one token per
