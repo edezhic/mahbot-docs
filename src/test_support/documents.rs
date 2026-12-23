@@ -2775,6 +2775,7 @@ pub fn render_documents() -> Vec<Document> {
         DOCX_BACKGROUND_HIDDEN,
         XLSX_PRINT_AREA_HEADER,
         XLSX_PRINT_OPTIONS,
+        PDF_RENDER_LIMITS,
         TRACKED_RENDER_DOCX,
         FOOTNOTE_HEAVY_DOCX,
         ENDNOTE_STORY_DOCX,
@@ -2884,6 +2885,14 @@ pub const XLSX_PRINT_OPTIONS: Document = Document {
 pub const DOCX_SYMBOLS: Document = Document {
     name: "symbols.docx",
     build: build::docx_symbols,
+};
+
+/// A PDF carrying the shapes its page report names: an unusable font, an undecodable picture,
+/// annotations without an appearance or rectangle, groups the engine does not composite as stated,
+/// and a plain group left alone.
+pub const PDF_RENDER_LIMITS: Document = Document {
+    name: "render-limits.pdf",
+    build: build::pdf_render_limits,
 };
 
 /// Every document a reading is recorded on, in the order it is recorded: the original corpus

@@ -62,6 +62,7 @@ use super::set::{Faces, Matched};
 pub(crate) mod draw;
 mod names;
 mod synth;
+pub(crate) mod warnings;
 
 /// The `/Flags` bit a descriptor sets for a synthetic-bold face: the renderer's own bit, which says
 /// the face is to be drawn bold rather than that it is a bold face.

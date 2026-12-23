@@ -655,6 +655,18 @@ pub struct RenderBounds {
     /// so a code drawn a thousand times costs one item and a map stating a long sequence cannot make
     /// one sighting cost more than it is charged. No spend is another's budget.
     pub items_max_per_page: usize,
+    /// The most work items one PDF page's report scan reads: 65 536. It charges one item for each
+    /// annotation-array element, content instruction, Type 3 width or encoding difference, shown
+    /// glyph code, text-array entry, blend-mode, color-space, shading-function, optional-content or
+    /// graphics-state-font array entry, annotation media action, mesh shading bit, vertex or patch,
+    /// image colour-space or ICC stream, and nested form, pattern or glyph procedure it enters. The
+    /// scan names the annotations a page did not draw and the transparency groups it cannot
+    /// composite as stated; past this bound it stops and the page names the bound.
+    pub pdf_scan_max: usize,
+    /// How deep a PDF form, tiling pattern, Type 3 glyph procedure or colour space may nest while
+    /// that scan follows it: 50, the interpreter's own nested-interpretation limit. A real file nests
+    /// a form or two, and a ring or an attack is stopped and reported rather than walked.
+    pub pdf_scan_depth_max: usize,
     /// The most glyphs the programs one page draws its composite fonts with may state: 262 144, four
     /// faces of the most glyphs a program may state. A program states one glyph per index the
     /// renderer falls back to, and one more for each component of a composite glyph it carries, so a

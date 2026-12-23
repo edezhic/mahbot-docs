@@ -3616,6 +3616,21 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         witness: "1 media annotation not drawn",
     },
     Witness {
+        mark: "render_unshown_annotation",
+        document: "attached-file.pdf",
+        witness: "1 annotation not drawn",
+    },
+    Witness {
+        mark: "render_pdf_font_fallback",
+        document: "render-limits.pdf",
+        witness: "a font the page states could not be used; its text is drawn in a fallback face",
+    },
+    Witness {
+        mark: "render_pdf_group_uncomposited",
+        document: "render-limits.pdf",
+        witness: "the page draws a transparency group the renderer does not composite as the document states",
+    },
+    Witness {
         mark: "render_slide_size_partial",
         document: "partial-size.pptx",
         witness: "the deck states a slide width of 720 points but no height",
@@ -3791,6 +3806,13 @@ pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
         reason: "a page past the size a render may draw is refused by the surface test's own hand-built document; no reading corpus document states one",
         marks: &["render_page_size"],
+    },
+    Unproducible {
+        reason: "a PDF page would have to hold more content work than the report scan reads, or nest it past the scan's depth bound; `tests/render.rs` builds forms nested past the depth bound and prints it",
+        marks: &[
+            "render_pdf_scan_truncated",
+            "render_pdf_scan_depth_truncated",
+        ],
     },
     Unproducible {
         reason: "the rendering prints it when the formula engine panics, which only a defect in the engine can make happen: every corpus workbook computes, and `src/formula/eval.rs`'s `a_package_that_panics_answers_a_computation_that_computed_nothing` witnesses the degradation a panic is answered with",

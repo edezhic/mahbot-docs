@@ -51,7 +51,7 @@ use hayro_current::hayro_interpret::hayro_cmap::BfString;
 use hayro_current::hayro_interpret::util::TransformExt;
 use hayro_current::hayro_interpret::{
     BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
+    InterpreterCache, InterpreterSettings, SoftMask, WarningSinkFn, interpret_page,
 };
 use hayro_current::hayro_syntax::page::Page as PdfPage;
 use hayro_current::kurbo::{BezPath, Rect};
@@ -60,7 +60,7 @@ use image::RgbaImage;
 use super::super::Face;
 use super::super::set::{Faces, Placing, Reached, Sequence};
 use super::super::unicode::Undrawn;
-use super::{Answers, Facts, synth};
+use super::{Answers, Facts, synth, warnings::Warnings};
 
 /// What one page's fonts say about the characters they draw.
 #[derive(Default)]
@@ -216,6 +216,7 @@ pub(crate) fn survey(
     declared: &Arc<Facts>,
     answers: &Arc<Mutex<Answers>>,
     undrawn: &mut Undrawn,
+    warning_sink: Option<&WarningSinkFn>,
 ) -> Survey {
     let mut found = Gather {
         declared,
@@ -225,7 +226,7 @@ pub(crate) fn survey(
     };
     let (width, height) = page.render_dimensions();
     let cache = InterpreterCache::new();
-    let settings = InterpreterSettings {
+    let mut settings = InterpreterSettings {
         font_resolver: super::survey_resolver(
             Arc::clone(faces),
             Arc::clone(declared),
@@ -233,6 +234,9 @@ pub(crate) fn survey(
         ),
         ..InterpreterSettings::default()
     };
+    if let Some(sink) = warning_sink {
+        settings.warning_sink = Arc::clone(sink);
+    }
     let mut context = Context::new(
         page.initial_transform(true).to_kurbo(),
         Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
@@ -764,6 +768,10 @@ fn build(
 /// laid over that ground. A glyph a pass draws therefore shows in the colour it was drawn, and a
 /// background a pass that drew nothing laid down does not erase it. One pass is the common case: a
 /// page whose composite fonts are drawn in one face costs one picture, as any other page does.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one page's picture: the page, its passes, the scale, the faces, the declared facts and answers, and the warnings to merge"
+)]
 pub(crate) fn picture(
     page: &PdfPage<'_>,
     passes: &[Arc<Pass>],
@@ -772,15 +780,18 @@ pub(crate) fn picture(
     faces: &Arc<Faces>,
     declared: &Arc<Facts>,
     answers: &Arc<Mutex<Answers>>,
+    warnings: &mut Warnings,
 ) -> Option<RgbaImage> {
-    let draw = |pass: Option<Arc<Pass>>| {
+    let mut draw = |pass: Option<Arc<Pass>>| -> Option<RgbaImage> {
         let fonts = super::resolver(
             Arc::clone(faces),
             Arc::clone(declared),
             Arc::clone(answers),
             pass,
         );
-        crate::reading::render_page_image_with(page, long_side, max_scale, &fonts)
+        warnings.interpretation(|sink| {
+            crate::reading::render_page_image_with(page, long_side, max_scale, &fonts, Some(sink))
+        })
     };
     match passes {
         [] => draw(None),
@@ -832,10 +843,11 @@ pub(crate) fn page_picture(
     // A file that embeds every composite font it states has nothing to survey: every page draws with
     // the programs the file carries.
     let planned = declared.surveys().then(|| {
-        let survey = Arc::new(survey(page, faces, declared, answers, undrawn));
+        let survey = Arc::new(survey(page, faces, declared, answers, undrawn, None));
         let mut placing = Placing::new(faces);
         plan(faces, &mut placing, declared, survey, undrawn)
     });
+    let mut warnings = Warnings::default();
     let picture = picture(
         page,
         planned.as_ref().map_or(&[], |planned| &planned.passes),
@@ -844,6 +856,7 @@ pub(crate) fn page_picture(
         faces,
         declared,
         answers,
+        &mut warnings,
     )?;
     let mut findings = Vec::new();
     if let Some(planned) = planned {

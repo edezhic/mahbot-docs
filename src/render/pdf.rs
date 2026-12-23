@@ -12,6 +12,12 @@
 //! draws, so the document's report names it in the reading's own kinds rather than leaving it
 //! silent.
 //!
+//! Each page also states what its own drawing did not do as the document asked: a font the
+//! interpreter could not use, a picture it could not decode, a content annotation it drew nothing
+//! for, and a transparency group it cannot composite as stated. The interpreter's warnings and a
+//! bounded scan of the page's annotations and groups supply those lines, each on the page it arose
+//! on; the picture stays the interpreter's.
+//!
 //! # The faces the file does not embed
 //!
 //! A page that states a face and embeds no program for it is drawn by a face the renderer's set
@@ -94,6 +100,7 @@
 //! alone. [`crate::font::pdf::prepare`] rewrites a *composite* font's name so that its query reaches
 //! the resolver under the name the file states.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -103,11 +110,14 @@ use hayro_current::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use image::RgbaImage;
 
 use super::finish::Unsupported;
+use super::pdf_scan;
+use crate::font::pdf::warnings::Warnings;
 use crate::font::pdf::{self, Answers};
 use crate::font::set::{Faces, Placing};
 use crate::font::unicode::Undrawn;
 use crate::operation::Failure;
 use crate::reading::{Picture, RenderError};
+use crate::unshown::UnshownKind;
 use crate::vocabulary::{Family, vocabulary};
 
 use super::{Laid, Page, Rendered, refused_mark};
@@ -223,40 +233,67 @@ fn every_page(
         // One page's failure is that page's: a panic in its survey, its plan or its picture is the
         // page's own loss, not the document's.
         let drawn = crate::contained::contain_panics(|| {
-            let survey =
-                Arc::new(opened.survey(index, faces, font_facts, answers, &mut unsupported));
+            let mut warnings = Warnings::default();
+            let survey = Arc::new(opened.survey(
+                index,
+                faces,
+                font_facts,
+                answers,
+                &mut unsupported,
+                &mut warnings,
+            ));
             if !within {
                 // The page's picture budget is spent, so it is named and not drawn: what no face in
                 // the set draws is a fact about the document, while the programs a picture would need
                 // are not built for a picture this page will not have.
                 let (_, losses) =
                     pdf::draw::names(&mut placing, font_facts, &survey, &mut unsupported);
-                return (None, Vec::new(), losses, 0);
+                return PageWork {
+                    picture: None,
+                    notes: Vec::new(),
+                    losses,
+                    boxed: 0,
+                    warnings,
+                    scan: pdf_scan::Findings::default(),
+                };
             }
             let planned =
                 pdf::draw::plan(faces, &mut placing, font_facts, survey, &mut unsupported);
-            let picture = opened.picture(index, &planned.passes, faces, font_facts, answers);
-            (picture, planned.notes, planned.losses, planned.boxed)
+            let picture = opened.picture(
+                index,
+                &planned.passes,
+                faces,
+                font_facts,
+                answers,
+                &mut warnings,
+            );
+            let scan = if picture.is_some() {
+                crate::contained::contain_panics(|| opened.scan(index)).unwrap_or_default()
+            } else {
+                pdf_scan::Findings::default()
+            };
+            PageWork {
+                picture,
+                notes: planned.notes,
+                losses: planned.losses,
+                boxed: planned.boxed,
+                warnings,
+                scan,
+            }
         });
         // The page's own lines: a glyph it showed where the document stated several characters is a
         // note, and a statement one position cannot hold or a program this reader could not state is
         // the page's loss. Both belong to the page they were found on and are answered with it.
-        let Ok((picture, notes, losses, boxed)) = drawn else {
+        let Ok(work) = drawn else {
             if within {
                 pictures.push(super::finish::PagePicture::Failed);
             }
             continue;
         };
-        if let Some(page) = pages.get_mut(position) {
-            for line in notes {
-                page.note(line);
-            }
-            for line in losses {
-                page.state(line);
-            }
-            // A box is counted where the picture the page is drawn in lays its ink.
-            page.report.boxed = if picture.is_some() { boxed } else { 0 };
-        }
+        let picture = match pages.get_mut(position) {
+            Some(page) => record_page(page, work),
+            None => work.picture,
+        };
         if within {
             pictures.push(match picture {
                 Some(picture) => super::finish::PagePicture::Drawn(picture),
@@ -273,6 +310,71 @@ fn every_page(
         unsupported: Unsupported { listed, beyond },
         notes,
     }
+}
+
+/// What one page's work answered: its picture, the lines its layout raised, and the warnings and
+/// scan findings that belong to that page alone.
+struct PageWork {
+    picture: Option<Picture>,
+    notes: Vec<String>,
+    losses: BTreeSet<String>,
+    boxed: usize,
+    warnings: Warnings,
+    scan: pdf_scan::Findings,
+}
+
+/// Record one page's lines and findings on it, and answer its picture.
+fn record_page(page: &mut Page, work: PageWork) -> Option<Picture> {
+    for line in work.notes {
+        page.note(line);
+    }
+    for line in work.losses {
+        page.state(line);
+    }
+    let drawn = work.picture.is_some();
+    // A box is counted where the picture the page is drawn in lays its ink.
+    page.report.boxed = if drawn { work.boxed } else { 0 };
+    if drawn && work.warnings.unsupported_font() {
+        page.note(
+            vocabulary()
+                .marks
+                .get("render_pdf_font_fallback")
+                .to_string(),
+        );
+    }
+    let decoded = if drawn {
+        work.warnings.image_decode_failure()
+    } else {
+        0
+    };
+    if decoded > 0 {
+        page.add_unshown(UnshownKind::Picture, decoded);
+    }
+    if work.scan.annotations > 0 {
+        page.add_unshown(UnshownKind::Annotation, work.scan.annotations);
+    }
+    if work.scan.group_uncomposited {
+        page.note(
+            vocabulary()
+                .marks
+                .get("render_pdf_group_uncomposited")
+                .to_string(),
+        );
+    }
+    if let Some(bound) = work.scan.truncated {
+        let line = match bound {
+            pdf_scan::Bound::Work => vocabulary().marks.format(
+                "render_pdf_scan_truncated",
+                &[("max", &vocabulary().render.pdf_scan_max.to_string())],
+            ),
+            pdf_scan::Bound::Depth => vocabulary()
+                .marks
+                .get("render_pdf_scan_depth_truncated")
+                .to_string(),
+        };
+        page.state(line);
+    }
+    work.picture
 }
 
 /// A PDF opened for rendering: the pages its tree names, their sizes in points, and the same parse
@@ -317,11 +419,21 @@ impl PdfPages {
         declared: &Arc<crate::font::pdf::Facts>,
         answers: &Arc<Mutex<Answers>>,
         unsupported: &mut Undrawn,
+        warnings: &mut Warnings,
     ) -> pdf::draw::Survey {
         let Some(page) = self.pdf.pages().get(index) else {
             return pdf::draw::Survey::default();
         };
-        pdf::draw::survey(page, faces, declared, answers, unsupported)
+        warnings.interpretation(|sink| {
+            pdf::draw::survey(page, faces, declared, answers, unsupported, Some(sink))
+        })
+    }
+
+    fn scan(&self, index: usize) -> pdf_scan::Findings {
+        let Some(page) = self.pdf.pages().get(index) else {
+            return pdf_scan::Findings::default();
+        };
+        pdf_scan::page(page)
     }
 
     /// The pages at `indices` drawn with `fonts`, each as its own answer: the path for a file this
@@ -360,6 +472,7 @@ impl PdfPages {
         faces: &Arc<Faces>,
         declared: &Arc<crate::font::pdf::Facts>,
         answers: &Arc<Mutex<Answers>>,
+        warnings: &mut Warnings,
     ) -> Option<Picture> {
         #[expect(
             clippy::cast_precision_loss,
@@ -368,8 +481,9 @@ impl PdfPages {
         let long_side = vocabulary().reading.raster_long_side_px as f32;
         let max_scale = vocabulary().reading.raster_max_scale;
         let page = self.pdf.pages().get(index).expect("a delivered page");
-        let image =
-            pdf::draw::picture(page, passes, long_side, max_scale, faces, declared, answers)?;
+        let image = pdf::draw::picture(
+            page, passes, long_side, max_scale, faces, declared, answers, warnings,
+        )?;
         Some(picture_of(image))
     }
 }
@@ -391,7 +505,7 @@ fn draw_one(
     max_scale: f32,
     fonts: &FontResolverFn,
 ) -> Result<Picture, RenderError> {
-    crate::reading::render_page_image_with(page, long_side, max_scale, fonts)
+    crate::reading::render_page_image_with(page, long_side, max_scale, fonts, None)
         .map(picture_of)
         .ok_or(RenderError::NoPixels)
 }

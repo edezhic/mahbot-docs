@@ -114,6 +114,8 @@ mod math;
 mod package;
 mod page;
 mod pdf;
+mod pdf_encoding;
+mod pdf_scan;
 mod picture;
 mod pptx;
 pub(crate) mod shape;

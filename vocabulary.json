@@ -552,6 +552,8 @@
     "pages_max": 1000,
     "page_pt_max": 14400.0,
     "items_max_per_page": 131072,
+    "pdf_scan_max": 65536,
+    "pdf_scan_depth_max": 50,
     "program_glyphs_max": 262144,
     "line_band_pt": 4.0,
     "picture_bytes_max": 268435456,
@@ -5424,6 +5426,36 @@
         "rendering"
       ]
     },
+    "render_unshown_annotation": {
+      "text": "{count} annotation{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_pdf_font_fallback": {
+      "text": "a font the page states could not be used; its text is drawn in a fallback face",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_pdf_group_uncomposited": {
+      "text": "the page draws a transparency group the renderer does not composite as the document states",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_pdf_scan_truncated": {
+      "text": "the page's content work holds more than {max} items this reader scans; what it did not reach is not named",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_pdf_scan_depth_truncated": {
+      "text": "the page's forms, patterns, glyph procedures or colour spaces nest or repeat beyond what this reader scans; some are not named",
+      "printed_by": [
+        "rendering"
+      ]
+    },
     "render_unshown_rendered_page": {
       "text": "{count} page{s} not produced",
       "printed_by": [
@@ -6185,6 +6217,12 @@
       "rendering"
     ],
     "items_max_per_page": [
+      "rendering"
+    ],
+    "pdf_scan_max": [
+      "rendering"
+    ],
+    "pdf_scan_depth_max": [
       "rendering"
     ],
     "program_glyphs_max": [

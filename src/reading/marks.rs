@@ -63,9 +63,9 @@ fn dict_id(dict: &Dict<'_>) -> DictId {
 }
 
 /// `/F` bit 2: the annotation is hidden from the reader.
-const ANNOT_FLAG_HIDDEN: i32 = 2;
+const ANNOT_FLAG_HIDDEN: u32 = 2;
 /// `/F` bit 5: the annotation is not shown or printed.
-const ANNOT_FLAG_NO_VIEW: i32 = 32;
+const ANNOT_FLAG_NO_VIEW: u32 = 32;
 /// `/Ff` bit 16: a `Btn` field is a radio group.
 const FIELD_FLAG_RADIO: i32 = 1 << 15;
 /// `/Ff` bit 17: a `Btn` field is a pushbutton, which carries no value.
@@ -263,8 +263,17 @@ fn read_annotations(pdf: &Pdf) -> AnnotationWalk {
             }
             let Some(mark) = mark_of(&dict, index + 1) else {
                 // An annotation that is no mark can still carry content a reading does not show.
+                let mut budget = max_marks();
+                let mut charge = || {
+                    if budget == 0 {
+                        false
+                    } else {
+                        budget -= 1;
+                        true
+                    }
+                };
                 if !hidden(&dict)
-                    && let Some(kind) = annotation_content(&dict)
+                    && let Some(kind) = annotation_content(&dict, &mut charge)
                 {
                     walk.unshown.add(kind, 1);
                 }
@@ -335,71 +344,97 @@ fn mark_kind(dict: &Dict<'_>) -> Option<&'static str> {
 /// really plays media — one whose actions only navigate holds nothing. Subtypes that mark nothing
 /// and hold nothing (`/Link`, `/Popup`, `/Redact`, `/PrinterMark`) are no content a model is
 /// missing, and an annotation naming a media subtype without carrying any is not counted.
-fn annotation_content(dict: &Dict<'_>) -> Option<UnshownKind> {
+fn annotation_content(dict: &Dict<'_>, charge: &mut impl FnMut() -> bool) -> Option<UnshownKind> {
     let (content, kind) = match dict.get::<Name<'_>>(b"Subtype")?.as_str() {
         "FileAttachment" => (b"FS".as_slice(), UnshownKind::Attachment),
         "Sound" => (b"Sound".as_slice(), UnshownKind::MediaAnnotation),
         "Movie" => (b"Movie".as_slice(), UnshownKind::MediaAnnotation),
         "RichMedia" => (b"RichMediaContent".as_slice(), UnshownKind::MediaAnnotation),
         "3D" => (b"3DD".as_slice(), UnshownKind::MediaAnnotation),
-        "Screen" => return plays_media(dict).then_some(UnshownKind::MediaAnnotation),
+        "Screen" => return plays_media(dict, charge).then_some(UnshownKind::MediaAnnotation),
         _ => return None,
     };
     dict.contains_key(content).then_some(kind)
 }
 
 /// Whether a screen annotation plays media rather than doing something else with its actions.
-fn plays_media(dict: &Dict<'_>) -> bool {
+fn plays_media(dict: &Dict<'_>, charge: &mut impl FnMut() -> bool) -> bool {
     if dict.contains_key(b"Movie") {
         return true;
     }
     if dict
         .get::<Object<'_>>(b"A")
-        .is_some_and(|action| plays_media_action(&action))
+        .is_some_and(|action| plays_media_action(&action, charge))
     {
         return true;
     }
-    dict.get::<Dict<'_>>(b"AA").is_some_and(|actions| {
-        actions.keys().any(|trigger| {
-            actions
-                .get::<Object<'_>>(trigger)
-                .is_some_and(|action| plays_media_action(&action))
-        })
-    })
+    let Some(actions) = dict.get::<Dict<'_>>(b"AA") else {
+        return false;
+    };
+    for trigger in actions.keys() {
+        if !charge() {
+            return false;
+        }
+        if actions
+            .get::<Object<'_>>(trigger)
+            .is_some_and(|action| plays_media_action(&action, charge))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether one action — or an array of them — plays media: a `/Rendition` or a
 /// `/Movie` action, or one carrying the clip (`/R`) or the movie (`/Movie`)
 /// itself. `/Next` chains another action to this one, so a chain is followed.
-fn plays_media_action(object: &Object<'_>) -> bool {
-    match object {
-        Object::Array(array) => {
-            let mut actions = array.flex_iter();
-            while let Some(action) = actions.next::<Object<'_>>() {
-                if plays_media_action(&action) {
-                    return true;
+/// The walk is iterative and charged, so a cycle or a long chain stops rather than
+/// recursing without end.
+fn plays_media_action(object: &Object<'_>, charge: &mut impl FnMut() -> bool) -> bool {
+    if !charge() {
+        return false;
+    }
+    let mut pending = vec![object.clone()];
+    while let Some(object) = pending.pop() {
+        match object {
+            Object::Array(array) => {
+                let mut actions = array.flex_iter();
+                while let Some(action) = actions.next::<Object<'_>>() {
+                    if !charge() {
+                        return false;
+                    }
+                    pending.push(action);
                 }
             }
-            false
+            Object::Dict(action) => {
+                let plays = action
+                    .get::<Name<'_>>(b"S")
+                    .is_some_and(|kind| matches!(kind.as_str(), "Rendition" | "Movie"));
+                if plays || action.contains_key(b"R") || action.contains_key(b"Movie") {
+                    return true;
+                }
+                if let Some(next) = action.get::<Object<'_>>(b"Next") {
+                    if !charge() {
+                        return false;
+                    }
+                    pending.push(next);
+                }
+            }
+            _ => {}
         }
-        Object::Dict(action) => {
-            let plays = action
-                .get::<Name<'_>>(b"S")
-                .is_some_and(|kind| matches!(kind.as_str(), "Rendition" | "Movie"));
-            plays
-                || action.contains_key(b"R")
-                || action.contains_key(b"Movie")
-                || action
-                    .get::<Object<'_>>(b"Next")
-                    .is_some_and(|next| plays_media_action(&next))
-        }
-        _ => false,
     }
+    false
+}
+
+/// Whether an annotation is content a page would show: a mark, a media-bearing annotation, or a
+/// form-field widget, charging every action it walks through `charge`.
+pub(crate) fn is_content_with(dict: &Dict<'_>, charge: &mut impl FnMut() -> bool) -> bool {
+    mark_kind(dict).is_some() || annotation_content(dict, charge).is_some() || is_widget(dict)
 }
 
 /// Whether `/F` carries the Hidden or NoView flag.
-fn hidden(dict: &Dict<'_>) -> bool {
-    dict.get::<i32>(b"F")
+pub(crate) fn hidden(dict: &Dict<'_>) -> bool {
+    dict.get::<u32>(b"F")
         .is_some_and(|flags| flags & (ANNOT_FLAG_HIDDEN | ANNOT_FLAG_NO_VIEW) != 0)
 }
 

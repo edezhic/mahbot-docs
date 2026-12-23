@@ -259,7 +259,7 @@ document rather than one file read twice.
 
 ## The fixed set
 
-Five PDFs, declared in `../src/compare/cases.rs` and generated in code — no sample PDF is
+Six PDFs, declared in `../src/compare/cases.rs` and generated in code — no sample PDF is
 committed. The set is named, not "every PDF a gate case produces": the comparison's runtime must
 not move with a corpus it does not own. The Office half needs no fixed set of its own: it compares
 the oracle's corpus (`../src/corpus.rs`) — every document `documents()` declares, which is every
@@ -272,9 +272,11 @@ document the record covers.
 | `pdf/pages` | two pictures, two pages |
 | `pdf/small` | a 300-point square page, a non-standard size; the comparison asks for a scale large enough not to clamp it |
 | `pdf/annotated` | a generated one-page PDF with a red square annotation and its appearance stream, put through the engine's `pdf_text`, so the judged file is the engine's and carries the annotation it preserves and moves |
+| `pdf/limits` | a generated PDF carrying the shapes a page report names — an unusable font, an undecodable picture, annotations with no appearance or no rectangle, non-isolated, knockout, blended and plain form groups, and a field widget — put through the engine's `pdf_text`; the two stated departures are recorded with their reasons |
 
-A created document cannot carry an annotation, which is why the last case begins from a generated
-input; the file under comparison is still the engine's output.
+A created document cannot carry an annotation or these page-report shapes, which is why the
+annotation and limits cases begin from a generated input; the file under comparison is still the
+engine's output.
 
 ## The outside rasteriser
 

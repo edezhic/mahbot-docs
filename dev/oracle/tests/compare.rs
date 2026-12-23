@@ -536,6 +536,11 @@ fn narrowed() -> Options {
 fn run_comparison(area: &TempArea, outside: Outside) -> (String, Vec<(String, Vec<u8>)>) {
     let calibration = calibration();
     let mut decisions = committed_decisions();
+    // The fake outside tool is the engine itself, so the PDF pages it compares are the same picture
+    // and no recorded PDF decision attaches; only the one this test adds for `Diverge` does.
+    decisions
+        .decisions
+        .retain(|decision| !decision.key.starts_with("pdf/"));
     if outside == Outside::Diverge {
         decisions.decisions.push(Decision {
             key: format!("{}/1/dimension", CASES[0].id),

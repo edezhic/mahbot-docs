@@ -8419,6 +8419,36 @@ pub const PDF_FONT: &str =
 /// A4 in points, the page size a case reads a placement against.
 pub const PDF_PAGE: &str = "[0 0 595.28 841.89]";
 
+fn pdf_group_form(pdf: &mut PdfObjects, group: &str, resources: &str, content: &[u8]) -> String {
+    pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+             /Group << /S /Transparency {group} >> /Resources << {resources} >>"
+        ),
+        content,
+    )
+}
+
+fn pdf_page(
+    pdf: &mut PdfObjects,
+    pages: &str,
+    kids: &mut Vec<String>,
+    content: &str,
+    resources: &str,
+    extra: &str,
+) {
+    let content = pdf.stream("", content.as_bytes());
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << {resources} >> /Contents {content}{extra} >>"
+        ),
+    );
+    kids.push(page);
+}
+
 /// A PDF under construction: objects are numbered in the order they are reserved, so a page can
 /// name the page tree that names it and the catalog can name a page tree written before it.
 ///
@@ -14125,6 +14155,1543 @@ pub fn pdf_rich() -> Vec<u8> {
          /CreationDate (D:20200101000000Z) /ModDate (D:20200101000000Z) >>",
     );
     pdf.finish(&catalog, &format!(" /Info {info}"))
+}
+
+/// One PDF carrying the shapes a page report names and leaves alone: an unusable font, an
+/// undecodable picture, an annotation without an appearance or without a rectangle, form groups the
+/// engine does not composite as stated, and a plain group with an unused graphics state and a drawn
+/// annotation.
+#[must_use]
+pub fn pdf_render_limits() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let font = pdf.push(PDF_FONT);
+    let unusable = pdf.push("<< /Type /Font /Subtype /Bogus /BaseFont /Unusable >>");
+    let bad_image = pdf.stream(
+        "/Type /XObject /Subtype /Image /Width 4 /Height 2 \
+         /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+        b"not a jpeg image",
+    );
+    let appearance = pdf.stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1]",
+        b"1 0 0 rg 0 0 1 1 re f",
+    );
+    let form = pdf_group_form;
+    let non_isolated = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let knockout = form(
+        &mut pdf,
+        "/I true /K true",
+        "",
+        b"0 0 1 rg 0 0 100 100 re f",
+    );
+    let blended = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /BM /Multiply /ca 0.5 >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+    );
+    let plain = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /Unused << /BM /Multiply /ca 0.5 >> >>",
+        b"0 0 1 rg 0 0 100 100 re f",
+    );
+    let pages = pdf.reserve();
+    let note = pdf.push(format!(
+        "<< /Type /Annot /Subtype /Text /Rect [72 700 92 720] /Contents (A note) /P {pages} >>"
+    ));
+    let no_rect = pdf.push(format!(
+        "<< /Type /Annot /Subtype /Stamp /AP << /N {appearance} >> /P {pages} >>"
+    ));
+    let drawn = pdf.push(format!(
+        "<< /Type /Annot /Subtype /Square /Rect [72 600 120 640] /AP << /N {appearance} >> /P {pages} >>"
+    ));
+    let mut kids = Vec::new();
+    let mut add = |content: &str, resources: &str, annots: &str, group: &str| {
+        pdf_page(
+            &mut pdf,
+            &pages,
+            &mut kids,
+            content,
+            resources,
+            &format!("{annots}{group}"),
+        );
+    };
+    add(
+        "BT /Bad 24 Tf 72 760 Td (Unusable font) Tj ET",
+        &format!("/Font << /Bad {unusable} >>"),
+        "",
+        "",
+    );
+    add(
+        "BT /F1 18 Tf 72 760 Td (Undecodable image) Tj ET q 80 0 0 40 72 700 cm /Im1 Do Q",
+        &format!("/Font << /F1 {font} >> /XObject << /Im1 {bad_image} >>"),
+        "",
+        "",
+    );
+    add(
+        "BT /F1 18 Tf 72 760 Td (Annotation without appearance) Tj ET",
+        &format!("/Font << /F1 {font} >>"),
+        &format!(" /Annots [{note}]"),
+        "",
+    );
+    add(
+        "BT /F1 18 Tf 72 760 Td (Annotation without rectangle) Tj ET",
+        &format!("/Font << /F1 {font} >>"),
+        &format!(" /Annots [{no_rect}]"),
+        "",
+    );
+    add(
+        "BT /F1 18 Tf 72 760 Td (Non-isolated group) Tj ET q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/Font << /F1 {font} >> /XObject << /Fm1 {non_isolated} >>"),
+        "",
+        "",
+    );
+    add(
+        "BT /F1 18 Tf 72 760 Td (Knockout group) Tj ET q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/Font << /F1 {font} >> /XObject << /Fm1 {knockout} >>"),
+        "",
+        "",
+    );
+    add(
+        "BT /F1 18 Tf 72 760 Td (Blended group) Tj ET q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/Font << /F1 {font} >> /XObject << /Fm1 {blended} >>"),
+        "",
+        "",
+    );
+    add(
+        "BT /F1 18 Tf 72 760 Td (Plain group) Tj ET q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/Font << /F1 {font} >> /XObject << /Fm1 {plain} >>"),
+        &format!(" /Annots [{drawn}]"),
+        "",
+    );
+    add(
+        "BT /F1 18 Tf 72 760 Td (Page group isolated) Tj ET",
+        &format!("/Font << /F1 {font} >>"),
+        "",
+        " /Group << /S /Transparency /I false >>",
+    );
+    pdf.set(
+        &pages,
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            kids.len()
+        ),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One PDF whose page carries content annotations the page cannot draw, non-content annotations,
+/// hidden annotations and a content annotation whose appearance resolves.
+#[must_use]
+pub fn pdf_render_annotations() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let font = pdf.push(PDF_FONT);
+    let content = pdf.stream("", b"BT /F1 18 Tf 72 760 Td (Annotations) Tj ET");
+    let appearance = pdf.stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1]",
+        b"1 0 0 rg 0 0 1 1 re f",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    let annot =
+        |pdf: &mut PdfObjects, body: &str| pdf.push(format!("<< /Type /Annot {body} /P {page} >>"));
+    let note = annot(
+        &mut pdf,
+        "/Subtype /Text /Rect [72 700 92 720] /Contents (A note)",
+    );
+    let square = annot(
+        &mut pdf,
+        &format!("/Subtype /Square /Rect [72 660 120 700] /AP << /N {appearance} >>"),
+    );
+    let no_rect = annot(
+        &mut pdf,
+        &format!("/Subtype /FreeText /AP << /N {appearance} >>"),
+    );
+    let widget = annot(
+        &mut pdf,
+        "/Subtype /Widget /FT /Tx /T (field) /Rect [72 620 272 644]",
+    );
+    let attachment = annot(
+        &mut pdf,
+        "/Subtype /FileAttachment /Rect [300 620 320 640] \
+         /FS << /Type /Filespec /F (notes.txt) >>",
+    );
+    let link = annot(&mut pdf, "/Subtype /Link /Rect [72 580 120 600]");
+    let popup = annot(&mut pdf, "/Subtype /Popup /Rect [72 560 120 580]");
+    let redact = annot(&mut pdf, "/Subtype /Redact /Rect [72 540 120 560]");
+    let printer = annot(&mut pdf, "/Subtype /PrinterMark /Rect [72 520 120 540]");
+    let hidden = annot(
+        &mut pdf,
+        "/Subtype /Text /F 2 /Rect [72 500 92 520] /Contents (hidden)",
+    );
+    let no_view = annot(&mut pdf, "/Subtype /Highlight /F 32 /Rect [72 480 120 500]");
+    let signature = annot(
+        &mut pdf,
+        "/Subtype /Widget /FT /Sig /T (signature) /Rect [130 700 150 720]",
+    );
+    let unresolved = annot(
+        &mut pdf,
+        "/Subtype /FreeText /Rect [72 460 120 480] /AP << /N << >> >>",
+    );
+    let unresolved_link = annot(
+        &mut pdf,
+        "/Subtype /Link /Rect [72 440 120 460] /AP << /N << >> >>",
+    );
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} \
+             /Annots [{note} {square} {no_rect} {widget} {attachment} {link} {popup} \
+             {redact} {printer} {hidden} {no_view} {signature} {unresolved} \
+             {unresolved_link}] >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One PDF whose pages carry each transparency-group shape: form groups that are not isolated,
+/// knockout, blended or translucent, text inside a composited group, an empty group invoked under
+/// one, a plain group with an unused graphics state, a page's own group, a nested group, and a
+/// pattern that resolves its own resources.
+#[must_use]
+pub fn pdf_render_groups() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let font = pdf.push(PDF_FONT);
+    let form = pdf_group_form;
+    let non_isolated = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let knockout = form(
+        &mut pdf,
+        "/I true /K true",
+        "",
+        b"0 0 1 rg 0 0 100 100 re f",
+    );
+    let blended = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /BM /Multiply >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+    );
+    let translucent = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+    );
+    let plain = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /Unused << /BM /Multiply /ca 0.5 >> >>",
+        b"0 0 1 rg 0 0 100 100 re f",
+    );
+    let applied_unused = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs Q 0 0 1 rg 0 0 100 100 re f",
+    );
+    let inner = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let outer = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+             /Group << /S /Transparency /I true >> \
+             /Resources << /XObject << /Inner {inner} >> >>"
+        ),
+        b"q 1 0 0 1 0 0 cm /Inner Do Q",
+    );
+    let omitted_isolation = form(&mut pdf, "", "", b"0 0 1 rg 0 0 100 100 re f");
+    let array_blend = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /BM [/Normal /Multiply] >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+    );
+    let reset_inner = pdf.stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+         /Resources << /ExtGState << /GS2 << /ca 1 >> >> >>",
+        b"q /GS2 gs 0 0 1 rg 0 0 100 100 re f Q",
+    );
+    let reset_outer = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Inner {reset_inner} >>"),
+        b"q /GS1 gs /Inner Do Q",
+    );
+    let malformed = pdf.stream(
+        "/Type /XObject /Subtype /Form /Resources << >>",
+        b"0 0 1 rg 0 0 100 100 re f",
+    );
+    let malformed_outer = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Bad {malformed} >>"),
+        b"q /GS1 gs /Bad Do Q",
+    );
+    let pattern_group = form(&mut pdf, "", "", b"0 0 1 rg 0 0 10 10 re f");
+    let pattern = pdf.stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+             /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << /XObject << /Fm1 {pattern_group} >> >>"
+        ),
+        b"/Fm1 Do",
+    );
+    let glyph_group = form(&mut pdf, "", "", b"0 0 1 rg 0 0 100 100 re f");
+    let glyph = pdf.stream("", b"600 0 d0 0 0 1 rg 0 0 100 100 re f /Fm1 Do");
+    let type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /G1 {glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /G1] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /XObject << /Fm1 {glyph_group} >> >> >>"
+    ));
+    let text_blended = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /BM /Multiply >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let text_translucent = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let text_plain = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Font << /F1 {font} >>"),
+        b"BT /F1 24 Tf 72 700 Td (A) Tj ET",
+    );
+    let empty = form(&mut pdf, "/I true", "", b"");
+    let empty_under_opacity = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Inner {empty} >>"),
+        b"q /GS1 gs /Inner Do Q",
+    );
+    let empty_under_blend = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /BM /Multiply >> >> /XObject << /Inner {empty} >>"),
+        b"q /GS1 gs /Inner Do Q",
+    );
+    let pattern_without_resources = pdf.stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+         /BBox [0 0 10 10] /XStep 10 /YStep 10",
+        b"/Fm1 Do",
+    );
+    let pages = pdf.reserve();
+    let mut kids = Vec::new();
+    let mut add = |content: &str, resources: &str, group: &str| {
+        pdf_page(&mut pdf, &pages, &mut kids, content, resources, group);
+    };
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {non_isolated} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {knockout} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {blended} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {translucent} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {plain} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {applied_unused} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {outer} >>"),
+        "",
+    );
+    add(
+        "0 0 1 rg 0 0 100 100 re f",
+        "",
+        " /Group << /S /Transparency /I false >>",
+    );
+    add(
+        "0 0 1 rg 0 0 100 100 re f",
+        "",
+        " /Group << /S /Transparency /I true /K true >>",
+    );
+    add(
+        "q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        " /Group << /S /Transparency /I true >>",
+    );
+    add(
+        "q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {omitted_isolation} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {array_blend} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {reset_outer} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {malformed_outer} >>"),
+        "",
+    );
+    add(
+        "q /Pattern cs /P1 scn 0 0 100 100 re f Q",
+        &format!("/Pattern << /P1 {pattern} >>"),
+        "",
+    );
+    add(
+        "BT /F1 24 Tf 72 700 Td (A) Tj ET",
+        &format!("/Font << /F1 {type3} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {text_blended} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {text_translucent} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {text_plain} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {empty_under_opacity} >>"),
+        "",
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {empty_under_blend} >>"),
+        "",
+    );
+    add(
+        "q /Pattern cs /P1 scn 0 0 100 100 re f Q",
+        &format!(
+            "/Pattern << /P1 {pattern_without_resources} >> \
+             /XObject << /Fm1 {pattern_group} >>"
+        ),
+        "",
+    );
+    pdf.set(
+        &pages,
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            kids.len()
+        ),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One PDF carrying the scan's edge cases: fill and stroke alpha, invisible text, inherited text
+/// and fill pattern, hidden optional content, malformed images, patterns, shadings, blend arrays
+/// and Type 3 fonts, fallback fonts, pattern-filled text, ExtGState fonts and group invocation
+/// alpha.
+#[must_use]
+pub fn pdf_render_group_edges() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let font = pdf.push(PDF_FONT);
+    let form = pdf_group_form;
+    let image = pdf.stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 \
+         /ColorSpace /DeviceGray /BitsPerComponent 8",
+        &[0],
+    );
+    let malformed_image = pdf.stream(
+        "/Type /XObject /Subtype /Image /Height 1 \
+         /ColorSpace /DeviceGray /BitsPerComponent 8",
+        &[0],
+    );
+    let shading = "<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] \
+                    /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >>";
+    let fill_stroke_alpha = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /CA 0.5 >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+    );
+    let stroke_fill_alpha = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs 0 0 1 RG 10 w 0 0 100 100 re S Q",
+    );
+    let fill_fill_alpha = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+    );
+    let stroke_stroke_alpha = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /CA 0.5 >> >>",
+        b"q /GS1 gs 0 0 1 RG 10 w 0 0 100 100 re S Q",
+    );
+    let text_stroke_alpha = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /CA 0.5 >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let text_fill_alpha = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let text_invisible = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT 3 Tr /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let text_clip = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT 7 Tr /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let text_fill_clip = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT 4 Tr /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let text_stroke = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /CA 0.5 >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT 1 Tr /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let text_stroke_fill_alpha = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {font} >>"),
+        b"q /GS1 gs BT 1 Tr /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let image_fill_alpha = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Im1 {image} >>"),
+        b"q /GS1 gs 40 0 0 40 40 40 cm /Im1 Do Q",
+    );
+    let image_stroke_alpha = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /CA 0.5 >> >> /XObject << /Im1 {image} >>"),
+        b"q /GS1 gs 40 0 0 40 40 40 cm /Im1 Do Q",
+    );
+    let shading_fill_alpha = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Shading << /Sh1 {shading} >>"),
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let shading_stroke_alpha = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /CA 0.5 >> >> /Shading << /Sh1 {shading} >>"),
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let malformed_image_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Bad {malformed_image} >>"),
+        b"q /GS1 gs /Bad Do Q",
+    );
+    let glyph_group = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let glyph = pdf.stream("", b"600 0 d0 /GlyphGroup Do");
+    let plain_glyph = pdf.stream("", b"600 0 d0 0 0 1 rg 0 0 100 100 re f");
+    let type3 = |pdf: &mut PdfObjects, encoding: &str, procs: &str, first: u8, widths: &str| {
+        pdf.push(format!(
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+             /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << {procs} >> {encoding} \
+             /FirstChar {first} /LastChar {first} /Widths [{widths}] \
+             /Resources << /XObject << /GlyphGroup {glyph_group} >> >> >>"
+        ))
+    };
+    let win_ansi_type3 = type3(
+        &mut pdf,
+        "/Encoding /WinAnsiEncoding",
+        &format!("/Euro {glyph}"),
+        128,
+        "600",
+    );
+    let base_less_type3 = type3(
+        &mut pdf,
+        "/Encoding << /Type /Encoding /Differences [65 /G1] >>",
+        &format!("/G1 {plain_glyph} /B {glyph}"),
+        66,
+        "600",
+    );
+    let standard_type3 = type3(
+        &mut pdf,
+        "/Encoding /StandardEncoding",
+        &format!("/B {glyph}"),
+        66,
+        "600",
+    );
+    let no_encoding_type3 = type3(&mut pdf, "", &format!("/A {glyph}"), 65, "600");
+    let inherited_font_group = form(&mut pdf, "/I true", "", b"BT 72 700 Td (A) Tj ET");
+    let pattern_group = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 10 10 re f");
+    let pattern = pdf.stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+             /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << /XObject << /PatGroup {pattern_group} >> >>"
+        ),
+        b"/PatGroup Do",
+    );
+    let pattern_no_paint_type = pdf.stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /TilingType 1 \
+             /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << /XObject << /PatGroup {pattern_group} >> >>"
+        ),
+        b"/PatGroup Do",
+    );
+    let inherited_pattern_group = form(&mut pdf, "/I true", "", b"0 0 100 100 re f");
+    let ocg = pdf.push("<< /Type /OCG /Name (hidden) >>");
+    let hidden_form = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /OC {ocg} \
+             /Group << /S /Transparency /I false >>"
+        ),
+        b"0 0 1 rg 0 0 100 100 re f",
+    );
+    let hidden_bdc_form = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let inherited_type3 = type3(
+        &mut pdf,
+        "/Encoding << /Type /Encoding /Differences [65 /G1] >>",
+        &format!("/G1 {glyph}"),
+        65,
+        "600",
+    );
+    let no_font_ascii = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs BT 72 700 Td (A) Tj ET Q",
+    );
+    let no_font_non_ascii = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs BT 72 700 Td (\\200) Tj ET Q",
+    );
+    let no_font_next_line = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs BT 72 700 Td (A) ' ET Q",
+    );
+    let no_font_parameters = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs BT 72 700 Td 0 0 (A) \" ET Q",
+    );
+    let malformed_shading = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >> \
+         /Shading << /Sh1 << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] >> >>",
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let blend_array_non_name = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /BM [5 /Multiply] >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+    );
+    let malformed_width_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /G1 {glyph} >> \
+         /Encoding << /Type /Encoding /Differences [128 /G1] >> \
+         /FirstChar 66 /LastChar 65 /Widths [] \
+         /Resources << /XObject << /GlyphGroup {glyph_group} >> >> >>"
+    ));
+    let malformed_width_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {malformed_width_type3} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (\\200) Tj ET Q",
+    );
+    let text_pattern = pdf.stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+             /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << /XObject << /PatGroup {pattern_group} >> >>"
+        ),
+        b"/PatGroup Do",
+    );
+    let text_pattern_opacity = pdf.stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+         /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+         /Resources << /ExtGState << /GS1 << /ca 0.5 >> >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 10 10 re f Q",
+    );
+    let text_pattern_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Font << /F1 {font} >>"),
+        b"BT /F1 24 Tf 72 700 Td (A) Tj ET",
+    );
+    let ext_font_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /G1 {glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /G1] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /XObject << /GlyphGroup {glyph_group} >> >> >>"
+    ));
+    let ext_font_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /Font [{ext_font_type3} 24] >> >>"),
+        b"q /GS1 gs BT 72 700 Td (A) Tj ET Q",
+    );
+    let invalid_pattern_alpha = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Pattern << /P1 {pattern_no_paint_type} >>"),
+        b"q /GS1 gs /Pattern cs /P1 scn 0 0 100 100 re f Q",
+    );
+    let stroke_inner_group = form(&mut pdf, "/I true", "", b"0 0 1 RG 10 w 0 0 100 100 re S");
+    let stroke_alpha_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /CA 0.5 >> >> /XObject << /Inner {stroke_inner_group} >>"),
+        b"q /GS1 gs /Inner Do Q",
+    );
+    let fill_inner_group = form(&mut pdf, "/I true", "", b"0 0 1 rg 0 0 100 100 re f");
+    let fill_alpha_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Inner {fill_inner_group} >>"),
+        b"q /GS1 gs /Inner Do Q",
+    );
+    let pages = pdf.reserve();
+    let mut kids = Vec::new();
+    let mut add = |content: &str, resources: &str| {
+        pdf_page(&mut pdf, &pages, &mut kids, content, resources, "");
+    };
+    for form in [
+        &fill_stroke_alpha,
+        &stroke_fill_alpha,
+        &fill_fill_alpha,
+        &stroke_stroke_alpha,
+        &text_stroke_alpha,
+        &text_fill_alpha,
+        &image_fill_alpha,
+        &image_stroke_alpha,
+        &shading_fill_alpha,
+        &shading_stroke_alpha,
+        &text_invisible,
+        &text_clip,
+        &text_fill_clip,
+        &text_stroke,
+        &text_stroke_fill_alpha,
+        &malformed_image_group,
+    ] {
+        add(
+            "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+            &format!("/XObject << /Fm1 {form} >>"),
+        );
+    }
+    add(
+        "BT /F1 24 Tf ET q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/Font << /F1 {inherited_type3} >> /XObject << /Fm1 {inherited_font_group} >>"),
+    );
+    add(
+        "q /Pattern cs /P1 scn /Fm1 Do Q",
+        &format!("/Pattern << /P1 {pattern} >> /XObject << /Fm1 {inherited_pattern_group} >>"),
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {hidden_form} >>"),
+    );
+    add(
+        "/Tag /OC1 BDC q 1 0 0 1 72 700 cm /Fm1 Do Q EMC",
+        &format!("/Properties << /OC1 {ocg} >> /XObject << /Fm1 {hidden_bdc_form} >>"),
+    );
+    add(
+        "q /Pattern cs /P1 scn 0 0 100 100 re f Q",
+        &format!("/Pattern << /P1 {pattern_no_paint_type} >>"),
+    );
+    add(
+        "BT /F1 24 Tf 72 700 Td (\\200) Tj ET",
+        &format!("/Font << /F1 {win_ansi_type3} >>"),
+    );
+    add(
+        "BT /F1 24 Tf 72 700 Td (B) Tj ET",
+        &format!("/Font << /F1 {base_less_type3} >>"),
+    );
+    add(
+        "BT /F1 24 Tf 72 700 Td (B) Tj ET",
+        &format!("/Font << /F1 {standard_type3} >>"),
+    );
+    add(
+        "BT /F1 24 Tf 72 700 Td (A) Tj ET",
+        &format!("/Font << /F1 {no_encoding_type3} >>"),
+    );
+    for form in [
+        &no_font_ascii,
+        &no_font_non_ascii,
+        &malformed_shading,
+        &blend_array_non_name,
+        &malformed_width_group,
+    ] {
+        add(
+            "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+            &format!("/XObject << /Fm1 {form} >>"),
+        );
+    }
+    for pattern in [&text_pattern, &text_pattern_opacity] {
+        add(
+            "q /Pattern cs /P1 scn /Fm1 Do Q",
+            &format!("/Pattern << /P1 {pattern} >> /XObject << /Fm1 {text_pattern_group} >>"),
+        );
+    }
+    for form in [
+        &ext_font_group,
+        &invalid_pattern_alpha,
+        &stroke_alpha_group,
+        &fill_alpha_group,
+        &no_font_next_line,
+        &no_font_parameters,
+    ] {
+        add(
+            "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+            &format!("/XObject << /Fm1 {form} >>"),
+        );
+    }
+    pdf.set(
+        &pages,
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            kids.len()
+        ),
+    );
+    let catalog = pdf.push(format!(
+        "<< /Type /Catalog /Pages {pages} \
+         /OCProperties << /OCGs [{ocg}] /D << /OFF [{ocg}] >> >> >>"
+    ));
+    pdf.finish(&catalog, "")
+}
+
+/// One PDF carrying the group scan's invocation, route and undrawn-content edge cases.
+#[must_use]
+pub fn pdf_render_group_more() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let form = pdf_group_form;
+    let pattern_group = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 10 10 re f");
+    let pattern = pdf.stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+             /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << /XObject << /PatGroup {pattern_group} >> >>"
+        ),
+        b"/PatGroup Do",
+    );
+    let glyph_group = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let glyph = pdf.stream("", b"600 0 d0 /GlyphGroup Do");
+    let type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /G1 {glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /G1] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /XObject << /GlyphGroup {glyph_group} >> >> >>"
+    ));
+    let shape_glyph = pdf.stream("", b"600 0 0 0 100 100 d1 0 0 1 rg 0 0 100 100 re f");
+    let shape_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] >>"
+    ));
+    let mask_group = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let no_font_mapped = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs BT 72 700 Td (\\241) Tj ET Q",
+    );
+    let plain_group = form(&mut pdf, "/I true", "", b"0 0 1 rg 0 0 100 100 re f");
+    let stroke_only = form(&mut pdf, "/I true", "", b"0 0 1 RG 10 w 0 0 100 100 re S");
+    let ca_stroke_outer = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Inner {stroke_only} >>"),
+        b"q /GS1 gs /Inner Do Q",
+    );
+    let dummy_shading = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >> \
+         /Shading << /Sh1 << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 0 0] \
+         /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >>",
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let mesh_shading = pdf.stream(
+        "/ShadingType 4 /ColorSpace /DeviceGray \
+         /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 \
+         /Decode [0 1 0 1] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>",
+        &[0; 32],
+    );
+    let mesh_bad_decode = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Shading << /Sh1 {mesh_shading} >>"),
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let undecodable_image = pdf.stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 \
+         /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode",
+        b"not a jpeg",
+    );
+    let undecodable_image_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Bad {undecodable_image} >>"),
+        b"q /GS1 gs /Bad Do Q",
+    );
+    let rejected_type0 = pdf.push(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /Foo \
+         /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 >>] >>",
+    );
+    let rejected_type0_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {rejected_type0} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (\\200) Tj ET Q",
+    );
+    let shape_fill_glyph = pdf.stream("", b"600 0 0 0 100 100 d1 0 0 1 rg 0 0 100 100 re f");
+    let shape_stroke_glyph = pdf.stream("", b"600 0 0 0 100 100 d1 0 0 1 RG 0 0 100 100 re S");
+    let shape_image = pdf.stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 \
+         /ColorSpace /DeviceGray /BitsPerComponent 8",
+        &[0],
+    );
+    let shape_image_glyph = pdf.stream("", b"600 0 0 0 100 100 d1 /Img Do");
+    let shape_group_inner = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let shape_group_glyph = pdf.stream("", b"600 0 0 0 100 100 d1 /GlyphGroup Do");
+    let shape_pattern_inner = form(&mut pdf, "/I false", "", b"0 0 1 rg 0 0 100 100 re f");
+    let shape_pattern = pdf.stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+             /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << /XObject << /G {shape_pattern_inner} >> >>"
+        ),
+        b"/G Do",
+    );
+    let shape_pattern_glyph = pdf.stream(
+        "",
+        b"600 0 0 0 100 100 d1 /Pattern cs /P1 scn 0 0 100 100 re S",
+    );
+    let shape_fill_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_fill_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] >>"
+    ));
+    let shape_stroke_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_stroke_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] >>"
+    ));
+    let shape_image_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_image_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /XObject << /Img {shape_image} >> >> >>"
+    ));
+    let shape_group_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_group_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /XObject << /GlyphGroup {shape_group_inner} >> >> >>"
+    ));
+    let shape_pattern_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_pattern_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /Pattern << /P1 {shape_pattern} >> >> >>"
+    ));
+    let rejected_type1 = pdf.push(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Foo \
+         /FirstChar 65 /LastChar 64 /Widths [500] >>",
+    );
+    let empty_group = form(&mut pdf, "/I true", "", b"");
+    let shape_stroke_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /CA 0.5 >> >> /Font << /F1 {shape_fill_type3} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 1 Tr 72 700 Td (A) Tj ET Q",
+    );
+    let shape_fill_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {shape_stroke_type3} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let shape_image_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {shape_image_type3} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (A) Tj ET Q",
+    );
+    let shape_form_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Font << /F1 {shape_group_type3} >>"),
+        b"BT /F1 24 Tf 72 700 Td (A) Tj ET",
+    );
+    let shape_pattern_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Font << /F1 {shape_pattern_type3} >>"),
+        b"BT /F1 24 Tf 72 700 Td (A) Tj ET",
+    );
+    let rejected_type1_tj_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {rejected_type1} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (\\241) Tj ET Q",
+    );
+    let rejected_type1_next_line_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F1 {rejected_type1} >>"),
+        b"q /GS1 gs BT /F1 24 Tf 72 700 Td (\\241) ' ET Q",
+    );
+    let stencil_pattern = pdf.stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 2 /TilingType 1 \
+             /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << /ExtGState << /GS1 << /ca 0.5 >> >> \
+             /XObject << /PatGroup {mask_group} >> >>"
+        ),
+        b"q /GS1 gs /PatGroup Do Q",
+    );
+    let control_byte_group = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs BT 72 700 Td (\\000) Tj ET Q",
+    );
+    let shape_mask_glyph = pdf.stream("", b"600 0 0 0 100 100 d1 q /GS1 gs 0 0 100 100 re f Q");
+    let shape_mask_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_mask_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /ExtGState << /GS1 << /SMask << /S /Alpha /G {mask_group} >> >> >> >> >>"
+    ));
+    let no_color_space_image = pdf.stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8",
+        &[0],
+    );
+    let bad_smask = pdf.stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /Filter /DCTDecode",
+        b"not a jpeg",
+    );
+    let bad_smask_image = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /SMask {bad_smask}"
+        ),
+        &[0],
+    );
+    let bad_flag_mesh = pdf.stream(
+        "/ShadingType 4 /ColorSpace /DeviceGray \
+         /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 1 0 1]",
+        &[1; 32],
+    );
+    let empty_patch_mesh = pdf.stream(
+        "/ShadingType 6 /ColorSpace /DeviceGray \
+         /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 1 0 1]",
+        &[3; 256],
+    );
+    let no_color_space_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Bad {no_color_space_image} >>"),
+        b"q /GS1 gs /Bad Do Q",
+    );
+    let bad_smask_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Bad {bad_smask_image} >>"),
+        b"q /GS1 gs /Bad Do Q",
+    );
+    let bad_flag_mesh_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Shading << /Sh1 {bad_flag_mesh} >>"),
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let empty_patch_mesh_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Shading << /Sh1 {empty_patch_mesh} >>"),
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let indexed_group = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >> /Shading << /Sh1 << /ShadingType 2 \
+         /ColorSpace [/Indexed /DeviceRGB 1 <00>] /Coords [0 0 10 10] \
+         /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >>",
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let bad_icc = pdf.stream("/N 3 /Alternate /DeviceGray", b"not an icc profile");
+    let icc_group = form(
+        &mut pdf,
+        "/I true",
+        &format!(
+            "/ExtGState << /GS1 << /ca 0.5 >> >> /Shading << /Sh1 << /ShadingType 2 \
+             /ColorSpace [/ICCBased {bad_icc}] /Coords [0 0 10 10] \
+             /Function [<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>] >> >>"
+        ),
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let shape_blend_glyph = pdf.stream("", b"600 0 0 0 100 100 d1 /GS1 gs 0 0 100 100 re f");
+    let shape_blend_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_blend_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /ExtGState << /GS1 << /BM /Multiply >> >> >> >>"
+    ));
+    let shape_blend_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Font << /F1 {shape_blend_type3} >>"),
+        b"BT /F1 24 Tf 72 700 Td (A) Tj ET",
+    );
+    let stencil_blend_pattern = pdf.stream(
+        "/Type /Pattern /PatternType 1 /PaintType 2 /TilingType 1 \
+         /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+         /Resources << /ExtGState << /GS1 << /BM /Multiply >> >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 10 10 re f Q",
+    );
+    let stencil_blend_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Pattern << /P1 {stencil_blend_pattern} >>"),
+        b"q /Pattern cs /P1 scn 0 0 100 100 re f Q",
+    );
+    let nested_font = pdf.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    let shape_text_glyph = pdf.stream(
+        "",
+        b"600 0 0 0 100 100 d1 q /GS1 gs BT /F2 12 Tf 0 0 Td (A) Tj ET Q",
+    );
+    let shape_text_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_text_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /ExtGState << /GS1 << /ca 0.5 >> >> /Font << /F2 {nested_font} >> >> >>"
+    ));
+    let shape_text_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Font << /F1 {shape_text_type3} >>"),
+        b"BT /F1 24 Tf 72 700 Td (A) Tj ET",
+    );
+    let stencil_image = pdf.stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1",
+        &[0x80],
+    );
+    let shape_mask_image_glyph = pdf.stream("", b"600 0 0 0 100 100 d1 q /GS1 gs /Img Do Q");
+    let shape_mask_image_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_mask_image_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /ExtGState << /GS1 << /SMask << /S /Alpha /G {mask_group} >> >> >> \
+         /XObject << /Img {stencil_image} >> >> >>"
+    ));
+    let shape_mask_image_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Font << /F1 {shape_mask_image_type3} >>"),
+        b"BT /F1 24 Tf 72 700 Td (A) Tj ET",
+    );
+    let stencil_mask_pattern = pdf.stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 2 /TilingType 1 \
+             /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << /ExtGState << /GS1 << /SMask << /S /Alpha /G {mask_group} >> >> >> \
+             /XObject << /Img {stencil_image} >> >>"
+        ),
+        b"q /GS1 gs /Img Do Q",
+    );
+    let stencil_mask_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Pattern << /P1 {stencil_mask_pattern} >>"),
+        b"q /Pattern cs /P1 scn 0 0 100 100 re f Q",
+    );
+    let degenerate_mesh = pdf.stream(
+        "/ShadingType 4 /ColorSpace /DeviceGray \
+         /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 1 0 1] \
+         /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>",
+        &[0; 256],
+    );
+    let degenerate_mesh_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /Shading << /Sh1 {degenerate_mesh} >>"),
+        b"q /GS1 gs /Sh1 sh Q",
+    );
+    let shape_inner_alpha_glyph =
+        pdf.stream("", b"600 0 0 0 100 100 d1 q /GS1 gs 0 0 100 100 re f Q");
+    let shape_inner_alpha_type3 = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+         /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A {shape_inner_alpha_glyph} >> \
+         /Encoding << /Type /Encoding /Differences [65 /A] >> \
+         /FirstChar 65 /LastChar 65 /Widths [600] \
+         /Resources << /ExtGState << /GS1 << /ca 0.5 >> >> >> >>"
+    ));
+    let shape_inner_alpha_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/Font << /F1 {shape_inner_alpha_type3} >>"),
+        b"BT /F1 24 Tf 72 700 Td (A) Tj ET",
+    );
+    let bad_stencil_image = pdf.stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ImageMask true /BitsPerComponent 16",
+        &[0],
+    );
+    let bad_stencil_image_group = form(
+        &mut pdf,
+        "/I true",
+        &format!("/ExtGState << /GS1 << /ca 0.5 >> >> /XObject << /Img {bad_stencil_image} >>"),
+        b"q /GS1 gs /Img Do Q",
+    );
+    let hidden_ocg = pdf.push("<< /Type /OCG /Name (hidden) >>");
+    let hidden_annotation_appearance = form(
+        &mut pdf,
+        "/I true",
+        "/ExtGState << /GS1 << /ca 0.5 >> >>",
+        b"q /GS1 gs 0 0 1 rg 0 0 10 10 re f Q",
+    );
+    let hidden_annotation = pdf.push(format!(
+        "<< /Type /Annot /Subtype /Square /Rect [0 0 10 10] \
+         /AP << /N {hidden_annotation_appearance} >> >>"
+    ));
+    let pages = pdf.reserve();
+    let mut kids = Vec::new();
+    let mut add = |content: &str, resources: &str| {
+        pdf_page(&mut pdf, &pages, &mut kids, content, resources, "");
+    };
+    for form in [&no_font_mapped, &ca_stroke_outer] {
+        add(
+            "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+            &format!("/XObject << /Fm1 {form} >>"),
+        );
+    }
+    for state in ["/ca 0.5", "/BM /Multiply"] {
+        add(
+            "q /GS1 gs /Fm1 Do Q",
+            &format!("/ExtGState << /GS1 << {state} >> >> /XObject << /Fm1 {plain_group} >>"),
+        );
+    }
+    add(
+        "q /GS1 gs BT 72 700 Td (A) Tj ET Q",
+        &format!("/ExtGState << /GS1 << /Font [{type3} 24] >> >>"),
+    );
+    add(
+        "q /GS1 gs 0 0 1 rg 0 0 100 100 re f Q",
+        &format!("/ExtGState << /GS1 << /SMask << /S /Alpha /G {mask_group} >> >> >>"),
+    );
+    add(
+        "q /Pattern cs /P1 scn BT /F1 24 Tf 72 700 Td (A) Tj ET Q",
+        &format!("/Pattern << /P1 {pattern} >> /Font << /F1 {shape_type3} >>"),
+    );
+    for form in [
+        &dummy_shading,
+        &mesh_bad_decode,
+        &undecodable_image_group,
+        &rejected_type0_group,
+    ] {
+        add(
+            "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+            &format!("/XObject << /Fm1 {form} >>"),
+        );
+    }
+    add(
+        "q /GS1 gs /Pattern cs /P1 scn 0 0 100 100 re f Q",
+        "/ExtGState << /GS1 << /ca 0.5 >> >> \
+         /Pattern << /P1 << /Shading << /ShadingType 2 /ColorSpace /DeviceGray \
+         /Coords [0 0 0 0] \
+         /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >> >> >>",
+    );
+    for group in [
+        &shape_stroke_group,
+        &shape_fill_group,
+        &shape_image_group,
+        &shape_form_group,
+        &shape_pattern_group,
+        &rejected_type1_tj_group,
+        &rejected_type1_next_line_group,
+    ] {
+        add(
+            "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+            &format!("/XObject << /Fm1 {group} >>"),
+        );
+    }
+    add(
+        "q /GS1 gs /Fm1 Do Q",
+        &format!(
+            "/ExtGState << /GS1 << /SMask << /S /Alpha /G {mask_group} >> >> >> \
+             /XObject << /Fm1 {empty_group} >>"
+        ),
+    );
+    add(
+        "q /Pattern cs /P1 scn 0 0 100 100 re f Q",
+        &format!("/Pattern << /P1 {stencil_pattern} >>"),
+    );
+    add(
+        "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+        &format!("/XObject << /Fm1 {control_byte_group} >>"),
+    );
+    add(
+        "q BT /F1 24 Tf 72 700 Td (A) Tj ET Q",
+        &format!("/Font << /F1 {shape_mask_type3} >>"),
+    );
+    for group in [
+        &no_color_space_group,
+        &bad_smask_group,
+        &bad_flag_mesh_group,
+        &empty_patch_mesh_group,
+        &indexed_group,
+        &icc_group,
+    ] {
+        add(
+            "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+            &format!("/XObject << /Fm1 {group} >>"),
+        );
+    }
+    for group in [
+        &shape_blend_group,
+        &stencil_blend_group,
+        &shape_text_group,
+        &shape_mask_image_group,
+        &stencil_mask_group,
+        &degenerate_mesh_group,
+        &shape_inner_alpha_group,
+        &bad_stencil_image_group,
+    ] {
+        add(
+            "q 1 0 0 1 72 700 cm /Fm1 Do Q",
+            &format!("/XObject << /Fm1 {group} >>"),
+        );
+    }
+    pdf_page(
+        &mut pdf,
+        &pages,
+        &mut kids,
+        "/Tag /OC1 BDC",
+        &format!("/Properties << /OC1 {hidden_ocg} >>"),
+        &format!(" /Annots [{hidden_annotation}]"),
+    );
+    pdf.set(
+        &pages,
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            kids.len()
+        ),
+    );
+    let catalog = pdf.push(format!(
+        "<< /Type /Catalog /Pages {pages} \
+         /OCProperties << /OCGs [{hidden_ocg}] /D << /OFF [{hidden_ocg}] >> >> >>"
+    ));
+    pdf.finish(&catalog, "")
+}
+
+/// One PDF whose forms nest past the report scan's depth bound: the scan stops and names its bound.
+#[must_use]
+pub fn pdf_deep_forms() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    let depth = crate::vocabulary::vocabulary().render.pdf_scan_depth_max + 2;
+    let mut next = pdf.stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 10 10]",
+        b"0 0 1 rg 0 0 10 10 re f",
+    );
+    for _ in 0..depth {
+        next = pdf.stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 10 10] \
+                 /Resources << /XObject << /Next {next} >> >>"
+            ),
+            b"/Next Do",
+        );
+    }
+    let page_content = pdf.stream("", b"/Fm1 Do");
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /XObject << /Fm1 {next} >> >> /Contents {page_content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One PDF whose forms reference themselves and each other: the scan stops and names its bound.
+#[must_use]
+pub fn pdf_cyclic_forms() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let stream = |pdf: &mut PdfObjects, reference: &str, entries: &str, data: &[u8]| {
+        let mut body = format!("<< /Length {} {entries} >>\nstream\n", data.len()).into_bytes();
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\nendstream");
+        pdf.set(reference, body);
+    };
+    let pages = pdf.reserve();
+    let self_form = pdf.reserve();
+    stream(
+        &mut pdf,
+        &self_form,
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [0 0 10 10] \
+             /Resources << /XObject << /Self {self_form} >> >>"
+        ),
+        b"/Self Do",
+    );
+    let first = pdf.reserve();
+    let second = pdf.reserve();
+    stream(
+        &mut pdf,
+        &first,
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [0 0 10 10] \
+             /Resources << /XObject << /Next {second} >> >>"
+        ),
+        b"/Next Do",
+    );
+    stream(
+        &mut pdf,
+        &second,
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [0 0 10 10] \
+             /Resources << /XObject << /Back {first} >> >>"
+        ),
+        b"/Back Do",
+    );
+    let mut kids = Vec::new();
+    for form in [&self_form, &first] {
+        let content = pdf.stream("", b"/Fm1 Do");
+        let page = pdf.reserve();
+        pdf.set(
+            &page,
+            format!(
+                "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+                 /Resources << /XObject << /Fm1 {form} >> >> /Contents {content} >>"
+            ),
+        );
+        kids.push(page);
+    }
+    pdf.set(
+        &pages,
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            kids.len()
+        ),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One PDF whose shading color space nests past the scan's depth bound: the scan stops and names
+/// its bound.
+#[must_use]
+pub fn pdf_deep_color_space() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    let depth = crate::vocabulary::vocabulary().render.pdf_scan_depth_max + 2;
+    let mut color_space = String::from("/DeviceGray");
+    for _ in 0..depth {
+        color_space = format!("[/Indexed {color_space} 0 <00>]");
+    }
+    let shading = pdf.push(format!(
+        "<< /ShadingType 2 /ColorSpace {color_space} /Coords [0 0 100 0] \
+         /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >>"
+    ));
+    let content = pdf.stream("", b"q /GS1 gs /Sh1 sh Q");
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /ExtGState << /GS1 << /ca 0.5 >> >> \
+             /Shading << /Sh1 {shading} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
 }
 
 /// One A4 page whose annotation dictionary states no `/Rect`: a mark with no geometry for an edit

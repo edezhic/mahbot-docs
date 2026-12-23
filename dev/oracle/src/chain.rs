@@ -2,7 +2,7 @@
 //! substitution that puts the run's own paths in place of `"$previous"` and `"$asset:<name>"`.
 //!
 //! The record's corpus and the comparison's fixed set keep their own document lists — one covers
-//! every document the record states, the other the five PDFs the comparison judges — but a chain is
+//! every document the record states, the other the six PDFs the comparison judges — but a chain is
 //! produced the same way on both sides, so the rule lives here once.
 
 use std::path::{Path, PathBuf};

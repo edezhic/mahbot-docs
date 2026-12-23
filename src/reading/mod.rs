@@ -43,7 +43,7 @@ use crate::reading::page_order::TextLayout;
 use crate::reading::page_tree::PageEntry;
 use crate::support::mark;
 use crate::unshown::{Unshown, UnshownKind};
-use hayro_current::hayro_interpret::{FontResolverFn, InterpreterSettings};
+use hayro_current::hayro_interpret::{FontResolverFn, InterpreterSettings, WarningSinkFn};
 use hayro_current::hayro_syntax::content::TypedIter;
 use hayro_current::hayro_syntax::content::ops::TypedInstruction;
 use hayro_current::hayro_syntax::object::dict::Dict;
@@ -501,15 +501,19 @@ pub(crate) fn render_page_image_with(
     long_side: f32,
     max_scale: f32,
     fonts: &FontResolverFn,
+    warning_sink: Option<&WarningSinkFn>,
 ) -> Option<RgbaImage> {
     // `render_dimensions` clamps zero-area pages, so the long side is at least one and the scale
     // stays finite.
     let (width, height) = page.render_dimensions();
     let scale = (long_side / width.max(height)).min(max_scale);
-    let settings = InterpreterSettings {
+    let mut settings = InterpreterSettings {
         font_resolver: Arc::clone(fonts),
         ..InterpreterSettings::default()
     };
+    if let Some(sink) = warning_sink {
+        settings.warning_sink = Arc::clone(sink);
+    }
     let pixmap = hayro_current::render(
         page,
         &RenderCache::new(),

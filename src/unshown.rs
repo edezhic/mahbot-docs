@@ -53,6 +53,8 @@ pub(crate) enum UnshownKind {
     Attachment,
     /// A PDF annotation holding media rather than a note in the text.
     MediaAnnotation,
+    /// A PDF annotation the renderer did not draw.
+    Annotation,
     /// A page a reading could not deliver as an image; the text, where there was any, is delivered
     /// without it.
     Page,
@@ -127,6 +129,7 @@ impl UnshownKind {
                 marks.get("unshown_media_annotation"),
                 "render_unshown_media_annotation",
             ),
+            Self::Annotation => Words::Render("render_unshown_annotation"),
             Self::Page => Words::Reading(marks.get("unshown_page")),
             Self::Equation => Words::Render("render_unshown_equation"),
             Self::Shape => Words::Render("render_unshown_shape"),

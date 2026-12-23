@@ -634,6 +634,22 @@
       "reason": "a tracked change is drawn as a reviewer sees it: the engine marks the revision in its author's colour and leaves the text colour as the document states, where the reference colours the revised text itself"
     },
     {
+      "key": "pdf/limits/3/pixels",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the page carries a FreeText annotation with no appearance stream: the reference builds an appearance from its default appearance at viewing time, while the engine does not build annotation appearances and names the annotation instead"
+    },
+    {
+      "key": "pdf/limits/5/pixels",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the page's form transparency group is not isolated: the reference composites its blend mode against the group's backdrop, while the engine composites the group as isolated and leaves the interpreter's picture in place"
+    },
+    {
       "key": "pptx/autofit-without-scale/1/text/extra",
       "count": 8,
       "cause": "declared-departure",

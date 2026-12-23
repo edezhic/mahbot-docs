@@ -1430,6 +1430,18 @@ fn a_page_past_the_picture_budget_is_still_named() {
         unsupported.iter().any(|character| character == "\u{4E2D}"),
         "the undrawn page's character is named all the same: {unsupported:?}"
     );
+    let fallback = vocabulary().marks.get("render_pdf_font_fallback");
+    let group = vocabulary().marks.get("render_pdf_group_uncomposited");
+    assert!(
+        !pages[fit].notes.iter().any(|line| line == fallback),
+        "an undrawn page carries no note about how its text was drawn: {:?}",
+        pages[fit].notes
+    );
+    assert!(
+        !pages[fit].notes.iter().any(|line| line == group),
+        "an undrawn page carries no note about a group it did not draw: {:?}",
+        pages[fit].notes
+    );
 }
 
 #[test]
@@ -1595,7 +1607,7 @@ fn render_parts(
 /// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
 /// hand, so the test below also checks the other direction — every line a corpus render puts in its
 /// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 61] = [
+const NOTES: [&str; 63] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
@@ -1636,6 +1648,8 @@ const NOTES: [&str; 61] = [
     "render_page_number_fallback",
     "render_page_size_ignored",
     "render_paper_unknown",
+    "render_pdf_font_fallback",
+    "render_pdf_group_uncomposited",
     "render_picture_alt",
     "render_picture_frames",
     "render_picture_preview",
@@ -1777,14 +1791,24 @@ fn pdf_with_pages(count: usize, width: f32, height: f32) -> Vec<u8> {
     bytes
 }
 
-/// A PDF of `count` blank square pages of `side` points and one more drawing a composite font the
-/// file does not embed, whose one code states a character no face the crate carries draws.
+/// A PDF of `count` blank square pages of `side` points and one more drawing an unusable font and a
+/// composite font the file does not embed, whose one code states a character no face the crate
+/// carries draws.
 ///
 /// The blank pages are the picture budget's own: enough of them spend the document's budget before
 /// the page that draws text.
 fn pdf_pages_then_a_composite_font(count: usize, side: u32) -> Vec<u8> {
     let mut pdf = build::PdfObjects::default();
-    let content = pdf.stream("", b"BT /F1 24 Tf 1 0 0 1 72 700 Tm <0001> Tj ET");
+    let unusable = pdf.push("<< /Type /Font /Subtype /Bogus /BaseFont /Unusable >>");
+    let group = pdf.stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 10 10] \
+         /Group << /S /Transparency /I false >>",
+        b"0 0 1 rg 0 0 10 10 re f",
+    );
+    let content = pdf.stream(
+        "",
+        b"q /G Do Q BT /Bad 12 Tf 72 760 Td (x) Tj ET BT /F1 24 Tf 1 0 0 1 72 700 Tm <0001> Tj ET",
+    );
     let map = pdf.stream(
         "",
         b"begincmap\n\
@@ -1817,8 +1841,9 @@ fn pdf_pages_then_a_composite_font(count: usize, side: u32) -> Vec<u8> {
         })
         .collect();
     kids.push(pdf.push(format!(
-        "<< /Type /Page /Parent {pages} /MediaBox {media} /Resources << /Font << /F1 {font} >> >> \
-         /Contents {content} >>"
+        "<< /Type /Page /Parent {pages} /MediaBox {media} \
+         /Resources << /Font << /F1 {font} /Bad {unusable} >> \
+         /XObject << /G {group} >> >> /Contents {content} >>"
     )));
     pdf.set(
         &pages,
@@ -1858,9 +1883,10 @@ const PLACED_KINDS: [&str; 6] = [
 ];
 
 /// The marks content on a page owns: a page names each, and the document's report never does.
-const PAGE_KINDS: [&str; 21] = [
+const PAGE_KINDS: [&str; 22] = [
     "render_background_form_unshown",
     "render_unshown_picture",
+    "render_unshown_annotation",
     "render_unshown_missing_part",
     "render_unshown_equation",
     "render_unshown_shape",
@@ -9398,5 +9424,295 @@ fn an_xlsx_hashed_symbol_cell_does_not_name_the_symbol_face_as_a_substitute() {
     assert!(
         !names_a_face_choice(&notes),
         "a hashed symbol-font cell names no substitute face: {notes:?}"
+    );
+}
+
+#[test]
+fn a_pdf_page_names_what_it_could_not_draw() {
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "render-limits.pdf",
+        &build::pdf_render_limits(),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "render-limits.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    let marks = &vocabulary().marks;
+    assert_eq!(pages.len(), 9);
+    assert!(notes.is_empty(), "no document note: {notes:?}");
+    assert_eq!(
+        pages[0]
+            .notes
+            .iter()
+            .filter(|line| **line == marks.get("render_pdf_font_fallback"))
+            .count(),
+        1,
+        "the font warning is one note however many interpretations met it: {:?}",
+        pages[0].notes
+    );
+    assert!(pages[0].unshown.is_empty());
+    assert!(
+        pages[1]
+            .unshown
+            .iter()
+            .any(|line| line == "1 picture not drawn"),
+        "the undecodable picture is the page's loss: {:?}",
+        pages[1].unshown
+    );
+    assert!(pages[1].notes.is_empty());
+    for page in &pages[2..4] {
+        assert!(
+            page.unshown
+                .iter()
+                .any(|line| line == "1 annotation not drawn"),
+            "an annotation the page did not draw is named: {:?}",
+            page.unshown
+        );
+        assert!(page.notes.is_empty());
+    }
+    let group = marks.get("render_pdf_group_uncomposited");
+    for page in &pages[4..7] {
+        assert!(
+            page.notes.iter().any(|line| line == group),
+            "{:?}",
+            page.notes
+        );
+        assert!(page.unshown.is_empty());
+    }
+    for page in &pages[7..] {
+        assert!(
+            page.notes.is_empty(),
+            "a plain group is left alone: {:?}",
+            page.notes
+        );
+        assert!(page.unshown.is_empty());
+    }
+}
+
+#[test]
+fn a_pdf_annotation_is_named_only_when_content_and_not_drawn() {
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "annotations.pdf",
+        &build::pdf_render_annotations(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "annotations.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    assert!(
+        pages[0]
+            .unshown
+            .iter()
+            .any(|line| line == "6 annotations not drawn"),
+        "content annotations nothing was drawn for are named once each: {:?}",
+        pages[0].unshown
+    );
+    assert!(pages[0].notes.is_empty(), "{:?}", pages[0].notes);
+}
+
+#[test]
+fn a_pdf_group_is_named_only_when_it_cannot_be_composited_as_stated() {
+    let directory = scratch();
+    let path = write(directory.path(), "groups.pdf", &build::pdf_render_groups());
+    let Rendered::Pages { pages, .. } = render(&path, "groups.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    let group = vocabulary().marks.get("render_pdf_group_uncomposited");
+    let named = [0, 1, 2, 3, 6, 8, 9, 11, 15, 16, 17, 18];
+    for (index, page) in pages.iter().enumerate() {
+        let has = page.notes.iter().any(|line| line == group);
+        assert_eq!(
+            has,
+            named.contains(&index),
+            "page {}: {:?}",
+            index + 1,
+            page.notes
+        );
+        assert_eq!(
+            page.notes.len(),
+            usize::from(has),
+            "page {}: {:?}",
+            index + 1,
+            page.notes
+        );
+        assert!(page.unshown.is_empty());
+    }
+}
+
+#[test]
+fn a_pdf_group_edge_is_named_only_when_the_interpreter_draws_it() {
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "group-edges.pdf",
+        &build::pdf_render_group_edges(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "group-edges.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    let group = vocabulary().marks.get("render_pdf_group_uncomposited");
+    let named = [2, 3, 5, 6, 8, 12, 13, 16, 17, 21, 23, 25, 30, 31, 32, 35];
+    for (index, page) in pages.iter().enumerate() {
+        assert_eq!(
+            page.notes.iter().any(|line| line == group),
+            named.contains(&index),
+            "page {}: {:?}",
+            index + 1,
+            page.notes
+        );
+    }
+}
+
+#[test]
+fn a_pdf_group_route_and_undrawn_content_are_named_only_when_the_interpreter_draws_them() {
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "group-more.pdf",
+        &build::pdf_render_group_more(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "group-more.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    let group = vocabulary().marks.get("render_pdf_group_uncomposited");
+    let named = [1, 4, 5, 6, 12, 13, 19, 22, 28, 29, 30, 31];
+    for (index, page) in pages.iter().enumerate() {
+        assert_eq!(
+            page.notes.iter().any(|line| line == group),
+            named.contains(&index),
+            "page {}: {:?}",
+            index + 1,
+            page.notes
+        );
+    }
+}
+
+#[test]
+fn a_pdf_scan_reports_its_bound_rather_than_walking_without_end() {
+    let directory = scratch();
+    let path = write(directory.path(), "deep-forms.pdf", &build::pdf_deep_forms());
+    let Rendered::Pages { pages, .. } = render(&path, "deep-forms.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    let expected = vocabulary()
+        .marks
+        .get("render_pdf_scan_depth_truncated")
+        .to_string();
+    assert!(
+        pages[0].unshown.contains(&expected),
+        "the scan's bound is reported: {:?}",
+        pages[0].unshown
+    );
+    let path = write(
+        directory.path(),
+        "cyclic-forms.pdf",
+        &build::pdf_cyclic_forms(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "cyclic-forms.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    assert_eq!(pages.len(), 2, "every page the file states");
+    for page in &pages {
+        assert!(
+            page.unshown.contains(&expected),
+            "a cycle reports that the scan stopped short: {:?}",
+            page.unshown
+        );
+    }
+    let path = write(
+        directory.path(),
+        "deep-color-space.pdf",
+        &build::pdf_deep_color_space(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "deep-color-space.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    assert!(
+        pages[0].unshown.contains(&expected),
+        "a deep color space reports that the scan stopped short: {:?}",
+        pages[0].unshown
+    );
+}
+
+#[test]
+fn a_pdf_page_drawn_in_several_passes_names_an_undecodable_picture_once() {
+    use document_engine::test_support::font::SQUARE_OUTLINE;
+    let mut document =
+        lopdf::Document::load_mem(&build::pdf_mixed_script_composite()).expect("a readable PDF");
+    let page = *document.get_pages().values().next().expect("one page");
+    let image = document.add_object(lopdf::Stream::new(
+        lopdf::Dictionary::from_iter([
+            ("Type", lopdf::Object::Name(b"XObject".to_vec())),
+            ("Subtype", lopdf::Object::Name(b"Image".to_vec())),
+            ("Width", 4.into()),
+            ("Height", 2.into()),
+            ("ColorSpace", lopdf::Object::Name(b"DeviceRGB".to_vec())),
+            ("BitsPerComponent", 8.into()),
+            ("Filter", lopdf::Object::Name(b"DCTDecode".to_vec())),
+        ]),
+        b"not a jpeg image".to_vec(),
+    ));
+    let draw = document.add_object(lopdf::Stream::new(
+        lopdf::Dictionary::new(),
+        b"q 40 0 0 40 40 40 cm /Im1 Do Q".to_vec(),
+    ));
+    {
+        let page = document
+            .get_object_mut(page)
+            .expect("the page")
+            .as_dict_mut()
+            .expect("a dict");
+        let resources = page
+            .get_mut(b"Resources")
+            .expect("resources")
+            .as_dict_mut()
+            .expect("a dict");
+        let mut xobjects = lopdf::Dictionary::new();
+        xobjects.set("Im1", lopdf::Object::Reference(image));
+        resources.set("XObject", xobjects);
+        let previous = page.get(b"Contents").expect("contents").clone();
+        page.set(
+            "Contents",
+            lopdf::Object::Array(vec![previous, lopdf::Object::Reference(draw)]),
+        );
+    }
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("a written PDF");
+    let directory = scratch();
+    let path = write(directory.path(), "mixed-image.pdf", &bytes);
+    let latin = Builder::new("Fixture Latin")
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 600, &SQUARE_OUTLINE)
+        .map('A', 2)
+        .build();
+    let han = Builder::new("Fixture Han")
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 1000, &SQUARE_OUTLINE)
+        .map('\u{4E2D}', 2)
+        .build();
+    let Rendered::Pages { pages, .. } =
+        render(&path, "mixed-image.pdf", &Faces::of(vec![latin, han]))
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        pages[0]
+            .unshown
+            .iter()
+            .any(|line| line == "1 picture not drawn"),
+        "the picture is one loss however many passes drew the page: {:?}",
+        pages[0].unshown
+    );
+    assert_eq!(
+        pages[0]
+            .unshown
+            .iter()
+            .filter(|line| *line == "1 picture not drawn")
+            .count(),
+        1
     );
 }
