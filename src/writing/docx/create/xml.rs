@@ -16,7 +16,7 @@
 //! - A field is written as the runs its producer states: a page-count token in a header or a footer
 //!   is four runs — begin, instruction, separate with the result, end — while a page reference in a
 //!   table of contents is one run holding all five parts. The distinction is not a
-//!   choice: the two are built by different producers and the corpus compares them as written.
+//!   choice: the two are built by different producers and the comparison compares them as written.
 
 use crate::writing::docx_vertical;
 

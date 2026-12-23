@@ -90,12 +90,12 @@
 //! * A group's scale moves and resizes its children's boxes and their text, and the y factor is the
 //!   one its text is scaled by; a non-uniform group therefore scales its text one way.
 //! * Speaker notes, transitions, animations and handouts are not pages: they are not drawn, and they
-//!   are not counted as gaps, exactly as the outside record's `not_shown` states.
-//! * A slide the deck marks hidden is not a page either, exactly as the outside export draws none:
-//!   the deck is one page shorter and the report names the slide it left out. A slide the package
-//!   holds no readable part for is the same: no page, and the slide is named. A page states which
-//!   slide it is ([`super::RenderedPage::source`]), so the pages after a hidden one keep their
-//!   slides' numbers.
+//!   are not counted as gaps, exactly as the page-layout comparison reports them as not shown.
+//! * A slide the deck marks hidden is not a page either, exactly as the page-layout comparison
+//!   draws none: the deck is one page shorter and the report names the slide it left out. A slide
+//!   the package holds no readable part for is the same: no page, and the slide is named. A page
+//!   states which slide it is ([`super::RenderedPage::source`]), so the pages after a hidden one
+//!   keep their slides' numbers.
 //!
 //! The bounds it enforces are the vocabulary's: the slides one call may draw and the largest page a
 //! document may state. A document that states more, or a larger page, is refused rather than drawn.
@@ -8767,8 +8767,8 @@ mod tests {
 
     #[test]
     fn a_hidden_slide_has_no_page_and_is_named() {
-        // The outside export draws no slide the deck marks hidden, so the deck is one page shorter:
-        // an empty page handed back would put the engine a page ahead of the record for ever.
+        // The page-layout comparison draws no slide the deck marks hidden, so the deck is one page
+        // shorter: an empty page handed back would put the engine a page ahead of it for ever.
         let mut parts = deck(WIDESCREEN, "", &[]);
         for (name, bytes) in &mut parts {
             if name == "ppt/slides/slide1.xml" {

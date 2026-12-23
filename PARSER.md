@@ -2,10 +2,10 @@
 
 This is the tolerance the PDF writing half's parser port is held to. **The reference** is pdf-lib
 1.17.1's parser. Each entry states the shape, what the reference does with it, what this engine does,
-and which of three answers it takes: **matched** (the engine answers the same way, and a corpus case
-or a crate test witnesses it), **stated** (it answers differently, with the reason given here and
-beside the operation) and **differ** (a reader can tell the two produced files apart; those entries
-are listed under "The entries whose answers differ").
+and which of three answers it takes: **matched** (the engine answers the same way, and a recorded
+comparison case or a crate test witnesses it), **stated** (it answers differently, with the reason
+given here and beside the operation) and **differ** (a reader can tell the two produced files apart;
+those entries are listed under "The entries whose answers differ").
 
 A shape that is not named here, or in "What is not in this list", is one nobody has read the
 reference's parser for; an entry is added when the shape is found, beside the code that answers it.
@@ -56,10 +56,10 @@ states there, with its reason:
   real past what this model's 32-bit float states exactly rounds onto another bit here, where the
   reference reads the decimal as a double; and a `/MaxLen` stated as a real is no bound here, where
   the reference compares the text against it and faults. Three produced entries also differ where no
-  reader of the canonical model looks: an in-place field or widget dictionary is named by the
+  parser-based comparison looks: an in-place field or widget dictionary is named by the
   reference the engine registered; a `/Fields` or `/Kids` entry that names an array is written as the
   array itself; and a `/Ff` real the model's float rounded is written back as the float's spelling
-  where the fill leaves it as the file stated — the same rounding no reader of the model sees.
+  where the fill leaves it as the file stated — the same rounding no comparison sees.
 - §5.17 — the field tree's cycle stop: a kid list or a parent link that returns to itself is answered
   here — a refusal that names no field, or a field named by the links the cycle reaches — where the
   reference dies with a stack overflow.
@@ -71,18 +71,18 @@ states there, with its reason:
 it, so a file with a mail header, a byte-order mark or a partial line before the marker is still a
 file. The engine's `Scan::header` scans the same way. **Matched**; witnessed by
 `...::a_file_with_bytes_before_its_header_is_read`. No case: a file with leading bytes answers exactly
-as the same file without them, so the harness cannot tell the two apart.
+as the same file without them, so a comparison cannot tell the two apart.
 
 **1.2 Junk between objects.** `skipJibberish` steps over anything that is not an object header, an
 `xref`, a `trailer` or a `startxref`, so a body with a stray line between two objects reads.
 `Scan::skip_jibberish` does the same. **Matched**; witnessed by
 `...::a_stray_line_between_two_objects_is_skipped`. No case: a stray line between two objects changes
-no answer, so the harness cannot tell a walk that skips it from one that does not.
+no answer, so a comparison cannot tell a walk that skips it from one that does not.
 
 **1.3 A missing `endobj`.** `parseIndirectObject` calls `matchKeyword('endobj')` and ignores the
 result. So does the walk. **Matched**; witnessed by `...::an_object_without_an_endobj_is_read`. No
-case: a file without the marker answers exactly as the same file with it, so the harness cannot tell
-the two apart.
+case: a file without the marker answers exactly as the same file with it, so a comparison cannot
+tell the two apart.
 
 **1.4 An object header whose numbers the model cannot key.** `parseIndirectObjectHeader` reads the
 number and the generation with `parseRawInt` and builds `PDFRef.of(number, generation)`, which holds
@@ -112,10 +112,11 @@ reference whose number *or generation* is past what the model keys has no such i
 marker's number instead; it names nothing either way.
 
 **Stated**: the numbers the produced file carries differ from the reference's, because this model
-cannot key the stated ones. The canonical model normalises object numbers, so the harness cannot see
-the difference; what a reader sees — an object, reachable by the references that named it — is the
-same. Witnessed by `pdf/pdf_rotate/generation_out_of_range` (a page stated at generation 65536,
-turned), `...::an_object_stated_at_a_generation_past_the_format_is_given_a_number_of_its_own`,
+cannot key the stated ones. The comparison parser normalises object numbers, so a comparison
+cannot see the difference; what a reader sees — an object, reachable by the references that named
+it — is the same. Witnessed by a recorded comparison case that turns a page stated at generation
+65536, and by the crate's own tests
+`...::an_object_stated_at_a_generation_past_the_format_is_given_a_number_of_its_own`,
 `...::an_object_number_past_the_format_is_given_one_of_its_own`,
 `...::two_objects_the_model_cannot_key_are_given_two_numbers`,
 `...::an_object_the_file_states_at_a_markers_number_is_carried`,
@@ -171,12 +172,12 @@ walk cannot expand is kept as the bytes it states, as the reference keeps it, so
 the number held, and that is counted.
 
 **1.6 An object stated twice.** `PDFContext.assign` overwrites, so the last definition in the body is
-the one the document holds. `Scan::assign` does the same. **Matched**; witnessed by
-`pdf/pdf_rotate/last_definition` and
-`...::a_body_read_later_is_the_body_the_file_states_last`. One shape inside it is **stated**: the index
-states one entry per number, so two bodies at one number in different generations are two objects the
-index cannot both name. The last one written is the one it names and the other is unreachable, so the
-answer reports it in the loss field of §3.5 —
+the one the document holds. `Scan::assign` does the same. **Matched**; witnessed by a recorded
+comparison case that states one object twice and by
+`...::a_body_read_later_is_the_body_the_file_states_last`. One shape inside it is **stated**: the
+index states one entry per number, so two bodies at one number in different generations are two
+objects the index cannot both name. The last one written is the one it names and the other is
+unreachable, so the answer reports it in the loss field of §3.5 —
 `pdf_tolerance.rs::two_generations_of_one_number_are_reported_as_the_body_the_index_cannot_name`.
 
 **1.7 Object `0 0`.** `parseDocument` deletes it after the walk, because nothing can reference it.
@@ -234,21 +235,22 @@ a reader can tell the two files apart, and the produced file says what it could 
 `pdf_tolerance.rs::a_reference_inside_a_carried_body_is_reported_when_its_object_moves` and
 `...::a_carried_body_at_the_reserved_number_reports_no_broken_reference` — a body the produced file
 does not state has no reference to break;
-`coverage.rs` records the mark unreached, because a corpus case would compare the crate's note against
-the reference's silence. `pdf_merge` and `pdf_split` report no reference at all: each builds a document
-of its own and numbers every object it copies from one, so what a reference inside a copied carried body
-names there is that new numbering and not the input's — the count the scan keeps is about the input, and
-neither answer says anything about it. The objects such a call does not carry are still reported.
+`src/test_support/coverage.rs` records the mark unreached, because a comparison case would compare
+the crate's note against the reference's silence. `pdf_merge` and `pdf_split` report no reference at
+all: each builds a document of its own and numbers every object it copies from one, so what a
+reference inside a copied carried body names there is that new numbering and not the input's — the
+count the scan keeps is about the input, and neither answer says anything about it. The objects such
+a call does not carry are still reported.
 
 ## 2. An object's body
 
 **2.1 A body that does not parse.** `parseIndirectObjects` catches the failure and calls
 `tryToParseInvalidIndirectObject`, which keeps the bytes between the header and `endobj` as a
 `PDFInvalidObject`; the writer copies them out uncompressed. The walk keeps them the same way and
-`serialise` writes them verbatim. **Matched**; witnessed by `pdf/pdf_rotate/body_unparsable` (the
-turn, so a no-op copy cannot pass), `pdf/pdf_merge/body_unparsable`, `pdf/pdf_rotate/page_unparsable`
-and `pdf/pdf_merge/page_unparsable` (the unparsable object *is* the page, which the walk passes over).
-The carried bytes themselves are not in the recorded model, so no case compares them.
+`serialise` writes them verbatim. **Matched**; witnessed by recorded comparison cases that turn and
+merge a body that does not parse (the turn, so a no-op copy cannot pass) and that turn and merge an
+unparsable page (the unparsable object *is* the page, which the walk passes over). The carried bytes
+themselves are not in the recorded comparison, so no case compares them.
 
 **2.2 A dictionary that closes on a key with no value.** `parseDict` reads a key and then a value; a
 `>>` where the value belongs throws, so the object is carried. The walk stops the same way and carries
@@ -257,21 +259,22 @@ second property — that both sides carry the same bytes — is measured rather 
 
 **2.3 A body with no `endobj` at all.** `tryToParseInvalidIndirectObject` scans to the end of the file
 and throws `PDFInvalidObjectParsingError`, which fails the whole load. The walk refuses the file the
-same way. **Matched**; witnessed by `pdf/pdf_merge/body_damaged`, declined on both sides.
+same way. **Matched**; witnessed by a recorded comparison case that merges a damaged body, declined
+on both sides.
 
 **2.4 A body nested deeper than the scan builds.** The reference parses to the depth its own stack
 holds — measured, a page dictionary holding a value 20 000 deep is parsed and its page turned, one
 nested 30 000 is kept as the bytes it states — and past that it carries the object. The engine builds
 to `object_depth_max` and carries past it. **Stated**: in the band between the two the engine
 parses a value the reference keeps as bytes, so a page the reference loses in that band is turned
-here. No case: the canonical model parses the carried value itself and aborts; the band's witness is
-the crate's own deep-nesting tests.
+here. No case: the comparison parser parses the carried value itself and aborts; the band's witness
+is the crate's own deep-nesting tests.
 
 **2.5 An unbalanced string or an unterminated array.** `parseString` throws on an unbalanced
 parenthesis and `parseArray` runs into the end of the file, so the object is carried. The walk's
 `literal_string` and array frame answer the same way. **Matched**; witnessed by
-`...::an_unbalanced_string_is_carried_as_its_own_bytes`. No case: a corpus fixture for either would
-answer exactly as §2.1, which is already witnessed, and the bytes carried are the same bytes.
+`...::an_unbalanced_string_is_carried_as_its_own_bytes`. No case: a comparison fixture for either
+would answer exactly as §2.1, which is already witnessed, and the bytes carried are the same bytes.
 
 **2.6 A reference whose halves are not whole numbers.** `parseNumberOrRef` accepts `1.5 0 R` and
 builds a reference from the two numbers. `number_or_reference` requires two integers and carries the
@@ -282,13 +285,13 @@ not allow is not one this model can key. No case.
 
 **3.1 A `/Length` that does not land on `endstream`.** `parseDictOrStream` moves to the stated end,
 looks for `endstream` and, finding none, rescans for the marker with nested `stream` keywords counted.
-The walk's `stream_after` does the same. **Matched**; witnessed by
-`pdf/pdf_rotate/short_length`, `long_length` and `absent_length`.
+The walk's `stream_after` does the same. **Matched**; witnessed by recorded comparison cases that
+turn a file whose `/Length` is short, long or absent.
 
 **3.2 A `/Length` stated as a reference.** The reference reads it with `dict.get`, not `lookup`, so
 the entry is not a number and the end-marker scan runs. The walk reads it the same way, on purpose.
-**Matched**; witnessed by `pdf/pdf_rotate/short_length` and
-`writing::pdf::tests::a_stream_whose_length_names_no_object_is_recovered`.
+**Matched**; witnessed by a recorded comparison case that turns a file whose `/Length` is short and
+by `writing::pdf::tests::a_stream_whose_length_names_no_object_is_recovered`.
 
 **3.3 The end-of-line after `stream`.** `matchKeyword` tries the four spellings the format allows
 before the bare keyword. The walk tries them in the same order. **Matched**; witnessed by
@@ -370,9 +373,9 @@ The reference's answer carries no loss field for a PDF action at all. Witnessed 
 `pdf_tolerance.rs::a_container_that_decodes_and_states_a_count_past_its_bytes_reports_it`,
 `writing::pdf::tests::rotate_carries_a_container_it_cannot_expand`,
 `writing::pdf::tests::a_container_count_past_what_the_host_holds_is_said_as_that_fact` and
-`writing::pdf::tests::a_merge_states_the_objects_of_every_input_it_could_not_carry`. No corpus case:
-the note would differ from the reference's silence, and `coverage.rs` records the marks unreached for
-that reason.
+`writing::pdf::tests::a_merge_states_the_objects_of_every_input_it_could_not_carry`. No comparison
+case: the note would differ from the reference's silence, and `src/test_support/coverage.rs` records
+the marks unreached for that reason.
 
 **3.6 A container whose `/N` or `/First` does not resolve.** `PDFObjectStreamParser`'s constructor
 reads both with `lookup(..., PDFNumber)`, which throws, so the container is carried as the bytes it
@@ -400,8 +403,8 @@ reads it, so the objects before the failure stay in the context. The walk assign
 `PDFXRefStreamParser`, which adopts the trailer entries its dictionary states and never assigns the
 stream itself; one whose `/Size`, `/W` or `/Index` does not resolve throws, and the object is then
 carried as invalid bytes. The walk adopts the entries, drops a stream it could read and carries one it
-could not. **Matched**; witnessed by `pdf/pdf_merge/index_stream_absent`,
-`...::an_index_stream_whose_bytes_cannot_be_decoded_is_not_adopted` and
+could not. **Matched**; witnessed by a recorded comparison case that merges a file with no index
+stream, `...::an_index_stream_whose_bytes_cannot_be_decoded_is_not_adopted` and
 `...::an_index_stream_whose_table_is_truncated_still_states_its_entries`.
 
 **3.9 A filter chain past the decode ceiling.** `decodePDFRawStream` decodes stage by stage into a
@@ -409,9 +412,9 @@ typed array, so a chain of expanding filters multiplies and dies at the array's 
 container is then carried. The engine stops at `container_decode_max_bytes`, which is that limit, and
 carries the container; what that ceiling still costs, and the allocation failure it cannot contain, are
 its `VOCABULARY.md` row's statement. **Matched**; measured (a five-stage chain decodes to 2.1 GiB and
-produces; a six-stage one spends thirty seconds and produces too) and witnessed by
-`pdf/pdf_rotate/container_decoding_eighty_mib` for the cost, by the crate's injected bounds for the
-ceiling itself, and by
+produces; a six-stage one spends thirty seconds and produces too) and witnessed by a recorded
+comparison case that turns a container decoding to eighty MiB for the cost, by the crate's injected
+bounds for the ceiling itself, and by
 `...::a_stream_past_the_ceiling_is_stopped_before_its_content_exists` for a stage whose output is
 counted as it is produced.
 
@@ -423,27 +426,29 @@ divergence is the engine's, and the answer says so through §3.5's loss. No case
 answer carries no loss, so a case would compare the note against silence rather than the two files.
 
 **3.11 Flate, cut inside a compressed block.** `getCode` throws when the codes run out, so the
-container is carried. The engine carries it too. **Matched**; witnessed by
-`pdf/pdf_merge/object_stream_truncated_flate` (cut by four bytes, which is only the checksum, and
-still decodes) and `...::a_flate_stream_is_read_up_to_its_last_block`.
+container is carried. The engine carries it too. **Matched**; witnessed by a recorded comparison
+case that merges an object stream truncated inside a compressed Flate block (cut by four bytes,
+which is only the checksum, and still decodes) and by
+`...::a_flate_stream_is_read_up_to_its_last_block`.
 
 **3.12 The Flate checksum and `/DecodeParms`.** Neither side reads the Adler-32 that follows the last
 block, and neither applies `/DecodeParms` to `FlateDecode`, because `decodeStream` hands the
 parameters only to `LZWDecode`. The engine reads the last block and ignores both. **Matched**;
-witnessed by `pdf/pdf_merge/object_stream_truncated_flate` (produced, so the checksum is not
-required) and `...::the_decode_parameters_follow_the_shape_of_the_chain`.
+witnessed by a recorded comparison case that merges a Flate object stream cut by four bytes
+(produced, so the checksum is not required) and by
+`...::the_decode_parameters_follow_the_shape_of_the_chain`.
 
 **3.13 RunLength, cut inside a run.** `RunLengthStream.readBlock` reads the two bytes a header
 occupies and takes the bytes the stream still holds, so a run the bytes do not fill is as long as they
-are. The engine does the same. **Matched**; witnessed by
-`pdf/pdf_rotate/object_stream_truncated_run_length` and
+are. The engine does the same. **Matched**; witnessed by a recorded comparison case that turns an
+object stream truncated inside a RunLength run, by
 `...::a_truncated_run_length_stream_decodes_the_bytes_it_states`, and
 `...::a_run_length_stream_without_an_end_marker_decodes_its_runs` for a missing end marker.
 
 **3.14 ASCIIHex's odd trailing digit.** `AsciiHexStream` pads a lone nibble only when `>` ended the
-data, and drops it when the bytes simply run out. The engine's `ascii_hex` does the same. **Matched**;
-witnessed by `pdf/pdf_rotate/object_stream_ascii_hex` and
-`...::a_hexadecimal_string_with_an_odd_digit_count_is_padded`.
+data, and drops it when the bytes simply run out. The engine's `ascii_hex` does the same.
+**Matched**; witnessed by a recorded comparison case that turns an ASCIIHex object stream with an
+odd trailing digit and by `...::a_hexadecimal_string_with_an_odd_digit_count_is_padded`.
 
 **3.15 LZW.** `decodeStream` hands this filter to `LZWStream`, a port of pdf.js's, and that decoder is
 the answer shape for shape: it reads `/EarlyChange` and nothing else, so a `/Predictor` the container
@@ -461,12 +466,12 @@ parser holds for it, a fraction at the model's single precision, and a whole num
 all — the model keeps it as bytes, so the format's default stands where the value is stated indirectly
 and the object is carried where it is inline. Where that rounding moves a width crossing, the bytes
 the container decodes to may differ from the reference's. No writer states such a value: the entry is
-`0` or `1` in every file that states it. **Matched** within that model; witnessed by
-`pdf/pdf_rotate/object_stream_lzw` (whose filler takes the code width past nine bits, so the
-recorded answer exercises the table's growth), by
-`pdf/pdf_rotate/object_stream_lzw_predictor` (a container stating a `/Predictor`), and by
-`pdf_tolerance.rs::a_container_stating_a_large_early_change_is_produced` for the number. The decoder's
-own shapes, its width rule and byte-exactness are that module's tests.
+`0` or `1` in every file that states it. **Matched** within that model; witnessed by a recorded
+comparison case that turns an LZW object stream (whose filler takes the code width past nine bits,
+so the recorded answer exercises the table's growth), by a recorded comparison case whose container
+states a `/Predictor`, and by
+`pdf_tolerance.rs::a_container_stating_a_large_early_change_is_produced` for the number. The
+decoder's own shapes, its width rule and byte-exactness are that module's tests.
 
 What differs is the timing: the engine counts this stage's output as it produces it, so a container
 past `container_decode_max_bytes` costs at most the ceiling (the row states each filter's peak).
@@ -495,8 +500,8 @@ the name or the array it names. The engine resolves it through the object map th
 the offset its header states, so two entries may name the same bytes: the container is decoded once and
 the object is read once per entry. The walk reads it the same way and holds itself to no allowance over
 it, because what the expansion costs is the entries the file states on both sides — a budget of the
-engine's would refuse this very file. **Matched**; witnessed by
-`pdf/pdf_rotate/object_stream_one_offset` (the page turned, nothing lost),
+engine's would refuse this very file. **Matched**; witnessed by a recorded comparison case that
+turns an object stream whose entries state one offset (the page turned, nothing lost), by
 `pdf_tolerance.rs::a_container_whose_entries_state_one_offset_is_read`, measured: the reference
 produces a container of 32 entries in a fraction of a second.
 
@@ -504,12 +509,12 @@ produces a container of 32 entries in a fraction of a second.
 
 **4.1 An `xref` section that does not parse.** `maybeParseCrossRefSection` is not wrapped in a
 `try`, so a table whose entry is not two numbers fails the whole load. The walk parses the section's
-syntax for the same reason and refuses the file. **Matched**; witnessed by
-`pdf/pdf_rotate/index_syntax_broken`, declined on both sides.
+syntax for the same reason and refuses the file. **Matched**; witnessed by a recorded comparison
+case whose index syntax is broken, declined on both sides.
 
 **4.2 An index that cannot be followed.** The reference never uses the offsets: it walks the body.
-The engine does the same. **Matched**; witnessed by `pdf/pdf_rotate/shifted_index`,
-`absent_index`, `misplaced_index` and `pdf/pdf_rotate/last_definition`.
+The engine does the same. **Matched**; witnessed by recorded comparison cases whose index is
+shifted, absent or misplaced and one whose object is stated twice.
 
 **4.3 A trailer `/Root` that is not a catalog.** `maybeRecoverRoot` reads `/Root` with a lookup, then
 walks every indirect object and takes the last one `isValidCatalog` accepts. That test compares
@@ -517,8 +522,8 @@ walks every indirect object and takes the last one `isValidCatalog` accepts. Tha
 `parseDict`, which compares the *stated* `/Type`. So a `/Root` whose `/Type` is a reference naming a
 dictionary is no catalog: the lookup answers the dictionary, not the name, and the body's own catalog is
 adopted in its place — measured, the reference produces. `Scan::recover_root` compares the stated
-`/Type` the same way, so it adopts the body's own catalog too. **Matched** on that shape; witnessed by
-`pdf/pdf_rotate/root_recovered`, `pdf/pdf_rotate/two_catalogs` and
+`/Type` the same way, so it adopts the body's own catalog too. **Matched** on that shape; witnessed
+by recorded comparison cases that recover the root and that carry two catalogs, and by
 `...::a_root_whose_type_is_a_reference_is_not_a_catalog`. A reference that names the *name* `/Catalog`
 itself passes `isValidCatalog`, but the object was built as a plain dictionary and the load's
 `getPageIndices` asks it for a `Pages` method it has not got, so the load throws and the answer is its
@@ -535,23 +540,23 @@ here would hand the user a file nothing can open. **Stated**: the produced file 
 the reference's is not, a divergence that runs in the reader's favour. Witnessed by
 `...::a_root_the_file_states_inline_is_read` and
 `...::an_inline_catalog_beside_an_object_at_the_number_ceiling_is_turned`; no case, because the
-reference's output cannot be canonicalised.
+reference's output cannot be compared.
 
 **4.5 An encryption dictionary.** `PDFDocument.load` throws `EncryptedPDFError` when the trailer
 states an `/Encrypt` it can resolve. The engine refuses with the password sentence, and names it
 before it walks the page tree where the reference resolves the tree first — stated in `page.rs`.
 **Matched** on which files are refused, **stated** on which refusal a damaged body gets: a file whose
 tree the reference cannot resolve is unreadable to it and needs a password here. Witnessed by
-`pdf/pdf_rotate/encrypted` and `pdf/pdf_rotate/encrypted_damaged_index` (whose index damage did *not*
-destroy the entry, so both sides answer as encrypted).
+recorded comparison cases that turn an encrypted file and one whose index damage did *not* destroy
+the entry, so both sides answer as encrypted.
 
 **4.6 A catalog whose `/Type` is not the name `/Catalog`.** `PDFObjectParser.parseDict` builds a
 `PDFCatalog` only for a dictionary whose own `/Type` is that name, and a plain `PDFDict` for any
 other — a catalog with no `/Type`, with another name, or with `/Type` stated as a reference — so the
 load refuses the file unless recovery has adopted another catalog (§4.3). The engine requires the
 same: the trailer's `/Root`, followed one step, must be a dictionary whose stated `/Type` is
-`/Catalog`. **Matched**; witnessed by `pdf/pdf_rotate/catalog_without_type`, declined on both sides,
-and by `...::a_root_whose_type_is_a_reference_is_not_a_catalog`.
+`/Catalog`. **Matched**; witnessed by a recorded comparison case whose catalog states no type,
+declined on both sides, and by `...::a_root_whose_type_is_a_reference_is_not_a_catalog`.
 
 
 ## 5. The page tree
@@ -561,18 +566,18 @@ dictionary is the node itself, and `traverse` walks it. The engine walks it too,
 object when it writes, because a file whose page tree is stated in place is one no reader follows.
 **Matched on the walk, stated on the output** (see §4.4 for the same repair); witnessed by
 `writing::pdf::tests::a_page_tree_stated_in_place_is_walked`; no case, because the reference's output
-cannot be canonicalised.
+cannot be compared.
 
 **5.2 A kid that is not a page or a pages node.** `traverse` looks each kid up, recurses when it is a
 page tree and hands it to the visitor, which builds a page only for a page leaf — so a number, a
 typeless dictionary, a carried object or a reference that names nothing is passed over. The walk
-passes over them the same way. **Matched**; witnessed by `pdf/pdf_rotate/page_unparsable` and
-`pdf/pdf_merge/page_unparsable`.
+passes over them the same way. **Matched**; witnessed by recorded comparison cases that turn and
+merge an unparsable page.
 
 **5.3 A kid that is a page dictionary stated in place.** `traverse` hands the dictionary itself to the
 visitor, which builds a page from it and then has no reference to name it by, so the save faults. The
-engine refuses the file with the reference's own sentence. **Matched**; witnessed by
-`pdf/pdf_rotate/page_dictionary_inline`, declined on both sides.
+engine refuses the file with the reference's own sentence. **Matched**; witnessed by a recorded
+comparison case whose page dictionary is stated in place, declined on both sides.
 
 **5.4 A kid that is a page tree stated in place.** `traverse` recurses into it, because the parser
 built a `PDFPageTree` for a dictionary whose `/Type` is `/Pages`. The walk walks it too. **Matched**;
@@ -581,13 +586,13 @@ page).
 
 **5.5 A node the tree names twice.** `traverse` visits it once per name, so its pages are copied
 twice. The walk keeps the path it is on rather than every node it has seen, and visits it twice as
-well. **Matched**; witnessed by `pdf/pdf_rotate/page_tree_named_twice` (a diamond, produced with the
-page turned twice).
+well. **Matched**; witnessed by a recorded comparison case whose page tree names a node twice (a
+diamond, produced with the page turned twice).
 
 **5.6 A node reached from itself.** `traverse` recurses until the runtime throws
 `Maximum call stack size exceeded`, and `loadPdf` turns that into the same "cannot read … as a PDF"
-refusal this engine prints. **Matched**; witnessed by `pdf/pdf_rotate/page_tree_names_itself`,
-declined on both sides.
+refusal this engine prints. **Matched**; witnessed by a recorded comparison case whose page tree
+reaches a node from itself, declined on both sides.
 
 **5.7 A node with no `/Kids` array.** `PDFPageTree.Kids` reads the entry with `lookup(..., PDFArray)`,
 which throws, so the load fails. The walk refuses the file with the same sentence. **Matched**; no
@@ -615,7 +620,7 @@ another name, or with `/Type` stated as a reference has no `traverse` to call an
 The walk asks the same of the root and refuses the file with the same sentence; a *kid* is not held to
 it, because `traverse` passes over one it cannot take for a page or a page tree (§5.2). **Matched**;
 witnessed by `writing::pdf::tests::a_page_tree_root_that_does_not_state_its_type_is_refused` and the
-declined case `pdf/pdf_rotate/page_tree_root_without_type`.
+declined recorded comparison case whose page-tree root states no type.
 
 **5.11 A page-tree entry stated as a reference to a reference.** `PDFCatalog.Pages` and
 `PDFPageTree.Kids` read their entry with a typed `lookup`, which takes one step: what they find is a
@@ -626,18 +631,18 @@ resource lookup and the scan's `/N`, `/First` and `/Type` read through them; the
 the same step by hand — a `/Parent` link as one read of the object map, a `/Fields` element through
 `graph::dictionary` — so the walk refuses the file with the reference's own "cannot read … as a PDF"
 sentence.
-**Matched**; witnessed by `pdf/pdf_rotate/page_tree_kids_by_reference` and
-`pdf/pdf_rotate/page_tree_root_by_reference` (declined on both sides),
+**Matched**; witnessed by recorded comparison cases whose page-tree kids and root are stated by
+reference (declined on both sides),
 `pdf_tolerance.rs::a_page_tree_entry_stated_as_a_reference_to_a_reference_is_refused`.
 
 **5.12 A box entry stated as a reference to a reference.** `PDFPageLeaf.MediaBox` reads its entry with
 a `lookup` that is not a `lookupMaybe`, so a reference that names a reference is not four numbers and
 the reference's own type check faults inside the operation. The engine takes the same one step and faults
-the same way: an internal failure, not a refusal. **Matched**; witnessed by
-`pdf/pdf_resize/media_box_by_reference` (declined on both sides as a third-party failure),
-`pdf_tolerance.rs::a_box_entry_stated_as_a_reference_to_a_reference_faults`. The box is read only by
-the operations that need it: a turn does not read `/MediaBox`, so a chained box under `pdf_rotate` is
-produced by both sides.
+the same way: an internal failure, not a refusal. **Matched**; witnessed by a recorded comparison
+case that resizes a page whose box is stated by reference (declined on both sides as a third-party
+failure), `pdf_tolerance.rs::a_box_entry_stated_as_a_reference_to_a_reference_faults`. The box is
+read only by the operations that need it: a turn does not read `/MediaBox`, so a chained box under
+`pdf_rotate` is produced by both sides.
 `/CropBox`, `/Rotate`, `/Annots` and `/Parent` are `lookupMaybe`/`lookup` reads of the same one step —
 absent, null or a reference that names nothing is "none", and a value of another type is the
 reference's fault.
@@ -693,9 +698,9 @@ array as the fault the widget read raises. **Matched**; witnessed by
 `...::a_field_whose_kids_is_no_array_is_the_widget_reads_fault`,
 `...::a_signature_reads_its_kids_only_to_flatten`,
 `...::a_fields_dictionary_in_place_and_a_field_with_no_parent_are_still_read`.
-No case: the model reads the same fields of the two produced files, and a fault inside the reference's
-library has no file to compare.
-Three entries of the two produced files differ where no reader of the canonical model looks: where a
+No case: the comparison reads the same fields of the two produced files, and a fault inside the
+reference's library has no file to compare.
+Three entries of the two produced files differ where no parser-based comparison looks: where a
 field, a widget or a `/Fields` element is a dictionary stated in place, the entry that names it is
 written as the reference the engine registered; where a `/Fields` or `/Kids` entry states a
 reference to an array, the engine writes the array itself into the entry, leaving the array object
@@ -785,8 +790,8 @@ list its appearance draws; one a parent states in place does not. Measured on th
 appearance streams for `/Opt [(b) (a)]`: "a" is drawn above "b" for the first two and "b" above "a" for
 the third. **Matched**; witnessed by
 `form::tests::a_sort_flag_is_read_through_the_parent_link_that_states_it`. No case: this fixture is
-not a corpus input; the model compares the runs an appearance draws — their characters, place, size,
-colour and turn — so a case that filled it would see the order.
+not a comparison input; the comparison parser compares the runs an appearance draws — their
+characters, place, size, colour and turn — so a case that filled it would see the order.
 
 The name is the chain `/Parent` states, not the tree the walk reaches through `/Kids`:
 `getFullyQualifiedName` joins each link's own `/T` with `.`, and a link that states none contributes the
@@ -807,15 +812,15 @@ so the container test finds no field of it and the typed widget read lists it. M
 reference's own output for such a kid carries an appearance stream — 4 253 bytes against the 3 783 of
 the same field whose `/Kids` is empty, which draws none. **Matched**; witnessed by
 `form::tests::a_kid_whose_name_is_a_stated_null_is_a_widget`. No case: the appearance stream is the
-engine's own, and the model compares only the runs it draws, not the rest of its operators.
+engine's own, and the comparison parser compares only the runs it draws, not its other operators.
 
 The tree is walked from a worklist rather than by recursion, so a tree nests as deep as the file
 states. A depth bound cannot stand in for that: measured, the reference fills a 20 000-deep tree in
 0.80 s, while a recursive walk of a thousand levels ends the process rather than answering it on the
-2 MiB stack the harness gives the engine, so any bound low enough to fit the stack refuses a tree the
-reference fills. A kid a container names twice is no cycle and is a field of that container twice, as
-the reference's own walk makes it. **Matched**; witnessed by
-`pdf_tolerance.rs::a_field_tree_twenty_thousand_deep_is_filled_on_the_harness_stack` and
+2 MiB stack the crate's tests give the engine, so any bound low enough to fit the stack refuses a
+tree the reference fills. A kid a container names twice is no cycle and is a field of that container
+twice, as the reference's own walk makes it. **Matched**; witnessed by
+`pdf_tolerance.rs::a_field_tree_twenty_thousand_deep_is_filled_on_a_two_mebibyte_stack` and
 `form::tests::a_kid_a_container_names_twice_is_a_field_of_it_twice`. No case: the produced files hold
 the same one field. A kid that names one of its own ancestors is not this shape: it is §5.17, where the
 reference cannot answer at all.
@@ -825,9 +830,9 @@ faults, because the refusal's catalogue builds the same tree. An empty name is m
 places too: the reference tests a requested name before it asks the form for one, so an empty one is the
 refusal that names it `""`, and its catalogue skips an empty name rather than listing it. The engine
 does both. **Matched**; witnessed by
-`pdf_tolerance.rs::an_empty_field_name_is_never_a_field_and_is_never_listed`. No case: the corpus's
-refusal for a missing field already names the same sentence over a form with no nameless field, and a
-case carrying an empty name would differ only in the name it prints.
+`pdf_tolerance.rs::an_empty_field_name_is_never_a_field_and_is_never_listed`. No case: the
+comparison's refusal for a missing field already names the same sentence over a form with no
+nameless field, and a case carrying an empty name would differ only in the name it prints.
 
 A terminal field of a type the reference knows no field of — `/FT /Foo` — is a `PDFAcroTerminal` there
 and converts to no field at all, so it is neither listed nor addressable; the engine drops it from its
@@ -868,8 +873,8 @@ is not an array at one step — absent, a dictionary, a name, a reference to any
 left as the file states it, where the reference's `normalizedEntries` replaces it with an empty array
 before it fills. Neither side fills a field from it, so the answer is the same and only the produced
 entry differs, which is
-`form::tests::a_fields_entry_that_is_not_an_array_fills_nothing_and_is_left_as_stated`. No corpus case
-can tell: the field list the model reads is empty on both sides.
+`form::tests::a_fields_entry_that_is_not_an_array_fills_nothing_and_is_left_as_stated`. No
+comparison case can tell: the field list the comparison reads is empty on both sides.
 
 **5.17 A field whose kid list or parent link returns to itself.** `PDFForm.getFields` flattens a
 container by recursing on its kids (`PDFAcroForm.getAllFields`'s `pushFields`), `getFullyQualifiedName`
@@ -916,7 +921,7 @@ the reference holds the double, so a fractional entry can move the width a conta
 An object a copy adds is numbered by `graph::free_number` (§1.10): the number past every one the file
 states or names, or — when the file states the format's own ceiling — the lowest number it neither
 states nor names, because no index can state a number past the ceiling. **Matched**; witnessed by
-`pdf/pdf_rotate/object_numbered_past_a_million`,
+a recorded comparison case that turns an object numbered past a million,
 `...::an_inline_catalog_beside_an_object_at_the_number_ceiling_is_turned` and
 `pdf_tolerance.rs::placing_many_objects_past_the_model_costs_the_objects_they_are`.
 
@@ -974,17 +979,16 @@ reference
 draws a character its one font lacks as CID 0 with the format's unstated one-em default width and no
 `/ToUnicode` entry, so the character after it stands a whole em away and reads back as a null. A
 character one of the
-crate's own faces carries is drawn in that face, so the cases that draw only with the carried set —
-`pdf/pdf_text/carried_face@carried_face`, `pdf/create@carried_face_and_astral` and
-`pdf/pdf_form_fill/carried_face@carried_face` — answer the same transcript on every machine; the
+crate's own faces carries is drawn in that face, so the recorded comparison cases that draw only
+with the carried set answer the same transcript on every machine; the
 crate's own witnesses are `writing::pdf::tests::a_chinese_mark_is_drawn_in_a_face_that_carries_it` and
 `...::pdf_text_notes_an_off_page_mark_and_lists_an_undrawable_character`, the second of which asks the
 writer's own set which character no face draws rather than assuming one. A character no face the
 crate carries can draw — CJK, which none of them does — is drawn from whatever face the machine
-installs, so a case whose text states one declares its transcript machine-dependent
-(`pdf/create@machine_faces`): a run whose face set differs from the baseline's reports it as not
-compared rather than passing or failing on a picture nobody asked about, and the baseline records the
-face set its transcripts were recorded under.
+installs, so a recorded comparison case whose text states one declares its transcript
+machine-dependent: a run whose face set differs from the recorded comparison's reports it as not
+compared rather than passing or failing on a picture nobody asked about, and the recorded comparison
+states the face set its transcripts were recorded under.
 
 **7.5 The runs a line is written as.** A line is written as one positioned run per stretch of glyphs
 that continue each other, at the positions the shaper answered: a `Tj` draws its glyphs one after
@@ -1024,13 +1028,15 @@ forms its face states — the shaper the rendering half draws with, asked by the
 wrote them and in whatever isolated forms its one font maps. A right-to-left call, and an Arabic one,
 therefore produces a file that reads the way a person reads the page, and the reference's produces one
 whose characters stand in the caller's order with its letters apart. **Stated**, deliberately, because
-the page shows what a person reads, which is what a produced document is for. No corpus case records
-it yet: every recorded `pdf_text` and `create` case states left-to-right text in a script that does not
-join, so no recorded case tells the two answers apart, and the divergence is witnessed by the crate's own
-tests — `writing::pdf::tests::an_arabic_mark_is_drawn_in_its_shaped_forms_from_the_right` for the
-forms and the right-to-left order, and `...::a_chinese_line_is_measured_at_the_advances_it_is_drawn_with`
-for the width a reordered or substituted run is laid out by. A case that states such text is the
-record's to add, and the baseline is recorded again when it is.
+the page shows what a person reads, which is what a produced document is for. No comparison case
+records it yet: every recorded `pdf_text` and `create` case states left-to-right text in a script
+that does not join, so no comparison case tells the two answers apart, and the divergence is
+witnessed by the crate's own tests —
+`writing::pdf::tests::an_arabic_mark_is_drawn_in_its_shaped_forms_from_the_right` for the forms
+and the right-to-left order, and
+`...::a_chinese_line_is_measured_at_the_advances_it_is_drawn_with` for the width a reordered or
+substituted run is laid out by. A case that states such text is the comparison's to add, and the
+recorded comparison is made again when it is.
 
 **7.7 The faces a produced file may not carry.** A face's `OS/2` table states the licence its vendor
 grants for embedding it, and a produced file obeys it: a face whose licence forbids embedding, permits

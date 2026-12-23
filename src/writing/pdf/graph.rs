@@ -14,7 +14,7 @@
 //! outside this file and `scan.rs`, so those two writes cannot be spelled elsewhere. What a source scan
 //! cannot see is a clone or a drop that happens by going out of scope — a `Vec<Object>`, an
 //! `Option<Object>`, a `Stream` — so each path that touches a value a file states has a case in
-//! `writing::pdf::tests` on the harness's two-mebibyte stack. A walk added without one is a defect the
+//! `writing::pdf::tests` on the tests' two-mebibyte stack. A walk added without one is a defect the
 //! suite cannot see, which is why the rule is stated here rather than left to the scan.
 //!
 //! The scan's [`object_depth_max`](crate::vocabulary::EngineBounds::object_depth_max) does not carry

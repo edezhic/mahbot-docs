@@ -51,9 +51,9 @@ const fn kind_of(family: Family) -> Kind {
 /// The values of the smallest request that carries `(operation, family)` out, with the inputs it
 /// names written into `inputs`.
 ///
-/// Each shape is the one the recording corpus drives for the pair, cut to the fewest blocks, edits
-/// and pages that still reach the operation's own work: a created document of one or two blocks, an
-/// edit that replaces one word, a PDF action on the two-page fixture.
+/// Each shape is the one the recorded comparison drives for the pair, cut to the fewest blocks,
+/// edits and pages that still reach the operation's own work: a created document of one or two
+/// blocks, an edit that replaces one word, a PDF action on the two-page fixture.
 fn values(operation: &str, family: Family, inputs: &Path) -> Map<String, Value> {
     let values = match (operation, family) {
         ("create", Family::Docx) => json!({

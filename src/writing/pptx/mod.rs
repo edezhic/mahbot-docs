@@ -30,7 +30,7 @@ mod draw;
 mod layout;
 mod text;
 
-/// The part names a created deck's captured table holds, for the harness's parts test.
+/// The part names a created deck's captured table holds.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use create::captured_parts;
 pub(crate) use create::create;
@@ -958,7 +958,7 @@ mod tests {
         // DrawingML runs do not nest. A part that does gives the paragraph two runs at one offset,
         // and formatting the outer one with a fill shorter than its own leaves the second range
         // starting past what the first rewrite left; the splice clamps to the bytes it has, so it
-        // writes the bytes asserted below. `pptx_nested_runs` says why no corpus case can carry
+        // writes the bytes asserted below. `pptx_nested_runs` says why no recorded case can carry
         // this deck.
         let directory = scratch();
         let input = fixture(

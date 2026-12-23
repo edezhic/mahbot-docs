@@ -22,13 +22,13 @@
 //! What the pass covers is what [`disposition`] states, not the whole of the library. The crate's own
 //! tests close it from the outside: `tests/docx_layout.rs` lays out parts from the
 //! independent builder in `src/test_support/docx_fixture.rs` and the writer's own
-//! documents, `tests/docx_layout_modules.rs` holds the table to the module list, and
-//! the recorded `docx/create` cases in the gate judge the writer against the record.
+//! documents, `tests/docx_layout_modules.rs` holds the table to the module list, and the recorded
+//! `docx/create` comparison cases hold the writer to the answers recorded for them.
 //!
-//! # The outcome no recorded case reaches
+//! # The outcome no comparison case reaches
 //!
 //! The failure to settle — numbers that still move after the layout's three passes — has no
-//! recorded case. The probes tried were a contents entry whose heading is 40 to 120 characters long
+//! comparison case. The probes tried were a contents entry whose heading is 40 to 120 characters long
 //! over a body of 56 one-line paragraphs, each with and without a `{pages}` footer, and every one
 //! settled. The pass's own seam does reach the outcome:
 //! `paginate::tests::numbers_still_moving_after_the_last_pass_are_answered_with_none` builds a

@@ -16,7 +16,7 @@
 //!
 //! # The order the answers come in
 //!
-//! Every adjacent pair of checks a caller can violate at once is pinned by a corpus case that
+//! Every adjacent pair of checks a caller can violate at once is pinned by a recorded case that
 //! records the winner. The sequence:
 //!
 //! 1. The Word-only scan over the content list, which runs before any sheet is read: a header, a
@@ -44,7 +44,7 @@
 //! value that is not a list, a `content` value that is not a list, a null content block — is
 //! answered as the engine's own failure, never as a usage refusal ([`crate::operation`]'s class
 //! rule). A fault and a contained panic answer the same sentence, so nothing can tell them apart;
-//! the corpus asserts the class, not a wording.
+//! the recorded comparison asserts the class, not a wording.
 //!
 //! # Marks
 //!
@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn a_name_holding_a_forbidden_character_is_refused() {
-        // The forbidden set holds the slash, so a short name reaches this refusal: it is the corpus
+        // The forbidden set holds the slash, so a short name reaches this refusal: it is the recorded comparison
         // that names no such sheet, not a length check that shields the mark.
         let refusal = failure(&json!({ "sheets": [{ "name": "a/b" }] }));
         assert!(

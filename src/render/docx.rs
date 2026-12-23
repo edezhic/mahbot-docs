@@ -48,13 +48,14 @@
 //!   own text — is drawn in a smaller size and raised by [`text::SUPERSCRIPT_RISE`] of the run's size. It
 //!   belongs to its line while that rise is inside the band [`lines_of`](super::lines_of) groups by,
 //!   which it is for a run up to about thirteen points — every size a created document states. A
-//!   larger run's mark is grouped as its own line, by the same rule the record's extractor applies.
+//!   larger run's mark is grouped as its own line, by the same rule the page-layout comparison's
+//!   extractor applies.
 //! * A run is drawn in the face the document embeds for it, else the face it names for the run's
 //!   slot — or its metric-compatible counterpart — else a face of that family's class that can draw
 //!   it, else a face the set holds that can. `src/font/set.rs` states the order, what each step
-//!   leaves undrawn, and which of them the notes name. Where that moves a line break compared with
-//!   the outside suite, the comparison names the divergence rather than this arm borrowing another
-//!   face's metrics.
+//!   leaves undrawn, and which of them the notes name. Where that moves a line break away from the
+//!   page-layout comparison, the divergence is named rather than this arm borrowing another face's
+//!   metrics.
 //! * A word that does not fit on the line it stands on is broken at the last opportunity the break
 //!   rule finds that fits ([`crate::font::break`]) — so a sentence with no spaces in it is laid out
 //!   rather than left running off the page. A non-breaking space never breaks, a soft hyphen is a

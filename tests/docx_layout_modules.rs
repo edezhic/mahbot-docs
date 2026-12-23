@@ -1,10 +1,10 @@
-//! The layout's disposition table against the committed module list, in the isolated copy.
+//! The layout's disposition table against the committed module list.
 //!
-//! The pinned Word library's bundle is not a repository artifact, so the module list it names is
+//! The pinned Word library's bundle is not part of the crate, so the module list it names is
 //! committed as data beside the width data and this test walks it against the table in both
 //! directions: every module the list holds has a row, and every row names a module the list holds.
-//! The other direction — every module in the package appearing in the list — was checked by the
-//! derivation command; the list is a frozen expectation, so nothing re-derives it.
+//! The list is derived from the pinned `docx` package's bundle and is a frozen expectation, so
+//! nothing re-derives it.
 //!
 //! What the rows say is not machine-checkable, and this test does not pretend otherwise. What it
 //! does check is decided by each row's own status and probe rather than by the words of its note: a
@@ -89,17 +89,13 @@ fn a_row_that_is_not_a_full_port_names_a_probe_the_crate_ships_and_every_probe_i
             }
         }
     }
-    let mut shipped: Vec<String> = std::fs::read_dir(&probes)
-        .expect("the probe scripts are shipped beside the data")
-        .map(|entry| {
-            entry
-                .expect("a probe script")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .filter(|name| name.ends_with(".mjs") && name != "lib.mjs")
-        .collect();
+    let mut shipped = Vec::new();
+    probe_files(&probes, &probes, &mut shipped);
+    assert!(
+        shipped.iter().any(|name| name == "lib.mjs"),
+        "the probes' shared helper `lib.mjs` is shipped"
+    );
+    shipped.retain(|name| name != "lib.mjs");
     shipped.sort_unstable();
     named.sort_unstable();
     named.dedup();
@@ -107,4 +103,24 @@ fn a_row_that_is_not_a_full_port_names_a_probe_the_crate_ships_and_every_probe_i
         shipped, named,
         "a probe script no row names, or a row naming a probe that is not shipped"
     );
+}
+
+/// Every file under `directory`, as its path relative to `base` with forward slashes.
+fn probe_files(directory: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(directory)
+        .expect("the probe scripts are shipped beside the data")
+        .map(|entry| entry.expect("a probe script").path())
+    {
+        if entry.is_dir() {
+            probe_files(&entry, base, out);
+        } else {
+            out.push(
+                entry
+                    .strip_prefix(base)
+                    .expect("a file under the probes directory")
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
 }

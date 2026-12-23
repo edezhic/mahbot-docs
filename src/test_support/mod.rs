@@ -1,5 +1,5 @@
-//! The generated corpus documents: one home for every input the crate's tests and the gate's
-//! harness read, and the one helper that reads a produced package's part back.
+//! The generated corpus documents: one home for every input the crate's tests and the comparison
+//! read, and the one helper that reads a produced package's part back.
 //!
 //! No sample document is committed: each builder returns the bytes of one document, assembled in code
 //! at run time, so a test never depends on a document that exists beforehand. The builders are shared
@@ -91,7 +91,7 @@ pub enum FormulaValue {
 }
 
 /// One cell the engine's formula evaluation answered, with the reason it could not when it could
-/// not. This is the channel the outside comparison reads the engine's own values through: the
+/// not. This is the channel the page-layout comparison reads the engine's own values through: the
 /// reading and the page state a formatted display, and a comparison of values must not be a
 /// comparison of displays.
 #[derive(Clone, Debug, PartialEq)]
@@ -216,13 +216,14 @@ pub fn reader_documents() -> Vec<Document> {
 /// The row's own shape is the crate's ([`Row`]), so the table a test asserts over is the table the
 /// crate ships.
 ///
-/// The module list and runtime markers are read from `assets/docx-layout/modules.json`, the
-/// derivation command's own output, rather than restated here or in the table's module.
+/// The module list and runtime markers are read from `assets/docx-layout/modules.json`, derived
+/// from the pinned npm `docx` package's bundle, rather than restated here or in the table's
+/// module.
 #[must_use]
 pub fn docx_layout_disposition() -> (&'static [Row], Vec<String>, Vec<String>) {
     let data: serde_json::Value =
         serde_json::from_str(include_str!("../../assets/docx-layout/modules.json"))
-            .expect("the module list is the derivation command's own output");
+            .expect("assets/docx-layout/modules.json states the module list");
     let names = |key: &str| -> Vec<String> {
         data[key]
             .as_array()
@@ -312,9 +313,7 @@ pub fn docx_layout(parts: &[(String, Vec<u8>)]) -> Layout {
     crate::writing::docx::layout::estimate(parts)
 }
 
-/// The part names a created deck's captured table holds, in the crate's own order: the harness's
-/// parts test compares them with the captured set and with the files the asset
-/// directory ships.
+/// The part names a created deck's captured table holds, in the crate's own order.
 #[must_use]
 pub fn pptx_captured_parts() -> Vec<&'static str> {
     crate::writing::pptx::captured_parts()
@@ -325,7 +324,7 @@ pub type DocxParts = Vec<(String, Vec<u8>)>;
 
 /// The parts the writer's own first pack produces, without a layout pass: what the layout's writer-side
 /// tests read, beside the parts the independent builder makes. `values` is the create request's own
-/// values, as the corpus states them.
+/// values, as the generated documents state them.
 ///
 /// # Panics
 ///
@@ -371,9 +370,10 @@ fn docx_request(values: serde_json::Map<String, serde_json::Value>) -> crate::op
 mod tests {
     use super::*;
 
-    /// The channel the outside comparison reads answers the element a cell shows, as the reading,
-    /// the page and the writer do: a cell of an array whose rectangle starts before its anchor
-    /// answers its own element, and a formula reading the rectangle sums those same elements.
+    /// The channel the page-layout comparison reads answers the element a cell shows, as the
+    /// reading, the page and the writer do: a cell of an array whose rectangle starts before its
+    /// anchor answers its own element, and a formula reading the rectangle sums those same
+    /// elements.
     #[test]
     fn a_cell_of_an_array_answers_the_element_it_shows() {
         let directory = tempfile::TempDir::new().expect("a temporary directory");

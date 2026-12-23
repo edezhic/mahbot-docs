@@ -29,7 +29,7 @@
 //!
 //! The archive library writes an entry for each directory it creates, so a created
 //! package's entry list is not just its parts. The edit path's package writer drops folder entries,
-//! which the canonical model cannot see; a created package writes them itself, and a test in the gate
+//! which the comparison parser cannot see; a created package writes them itself, and a test in the crate
 //! holds its entry list to a frozen set.
 
 use std::fmt::Write as _;
@@ -136,7 +136,7 @@ fn empty_rels() -> String {
     )
 }
 
-/// The relationship ids the section's own references name. The canonical model drops a relationship
+/// The relationship ids the section's own references name. The comparison parser drops a relationship
 /// id and rewrites a reference to the relationship's own key, so the numbering itself is the crate's.
 const HEADER_ID: &str = "rId6";
 const FOOTER_ID: &str = "rId7";
@@ -431,7 +431,7 @@ fn relationships(build: &Build<'_>) -> String {
 }
 
 /// The core properties part: the engine's own name in the title, the author and the last author, the
-/// fixed revision, and the two moments the document was made. The canonical model drops both moments
+/// fixed revision, and the two moments the document was made. The comparison parser drops both moments
 /// and the revision, so only the names compare.
 fn core() -> String {
     let now = crate::writing::date::now_w3cdtf_millis();

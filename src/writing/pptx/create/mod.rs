@@ -14,7 +14,7 @@
 //! # The order the answers come in
 //!
 //! The checks are not the obvious ones, and every adjacent pair of them a caller can violate at
-//! once is pinned by a corpus case that records the winner. The sequence this arm runs:
+//! once is pinned by a recorded case that records the winner. The sequence this arm runs:
 //!
 //! 1. `refuse_word_only` over the content list — a header, a footer, a link, a page-break or
 //!    contents block, or a footnote that is not null. An absent or null list is no list at all,
@@ -104,9 +104,7 @@ use crate::vocabulary::{
 
 use shapes::Object;
 
-/// The part names the captured table holds, for the harness's parts test: it compares them with the
-/// captured set and with the files under the asset directory, so a copy the table
-/// omits — a part the crate would then have to hand-write — cannot pass unnoticed.
+/// The part names the captured table holds, in the crate's own order.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn captured_parts() -> Vec<&'static str> {
     parts::CAPTURED.iter().map(|(_, name, _)| *name).collect()
@@ -754,7 +752,7 @@ mod tests {
 
     #[test]
     fn a_notes_block_of_whitespace_is_no_notes_page() {
-        // The corpus's case carries an empty notes text; these are the shapes the trim itself
+        // The recorded case carries an empty notes text; these are the shapes the trim itself
         // exists for. The page and the relationship that names it are one rule: a page whose text
         // trims to nothing is dropped by a post-pass, so neither is written.
         for text in ["   ", "\r\n"] {

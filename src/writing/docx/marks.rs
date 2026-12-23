@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn a_reached_page_break_and_section_break_are_named() {
         // The note's own side of the two kinds: both are recognised in one fragment, and named in
-        // the order the kinds are listed. What reaches them in the corpus is a formatting call over
+        // the order the kinds are listed. What reaches them in the recorded cases is a formatting call over
         // a run that holds a break beside its text, and a removal of a paragraph whose text box
         // holds a paragraph ending a section.
         let notes =

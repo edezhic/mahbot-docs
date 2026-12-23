@@ -26,7 +26,7 @@
 //! and `pdf_form_` namespaces (the image-size sentences are shared with the OOXML arms), while a
 //! created document's refusals are the `create_*` marks and the shared `edit_*` ones its blocks
 //! earn. The losses are counted by `scan::Lost`, because an answer that said nothing would claim it
-//! carried everything. The vocabulary states those sentences; no corpus case compares them, so the
+//! carried everything. The vocabulary states those sentences; no comparison case compares them, so the
 //! crate's own tests raise them and `coverage.rs` records the marks unreached.
 //!
 //! Every other difference from the reference is enumerated, one shape per entry, in
@@ -48,17 +48,17 @@
 //! Three produced-file differences are known and stated rather than hidden:
 //!
 //! - A regenerated field's `/DA` is left as the file states it, rather than restated with the
-//!   embedded font and the chosen size. The harness's PDF model states that a field's `/DA`
+//!   embedded font and the chosen size. The comparison's PDF parser states that a field's `/DA`
 //!   is not part of what it compares, so the two files compare equal there.
 //! - An object-valued number is held in the object model as a 32-bit float, so a computed coordinate
-//!   can be spelled with fewer digits. The harness's PDF model holds every
+//!   can be spelled with fewer digits. The comparison's PDF parser holds every
 //!   number on a 1e-4 grid, and its statement gives the boundary that follows; what matters here is
 //!   that half a cell is 0.00005. A 32-bit float's own error stays below that only up to about 1024
-//!   points: at the corpus's page, 595 by 842 points, half an ULP is 3.05e-5, which clears the
+//!   points: at the page's size, 595 by 842 points, half an ULP is 3.05e-5, which clears the
 //!   0.00005 boundary by 1.95e-5 — two fifths of that half cell, a fifth of a whole one — while a
 //!   coordinate at `rules.pdf_point_abs_max` carries about a thousandth of a point, some ten cells.
 //! - A flattened form removes each widget from its page's `/Annots` and leaves no dangling
-//!   *appearance* reference behind. The harness's PDF model's annotation walk stops at the first
+//!   *appearance* reference behind. The comparison's PDF parser's annotation walk stops at the first
 //!   entry it cannot resolve, as its statement says, so nothing after that entry is modelled, and
 //!   the two sides compare equal here.
 //!
@@ -70,7 +70,7 @@
 //! A page whose `/Contents` is a dictionary or names itself is answered differently by different
 //! operations, and that is the reference's own doing rather than a divergence: `page.rs` states which
 //! actions fault and which carry the page unchanged, and why, and the `/Contents` tests beside the
-//! drawing actions pin the two appending operations the corpus holds no case for.
+//! drawing actions pin the two appending operations no comparison case exercises.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -751,16 +751,16 @@ fn merge_bytes_over(total: u64, limit: u64) -> Option<Failure> {
 
 #[cfg(test)]
 mod tests {
-    //! The page actions' own tests: what the harness's PDF model leaves out.
+    //! The page actions' own tests: what the comparison's PDF parser leaves out.
     //!
-    //! The harness's PDF model states in its own module documentation what it compares and what it
+    //! The comparison's PDF parser states in its own module documentation what it compares and what it
     //! does not; what these tests need from it is the other side of the line. They read the produced
     //! file back with the crate's own reader, and parse it with the object model, to pin what the
     //! model leaves out: what a merge and a split carry and what they drop, what the in-place actions
     //! keep, that a resize scales and centres the content rather than only rewriting the boxes, and
     //! that a document carrying an encryption dictionary is refused however it would open.
     //!
-    //! The caps the crate owns are pinned by the tests that own them: no corpus case exercises
+    //! The caps the crate owns are pinned by the tests that own them: no comparison case exercises
     //! them. A merge's input count and a split's part count are
     //! request-shape checks, pinned beside the surface that makes them; a merge's byte total can only
     //! be checked once the inputs are in hand, so it is here.
@@ -780,7 +780,7 @@ mod tests {
     use crate::testing::{fixture, scratch};
     use crate::vocabulary::{self, vocabulary};
 
-    // ── the harness ────────────────────────────────────────────────────────────────────────────────
+    // ── test support ───────────────────────────────────────────────────────────────────────────────
 
     /// Carry out `operation` with `values`, writing into `directory` as `base`.
     #[expect(
@@ -824,9 +824,9 @@ mod tests {
         }
     }
 
-    /// The stack the harness gives the engine: every guard below runs on one, so a walk that recurses
+    /// The stack the crate's tests give the engine: every guard below runs on one, so a walk that recurses
     /// over a deep value meets the stack here rather than passing by luck on a wider one.
-    const HARNESS_STACK: usize = 2 * 1024 * 1024;
+    const TEST_STACK: usize = 2 * 1024 * 1024;
 
     /// `work` on its own thread, answering what it answered, and failing the test when it has not
     /// finished within `seconds`: an in-process walk cannot be interrupted.
@@ -837,7 +837,7 @@ mod tests {
     {
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::Builder::new()
-            .stack_size(HARNESS_STACK)
+            .stack_size(TEST_STACK)
             .spawn(move || {
                 let _ = sender.send(work());
             })
@@ -1930,8 +1930,8 @@ mod tests {
     fn a_page_nested_past_the_scan_depth_is_carried_and_the_rest_turned() {
         // A page dictionary holding a value nested past the depth the scan builds is carried as the
         // bytes it states, and the walk keeps the pages it does hold: the reference's own parser gives
-        // up in the same place and produces the same file. The shape is not a corpus case, because the
-        // harness's canonical model parses the value the page carries and would recurse over it; this
+        // up in the same place and produces the same file. The shape is not a comparison case, because the
+        // comparison parser parses the value the page carries and would recurse over it; this
         // test is its witness.
         let directory = scratch();
         let document = crate::test_support::documents::PAGE_PAST_THE_DEPTH_PDF;
@@ -1966,7 +1966,7 @@ mod tests {
     fn a_page_whose_contents_is_a_deep_array_is_resized_without_recursing() {
         // `/Contents` states an array nested twenty thousand levels deep. A resize wraps that array
         // where it stands and appends to it, and the document is dropped afterwards: neither walk may
-        // recurse. `within` runs the work on a thread with the two-mebibyte stack the harness gives the
+        // recurse. `within` runs the work on a thread with the two-mebibyte stack the crate's tests give the
         // engine, so a recursive walk meets the stack rather than passing by luck.
         let directory = scratch();
         let depth = 20_000;
@@ -2070,7 +2070,7 @@ mod tests {
         }
     }
 
-    /// One operation over `bytes`, on the harness's stack.
+    /// One operation over `bytes`, on the test stack.
     fn outcome_over(
         directory: &std::path::Path,
         name: &str,
@@ -5283,9 +5283,8 @@ mod tests {
     )]
     #[test]
     fn a_combed_field_centres_each_character_in_its_own_cell() {
-        // The corpus records this fixture's per-cell positions
-        // (`pdf/pdf_form_fill/combed@combed`); this states the rule those positions must obey — one
-        // cell per character, left to right on one baseline.
+        // The recorded comparison records this fixture's per-cell positions; this states the rule
+        // those positions must obey — one cell per character, left to right on one baseline.
         let directory = scratch();
         let input = fixture(directory.path(), "combed.pdf", build::pdf_combed_form());
         let outcome = run(
@@ -5338,7 +5337,7 @@ mod tests {
 
     #[test]
     fn a_right_aligned_field_insets_its_box_by_the_border_and_padding() {
-        // `/Q` and `/BS /W` move a line inside its box. No corpus case fills this fixture, so this
+        // `/Q` and `/BS /W` move a line inside its box. No comparison case fills this fixture, so this
         // is the one witness that the alignment and the border are applied — and that a choice
         // field's own `/Q` is not.
         let directory = scratch();
@@ -5436,7 +5435,7 @@ mod tests {
     #[test]
     fn a_button_whose_appearance_is_one_stream_gets_the_states_it_shows() {
         // The reference regenerates a button whose normal appearance is not a state dictionary;
-        // the harness's PDF model compares the state the box shows and the text an appearance
+        // the comparison's PDF parser compares the state the box shows and the text an appearance
         // draws and where, but this mark is drawn as paths, which its statement says are not
         // compared, so the state is the only witness.
         let directory = scratch();

@@ -1,10 +1,11 @@
 //! Measuring a font program: the advance a character is drawn at and the metrics a line is measured
 //! by, read through the crate's own parser.
 //!
-//! The Word layout data is this project's own measurement of the programs that ship beside the crate
-//! and of one fetched program, and the instrument that writes it reads every program through here:
-//! the same parser the engine draws with, so the data is reproducible with nothing but `cargo` and the
-//! repository. Nothing here is engine behaviour: no engine path opens a program through it.
+//! The Word layout data is this project's own measurement of the programs that ship beside the
+//! crate and of one fetched program, and the layout measurement pass that writes it reads every
+//! program through here: the same parser the engine draws with, so the data is reproducible from
+//! the crate's own parser and the programs it names. Nothing here is engine behaviour: no engine
+//! path opens a program through it.
 
 use std::path::Path;
 

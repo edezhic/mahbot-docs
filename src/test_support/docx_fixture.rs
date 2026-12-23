@@ -24,9 +24,9 @@
 //! point: the fixture is the golden copy the writer is compared against, so a number the writer
 //! changes has to be changed here too, deliberately.
 //!
-//! The module also states the `docx/create@arabic_document` corpus case's own heading and paragraph,
-//! for the same reason: the case's recorded page count and the crate-side proof that the same text
-//! takes another page count unjoined read one text, so the two cannot drift apart.
+//! The module also states the recorded comparison's Arabic-document case's own heading and
+//! paragraph, for the same reason: the case's recorded page count and the crate-side proof that the
+//! same text takes another page count unjoined read one text, so the two cannot drift apart.
 
 use serde_json::{Map, Value, json};
 
@@ -172,9 +172,9 @@ fn body_rows(rows: usize) -> Vec<Value> {
 
 // ── another case's own text ────────────────────────────────────────────────────────────────────
 
-/// The `docx/create@arabic_document` case's paragraph text: one sentence, with its trailing space,
-/// repeated 58 times — long enough that the joined letters take two pages and the same letters drawn
-/// unjoined take three.
+/// The recorded comparison's Arabic-document case paragraph text: one sentence, with its trailing
+/// space, repeated 58 times — long enough that the joined letters take two pages and the same
+/// letters drawn unjoined take three.
 ///
 /// The recorded case and the crate-side proof
 /// (`tests/docx_layout.rs::the_arabic_case_text_takes_another_page_count_when_it_is_not_joined`)
@@ -185,17 +185,17 @@ pub fn arabic_case_text() -> String {
     "هذا نص عربي طويل يوضح أن الكاتب يضع النص من اليمين إلى اليسار في المستند، ويجب أن ينكسر عند حدود الكلمات. ".repeat(58)
 }
 
-/// The heading the `docx/create@arabic_document` case states above [`arabic_case_text`]: the case's
-/// recorded effect is that the reader finds it, and the crate-side proof lays it out above the
-/// paragraph.
+/// The heading the recorded comparison's Arabic-document case states above [`arabic_case_text`]:
+/// the case's recorded effect is that the reader finds it, and the crate-side proof lays it out
+/// above the paragraph.
 #[must_use]
 pub fn arabic_case_heading() -> &'static str {
     "عنوان عربي"
 }
 
-/// The `docx/create@row_taller_than_a_page` case's one table cell: one sentence of ordinary words,
-/// repeated sixty times, more than a page of lines at the width the fitted column gives it, so the
-/// row has to break across a page.
+/// The recorded comparison's row-taller-than-a-page case's one table cell: one sentence of ordinary
+/// words, repeated sixty times, more than a page of lines at the width the fitted column gives it,
+/// so the row has to break across a page.
 ///
 /// The recorded case and the crate-side proof
 /// (`layout::paginate::tests::a_row_taller_than_the_room_left_on_a_page_breaks_across_it`) both read

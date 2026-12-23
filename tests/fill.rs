@@ -1,9 +1,9 @@
 //! Template filling, end to end and by its sentences.
 //!
-//! `fill_template` is the surface with the least of its own coverage for what the recording corpus
-//! exercises: the corpus compares a filled package against the recorded baseline, and the crate's own
-//! tests reach the fill through one helper or two. This file states what the operation says and
-//! what it leaves, for all three OOXML families, with the sentences written as literals — the
+//! `fill_template` is the surface with the least of its own coverage for what the recorded
+//! comparison exercises: it holds a filled package to the answer recorded for it, and the crate's
+//! own tests reach the fill through one helper or two. This file states what the operation says
+//! and what it leaves, for all three OOXML families, with the sentences written as literals — the
 //! words a caller's user reads, not a value read back out of the vocabulary. `vocabulary.json` is
 //! the one non-test home of those words; `tests/sentences.rs` freezes every sentence the producing
 //! half prints, the fill's included, so a reworded sentence is a reviewed diff in both files.

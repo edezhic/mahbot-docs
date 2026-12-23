@@ -9,7 +9,7 @@
 //!
 //! A malformed form that leaves the reference without what it needs — a widget that states no
 //! `/Rect`, or one whose appearance the file does not carry — is the engine's own failure here: the
-//! class is `internal`, as the reference's is, but the sentence is the engine's own, so the corpus
+//! class is `internal`, as the reference's is, but the sentence is the engine's own, so the recorded comparison
 //! compares those cases by class alone. A widget whose `/P` names an object that is not a page is
 //! not one of them: the reference falls back to the page whose annotation list names the widget,
 //! and `widget_page` does the same.
@@ -360,7 +360,7 @@ enum Step {
 /// skipped, while one the file names twice under different parents is visited twice, as the
 /// reference's walk visits it. The stop is this engine's own bound: measured, the reference's
 /// `getAllFields` recurses on a non-terminal field and dies with `Maximum call stack size exceeded` on
-/// the same shape (probe row "a form whose field kid list returns to its own container"), so a cycle
+/// the same shape (measured on a form whose field kid list returns to its own container), so a cycle
 /// is a shape no answer here can match (`PARSER.md` §5.17).
 fn walk(
     document: &mut Document,
@@ -504,7 +504,7 @@ fn widgets_of(
 /// time with the typed lookup `getParent` takes, so a link that names nothing, or names a value that
 /// is not a dictionary, is the fault it throws. A chain that loops ends here: measured, the
 /// pdf-lib's `getFullyQualifiedName` recurses on `/Parent` and dies with `Maximum call stack size
-/// exceeded` on the same shape (probe row "a form whose field parent link returns to itself"), so the
+/// exceeded` on the same shape (measured on a form whose field parent link returns to itself), so the
 /// stop is this engine's own bound (`PARSER.md` §5.17).
 ///
 /// The divergences this reads — a `/T` stated as a name, and every name read while the tree is built
@@ -664,8 +664,8 @@ enum Ascent {
 ///
 /// A stated `null` is no value (`PDFDict.get` answers `undefined` for one, so the search carries on up
 /// the chain), and a chain that loops ends here: measured, the reference's constructor `ascend`
-/// recurses on `/Parent` and dies with `Maximum call stack size exceeded` on the same shape (probe row
-/// "a form whose field parent link returns to itself"), so the stop is this engine's own bound
+/// recurses on `/Parent` and dies with `Maximum call stack size exceeded` on the same shape (measured
+/// on a form whose field parent link returns to itself), so the stop is this engine's own bound
 /// (`PARSER.md` §5.17).
 fn inherited_value(
     document: &Document,
@@ -2175,8 +2175,8 @@ mod tests {
     #[test]
     fn a_fields_entry_that_names_an_array_is_read() {
         // `PDFAcroForm.Fields` is `dict.lookup('Fields')`, one step: the list may be an object of its
-        // own, and the reference fills the fields it holds. Measured, the probe row "a /Fields entry
-        // that names the array" produces.
+        // own, and the reference fills the fields it holds. Measured, a `/Fields` entry
+        // that names the array produces.
         let mut document = form_with_fields(1, |_| "f0".to_string());
         let acroform = acroform_of(&document);
         let field = first_field(&document, acroform);
@@ -2206,8 +2206,8 @@ mod tests {
     #[test]
     fn a_kid_stated_in_place_is_no_field_of_the_container() {
         // `createPDFAcroFields` keeps a kid only when the array states a reference that names a
-        // dictionary, so a kid written out where it stands is no field of the reference's: measured, the
-        // probe row "a /Kids entry that is a field dictionary in place" lists no fillable fields.
+        // dictionary, so a kid written out where it stands is no field of the reference's: measured, a
+        // `/Kids` entry that is a field dictionary in place lists no fillable fields.
         let mut document = form_with_fields(1, |_| "Q".to_string());
         let acroform = acroform_of(&document);
         let kid = first_field(&document, acroform);
@@ -2230,8 +2230,8 @@ mod tests {
     #[test]
     fn a_null_type_is_inherited_from_the_parent_that_states_one() {
         // `getInheritableAttribute` skips a stated null — `PDFDict.get` answers undefined for one — so a
-        // field whose own `/FT` is null takes the type its parent states. Measured, the probe row
-        // "a /FT null under a parent stating /FT" produces.
+        // field whose own `/FT` is null takes the type its parent states. Measured, a `/FT` null
+        // under a parent stating `/FT` produces.
         let mut document = form_with_fields(1, |_| "f0".to_string());
         let acroform = acroform_of(&document);
         let kid = first_field(&document, acroform);
@@ -2250,8 +2250,8 @@ mod tests {
     #[test]
     fn a_name_stated_as_a_reference_that_names_nothing_is_no_name() {
         // `lookupMaybe` answers undefined for a reference that names nothing, exactly as for an absent
-        // entry, so the field is named by the chain's other links rather than faulting. Measured, the
-        // probe row "a /T stated as a reference that names nothing" fills `P.undefined`.
+        // entry, so the field is named by the chain's other links rather than faulting. Measured, a
+        // `/T` stated as a reference that names nothing fills `P.undefined`.
         let mut document = form_with_fields(1, |_| "f0".to_string());
         let acroform = acroform_of(&document);
         let kid = first_field(&document, acroform);
@@ -2303,8 +2303,8 @@ mod tests {
     #[test]
     fn a_flags_entry_that_names_nothing_is_no_flags() {
         // `Ff()` reads the chain with `lookupMaybe`, which answers undefined for a reference that names
-        // nothing: the flags are zero rather than the fault a typed read would raise. Measured, the probe
-        // row "a choice field whose /Ff names nothing" produces.
+        // nothing: the flags are zero rather than the fault a typed read would raise. Measured, a choice
+        // field whose `/Ff` names nothing produces.
         let mut document = form_with_fields(1, |_| "f0".to_string());
         let acroform = acroform_of(&document);
         let field = first_field(&document, acroform);
@@ -2386,8 +2386,8 @@ mod tests {
         // The constructor's `ascend` reads each link with `lookupMaybe(…, PDFDict)`, which follows a
         // dictionary stated in place: a field with no type of its own under a parent that states one is
         // that type. `getParent`, the link a *name* is built through, follows a reference only, so the
-        // field is still named by its own `/T`. Measured, the probe row "a field whose /Parent is a
-        // dictionary in place" produces.
+        // field is still named by its own `/T`. Measured, a field whose `/Parent` is a
+        // dictionary in place produces.
         let mut document = form_with_fields(1, |_| "Q".to_string());
         let acroform = acroform_of(&document);
         let field = first_field(&document, acroform);
@@ -2973,7 +2973,7 @@ mod tests {
     fn a_fields_entry_that_is_not_an_array_fills_nothing_and_is_left_as_stated() {
         // pdf-lib's `normalizedEntries` writes an empty array over an entry that is not one; this
         // engine leaves the entry as the file states it. Neither fills a field from it, so no answer
-        // differs — only the entry the produced file carries, which the canonical model does not read.
+        // differs — only the entry the produced file carries, which the comparison parser does not read.
         let mut document = Document::with_version("1.7");
         let mut acroform = Dictionary::new();
         acroform.set("Fields", Object::Name(b"None".to_vec()));

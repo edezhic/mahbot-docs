@@ -494,8 +494,8 @@ pub enum Answer {
 /// [`Answer`] for one pair, read from the statement the dispatch itself reads.
 ///
 /// Compiled for a test or for a consumer that asks for `test-support`: a caller learns what the
-/// engine carries out by calling [`execute`] and reading the answer, so this is the seam the gate
-/// and the crate's own tests check the statement through.
+/// engine carries out by calling [`execute`] and reading the answer, so this is the seam the
+/// recorded comparison and the crate's own tests check the statement through.
 #[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn answer(operation: &str, family: Family) -> Answer {

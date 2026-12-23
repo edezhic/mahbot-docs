@@ -32,7 +32,7 @@
 //! draws the same picture everywhere. Which faces drew is a page's own statement; a family
 //! substituted and a face that could not be read are the document's notes, while a script drawn in
 //! another face and a weight synthesised are the page's that drew them. Where the choice moves a
-//! line break compared with the outside suite, the comparison names the divergence.
+//! line break away from the page-layout comparison, the divergence is named.
 //!
 //! A character no available face can draw is drawn as the shape it names when it is a bullet or a
 //! mark, and as the missing-glyph box of the face the choice reached otherwise — its own missing
@@ -154,7 +154,7 @@ pub(crate) use page::{Item, Page, PageSlice, Rule, Text};
 /// drawing parses and chooses for as long as the document is drawn.
 pub use crate::font::set::Faces;
 
-/// One line of text the renderer placed, as the outside comparison reads it.
+/// One line of text the renderer placed, as the page-layout comparison reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedLine {
     /// The line's characters, with a space between runs that do not touch.
@@ -693,15 +693,15 @@ pub(crate) struct LineSymbolMark {
 /// Runs carrying a visual line id are grouped and ordered by their flow and line id, so a page's
 /// header, body, notes and footer keep that order, and a column's lines and a table row's cells keep
 /// the flow's reading order; runs without one are grouped by baselines within [`line_band_pt`], the
-/// same band the record's extractor uses. A footnote marker stands a fraction of its size above the
-/// text it belongs to and is part of that line while that fraction is inside the band. A line's
-/// position is its first run in reading order when transformed, otherwise its widest run's baseline
-/// — the text, not the marker — and its size is the largest on it.
+/// same band the page-layout comparison's extractor uses. A footnote marker stands a fraction of
+/// its size above the text it belongs to and is part of that line while that fraction is inside the
+/// band. A line's position is its first run in reading order when transformed, otherwise its widest
+/// run's baseline — the text, not the marker — and its size is the largest on it.
 ///
 /// Two runs are joined by a space when the document states one between them, or when the gap between
 /// them is wider than [`line_gap_pt`]. The first rule is what a run the document states separately
 /// says — a spreadsheet's adjacent cells are two values however narrow the gap between them; the
-/// second is the record's own, which is all a PDF's content stream says about a space.
+/// second is the comparison's own, which is all a PDF's content stream says about a space.
 ///
 /// A line of a right-to-left paragraph is read from its right edge, so its runs are joined in that
 /// order: the line's text is the document's own (logical) one, not the mirror of it that a reader

@@ -58,7 +58,7 @@ pub enum Scan {
 ///
 /// Full-line comments are skipped and, for a source, the scan stops at the first `#[cfg(test)]`
 /// module. A string literal with whitespace in it is prose rather than a path, so it is masked
-/// before the check; a bare token such as `"dev/"` is a reference and is kept. In a test every
+/// before the check; a bare token is a reference and is kept. In a test every
 /// literal is masked, because the test's own list of forbidden strings is data.
 pub fn forbidden_references(text: &str, scan: Scan) -> Vec<String> {
     let literal = Regex::new(r#""((?:[^"\\]|\\.)*)""#).expect("the string-literal pattern");

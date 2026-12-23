@@ -37,7 +37,7 @@
 //!
 //! The copy is written from the parts the sample holds: a folder entry is not a part, so the
 //! sample's folder entries are not carried over, exactly as on the edit path. Nothing judges them —
-//! the canonical model treats a folder entry as invisible — but the copy differs there.
+//! the comparison parser treats a folder entry as invisible — but the copy differs there.
 
 mod content;
 mod errors;
@@ -97,7 +97,7 @@ fn run(
     let marks = &vocabulary().marks;
     // The value map is checked before the sample is opened. This engine checks the
     // destination first (the operation surface does), so a request wrong in both ways answers the
-    // destination here; the difference is invisible through the harness, which hands every case a
+    // destination here; the difference is invisible through the comparison, which hands every case a
     // real directory.
     let values = if family == Family::Xlsx {
         // A workbook has no section mechanism: a list in a cell would have to be joined into text.
@@ -655,8 +655,8 @@ mod tests {
 
     #[test]
     fn the_property_parts_the_model_excludes_are_filled_too() {
-        // The harness's OOXML model states that `docProps/app.xml` and `docProps/custom.xml` are
-        // excluded, so the gate cannot see a substitution in either. They are rendered, and
+        // The comparison's OOXML parser states that `docProps/app.xml` and `docProps/custom.xml` are
+        // excluded, so the comparison cannot see a substitution in either. They are rendered, and
         // so must the port.
         let directory = scratch();
         let template = directory.path().join("parts.docx");
@@ -805,8 +805,8 @@ mod tests {
     #[test]
     fn a_workbook_package_with_no_family_part_is_produced_rather_than_refused() {
         // The workbook filler identifies a package by its part names and returns
-        // silently when it finds none, so a plain package is copied through. The canonical model
-        // refuses to model such a package, so the corpus holds no such case; the crate's own test
+        // silently when it finds none, so a plain package is copied through. The comparison parser
+        // refuses such a package, so no recorded case states it; the crate's own test
         // pins it.
         let directory = scratch();
         let template = directory.path().join("no-family.xlsx");

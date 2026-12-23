@@ -16,8 +16,9 @@
 //! and a `usize` column that saturate, where JavaScript accumulates both as doubles — so a
 //! crafted sample (a row number at or past `u32::MAX`, or a column address whose letters overflow a
 //! `usize`, which counts as column A) derives a different address here. No case records that: the
-//! canonical model compares the address a cell is written with, so a case exercising it would fail.
-//! `top_row` pins only that such a sample is produced rather than taking the process down.
+//! comparison parser compares the address a cell is written with, so a case exercising it would
+//! fail. The recorded comparison only pins that such a sample is produced rather than taking the
+//! process down.
 
 use std::sync::LazyLock;
 

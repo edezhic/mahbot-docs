@@ -73,7 +73,7 @@
 //!
 //! * The page is the sheet's own only when the sheet states it: a workbook that states no paper is
 //!   drawn on the vocabulary's default page, so the same document's absolute positions are this
-//!   renderer's own. The outside comparison records that as a decision.
+//!   renderer's own. The page-layout comparison records that as a decision.
 //! * A value is shown by the reading half's own number formatter, so a value reads and renders the
 //!   same way: a date is drawn the way its format code spells it (`dd/mm/yy` as `02/01/26`), as the
 //!   reading spells it too. A format that formatter does not reproduce shows the stored value.

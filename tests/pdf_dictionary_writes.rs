@@ -17,7 +17,7 @@
 //! of the rule — that no value a file states is ever cloned or dropped with the language's own
 //! recursion — because a source scan cannot see an implicit clone or drop: a `Vec<Object>`, an
 //! `Option<Object>` or a `Stream` dropped by going out of scope contains no call to look for. That half
-//! is carried by a case per path in `writing::pdf::tests`, each on the harness's two-mebibyte stack;
+//! is carried by a case per path in `writing::pdf::tests`, each on the tests' two-mebibyte stack;
 //! `graph.rs` states the rule, what guards it and what cannot.
 
 #[expect(

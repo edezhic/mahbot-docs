@@ -58,7 +58,7 @@
 //!
 //! `PARSER.md`, in the crate's root, enumerates every place the reference's parser is more tolerant
 //! than a stricter reader, with what each side does, and is the single home of the reasoning and of
-//! the list of entries whose answers differ. A divergence can be a corpus case only where both
+//! the list of entries whose answers differ. A divergence can be a comparison case only where both
 //! sides answer; the rest are the crate's own tests.
 //!
 //! Encryption is decided by the entry the file still carries: a file whose trailer or index stream

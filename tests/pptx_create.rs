@@ -1,14 +1,15 @@
 //! `create`'s presentation family, from the outside: the deck the crate writes, opened again by the
 //! crate's own reader and by the crate's own editor.
 //!
-//! The harness never feeds a created deck to the crate's reader — the reading corpus keeps its
-//! current set — so the deck's structural validity rests on the reading below, which is the one real
-//! check this port has. The editor below is a smoke test of the seam and not a proof of validity:
+//! The comparison never feeds a created deck to the crate's reader — the recorded readings keep
+//! their current set — so the deck's structural validity rests on the reading below, which is the
+//! one real check this port has. The editor below is a smoke test of the seam and not a proof of
+//! validity:
 //! the edit path is lenient, and a deck that compares equal to `pptxgenjs`'s is not byte-identical
 //! to it (the timestamps differ, the media part names differ, and the XML formatting may differ), so
 //! an edit path that is byte-sensitive can fail on a deck that is perfectly valid. Which side is at
-//! fault is decided in the gate, where the record is: the deck is compared first, and only
-//! a deck that compares equal is fed to the editor.
+//! fault is decided by the recorded comparison: the deck is compared first, and only a deck that
+//! compares equal is fed to the editor.
 
 use document_engine::operation::{Destination, Request, execute};
 use document_engine::reading::{Kind, Reading, detect, read};

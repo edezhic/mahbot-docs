@@ -9,12 +9,12 @@
 //! `[Content_Types].xml`, and every relationship points at a part that exists.
 //!
 //! The PDFs are hand-assembled — numbered objects, offsets and a classic cross-reference table
-//! computed as the file is written — because no library here writes one, and the corpus must not
-//! ask the engine it measures. [`PdfObjects`] is shared with the PDF model's own tests for the same
-//! reason.
+//! computed as the file is written — because no library here writes one, and the generated corpus must not
+//! ask the engine it measures. [`PdfObjects`] is shared with the comparison's own tests for the
+//! same reason.
 //!
 //! Nothing is committed and nothing is written to disk here: each builder returns the file's
-//! bytes, and the harness writes them where the request names them.
+//! bytes, and the comparison writes them where the request names them.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -94,9 +94,9 @@ pub fn tall_png() -> Vec<u8> {
     rgb_png(2, 2000, &samples)
 }
 
-/// A 4096 by 4096 RGB PNG: at four bytes a declared pixel it sits exactly on the PDF model's
-/// per-image charge, and its samples do not compress, so the PDF either engine writes from it is
-/// about fifty megabytes — inside the harness's read limit, and near enough to
+/// A 4096 by 4096 RGB PNG: at four bytes a declared pixel it sits exactly on the comparison's
+/// per-image decode limit, and its samples do not compress, so the PDF either engine writes from it is
+/// about fifty megabytes — inside the comparison's read limit, and near enough to
 /// it that the limit is exercised rather than assumed. The samples must be incompressible for the
 /// second half: pdf-lib decodes a PNG and re-deflates its samples rather than carrying the
 /// file's own bytes, so a picture of one repeated colour produces a file of a few tens of kilobytes
@@ -108,7 +108,8 @@ pub fn tall_png() -> Vec<u8> {
 /// on every run.
 #[must_use]
 pub fn large_png() -> Vec<u8> {
-    /// The picture's side in pixels: 4096 x 4096 x 4 bytes is exactly the model's per-image charge.
+    /// The picture's side in pixels: 4096 x 4096 x 4 bytes is exactly the comparison's per-image
+    /// decode limit.
     const SIDE: usize = 4096;
     rgb_png(SIDE as u32, SIDE as u32, &noise(SIDE * SIDE * 3))
 }
@@ -4266,12 +4267,13 @@ pub fn xlsx_formulas_tables() -> Vec<u8> {
 ///
 /// Two sheets. `Values`, the visible one, holds what does not move: a number, a formula over it, and
 /// a stale cached value the engine must recompute — `F1` states `D1+1` with 99 cached, so a
-/// record that holds 3 for it shows the profile's recalculation was in force. `Volatile`, hidden,
+/// recorded value of 3 for it shows the profile's recalculation was in force. `Volatile`, hidden,
 /// holds the five volatile functions — `RAND`, `NOW`, `TODAY`, `RANDBETWEEN` and `RANDARRAY`: a
 /// hidden sheet is exported to `xlsx` and printed by no page, so
 /// the values are recorded while no page shows them, and a page whose text changed every run would
-/// otherwise make the record unreproducible. The corpus document names those cells, which is
-/// what makes the record hold a marker for each instead of the value one run happened to compute.
+/// otherwise make the recorded comparison unreproducible. The generated document names those cells,
+/// which is what makes the recorded comparison hold a marker for each instead of the value one run
+/// happened to compute.
 #[must_use]
 pub fn xlsx_formulas_volatile() -> Vec<u8> {
     const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
@@ -6364,7 +6366,7 @@ fn pptx_deck(
 }
 
 /// A deck whose one slide holds a plain rectangle with a solid fill and a solid outline: the
-/// shape the record's painted areas and strokes are exercised with.
+/// shape the comparison record's painted areas and strokes are exercised with.
 #[must_use]
 pub fn pptx_shape_fills_outlines() -> Vec<u8> {
     let shape = concat!(
@@ -6650,7 +6652,7 @@ pub fn docx_with_raster_formats() -> Vec<u8> {
 }
 
 /// A Word document whose body holds one filled, outlined and rotated ellipse drawn as a
-/// DrawingML shape: the document the record compares a Word shape's paint by.
+/// DrawingML shape: the document whose Word shape paint the recorded comparison checks.
 #[must_use]
 pub fn docx_shape_filled_outlined_rotated() -> Vec<u8> {
     let body = concat!(
@@ -7240,7 +7242,7 @@ pub fn pptx_with_many_pictures() -> Vec<u8> {
 
 // ── pptx decks ──────────────────────────────────────────────────────────────────────────────
 
-/// The slide and notes sizes the corpus decks state: the size a created deck gets when the request
+/// The slide and notes sizes the generated decks state: the size a created deck gets when the request
 /// names none (`rules.pptx_default_size`), and the 4:3 notes page.
 const PPTX_SIZES: &str =
     r#"<p:sldSz cx="9144000" cy="5143500"/><p:notesSz cx="6858000" cy="9144000"/>"#;
@@ -8031,7 +8033,7 @@ pub fn pptx_runs() -> Vec<u8> {
 /// another: a part DrawingML does not produce, and the one a rewrite's second range can start past
 /// what its first left. The outer run's fill is long, so formatting it shortens the part.
 ///
-/// No gate case can carry this deck: the part a rewrite of it produces has an unclosed `<a:p>`,
+/// No recorded comparison case can carry this deck: the part a rewrite of it produces has an unclosed `<a:p>`,
 /// which no package model can read. The test that witnesses the operation's bytes instead is
 /// `writing::pptx`'s `a_part_whose_runs_nest_is_formatted_where_pptxgenjs_formats_it`.
 #[must_use]
@@ -8452,7 +8454,7 @@ fn pdf_page(
 /// A PDF under construction: objects are numbered in the order they are reserved, so a page can
 /// name the page tree that names it and the catalog can name a page tree written before it.
 ///
-/// Shared with the PDF model's own tests, which build the same document with its objects in a
+/// Shared with the comparison's own tests, which build the same document with its objects in a
 /// different order to prove that object numbering is not part of the model.
 #[derive(Default)]
 pub struct PdfObjects {
@@ -10206,7 +10208,7 @@ pub fn pdf_damaged_object_stream_length() -> Vec<u8> {
 
 /// The same modern shape whose container is ASCII-hex encoded. `ASCIIHexDecode` is a filter the
 /// engine decodes itself rather than through the object model, so this file exercises that decoder
-/// end to end through the gate.
+/// end to end through the recorded comparison.
 #[must_use]
 pub fn pdf_object_stream_ascii_hex() -> Vec<u8> {
     pdf_with_object_stream(
@@ -12320,7 +12322,7 @@ pub fn pdf_stream_appearance_form() -> Vec<u8> {
 }
 
 /// A PDF whose catalog names an `/AcroForm` that is not a dictionary: a document the format
-/// forbids and pdf-lib refuses, for the failure side of the corpus.
+/// forbids and pdf-lib refuses, for the failure side of the generated corpus.
 #[must_use]
 pub fn pdf_broken_form() -> Vec<u8> {
     form_document(true)
@@ -13416,7 +13418,7 @@ pub fn pdf_half_turned_two_columns() -> Vec<u8> {
 const JPEG_COMMENT_MAX: usize = u16::MAX as usize - 2;
 
 /// A 1200×1200 RGB JPEG of a deterministic pattern, padded with comment segments to just over
-/// the model's per-image charge: a picture large enough to exercise a comparison that must record
+/// the comparison's per-image decode limit: a picture large enough to exercise a comparison that must record
 /// a digest rather than replace a big picture with a marker. Comment segments are legal JPEG, and
 /// every decoder skips them.
 #[must_use]
@@ -13453,7 +13455,7 @@ pub fn large_jpeg() -> Vec<u8> {
     padded
 }
 
-/// A one-page PDF painting one JPEG past the model's per-image charge through `Do`.
+/// A one-page PDF painting one JPEG past the comparison's per-image decode limit through `Do`.
 #[must_use]
 pub fn pdf_large_image() -> Vec<u8> {
     let mut pdf = PdfObjects::default();
@@ -15902,7 +15904,7 @@ fn legacy_ppt_cut_tail() -> Vec<u8> {
     cut_tail(&legacy_ppt(), 4)
 }
 
-/// A fixed set of byte-level mutations over the corpus documents: each is a pure function of the
+/// A fixed set of byte-level mutations over the generated documents: each is a pure function of the
 /// document it names, so the comparison records what pdf-lib makes of exactly those bytes.
 #[must_use]
 pub fn mutations() -> Vec<super::Document> {
@@ -17818,7 +17820,7 @@ pub fn docx_fill_list() -> Vec<u8> {
 /// A Word sample whose table row is the section's body: the opening tag in the first cell and the
 /// closing one in the last, with a header row before it and a row after it that the fill keeps. The
 /// body states a page and a text size, so a filled report is laid out as a printed page — the
-/// outside comparison sees the repeated rows as pages rather than each side's own defaults.
+/// page-layout comparison sees the repeated rows as pages rather than each side's own defaults.
 #[must_use]
 pub fn docx_fill_rows() -> Vec<u8> {
     let body = concat!(
@@ -21507,7 +21509,7 @@ fn docx_inline_graphic(extent: (u32, u32), graphic: (&str, &str)) -> String {
     )
 }
 
-/// A classic column chart part for the record: a title, a right legend, a category axis title, a
+/// A classic column chart part for the recorded comparison: a title, a right legend, a category axis title, a
 /// value axis with scaling and major gridlines, two named series with stated colours and data
 /// labels.
 fn chart_record_part() -> Vec<u8> {
@@ -21948,7 +21950,7 @@ pub fn xlsx_chart_sheet_record() -> Vec<u8> {
     )
 }
 
-/// A plain filled rectangle the record fixtures draw beside their graphic: a mark both the reference
+/// A plain filled rectangle the recorded comparison's fixtures draw beside their graphic: a mark both the reference
 /// and the engine draw alike, so the page carries ink even where the reference does not draw the
 /// graphic itself.
 const PPTX_RECORD_BAR: &str = concat!(
@@ -22417,7 +22419,7 @@ mod formula_tests {
                         "A1: #DIV/0! (=1/0) (computed)",
                         "A1: 45000 (=TODAY()) (the file's stored value) (not computed: a volatile function with no instant stated)",
                         // The random value is derived from the shape of the workbook's formulas, so this
-                        // asserts the line's shape; the gate's baseline pins the value.
+                        // asserts the line's shape; the recorded comparison pins the value.
                         "(=RAND()) (computed)",
                         "A7: #NAME? (=FIELD()) (the file states #FIELD!)",
                         "A8: 2 (=1+1) (the file states #CALC!)",

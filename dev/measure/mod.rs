@@ -1006,8 +1006,8 @@ fn record(
         measured: facts.measured,
     };
     Record {
-        data: "The Word layout data is this project's own measurement of the font programs below, cut to what a created Word document can reach: it is not the pinned `docx` package's tables. A path is relative to the crate root, except the one program the repository does not carry, which is relative to `$HOME` and fetched there.".to_string(),
-        command: COMMAND.to_string(),
+        data: "The Word layout data is this project's own measurement of the font programs below, cut to what a created Word document can reach: it is not the pinned `docx` package's tables. A path is relative to the crate root, except the one program the crate does not ship, which is relative to `$HOME` and fetched there.".to_string(),
+        command: PROVENANCE.to_string(),
         programs,
         tables: vec![
             table(
@@ -1042,8 +1042,8 @@ fn record(
 
 // ── the files ──────────────────────────────────────────────────────────────────────────────────
 
-/// The command that writes the data, which the record and the ordinary test both state.
-const COMMAND: &str = "DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test measure -- --ignored --exact write";
+/// The provenance the record states, which the ordinary test holds the committed record to.
+const PROVENANCE: &str = "The project's layout measurement pass writes this record and the four tables beside it; it is not part of the published crate.";
 
 /// The five files the instrument writes, in the order the record lists them.
 const FILES: [&str; 5] = [
@@ -1149,7 +1149,7 @@ fn the_committed_tables_are_what_the_programs_measure() {
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(
             committed == *measured,
-            "{name} is not what the programs measure; rewrite it with {COMMAND}"
+            "{name} is not what the programs measure; rewrite it with the layout measurement pass"
         );
     }
 }

@@ -1,82 +1,81 @@
-//! The crate identity covers the Word assets, and only the data among them.
-//!
-//! A created Word document is assembled from captured parts under `assets/docx-create/`
-//! and measured with the derived tables under `assets/docx-layout/`, so both
-//! directories are bytes the crate's writer produces or reads and belong in the identity the harness
-//! records. The licence notices and the layout's probes are documentation: the writer produces
-//! neither, so neither may move the identity.
+//! Every shipped asset file is either covered by the crate identity or is documentation: a licence
+//! notice or the layout's probes. Every asset directory and top-level asset file is covered
+//! automatically, and a directory with no notice list fails the checks rather than shipping
+//! uncovered.
 use crate::engine::Reader as _;
-use crate::notices::{DOCX_NOTICES, LAYOUT_NOTICES, notices};
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
-/// Every file under `directory`, recursively.
-fn files(directory: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(directory).expect("the asset directory is committed") {
-        let path = entry.expect("a directory entry").path();
-        if path.is_dir() {
-            files(&path, out);
-        } else {
-            out.push(path);
-        }
-    }
-}
+use crate::notices::{Entry, classify, entries, entry_name, files, is_documentation, relative};
+use std::path::Path;
 
 #[test]
-fn the_crate_identity_covers_the_docx_assets() {
+fn the_crate_identity_covers_every_asset_file() {
     let identity = crate::engines::CrateReader.identity();
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let mut covered = BTreeSet::new();
-    for (directory, prefix) in [
-        ("docx-create", "docx-create"),
-        ("docx-layout", "docx-layout"),
-    ] {
-        let root = assets.join(directory);
-        let mut found = Vec::new();
-        files(&root, &mut found);
-        assert!(!found.is_empty(), "{directory} holds the assets it names");
-        for path in found {
-            let name = path
-                .strip_prefix(&root)
-                .expect("a file under the asset directory")
-                .to_string_lossy()
-                .replace('\\', "/");
-            if notices(directory).contains(&name.as_str()) {
-                continue;
+    let mut directories = 0;
+    for path in entries(&assets) {
+        let entry = entry_name(&path);
+        match classify(&entry, path.is_dir()) {
+            Entry::Directory(_) => {
+                directories += 1;
+                let found = files(&path);
+                assert!(
+                    !found.is_empty(),
+                    "assets/{entry} holds the assets it names"
+                );
+                let mut data = 0;
+                for file in found {
+                    let relative = relative(&path, &file);
+                    if is_documentation(&entry, &relative) {
+                        continue;
+                    }
+                    data += 1;
+                    let key = format!("{entry}:{relative}");
+                    assert!(
+                        identity.components.contains_key(&key),
+                        "the crate's identity does not cover `{key}`"
+                    );
+                }
+                assert!(
+                    data > 0,
+                    "assets/{entry} holds data the crate's identity covers"
+                );
             }
-            // The probes are documentation, not data the layout reads.
-            if prefix == "docx-layout" && name.starts_with("probes/") {
-                continue;
+            Entry::Notice => {}
+            Entry::Data => {
+                let key = format!("assets:{entry}");
+                assert!(
+                    identity.components.contains_key(&key),
+                    "the crate's identity does not cover `{key}`"
+                );
             }
-            let key = format!("{prefix}:{name}");
-            assert!(
-                identity.components.contains_key(&key),
-                "the crate's identity does not cover `{key}`"
-            );
-            covered.insert(key);
         }
     }
-    assert!(
-        covered.iter().any(|key| key.starts_with("docx-create:")),
-        "the identity has no docx-create component"
-    );
-    assert!(
-        covered.iter().any(|key| key.starts_with("docx-layout:")),
-        "the identity has no docx-layout component"
-    );
+    assert!(directories > 0, "the crate ships asset directories");
 }
 
 #[test]
 fn the_crate_identity_leaves_the_notices_and_probes_out() {
     let identity = crate::engines::CrateReader.identity();
-    for notice in DOCX_NOTICES.iter().chain(LAYOUT_NOTICES) {
-        assert!(
-            !identity
-                .components
-                .keys()
-                .any(|key| key.ends_with(&format!(":{notice}"))),
-            "a notice is not data the layout reads: `{notice}`"
-        );
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    for path in entries(&assets) {
+        let entry = entry_name(&path);
+        match classify(&entry, path.is_dir()) {
+            Entry::Directory(listed) => {
+                for notice in listed {
+                    let key = format!("{entry}:{notice}");
+                    assert!(
+                        !identity.components.contains_key(&key),
+                        "a notice is not data the crate reads: `{key}`"
+                    );
+                }
+            }
+            Entry::Notice => {
+                assert!(
+                    !identity.components.contains_key(&format!("assets:{entry}")),
+                    "a notice is not data the crate reads: `assets/{entry}`"
+                );
+            }
+            Entry::Data => {}
+        }
     }
     assert!(
         !identity

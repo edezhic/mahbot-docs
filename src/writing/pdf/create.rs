@@ -21,7 +21,7 @@
 //! drawing action's note about a mark that reaches past the page is not raised here — a streaming
 //! picture taller than the column is drawn past the page's bottom edge and reported as a success.
 //!
-//! A shape no corpus case states: a word cut mid-way through a surrogate pair, which a cell
+//! A shape no recorded case states: a word cut mid-way through a surrogate pair, which a cell
 //! narrower than one glyph — a table of some fifty-four columns or more, or a row given as a string
 //! — can produce. Each piece is answered as [`crate::writing::code_unit`] states, so the page draws
 //! U+FFFD — a real glyph in the shipped face — rather than the font's blank box.
@@ -681,7 +681,7 @@ fn render(mut document: Document, layout: &Layout) -> Result<(Vec<u8>, Vec<Strin
                 }
                 Mark::Rule { y } => {
                     // The line drawing states its start point twice, and the
-                    // harness's PDF model digests every path operator, so the second is not
+                    // comparison's PDF parser digests every path operator, so the second is not
                     // redundant here.
                     let _ = writeln!(
                         content,
@@ -822,10 +822,10 @@ fn from_units(units: &[u16]) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! The page count the arm deliberately leaves uncapped is a size no corpus case states: the
-    //! canonical model refuses a document past its own page bound, so such a case would fail rather
+    //! The page count the arm deliberately leaves uncapped is a size no recorded case states: the
+    //! comparison parser refuses a document past its own page bound, so such a case would fail rather
     //! than pass. The wrapper's own cutting and the two code points the two languages' whitespace
-    //! definitions disagree on are stated by the corpus.
+    //! definitions disagree on are stated by the recorded comparison.
 
     use super::*;
     use crate::operation::{Destination, Outcome};
@@ -859,7 +859,7 @@ mod tests {
     fn a_word_only_block_names_its_type_the_way_javascript_does() {
         // The block's type value is interpolated itself, so a type that is not one of the
         // words — a number, say — is named as `String()` renders it, and an absent one as
-        // `undefined`. No corpus case states the shape; this test holds the sentence.
+        // `undefined`. No recorded case states the shape; this test holds the sentence.
         let directory = scratch();
         let outcome: Outcome = super::super::create(
             &request(
@@ -964,7 +964,7 @@ mod tests {
     fn a_created_document_is_not_capped_by_the_request_page_bound() {
         // The shared page cap bounds the pages a *request* may name, not the pages a document may
         // hold: `create` has no page bound, and this arm faithfully has none. The tests module doc
-        // says why no corpus case states this size. A picture in the picture-only mode is the only
+        // says why no recorded case states this size. A picture in the picture-only mode is the only
         // block that yields exactly one page each, and a single-pixel picture is the cheapest one, so
         // the cost is the page count and nothing else. Measured at 2.7 s in a debug build; the
         // default suite carries it, and a machine an order of magnitude slower would still.
@@ -990,7 +990,7 @@ mod tests {
     #[test]
     fn a_stated_row_length_draws_its_ceiling_as_columns() {
         // The loop runs `c < cols` over the widest row's length, so a stated 2.7 draws three
-        // columns; this arm draws the same count at `width / 3` rather than `width / 2.7`. No corpus
+        // columns; this arm draws the same count at `width / 3` rather than `width / 2.7`. No recorded
         // case states it; the port's own test holds the count.
         let layout = layout_content(&[serde_json::json!({
             "type": "table",
@@ -1007,7 +1007,7 @@ mod tests {
     #[test]
     fn a_stated_row_length_past_the_bound_is_refused() {
         // A column is drawn per whole step below a stated length, so a large one would never return
-        // and the arm refuses it before it draws. No corpus case states the refusal; the port's own
+        // and the arm refuses it before it draws. No recorded case states the refusal; the port's own
         // test holds the sentence.
         let directory = scratch();
         let outcome: Outcome = super::super::create(

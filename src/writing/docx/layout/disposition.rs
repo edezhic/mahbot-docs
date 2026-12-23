@@ -1,6 +1,6 @@
 //! The disposition of every module the layout pass reaches, and the module list it is checked against.
 //!
-//! The table is read by the isolated test, which compiles this crate with the test-support feature;
+//! The table is read by a test that compiles this crate with the test-support feature;
 //! a normal build carries the data only.
 //!
 //! # The pinned library and its version

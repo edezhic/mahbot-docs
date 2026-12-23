@@ -2,10 +2,10 @@
 //!
 //! A compile or render failure is framed as `the sample cannot be filled: <details>`, where a
 //! detail is an explanation, the text around the offending tag in `…` and the part it was found
-//! in. The gate compares the sentence verbatim, so the wording and the punctuation are part of the
-//! contract rather than a diagnostic; each sentence is a vocabulary mark, and this module assembles
-//! it with the text and the part. It also holds [`Errors`], the failures one pass collects, so a
-//! tag a repeated section reaches in every copy is named once.
+//! in. The recorded comparison checks the sentence verbatim, so the wording and the punctuation are
+//! part of the contract rather than a diagnostic; each sentence is a vocabulary mark, and this
+//! module assembles it with the text and the part. It also holds [`Errors`], the failures one pass
+//! collects, so a tag a repeated section reaches in every copy is named once.
 
 use std::collections::HashSet;
 
@@ -323,7 +323,7 @@ pub(super) fn structure_where_scalar(name: &str) -> TemplateError {
 
 /// The first thirty UTF-16 code units of `text`, as docxtemplater's `substr(0, 30)` takes them: a
 /// character outside the basic plane counts as the two units JavaScript counts it as. A cut through
-/// a surrogate pair becomes U+FFFD, as [`code_unit`](crate::writing::code_unit) states; no corpus
+/// a surrogate pair becomes U+FFFD, as [`code_unit`](crate::writing::code_unit) states; no recorded
 /// case states the shape, and the context a case can carry is identical.
 fn first_characters(text: &str) -> String {
     let units: Vec<u16> = text.encode_utf16().take(30).collect();

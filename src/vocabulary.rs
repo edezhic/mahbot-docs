@@ -440,7 +440,7 @@ pub struct EngineBounds {
     /// it states instead of parsing it — never refusing the file — so the bound costs nothing a
     /// reader can see, and it sits above the deepest nesting pdf-lib's parser was measured to read. It
     /// does not keep the depth away from the language's recursion: `graph` states that rule and why, and
-    /// the paths that touch a value a file states have a case on the harness's two-mebibyte stack.
+    /// the paths that touch a value a file states have a case on the tests' two-mebibyte stack.
     /// `VOCABULARY.md` records the measurements that fix this number and the one below.
     pub object_depth_max: usize,
     /// The most a PDF stream's bytes may decode to. A stream's filter chain applies stage by stage,
@@ -711,15 +711,18 @@ pub struct RenderBounds {
     /// count is quadratic work a few kilobytes of input can ask for; a document states a handful.
     pub tabs_max: usize,
     /// How far apart two text baselines may be and still belong to one visual line, in points: 4,
-    /// the most a superscript marker or a bullet stands above the text it belongs to. The record's
-    /// extractor groups its lines by this same value, so the two sides agree on what a line is.
+    /// the most a superscript marker or a bullet stands above the text it belongs to. The
+    /// page-layout comparison's extractor groups its lines by this same value, so the two sides
+    /// agree on what a line is.
     pub line_band_pt: f64,
     /// How wide a gap between two runs must be, in points, before the report joins them with a
     /// space: 1, the narrowest gap a document leaves between two words it states separately. The
-    /// record's extractor applies the same value, so a line reads the same on both sides.
+    /// page-layout comparison's extractor applies the same value, so a line reads the same on both
+    /// sides.
     pub line_gap_pt: f64,
     /// The smallest box, in points, that counts as a picture: 1, below which a box is a mask or a
-    /// rule rather than something a reader sees. The record's extractor applies the same value.
+    /// rule rather than something a reader sees. The page-layout comparison's extractor applies the
+    /// same value.
     pub min_picture_pt: f64,
     /// How many font files one discovery opens: 2 048. A document names the faces it draws with and
     /// the system's own files are searched for the rest, so a discovery that walked everything

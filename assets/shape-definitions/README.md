@@ -7,4 +7,4 @@ source of truth, carried unchanged with the notice, the licence and the digest t
 came from (`NOTICE`, `ECMA-text-copyright-notice.txt`, `sources.json`).
 
 Where PowerPoint or LibreOffice draws a preset differently from these definitions, the difference
-is a recorded divergence and the definitions do not change.
+is a stated divergence and the definitions do not change.

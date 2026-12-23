@@ -278,7 +278,7 @@ impl Blocks {
                 &[("what", "picture"), ("where", "the page")],
             ));
         }
-        // A relationship id is the crate's own: the canonical model drops it and rewrites a
+        // A relationship id is the crate's own: the comparison parser drops it and rewrites a
         // reference to the relationship's own key, so the spelling carries no meaning. Two identical
         // pictures are one media part and one relationship, which both drawings reach.
         let part = serialise::media_name(&picture);
@@ -304,7 +304,7 @@ impl Blocks {
         let address = link_address(&url)?;
         let text = block_text(block.get("text"), "a link's text")?;
         // The relationship id is the crate's own spelling: a hyperlink's is generated at
-        // random, so two runs of one document differ there, and the canonical model drops
+        // random, so two runs of one document differ there, and the comparison parser drops
         // the id and rewrites a reference to the relationship's own key.
         let rel_id = format!("rIdLink{}", self.links.len());
         self.links.push(Link {

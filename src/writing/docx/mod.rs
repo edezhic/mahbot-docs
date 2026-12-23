@@ -673,7 +673,7 @@ mod tests {
     #[test]
     fn a_call_charges_the_body_once_per_edit() {
         // The edit list charges a walk over the body for every edit in the list, on top of the
-        // one `part` charges to open it — a discipline the gate cannot observe, its cases never
+        // one `part` charges to open it — a discipline the recorded comparison cannot observe, its cases never
         // nearing the work budget.
         let (mut editor, _directory) = opened();
         let body = editor

@@ -216,23 +216,24 @@ fn every_corpus_operation_and_edit_is_in_the_engines_closed_set() {
     );
 }
 
-/// Every font program the crate carries is pinned by digest: the set of programs under `assets/` is
-/// exactly the set [`Faces::carried`] reads — one digest per carried program — so a program added,
-/// removed or replaced fails here rather than shipping unpinned. The
-/// scan takes every container extension the crate can carry, so a program cannot slip past by naming
-/// another one.
+/// Every font program the crate carries is pinned by digest: the programs under `assets/` are
+/// exactly the programs [`Faces::carried`] reads — one digest per carried program — so a program
+/// added, removed, duplicated or replaced fails here rather than shipping unpinned. The scan takes
+/// every container extension the crate can carry, in either case, so a program cannot slip past by
+/// naming another one.
 #[test]
 fn every_carried_font_program_is_pinned() {
     use document_engine::render::Faces;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let faces = Faces::carried();
-    let carried: BTreeSet<String> = (0..faces.names().len())
+    let mut carried: Vec<String> = (0..faces.names().len())
         .map(|index| faces.face_digest(index))
         .collect();
+    carried.sort_unstable();
     let mut programs = Vec::new();
     programs_under(&root.join("assets"), &mut programs);
-    let on_disk: BTreeSet<String> = programs
+    let mut on_disk: Vec<String> = programs
         .iter()
         .map(|path| {
             let bytes = std::fs::read(path)
@@ -240,9 +241,10 @@ fn every_carried_font_program_is_pinned() {
             sha256(&bytes)
         })
         .collect();
+    on_disk.sort_unstable();
     assert_eq!(
         on_disk, carried,
-        "the programs under assets/ are not exactly the set the crate carries"
+        "the programs under assets/ are not exactly the programs the crate carries"
     );
 }
 
@@ -258,14 +260,14 @@ fn every_carried_font_program_states_its_licence() {
             .strip_prefix(&root)
             .expect("a program under assets")
             .to_string_lossy()
-            .into_owned();
+            .replace('\\', "/");
         let notice = crate::notices::FONT_PROGRAMS
             .iter()
             .find(|(name, _)| *name == program)
             .map(|(_, notice)| *notice)
             .unwrap_or_else(|| panic!("the font program `{program}` has no licence entry"));
         assert!(
-            path.with_file_name(notice).exists(),
+            path.with_file_name(notice).is_file(),
             "the notice `{notice}` beside `{program}` is missing"
         );
         assert!(
@@ -300,7 +302,7 @@ fn programs_under(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
         } else if path
             .extension()
             .and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|extension| CONTAINERS.contains(&extension))
+            .is_some_and(|extension| CONTAINERS.contains(&extension.to_ascii_lowercase().as_str()))
         {
             found.push(path);
         }
@@ -319,8 +321,9 @@ fn the_font_program_scan_takes_every_container_the_crate_can_carry() {
         "b.otf",
         "c.ttc",
         "d.otc",
+        "e.TTF",
         "a-licence.txt",
-        "e.ttf.bak",
+        "f.ttf.bak",
         "no-extension",
     ] {
         std::fs::write(nested.join(name), b"program").expect("a file");
@@ -343,6 +346,7 @@ fn the_font_program_scan_takes_every_container_the_crate_can_carry() {
             "b.otf".to_string(),
             "c.ttc".to_string(),
             "d.otc".to_string(),
+            "e.TTF".to_string(),
         ]),
         "the scan takes every container the crate can carry and nothing else"
     );
@@ -391,27 +395,72 @@ fn the_identities_record_the_codec_versions() {
         "the recorded writer identity does not record the codec versions"
     );
 
-    // Every codec in `CODECS` that the manifest names is pinned exactly, so a patch bump is a
-    // deliberate edit rather than a caret range the lock can move under the identity. A codec a
-    // manifest adds must join `CODECS` to be recorded at all; this loop then holds its pin.
+    // A codec the manifest names directly is pinned exactly, so a patch bump is a deliberate edit
+    // rather than a caret range the lock can move under the identity; an exact pin names a version
+    // that decides a compared byte, so its package must join `CODECS` and be recorded in the
+    // identity.
     let manifest =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
             .expect("the manifest");
-    for codec in crate::codecs::CODECS {
-        for line in manifest.lines() {
-            let line = line.trim_start();
-            // A codec may be named under an alias, as `hayro_current` names the `hayro` package:
-            // the pin is then on the alias line's `version`, which must still be exact.
-            if line.starts_with(&format!("{codec} = "))
-                || line.contains(&format!("package = \"{codec}\""))
-            {
-                assert!(
-                    line.contains("\"="),
-                    "`Cargo.toml` must pin `{codec}` exactly"
-                );
+    let dependencies = dependencies(&manifest);
+    assert!(!dependencies.is_empty(), "the manifest states dependencies");
+    for (package, version) in &dependencies {
+        let exact = version
+            .as_deref()
+            .is_some_and(|version| version.starts_with('='));
+        let recorded = crate::codecs::CODECS.contains(&package.as_str());
+        assert!(
+            !exact || recorded,
+            "the exact pin `{package}` is not recorded in `CODECS`"
+        );
+        assert!(
+            !recorded || exact,
+            "`Cargo.toml` must pin `{package}` exactly"
+        );
+    }
+}
+
+/// Every dependency the manifest states directly, as its package name and declared version, across
+/// the dependency and target-specific dependency tables.
+fn dependencies(manifest: &str) -> Vec<(String, Option<String>)> {
+    fn collect(table: &toml::Table, out: &mut Vec<(String, Option<String>)>) {
+        for (alias, value) in table {
+            let (package, version) = match value {
+                toml::Value::String(version) => (alias.clone(), Some(version.clone())),
+                toml::Value::Table(spec) => {
+                    let package = spec
+                        .get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(alias)
+                        .to_string();
+                    let version = spec
+                        .get("version")
+                        .and_then(toml::Value::as_str)
+                        .map(str::to_string);
+                    (package, version)
+                }
+                _ => continue,
+            };
+            out.push((package, version));
+        }
+    }
+    let manifest: toml::Table = toml::from_str(manifest).expect("the manifest is TOML");
+    let mut out = Vec::new();
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(table) = manifest.get(section).and_then(toml::Value::as_table) {
+            collect(table, &mut out);
+        }
+    }
+    if let Some(targets) = manifest.get("target").and_then(toml::Value::as_table) {
+        for target in targets.values() {
+            for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                if let Some(table) = target.get(section).and_then(toml::Value::as_table) {
+                    collect(table, &mut out);
+                }
             }
         }
     }
+    out
 }
 
 /// The crate's build identity covers the canonical comparison model and the comparison harness: a
@@ -445,7 +494,7 @@ fn the_crate_identity_covers_the_comparison_model_and_harness() {
 
 /// The crate's build identity covers the parts a created deck is captured from: a captured byte is
 /// a byte the writer produces, so a re-captured part must move the identity rather than pass as the
-/// same build. The licence notices beside the parts are not parts, so they stay out of it.
+/// same build.
 #[test]
 fn the_crate_identity_covers_the_captured_parts() {
     use crate::engine::Reader as _;
@@ -470,43 +519,55 @@ fn the_crate_identity_covers_the_captured_parts() {
             .contains_key("shape-definitions:presetShapeDefinitions.xml"),
         "the crate's identity does not cover the preset shape definitions"
     );
-    for notice in crate::notices::PPTX_NOTICES
-        .iter()
-        .chain(crate::notices::DOCX_NOTICES)
-        .chain(crate::notices::SHAPE_NOTICES)
-    {
-        assert!(
-            !identity.components.keys().any(|key| key.ends_with(notice)),
-            "a licence notice is not a part a deck holds: `{notice}`"
-        );
-    }
 }
 
-/// Every notice the harness knows of is a file the crate ships beside the data it covers, so a
-/// rename cannot drop a licence silently.
+/// Every shipped asset directory has a notice list, and every notice that list names is present.
+/// Every top-level asset file is either a notice beside a font program or a font program whose
+/// notice is named beside it, so a new directory or top-level file fails here rather than shipping
+/// uncovered.
 #[test]
 fn every_asset_notice_is_present() {
-    use crate::notices::notices;
+    use crate::notices::{Entry, FONT_NOTICES, FONT_PROGRAMS, classify, entries, entry_name};
 
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    for directory in [
-        "pptx-create",
-        "docx-create",
-        "linebreak",
-        "docx-layout",
-        "fonts",
-        "shape-definitions",
-        "symbols",
-    ] {
-        let named = notices(directory);
-        assert!(
-            !named.is_empty(),
-            "`{directory}` states the notices it ships"
-        );
-        for notice in named {
+    let mut directories = 0;
+    for path in entries(&assets) {
+        let entry = entry_name(&path);
+        match classify(&entry, path.is_dir()) {
+            Entry::Directory(listed) => {
+                directories += 1;
+                assert!(!listed.is_empty(), "`{entry}` states the notices it ships");
+                for notice in listed {
+                    assert!(
+                        path.join(notice).is_file(),
+                        "the notice `{entry}/{notice}` is missing"
+                    );
+                }
+            }
+            Entry::Notice => {
+                assert!(
+                    FONT_PROGRAMS.iter().any(|(_, notice)| *notice == entry),
+                    "the top-level notice `assets/{entry}` is not beside a font program"
+                );
+            }
+            Entry::Data => {
+                assert!(
+                    FONT_PROGRAMS.iter().any(|(program, _)| *program == entry),
+                    "the top-level asset file `assets/{entry}` has no notice entry"
+                );
+            }
+        }
+    }
+    assert!(directories > 0, "the crate ships asset directories");
+    for (program, notice) in FONT_PROGRAMS {
+        if !program.contains('/') {
             assert!(
-                assets.join(directory).join(notice).exists(),
-                "the notice `{directory}/{notice}` is missing"
+                FONT_NOTICES.contains(notice),
+                "the notice `{notice}` beside `{program}` is not one the identity excludes"
+            );
+            assert!(
+                assets.join(notice).is_file(),
+                "the notice `{notice}` beside `{program}` is missing"
             );
         }
     }

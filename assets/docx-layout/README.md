@@ -8,30 +8,31 @@ document reaches.
 
 ## What the numbers are
 
-Every width and every line metric here is read from a font program's own tables by the instrument in
-`dev/measure/`, through the crate's own parser
-(`document_engine::test_support::measure`), so the data is reproducible with nothing but `cargo` and
-the repository. `sources.json` states each program's version, digest and licence — the SIL Open Font
-License for most, and the Bitstream Vera licence for DejaVu Sans — so no number here rests on a
-program whose terms are unstated; the digest is part of the record because a different release of the
-same face need not state the same advances. It names thirteen programs: the two Liberation Serif
-weights the core table and the line metrics are measured from — Liberation Serif is the open program
-metric-compatible with Times New Roman, the family a created document is measured in — the carried
-programs the fallback table is measured from, and the East Asian fallback's program. Twelve ship, in
-`assets/fonts/` and `assets/NotoSans-Regular.ttf`, with a notice beside each; the East Asian
-fallback's program is fetched to a cache and never ships. The licence position is settled by that:
-the tables state measurements of open programs, and no number in them is taken from another vendor's
-application or its fonts.
+Every width and every line metric here is read from a font program's own tables by the project's
+layout measurement pass, through the crate's own parser
+(`document_engine::test_support::measure`), so the data is reproducible from the crate's own parser
+and the programs it names. `sources.json` states each program's version, digest and licence — the
+SIL Open Font License for most, and the Bitstream Vera licence for DejaVu Sans — so no number here
+rests on a program whose terms are unstated; the digest is part of the record because a different
+release of the same face need not state the same advances. It names thirteen programs: the two
+Liberation Serif weights the core table and the line metrics are measured from — Liberation Serif
+is the open program metric-compatible with Times New Roman, the family a created document is
+measured in — the carried programs the fallback table is measured from, and the East Asian
+fallback's program. Twelve ship, in `assets/fonts/` and `assets/NotoSans-Regular.ttf`, with a
+notice beside each; the East Asian fallback's program is fetched to a cache and never ships. The
+licence position is settled by that: the tables state measurements of open programs, and no number
+in them is taken from another vendor's application or its fonts.
 
-## The command that reproduces it
+## How the data was produced
 
-`sources.json` states it under `command`. It measures every program and rewrites the four tables and
-`sources.json` beside them, with two-space indentation and a trailing newline. The East Asian program
-is the one input the repository does not carry: it is fetched by digest to
-`~/.cache/document-engine/measure/` by `dev/measure/fetch-cjk.sh`, which takes the
-URL, size, digest and path from `sources.json`, and the command refuses without it. The instrument's
-ordinary test recomputes the tables it can measure and compares them with what is committed, so the
-data cannot drift from the programs it names; without the fetched program in the cache it checks the
+`sources.json` states the provenance under `command`: the project's layout measurement pass
+measures every program and rewrites the four tables and `sources.json` beside them, with two-space
+indentation and a trailing newline. The pass is part of the project's development-only tooling, not
+this crate. The East Asian program is the one input the crate does not ship: it is fetched by
+digest to `~/.cache/document-engine/measure/` by the project's fetch script, which takes the URL,
+size, digest and path from `sources.json`, and the measurement pass refuses without it. The pass
+also recomputes the tables it can measure and compares them with what is committed, so the data
+cannot drift from the programs it names; without the fetched program in the cache it checks the
 three tables that need no fetch and says which of the four and of `sources.json` it did not.
 
 ## What a created document reaches
@@ -160,7 +161,7 @@ order, and the 7 `\0@oxc-project+runtime@…` helper markers as the bundle spell
 
 The two records that ship with the data, neither of them data the layout reads.
 
-`sources.json` states what the data is and the one command that reproduces it, each measuring program
+`sources.json` states what the data is and what produced it, each measuring program
 with its role, family, weight, version, digest, licence and notice file, its path and its origin (and,
 for the fetched program, its URL, size and cache path); each table's convention and its counts of code
 points, numbers and measurements by face; the vertical rule; and the three files still
@@ -168,36 +169,39 @@ derived from the package with the licence they ship under. A table's `numbers` i
 string of it states, and `measured` is how many of those numbers each program measured, counted once
 each, so a table's `measured` counts sum to its `numbers`.
 
-`moves.json` states what moved when the tables became this project's own measurement, group by group:
-the code point ranges under `moved`, `takes_no_room` and `stopped`, samples of the numbers the package
-answered (`was`), and the corpus document that witnesses the group. Those ranges, those recorded
-numbers and that document are what nothing else can state — every current number is the tables' — so
-`tests/docx_layout.rs` holds each range's code points to the rule and each moved
-sample's `was` against the table's number, instead of the record restating it. A `was` of `null` is a
-code point the earlier table stated no width for; only a `moved` sample may state it, and a `stopped`
-or `takes_no_room` sample states a number. A width is in thousandths of an em, with the tenth where
-the table states tenths; a sample states the regular weight's number unless it names `weight: bold`,
-which is how a move the bold class alone carries is stated. A group whose move was a line metric rather
-than a width states it under `moved_metrics`. A `stopped` block with code points states the reason they
-stop, so the account of what moved is complete. `moved` is the move of the regular advance, whether it
-moved from one number to another or from no stated number to one: a code point whose two weights both
-moved is in the ranges, and its bold number is the table's alone.
+`moves.json` states what moved when the tables became this project's own measurement, group by
+group: the code point ranges under `moved`, `takes_no_room` and `stopped`, samples of the numbers
+the package answered (`was`), and the comparison's witness document. The document is named by its
+comparison identifier; those documents belong to the project's development-only tooling, not this
+crate. Those ranges, those recorded numbers and that document are what nothing else can state —
+every current number is the tables' — so `tests/docx_layout.rs` holds each range's code points to
+the rule and each moved sample's `was` against the table's number, instead of the record restating
+it. A `was` of `null` is a code point the earlier table stated no width for; only a `moved` sample
+may state it, and a `stopped` or `takes_no_room` sample states a number. A width is in thousandths
+of an em, with the tenth where the table states tenths; a sample states the regular weight's number
+unless it names `weight: bold`, which is how a move the bold class alone carries is stated. A group
+whose move was a line metric rather than a width states it under `moved_metrics`. A `stopped` block
+with code points states the reason they stop, so the account of what moved is complete. `moved` is
+the move of the regular advance, whether it moved from one number to another or from no stated
+number to one: a code point whose two weights both moved is in the ranges, and its bold number is
+the table's alone.
 
-`dev/oracle/tests/moves.rs` holds each group's witness to the outside opinion. The document a group
-names carries, in its body, one code point per distinct set of advances the group states: two code
-points a table gives the same advances are one witness for the group's numbers and carrying both would
-say nothing more about them, and the corpus derives the set from the record and the tables rather than
-restating it here. What the check proves is that the body carries the code points; whether the layout
-applies each number is the table's own rule. The core and supplementary width tables apply the number
-they state to the code point the witness carries. The Arabic letters are measured as joined forms, so the
-layout applies whichever of a letter's four forms its neighbours give it: the Arabic table's key is all
-four forms and the witness carries the letter rather than one of them, so three of its four numbers
-are carried but not applied by that occurrence. The same limit applies to the Arabic letters of
-`more_widths.json`, which are measured as joined forms too. A move only the bold class carries is
-reached on a table's header row and nowhere else, so the witness states it there and the test reads it
-from there. LibreOffice's own page count must equal the engine's, and the page it put each heading
-on must be the page the engine's contents entry names. The reasons the two disagree on a document live
-in `../../dev/oracle/record/declared-moves.json`.
+The project's page-layout comparison against LibreOffice holds each group's witness to the outside
+opinion. The document a group names carries, in its body, one code point per distinct set of
+advances the group states: two code points a table gives the same advances are one witness for the
+group's numbers and carrying both would say nothing more about them, and the comparison derives the
+set from the record and the tables rather than restating it here. What the check proves is that the
+body carries the code points; whether the layout applies each number is the table's own rule. The
+core and supplementary width tables apply the number they state to the code point the witness
+carries. The Arabic letters are measured as joined forms, so the layout applies whichever of a
+letter's four forms its neighbours give it: the Arabic table's key is all four forms and the witness
+carries the letter rather than one of them, so three of its four numbers are carried but not applied
+by that occurrence. The same limit applies to the Arabic letters of `more_widths.json`, which are
+measured as joined forms too. A move only the bold class carries is reached on a table's header row
+and nowhere else, so the witness states it there and the test reads it from there. LibreOffice's own
+page count must equal the engine's, and the page it put each heading on must be the page the
+engine's contents entry names. The reasons the two disagree on a document live in the project's
+page-layout comparison record.
 
 What that opinion cannot hold is a modestly wrong advance: a witness's script characters sit inside a
 paragraph of Latin prose and are a small part of its width, so a page count catches a pagination
@@ -206,17 +210,17 @@ difference rather than an advance, and the numbers themselves are held to the co
 has no moved code point, so what its witness is judged on is the page count, beside the test's check
 that its body carries a character the East Asian width rules measure — a wide form or a half-width one.
 LibreOffice substitutes its own East Asian face on this machine, so its line height is not the moved
-metric's and the page count is not an exact outside opinion.
+metric's and the page count is not an exact comparison.
 
 A witness is a paragraph, not a page of solid script: the engine's renderer resolves a face for every
 character no carried face draws, which costs it a fraction of a second per character, so a document
-that filled pages with one script would cost the record minutes a page.
+that filled pages with one script would cost a comparison run minutes a page.
 
 ### `probes/`
 
 Scripts that report what a created document reaches, each named by the disposition table rows whose
 gap it backs. They are hand-written documentation, not part of a run — the package they need is not
-installed here — and the layout reads none of them, so they are not part of the data's identity.
+installed here — and the layout reads none of them, so the crate's build does not depend on them.
 
 ## The vertical rule
 
@@ -247,6 +251,5 @@ Open Font License 1.1 for the Liberation Serif, Noto Sans and Noto Sans Math pro
 (`assets/fonts/Liberation-LICENSE.txt`, `assets/fonts/NotoSans-LICENSE.txt` and
 `assets/fonts/NotoSansMath-LICENSE.txt`), and the Bitstream Vera Fonts Copyright, with the Arev glyphs
 in the public domain, for DejaVu Sans (`assets/fonts/DejaVu-LICENSE.txt`). Twelve of the thirteen
-programs are among the crate's thirty carried faces, which ship and draw, and a notice travels beside
-each; the fetched East Asian program is the only one that does not ship.
-
+programs are among the crate's carried faces, which ship and draw, and a notice travels beside each;
+the fetched East Asian program is the only one that does not ship.

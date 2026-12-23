@@ -64,7 +64,7 @@
 //!
 //! 1. **The order of the Word-only refusal.** The surface validates a request's format before the
 //!    operation runs, so a Word-only block in a request naming another format is refused for the
-//!    format first. No case states both, because the corpus forbids a `create` case whose format
+//!    format first. No case states both, because the recorded comparison forbids a `create` case whose format
 //!    differs from its family.
 //! 2. **The unknown-format sentence's punctuation.** No case states it: a case's format always
 //!    names its own family.
@@ -164,7 +164,7 @@ struct Document {
     counted: bool,
     contents: bool,
     /// The bookmark counter. It is process-wide and a second pack advances it; a
-    /// request that carried numbering from the request before it would fail every recorded case, so
+    /// request that carried numbering from the request before it would fail every recorded comparison case, so
     /// it is scoped here and advanced across the two packs of one request.
     bookmarks: u64,
     answer: Answer,

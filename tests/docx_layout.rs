@@ -3,7 +3,7 @@
 //!
 //! Most tests lay out parts the independent fixture builder (`test_support::docx_fixture`) makes, and
 //! one holds that builder to the writer: the parts it builds are the parts `create` writes. The
-//! recorded `docx/create` cases judge the writer against the record, in the gate.
+//! recorded `docx/create` comparison cases hold the writer to the answers recorded for them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
@@ -148,7 +148,7 @@ fn retired(sample: &Value, script: &str) -> f64 {
 }
 
 /// The number a table states for a character in the weight a sample names: the Arabic table's isolated
-/// form, or the width table's. No rule is applied, which is what makes it the number the record's
+/// form, or the width table's. No rule is applied, which is what makes it the number the moves record's
 /// retired `was` is compared with.
 fn committed_width(table: &str, character: char, bold: bool) -> Option<f64> {
     if table == "arabic_widths.json" {
@@ -314,7 +314,7 @@ fn a_contents_entry_s_page_number_ends_on_its_right_stop() {
 fn a_contents_block_alone_writes_its_field() {
     // No page-count token anywhere in the request: the contents block alone writes the field, and
     // there is no footer part to carry a count. What its entries read is the right-stop test's and
-    // the recorded `contents_only_document` case's.
+    // the recorded comparison's contents-only case.
     let parts = parts(json!({ "format": "docx", "content": contents_of(30, 1) }));
     let body = text(&parts, "word/document.xml");
     assert!(body.contains("TOC \\h"), "{body}");
@@ -436,8 +436,8 @@ fn the_fixture_builder_and_the_writer_produce_the_same_parts() {
 
 #[test]
 fn the_arabic_case_text_takes_another_page_count_when_it_is_not_joined() {
-    // The corpus's `arabic_document` case: a level-1 heading and a long Arabic paragraph, recorded at
-    // NUMPAGES = 2. The measurer's own seam (the crate's `text.rs` test
+    // The recorded comparison's Arabic-document case: a level-1 heading and a long Arabic
+    // paragraph, recorded at NUMPAGES = 2. The measurer's own seam (the crate's `text.rs` test
     // `a_joined_arabic_run_is_narrower_than_its_letters_alone`) proves the joined advance differs;
     // this proves the page count does, through the layout itself. The heading and the paragraph are
     // the case's own, read from the module that states them.

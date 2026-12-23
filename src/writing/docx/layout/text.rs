@@ -4,7 +4,7 @@
 //!
 //! The tables beside the crate (`assets/docx-layout/`) are this project's own measurement of the
 //! freely licensed font programs `assets/docx-layout/sources.json` records, reproducible from the
-//! repository with the command that file states. `widths.json` states the Latin face's core widths,
+//! crate's own parser and the programs it names. `widths.json` states the Latin face's core widths,
 //! its line height and its descent, one string per weight; `more_widths.json` states the characters
 //! the core table does not; `arabic_widths.json` states the joined forms of the Arabic letters; and
 //! `east_asian.json` states the East Asian fallback's line metrics. A table names the one face a

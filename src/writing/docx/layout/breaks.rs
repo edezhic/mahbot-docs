@@ -7,8 +7,8 @@
 //! the document's compatibility mode is at or past Word 2010's. A created document states Word 2013's
 //! mode, so those breaks are on.
 //!
-//! The character classes are the package's own regular expressions, enumerated as code-point ranges
-//! by the derivation command (`assets/docx-layout/unicode.json`) rather than restated here: `\p{M}`, a
+//! The character classes are the pinned package's own regular expressions, enumerated as
+//! code-point ranges in `assets/docx-layout/unicode.json` rather than restated here: `\p{M}`, a
 //! mark that belongs to the character before it, and the East Asian and Hangul script classes.
 //!
 //! # What a created document does not reach
@@ -51,7 +51,7 @@ struct UnicodeData {
 
 static UNICODE: LazyLock<UnicodeData> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../../assets/docx-layout/unicode.json"))
-        .expect("the character classes are the derivation command's own output")
+        .expect("assets/docx-layout/unicode.json states the character classes")
 });
 
 static MARKS: LazyLock<Ranges> = LazyLock::new(|| ranges(&UNICODE.marks));

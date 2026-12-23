@@ -574,10 +574,10 @@ fn a_field_parent_cycle_is_named_by_its_one_link() {
 }
 
 #[test]
-fn a_field_tree_twenty_thousand_deep_is_filled_on_the_harness_stack() {
+fn a_field_tree_twenty_thousand_deep_is_filled_on_a_two_mebibyte_stack() {
     // The walk hands each container's kids to a worklist instead of recursing. Measured, pdf-lib fills
     // this shape in 0.80 s, and a recursive walk ends the process — it does not answer it — at a
-    // thousand levels on the harness's stack, so no depth bound can stand
+    // thousand levels on the two-mebibyte test stack, so no depth bound can stand
     // in for the worklist: any bound low enough to fit the stack refuses a tree pdf-lib fills.
     let directory = tempfile::tempdir().expect("a temporary directory");
     let fixture = deep_form(20_000);

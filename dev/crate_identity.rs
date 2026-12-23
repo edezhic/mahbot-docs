@@ -10,7 +10,9 @@
 //! baseline, and a difference is a note a person reads.
 
 use crate::codecs;
-use crate::notices::notices;
+use crate::notices::{
+    Entry, classify, entries, entry_name, files, is_documentation, relative as asset_relative,
+};
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -105,7 +107,6 @@ pub fn crate_identity() -> &'static Identity {
         let mut sources = Vec::new();
         collect(&root.join("src"), Some("rs"), &mut sources);
         sources.push(root.join("vocabulary.json"));
-        sources.push(root.join("assets/NotoSans-Regular.ttf"));
         sources.sort();
         let mut combined = Sha256::new();
         let mut components = String::new();
@@ -118,35 +119,34 @@ pub fn crate_identity() -> &'static Identity {
                 Sha256::digest(&bytes)
             ));
         }
-        // The parts a created deck and a created Word document are captured from, the layout data
-        // the Word port reads, the faces the page view draws with, and the line-break prohibitions
-        // the breaker reads: a captured byte is a byte the crate's writer produces, and a data file
-        // is a byte it reads, so a change in either is a change to what it writes. The crate's
-        // reader and writer share one build digest — one crate, one digest.
-        for (directory, prefix) in [
-            ("assets/pptx-create", "pptx-create"),
-            ("assets/docx-create", "docx-create"),
-            ("assets/docx-layout", "docx-layout"),
-            ("assets/fonts", "fonts"),
-            ("assets/linebreak", "linebreak"),
-            ("assets/shape-definitions", "shape-definitions"),
-            ("assets/symbols", "symbols"),
-        ] {
-            let captured_root = root.join(directory);
-            let mut captured = Vec::new();
-            collect(&captured_root, None, &mut captured);
-            captured.sort();
-            for path in &captured {
-                let name = relative(&captured_root, path);
-                // A licence notice is not a part a deck holds, so it is not a byte the writer
-                // produces; the layout's notices and its probes are documentation the layout never
-                // reads.
-                if notices(prefix).contains(&name.as_str()) || name.starts_with("probes/") {
-                    continue;
+        // Every asset directory and every top-level asset file: a captured byte is a byte the
+        // crate's writer produces, and a data file is a byte it reads, so a change in either is a
+        // change to what it writes. The crate's reader and writer share one build digest — one
+        // crate, one digest. A directory not classified in `notices` fails rather than shipping
+        // uncovered; a licence notice is not data the crate reads, and the layout's probes are
+        // documentation the layout never reads.
+        let assets = root.join("assets");
+        for path in entries(&assets) {
+            let entry = entry_name(&path);
+            match classify(&entry, path.is_dir()) {
+                Entry::Directory(_) => {
+                    for file in files(&path) {
+                        let name = asset_relative(&path, &file);
+                        if is_documentation(&entry, &name) {
+                            continue;
+                        }
+                        let bytes = read(&file);
+                        combined.update(&bytes);
+                        components
+                            .push_str(&format!("{entry}:{name}={:x};", Sha256::digest(&bytes)));
+                    }
                 }
-                let bytes = read(path);
-                combined.update(&bytes);
-                components.push_str(&format!("{prefix}:{name}={:x};", Sha256::digest(&bytes)));
+                Entry::Notice => {}
+                Entry::Data => {
+                    let bytes = read(&path);
+                    combined.update(&bytes);
+                    components.push_str(&format!("assets:{entry}={:x};", Sha256::digest(&bytes)));
+                }
             }
         }
         // The canonical comparison model and the comparison harness decide what counts as the same

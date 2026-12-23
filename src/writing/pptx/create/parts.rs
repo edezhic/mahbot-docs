@@ -46,7 +46,7 @@ use crate::vocabulary::{SlideSize, vocabulary};
 /// Where in the archive's order a captured part is written: the archive's order interleaves
 /// the captured parts with the ones this port builds, so a part is placed by the group it belongs
 /// to. [`super::assemble`] writes every group; a group it skipped would lose its parts, which the
-/// harness's entry-set comparison catches.
+/// crate's entry-set comparison catches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Group {
     Root,

@@ -1,39 +1,39 @@
-//! The coverage ledger: for every mark a reading prints, the corpus document whose recorded
-//! reading contains it; for every mark a writing operation prints, the corpus case whose recorded
-//! answer contains it; and for every mark a render prints, the corpus document whose render carries
-//! it.
+//! The coverage ledger: for every mark a reading prints, the generated document whose recorded
+//! reading contains it; for every mark a writing operation prints, the recorded case whose
+//! recorded answer contains it; and for every mark a render prints, the generated document whose
+//! render carries it.
 //!
 //! The key list is the vocabulary's own — every `marks` entry whose `printed_by` names the
 //! reading or the writing, together with the marks the `rules` section states and `derived_marks`
 //! says that side prints — so a mark added to the vocabulary without a witness is visible here
-//! rather than silently uncovered. Each [`Witness`] names the mark, the generated corpus document
+//! rather than silently uncovered. Each [`Witness`] names the mark, the generated document
 //! and the concrete rendering that document's reading carries; each [`WritingWitness`] names the
-//! mark, the corpus case's slug and the rendering that case's answer carries; each
+//! mark, the recorded case's slug and the rendering that case's answer carries; each
 //! [`Unproducible`] / [`Unreached`] names a mark a synthesized document or a generated request
-//! genuinely cannot raise and says why; a rendering mark no corpus document raises is named the
+//! genuinely cannot raise and says why; a rendering mark no generated document raises is named the
 //! same way.
 //!
 //! This module is a reviewed statement, not a test: it holds no assertion and reads nothing at run
 //! time. The documents it names are built by [`super::build`] and listed by
-//! [`super::reader_documents`], so a witness is checkable against the very bytes the harness
+//! [`super::reader_documents`], so a witness is checkable against the very bytes the comparison
 //! records.
 
-/// One mark and the corpus document whose reading, answer or render states it.
+/// One mark and the generated document whose reading, answer or render states it.
 pub struct Witness {
     /// The vocabulary key, as it appears under `marks`.
     pub mark: &'static str,
-    /// The corpus document's name, as [`super::documents`] lists it: a reading document or one the
-    /// writing half's cases build.
+    /// The generated document's name, as [`super::documents`] lists it: a reading document or one
+    /// the writing half's cases build.
     pub document: &'static str,
     /// The mark rendered with concrete values, as that document's reading, answer or render
     /// prints it.
     pub witness: &'static str,
 }
 
-/// The marks no synthesized document or corpus request can carry, and why: a reading's, a writing
+/// The marks no synthesized document or recorded request can carry, and why: a reading's, a writing
 /// operation's or a render's. One table serves all three ledgers.
 pub struct Unproducible {
-    /// Why nothing the corpus generates can raise them, in one sentence.
+    /// Why nothing the recorded comparison generates can raise them, in one sentence.
     pub reason: &'static str,
     /// The vocabulary keys, as they appear under `marks`.
     pub marks: &'static [&'static str],
@@ -41,7 +41,7 @@ pub struct Unproducible {
 
 /// The writing marks no generated request reaches, and why.
 pub struct Unreached {
-    /// Why no corpus request can raise these marks, in one sentence.
+    /// Why no recorded request can raise these marks, in one sentence.
     pub reason: &'static str,
     /// The vocabulary keys, as they appear under `marks`.
     pub marks: &'static [&'static str],
@@ -1417,8 +1417,8 @@ pub const WITNESSES: &[Witness] = &[
     },
 ];
 
-/// Why no corpus document names a part whose ZIP entry cannot be read.
-const UNREADABLE_ENTRY: &str = "a part whose ZIP entry cannot be read is named with the part; the formula reader's own unit test states one, and no corpus document carries an unreadable entry.";
+/// Why no generated document names a part whose ZIP entry cannot be read.
+const UNREADABLE_ENTRY: &str = "a part whose ZIP entry cannot be read is named with the part; the formula reader's own unit test states one, and no generated document carries an unreadable entry.";
 
 /// The reading marks a synthesized document cannot carry.
 pub const UNPRODUCIBLE: &[Unproducible] = &[
@@ -1431,7 +1431,7 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["reason_old_office_version"],
     },
     Unproducible {
-        reason: "the engine prints it when its own code panics inside a contained region, and the writing half also prints it for a request's malformed shape — a content list that is absent, null or not a list, a null block, an image that is not a path, a null description on a fresh-document path, a sheet list that is absent, null or not a list, a row that is not a list, and a truthy `rows` value that is not one. No recorded transcript prints it: a synthesized document cannot make a reader do any of that, and a writing case that expects a fault records the whole reason as the recorder's placeholder rather than the sentence.",
+        reason: "the engine prints it when its own code panics inside a contained region, and the writing half also prints it for a request's malformed shape — a content list that is absent, null or not a list, a null block, an image that is not a path, a null description on a fresh-document path, a sheet list that is absent, null or not a list, a row that is not a list, and a truthy `rows` value that is not one. No recorded transcript prints it: a synthesized document cannot make a reader do any of that, and a writing case that expects a fault records the whole reason as a placeholder rather than the sentence.",
         marks: &["engine_failed"],
     },
     Unproducible {
@@ -1439,7 +1439,7 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["formula_not_computed"],
     },
     Unproducible {
-        reason: "a package whose body part is not well-formed XML is refused with the part and the fault the reader found; the rendering half's own fixture (`malformed-part.docx`) states one, and no recorded corpus document is malformed.",
+        reason: "a package whose body part is not well-formed XML is refused with the part and the fault the reader found; the rendering half's own fixture (`malformed-part.docx`) states one, and no recorded generated document is malformed.",
         marks: &["part_malformed"],
     },
     Unproducible {
@@ -1447,11 +1447,11 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["part_unreadable"],
     },
     Unproducible {
-        reason: "a part nested past the depth bound is read down to it and named; the rendering half's own fixture (`deep-part.docx`) states one, and no corpus document is that deep.",
+        reason: "a part nested past the depth bound is read down to it and named; the rendering half's own fixture (`deep-part.docx`) states one, and no generated document is that deep.",
         marks: &["part_too_deep"],
     },
     Unproducible {
-        reason: "the reading prints it for a part one of whose chunks is not valid UTF-8. `undecodable-run.docx` states one and is the rendering ledger's witness for the sentence; `undecodable-run.pptx` states one too, and `tests/reading.rs` witnesses both families. Both are rendering fixtures, so no corpus reading states it.",
+        reason: "the reading prints it for a part one of whose chunks is not valid UTF-8. `undecodable-run.docx` states one and is the rendering ledger's witness for the sentence; `undecodable-run.pptx` states one too, and `tests/reading.rs` witnesses both families. Both are rendering fixtures, so no recorded reading states it.",
         marks: &["part_lost_chunk"],
     },
     Unproducible {
@@ -1459,15 +1459,15 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["xlsx_note_rels"],
     },
     Unproducible {
-        reason: "a page the tree names is delivered or reported, and the shapes that make it reported — a page named twice, a dictionary nested past the reader's bound, a `/Kids` entry the file does not resolve, a subtree stating a hostile `/Count` — have no corpus document that reaches them; the failed raster it also covers is an environmental write failure a synthesized document cannot force either.",
+        reason: "a page the tree names is delivered or reported, and the shapes that make it reported — a page named twice, a dictionary nested past the reader's bound, a `/Kids` entry the file does not resolve, a subtree stating a hostile `/Count` — have no generated document that reaches them; the failed raster it also covers is an environmental write failure a synthesized document cannot force either.",
         marks: &["unshown_page"],
     },
     Unproducible {
-        reason: "the reading prints it for a document whose pages the structure reader resolved none of and whose text and marks are empty. No corpus document is that shape: `tests/pdf_page_tree.rs` witnesses one on a two-mebibyte thread.",
+        reason: "the reading prints it for a document whose pages the structure reader resolved none of and whose text and marks are empty. No generated document is that shape: `tests/pdf_page_tree.rs` witnesses one on a two-mebibyte thread.",
         marks: &["reason_pages_could_not_be_read"],
     },
     Unproducible {
-        reason: "the reading's page-render refusals answer a caller that renders a page; the corpus records readings, and no recorded reading renders one",
+        reason: "the reading's page-render refusals answer a caller that renders a page; the recorded comparison records readings, and no recorded reading renders one",
         marks: &[
             "render_unreadable",
             "picture_not_pdf",
@@ -1512,7 +1512,7 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["render_picture_notes_more"],
     },
     Unproducible {
-        reason: "the reading prints them for a PDF it rasterises, and the one recorded reading whose page is rasterised (`undrawn.pdf`) answers a composite font that was substituted; no corpus reading rasterises a page naming a face the set has no answer for, a program it cannot read, a map that cannot draw it or more faces than a report line names. `tests/reading.rs`'s `a_page_picture_names_the_face_a_simple_font_asked_for` builds a simple font the set holds nothing for and asserts the reading carries the renderer's own sentence; the rendering ledger's entries for these marks state their other shapes",
+        reason: "the reading prints them for a PDF it rasterises, and the one recorded reading whose page is rasterised (`undrawn.pdf`) answers a composite font that was substituted; no recorded reading rasterises a page naming a face the set has no answer for, a program it cannot read, a map that cannot draw it or more faces than a report line names. `tests/reading.rs`'s `a_page_picture_names_the_face_a_simple_font_asked_for` builds a simple font the set holds nothing for and asserts the reading carries the renderer's own sentence; the rendering ledger's entries for these marks state their other shapes",
         marks: &[
             "render_face_absent",
             "render_face_damaged",
@@ -1523,11 +1523,11 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         ],
     },
     Unproducible {
-        reason: "a cell's evaluation would have to pass `engine.formula_work_max`; no builder states a formula with enough large ranges to reach the bound, and one would spend the gate's time for a single reason",
+        reason: "a cell's evaluation would have to pass `engine.formula_work_max`; no builder states a formula with enough large ranges to reach the bound, and one would spend the comparison's time for a single reason",
         marks: &["formula_reason_work"],
     },
     Unproducible {
-        reason: "every formula of one workbook would have to pass `engine.formula_total_work_max` between them; no builder states a workbook whose formulas are heavy enough to pass the call's own bound, and one would spend the gate's time for a single reason",
+        reason: "every formula of one workbook would have to pass `engine.formula_total_work_max` between them; no builder states a workbook whose formulas are heavy enough to pass the call's own bound, and one would spend the comparison's time for a single reason",
         marks: &["formula_reason_budget"],
     },
     Unproducible {
@@ -1535,16 +1535,16 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["formula_reason_model"],
     },
     Unproducible {
-        reason: "a package would have to expand past the bytes one part or one package may hold; the shared package reader's own unit test reaches both bounds with numbers small enough to test, and no corpus document comes near",
+        reason: "a package would have to expand past the bytes one part or one package may hold; the shared package reader's own unit test reaches both bounds with numbers small enough to test, and no generated document comes near",
         marks: &["package_part_too_large", "package_too_large"],
     },
 ];
 
-/// One writing mark and the corpus case whose recorded answer renders it.
+/// One writing mark and the recorded case whose recorded answer renders it.
 pub struct WritingWitness {
     /// The vocabulary key, as it appears under `marks`.
     pub mark: &'static str,
-    /// The corpus case's slug, as the baseline keys it.
+    /// The recorded case's slug, as the recorded comparison keys it.
     pub case: &'static str,
     /// The mark rendered with concrete values, as that case's answer prints it.
     pub witness: &'static str,
@@ -2868,11 +2868,11 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
 
 pub const WRITING_UNREACHED: &[Unreached] = &[
     Unreached {
-        reason: "docxtemplater lexes every part a sample's content types declare as templated, and the well-formedness gate validates only the family's own part and its sheets or slides; a malformed body is refused by name before the lexer runs, so only a header, footer or custom-XML item can reach the lexer's own invalid-XML sentence, and no corpus case carries one",
+        reason: "docxtemplater lexes every part a sample's content types declare as templated, and the well-formedness gate validates only the family's own part and its sheets or slides; a malformed body is refused by name before the lexer runs, so only a header, footer or custom-XML item can reach the lexer's own invalid-XML sentence, and no recorded case carries one",
         marks: &["fill_invalid_xml"],
     },
     Unreached {
-        reason: "a part the writer cannot rewrite to the engine's spelling needs a package that binds a conventional prefix to a namespace the engine does not know, two declarations competing for one spelling, a tag that states the default namespace and undeclares it, or an element whose bare conventional name would stand in another default; no corpus case carries such a part, and `tests/operations.rs` raises the refusal from one",
+        reason: "a part the writer cannot rewrite to the engine's spelling needs a package that binds a conventional prefix to a namespace the engine does not know, two declarations competing for one spelling, a tag that states the default namespace and undeclares it, or an element whose bare conventional name would stand in another default; no recorded case carries such a part, and `tests/operations.rs` raises the refusal from one",
         marks: &[
             "edit_part_rewrite_unsafe",
             "rewrite_default_two_namespaces",
@@ -2884,11 +2884,11 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "the writer's corpus states no equation, so no case aims a find at one; the shared math reader's own test builds the markup an equation's text is written in and checks that the text is recognised",
+        reason: "the writer's recorded cases state no equation, so no case aims a find at one; the shared math reader's own test builds the markup an equation's text is written in and checks that the text is recognised",
         marks: &["edit_docx_find_equation", "edit_pptx_find_equation"],
     },
     Unreached {
-        reason: "a produced file would have to draw text in a face whose `OS/2` licence forbids embedding it, permits only preview or printing, forbids a subset, or permits only a bitmap; the corpus embeds no face of its own and this machine's faces are installable, and the writer's own test builds each licence with a synthetic face",
+        reason: "a produced file would have to draw text in a face whose `OS/2` licence forbids embedding it, permits only preview or printing, forbids a subset, or permits only a bitmap; the recorded comparison embeds no face of its own and this machine's faces are installable, and the writer's own test builds each licence with a synthetic face",
         marks: &[
             "write_face_bitmap_only",
             "write_face_no_subset",
@@ -2897,27 +2897,27 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "a produced file would have to draw text in a face that cannot be parsed or whose glyphs do not fit a subset's own ids; the corpus embeds no face of its own and every face it draws in is readable, and the writer's own test raises the mark from a synthetic face",
+        reason: "a produced file would have to draw text in a face that cannot be parsed or whose glyphs do not fit a subset's own ids; the recorded comparison embeds no face of its own and every face it draws in is readable, and the writer's own test raises the mark from a synthetic face",
         marks: &["write_face_unembedded"],
     },
     Unreached {
-        reason: "a call would have to draw text in more faces than one report line names; no corpus case writes in more than a handful of scripts, and the writer's own test raises the mark from a text that names nine",
+        reason: "a call would have to draw text in more faces than one report line names; no recorded case writes in more than a handful of scripts, and the writer's own test raises the mark from a text that names nine",
         marks: &["write_faces_more"],
     },
     Unreached {
-        reason: "the bound is the crate's own: a column loop over a stated length would hang the recorder instead of recording an answer, so the writer's own test raises the refusal from a literal",
+        reason: "the bound is the crate's own: a column loop over a stated length would hang rather than answer, so the writer's own test raises the refusal from a literal",
         marks: &["create_row_length"],
     },
     Unreached {
-        reason: "no generated document carries more fillable fields than the shared cap, so no corpus case reaches the truncation; the crate's own test builds one past the cap and raises the mark",
+        reason: "no generated document carries more fillable fields than the shared cap, so no recorded case reaches the truncation; the crate's own test builds one past the cap and raises the mark",
         marks: &["pdf_form_catalogue_more"],
     },
     Unreached {
-        reason: "no corpus case hands a PDF action a PNG whose header is whole and whose data will not decode — the shared image check refuses a truncated one first; `src/writing/pdf/mod.rs`'s `a_png_s_checksum_does_not_cost_the_picture_and_its_data_must_inflate` builds one",
+        reason: "no recorded case hands a PDF action a PNG whose header is whole and whose data will not decode — the shared image check refuses a truncated one first; `src/writing/pdf/mod.rs`'s `a_png_s_checksum_does_not_cost_the_picture_and_its_data_must_inflate` builds one",
         marks: &["pdf_image_unreadable"],
     },
     Unreached {
-        reason: "no corpus page states an object the produced file cannot carry — a container whose filters it cannot decode, a count its bytes could not hold, or a number stated twice in two runs that key as one; the writer's own tests build each and raise the note",
+        reason: "no recorded page states an object the produced file cannot carry — a container whose filters it cannot decode, a count its bytes could not hold, or a number stated twice in two runs that key as one; the writer's own tests build each and raise the note",
         marks: &[
             "pdf_page_objects_lost",
             "pdf_page_objects_unread",
@@ -2925,15 +2925,15 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "a reference inside an object the walk carried as bytes, naming an object that was given a number of this document's own: no corpus page states one, and `tests/pdf_tolerance.rs`'s `a_reference_inside_a_carried_body_is_reported_when_its_object_moves` builds one",
+        reason: "a reference inside an object the walk carried as bytes, naming an object that was given a number of this document's own: no recorded page states one, and `tests/pdf_tolerance.rs`'s `a_reference_inside_a_carried_body_is_reported_when_its_object_moves` builds one",
         marks: &["pdf_page_references_lost"],
     },
     Unreached {
-        reason: "an edit sub-operation the writer does not know: the crate's request surface refuses that name before dispatch, so no corpus case reaches the writer with one",
+        reason: "an edit sub-operation the writer does not know: the crate's request surface refuses that name before dispatch, so no recorded case reaches the writer with one",
         marks: &["edit_docx_unknown", "edit_pptx_unknown"],
     },
     Unreached {
-        reason: "every layout the corpus generates states a title placeholder, since a request that asks for a title picks a layout by one; the refusal is a layout's own state, which no generated deck holds",
+        reason: "every layout the recorded comparison generates states a title placeholder, since a request that asks for a title picks a layout by one; the refusal is a layout's own state, which no generated deck holds",
         marks: &["edit_pptx_layout_no_title"],
     },
     Unreached {
@@ -2941,7 +2941,7 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         marks: &["edit_pptx_layout_duplicate"],
     },
     Unreached {
-        reason: "every table cell the corpus generates states an `a:txBody` holding a paragraph; the state that reaches this refusal is a cell whose `a:txBody` closes itself and so has nowhere for a paragraph to go, which no generated deck holds",
+        reason: "every table cell the recorded comparison generates states an `a:txBody` holding a paragraph; the state that reaches this refusal is a cell whose `a:txBody` closes itself and so has nowhere for a paragraph to go, which no generated deck holds",
         marks: &["edit_pptx_cell_no_body"],
     },
     Unreached {
@@ -2949,15 +2949,15 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         marks: &["edit_docx_nested"],
     },
     Unreached {
-        reason: "the bound on the section copies one fill adds is the crate's own: a corpus sample would have to carry more values than `engine.template_repeat_max` before the refusal is reached, and the crate's own test builds that list",
+        reason: "the bound on the section copies one fill adds is the crate's own: a recorded sample would have to carry more values than `engine.template_repeat_max` before the refusal is reached, and the crate's own test builds that list",
         marks: &["fill_repeat_max"],
     },
     Unreached {
-        reason: "reaching it needs a section body and a list whose product passes `engine.template_fill_max_bytes`, which no corpus sample states, and the crate's own test builds that pair",
+        reason: "reaching it needs a section body and a list whose product passes `engine.template_fill_max_bytes`, which no recorded sample states, and the crate's own test builds that pair",
         marks: &["fill_size_max"],
     },
     Unreached {
-        reason: "a value a request names that breaks a formatting rule the corpus's own values satisfy; the port reads each rule from the same vocabulary entry, and a case per refused value would add one case per bound",
+        reason: "a value a request names that breaks a formatting rule the recorded comparison's own values satisfy; the port reads each rule from the same vocabulary entry, and a case per refused value would add one case per bound",
         marks: &[
             "edit_absent_value",
             "edit_border_boolean",
@@ -2985,7 +2985,7 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "a workbook state the corpus does not build: a cell or column the sheet does not hold, a sheet at the grid's last row or column, a workbook that declares no sheets, or rows out of address order",
+        reason: "a workbook state the recorded comparison does not build: a cell or column the sheet does not hold, a sheet at the grid's last row or column, a workbook that declares no sheets, or rows out of address order",
         marks: &[
             "edit_cell_not_in_sheet",
             "edit_column_past_range",
@@ -2996,7 +2996,7 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "a sheet name holding a forbidden character: the corpus names none — a short name such as `a/b` would reach this refusal, so no length check shields it — and the crate's own test raises it from a literal",
+        reason: "a sheet name holding a forbidden character: the recorded comparison names none — a short name such as `a/b` would reach this refusal, so no length check shields it — and the crate's own test raises it from a literal",
         marks: &["edit_sheet_name_forbidden"],
     },
     Unreached {
@@ -3062,11 +3062,11 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "a JPEG or a WebP label, which the engine prints for a picture whose bytes it cannot sniff: the corpus's WebP picture is a whole one, so it reads and prints no label, and every picture a case hands the writer whose bytes it cannot read is a PNG — the truncated one included, because a truncated JPEG or WebP would witness the label this reason covers rather than the refusal the case is for",
+        reason: "a JPEG or a WebP label, which the engine prints for a picture whose bytes it cannot sniff: the recorded comparison's WebP picture is a whole one, so it reads and prints no label, and every picture a case hands the writer whose bytes it cannot read is a PNG — the truncated one included, because a truncated JPEG or WebP would witness the label this reason covers rather than the refusal the case is for",
         marks: &["edit_image_label_jpeg", "edit_image_label_webp"],
     },
     Unreached {
-        reason: "an input picture the engine cannot read at all: the harness materialises every file a case names, so no recorded run met one that was gone or unreadable between the request and the read",
+        reason: "an input picture the engine cannot read at all: the comparison materialises every file a case names, so no recorded run met one that was gone or unreadable between the request and the read",
         marks: &["edit_image_unreadable"],
     },
     Unreached {
@@ -3113,11 +3113,11 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         marks: &["edit_worksheet_order"],
     },
     Unreached {
-        reason: "every corpus case names an input that exists, so a request naming an absent one is only reached directly",
+        reason: "every recorded case names an input that exists, so a request naming an absent one is only reached directly",
         marks: &["edit_input_missing"],
     },
     Unreached {
-        reason: "the operation surface refuses a request's shape before any operation runs; the corpus only sends requests the surface accepts, and operation's own tests pin each sentence",
+        reason: "the operation surface refuses a request's shape before any operation runs; the recorded comparison only sends requests the surface accepts, and operation's own tests pin each sentence",
         marks: &[
             "surface_edit_unnamed",
             "surface_edits_missing",
@@ -3129,11 +3129,11 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "the crate's surface refuses a request whose required entry is absent before opening the file; every corpus case names the entry, so no generated case reaches it",
+        reason: "the crate's surface refuses a request whose required entry is absent before opening the file; every recorded case names the entry, so no generated case reaches it",
         marks: &["surface_image_missing", "surface_text_missing"],
     },
     Unreached {
-        reason: "the operation surface refuses a split's shape before any operation runs; the corpus's split cases name a non-empty groups array under the cap",
+        reason: "the operation surface refuses a split's shape before any operation runs; the recorded comparison's split cases name a non-empty groups array under the cap",
         marks: &[
             "surface_groups_empty",
             "surface_groups_missing",
@@ -3141,7 +3141,7 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "the destination is checked before any work, and the harness hands every case its own real, empty directory with a one-component base name",
+        reason: "the destination is checked before any work, and the comparison hands every case its own real, empty directory with a one-component base name",
         marks: &[
             "surface_base_not_a_name",
             "surface_destination_missing",
@@ -3152,19 +3152,19 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "every input a corpus case names is materialised, so no generated case meets a file it cannot read",
+        reason: "every input a recorded case names is materialised, so no generated case meets a file it cannot read",
         marks: &["pdf_page_unreadable_file"],
     },
     Unreached {
-        reason: "an I/O failure while a produced file is written; the harness hands every case its own writable directory, so no recorded run met one",
+        reason: "an I/O failure while a produced file is written; the comparison hands every case its own writable directory, so no recorded run met one",
         marks: &["create_write_failed", "pdf_page_write_failed"],
     },
     Unreached {
-        reason: "a call that failed after it had written some of its files and could not remove one of them; the harness hands every case its own writable directory, so no recorded run met one",
+        reason: "a call that failed after it had written some of its files and could not remove one of them; the comparison hands every case its own writable directory, so no recorded run met one",
         marks: &["write_leftover"],
     },
     Unreached {
-        reason: "a request whose \"inputs\" is absent or is not a list of file paths; the corpus's merge cases all name their inputs, and the surface refuses such a request before the engine runs, so its own test pins the sentence",
+        reason: "a request whose \"inputs\" is absent or is not a list of file paths; the recorded comparison's merge cases all name their inputs, and the surface refuses such a request before the engine runs, so its own test pins the sentence",
         marks: &["surface_inputs_missing"],
     },
     Unreached {
@@ -3172,19 +3172,19 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         marks: &["pdf_page_count_limit"],
     },
     Unreached {
-        reason: "the crate's own cap on a merge's inputs; no corpus merge names more than two — one names none at all",
+        reason: "the crate's own cap on a merge's inputs; no recorded merge names more than two — one names none at all",
         marks: &["surface_merge_inputs_too_many"],
     },
     Unreached {
-        reason: "the crate's own cap on what a merge reads; a corpus input that large is a file no generated case carries, so the cap is reached through the crate's own test seam",
+        reason: "the crate's own cap on what a merge reads; a recorded input that large is a file no generated case carries, so the cap is reached through the crate's own test seam",
         marks: &["surface_merge_bytes_too_many"],
     },
     Unreached {
-        reason: "no corpus sample nests sections past the engine's bound; the crate's own test builds one a level deeper and raises the refusal",
+        reason: "no recorded sample nests sections past the engine's bound; the crate's own test builds one a level deeper and raises the refusal",
         marks: &["fill_nested"],
     },
     Unreached {
-        reason: "an I/O failure while the filled package is written; the harness hands every case its own writable directory, so no recorded run met one",
+        reason: "an I/O failure while the filled package is written; the comparison hands every case its own writable directory, so no recorded run met one",
         marks: &["fill_write_failed"],
     },
     Unreached {
@@ -3203,7 +3203,7 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
 
 // ── the rendering marks ─────────────────────────────────────────────────────────────────────────
 
-/// Every rendering mark a corpus document witnesses, and the rendering it carries.
+/// Every rendering mark a generated document witnesses, and the rendering it carries.
 ///
 /// The witnesses are checked by rendering the named document through the public entry point and
 /// finding the rendering in its answer — a page's report, the document's report, its notes, or the
@@ -3797,14 +3797,14 @@ pub const RENDER_WITNESSES: &[Witness] = &[
     },
 ];
 
-/// The rendering marks no corpus document raises, and why.
+/// The rendering marks no generated document raises, and why.
 pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
-        reason: "no corpus document renders a PDF whose font names a family the set has neither a face nor its counterpart for: the page view resolves the program a file names (`Faces::face_named`) and leaves a class stand-in out, so such a name is absent rather than substituted as it is for a text run, and only `src/render/pdf.rs`'s own `a_composite_face_whose_name_resembles_a_standard_family_is_resolved_by_its_own_name` and `tests/render.rs`'s `a_composite_face_the_file_maps_nothing_for_is_named_with_its_text` render a file with a set that prints it",
+        reason: "no generated document renders a PDF whose font names a family the set has neither a face nor its counterpart for: the page view resolves the program a file names (`Faces::face_named`) and leaves a class stand-in out, so such a name is absent rather than substituted as it is for a text run, and only `src/render/pdf.rs`'s own `a_composite_face_whose_name_resembles_a_standard_family_is_resolved_by_its_own_name` and `tests/render.rs`'s `a_composite_face_the_file_maps_nothing_for_is_named_with_its_text` render a file with a set that prints it",
         marks: &["render_face_absent"],
     },
     Unproducible {
-        reason: "a page past the size a render may draw is refused by the surface test's own hand-built document; no reading corpus document states one",
+        reason: "a page past the size a render may draw is refused by the surface test's own hand-built document; no reading generated document states one",
         marks: &["render_page_size"],
     },
     Unproducible {
@@ -3815,11 +3815,11 @@ pub const UNRENDERED: &[Unproducible] = &[
         ],
     },
     Unproducible {
-        reason: "the rendering prints it when the formula engine panics, which only a defect in the engine can make happen: every corpus workbook computes, and `src/formula/eval.rs`'s `a_package_that_panics_answers_a_computation_that_computed_nothing` witnesses the degradation a panic is answered with",
+        reason: "the rendering prints it when the formula engine panics, which only a defect in the engine can make happen: every recorded workbook computes, and `src/formula/eval.rs`'s `a_package_that_panics_answers_a_computation_that_computed_nothing` witnesses the degradation a panic is answered with",
         marks: &["formula_not_computed"],
     },
     Unproducible {
-        reason: "a package would have to expand past the bytes one render may hold; the package reader's own unit test reaches both bounds with numbers small enough to test, and no corpus document comes near",
+        reason: "a package would have to expand past the bytes one render may hold; the package reader's own unit test reaches both bounds with numbers small enough to test, and no generated document comes near",
         marks: &["package_too_large", "package_part_too_large"],
     },
     Unproducible {
@@ -3827,15 +3827,15 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["part_unreadable"],
     },
     Unproducible {
-        reason: "a part would have to hold more elements than the element bound; the tree's own unit test states that many empty elements, and no corpus document comes near",
+        reason: "a part would have to hold more elements than the element bound; the tree's own unit test states that many empty elements, and no generated document comes near",
         marks: &["render_part_too_many"],
     },
     Unproducible {
-        reason: "a document would have to state a page size that is no finite number of points; the Word arm's own test states one, and no corpus document does",
+        reason: "a document would have to state a page size that is no finite number of points; the Word arm's own test states one, and no generated document does",
         marks: &["render_page_size_ignored"],
     },
     Unproducible {
-        reason: "a deck would have to state a slide axis that is not a positive number of points; the presentation arm's own tests state one, with and without the other axis, and no corpus deck does",
+        reason: "a deck would have to state a slide axis that is not a positive number of points; the presentation arm's own tests state one, with and without the other axis, and no generated deck does",
         marks: &["render_slide_size_ignored", "render_slide_size_axis_absent"],
     },
     Unproducible {
@@ -3843,7 +3843,7 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["xlsx_boolean_true", "xlsx_boolean_false"],
     },
     Unproducible {
-        reason: "a stated page count past the bound is refused by the surface test's own hand-built document; no reading corpus document states one",
+        reason: "a stated page count past the bound is refused by the surface test's own hand-built document; no reading generated document states one",
         marks: &["render_pages_max"],
     },
     Unproducible {
@@ -3859,27 +3859,27 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_page_count_unsettled"],
     },
     Unproducible {
-        reason: "a note numbering that never settles needs a document whose restart rule keeps moving a note's reference between pages as the notes reflow; the Word arm repeats until numbering and reflow agree within its bound, and no corpus document carries such a page",
+        reason: "a note numbering that never settles needs a document whose restart rule keeps moving a note's reference between pages as the notes reflow; the Word arm repeats until numbering and reflow agree within its bound, and no generated document carries such a page",
         marks: &["render_note_numbering_unsettled"],
     },
     Unproducible {
-        reason: "no corpus document states custom separator content; the Word arm's own test states one",
+        reason: "no generated document states custom separator content; the Word arm's own test states one",
         marks: &["render_note_separator_custom"],
     },
     Unproducible {
-        reason: "a page with no room for any note needs a zero page height or margins past the page; the Word arm's own test states one, and no corpus document does",
+        reason: "a page with no room for any note needs a zero page height or margins past the page; the Word arm's own test states one, and no generated document does",
         marks: &["render_note_no_room"],
     },
     Unproducible {
-        reason: "the Word arm's own background test states a colour together with a form the renderer cannot draw; no corpus document states both",
+        reason: "the Word arm's own background test states a colour together with a form the renderer cannot draw; no generated document states both",
         marks: &["render_background_form_unshown"],
     },
     Unproducible {
-        reason: "the Word arm's own tests state an underline style it cannot draw and a page-number format it cannot write; no corpus document states them",
+        reason: "the Word arm's own tests state an underline style it cannot draw and a page-number format it cannot write; no generated document states them",
         marks: &["render_underline_style", "render_page_number_fallback"],
     },
     Unproducible {
-        reason: "the deck arm's own test states a stacked vertical writing mode; no corpus document states one",
+        reason: "the deck arm's own test states a stacked vertical writing mode; no generated document states one",
         marks: &["render_vertical_stacked"],
     },
     Unproducible {
@@ -3891,7 +3891,7 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_unshown_rendered_page"],
     },
     Unproducible {
-        reason: "a document stating a page of no size is refused by the surface test's own hand-built document; no reading corpus document states one",
+        reason: "a document stating a page of no size is refused by the surface test's own hand-built document; no reading generated document states one",
         marks: &["render_page_empty"],
     },
     Unproducible {
@@ -3903,7 +3903,7 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_conditional_truncated"],
     },
     Unproducible {
-        reason: "the Word arm's own test states a tight wrap; no corpus document states one",
+        reason: "the Word arm's own test states a tight wrap; no generated document states one",
         marks: &["render_picture_wrap_outline"],
     },
     Unproducible {
@@ -3923,7 +3923,7 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_face_unembedded"],
     },
     Unproducible {
-        reason: "a PDF would have to state a program for a composite font and the program be unreadable; every PDF the corpus writes embeds a program the renderer reads, and the render arm's own test damages one",
+        reason: "a PDF would have to state a program for a composite font and the program be unreadable; every PDF the recorded comparison writes embeds a program the renderer reads, and the render arm's own test damages one",
         marks: &["render_face_damaged"],
     },
     Unproducible {
@@ -3931,7 +3931,7 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_face_unmappable"],
     },
     Unproducible {
-        reason: "a PDF would have to name a simple font that is not one of the fourteen standard faces and embed no program for it; every PDF the corpus writes embeds a program or states a standard face",
+        reason: "a PDF would have to name a simple font that is not one of the fourteen standard faces and embed no program for it; every PDF the recorded comparison writes embeds a program or states a standard face",
         marks: &["render_face_standard"],
     },
     Unproducible {
@@ -3991,23 +3991,23 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_unsupported_more"],
     },
     Unproducible {
-        reason: "no corpus document nests tables past render.table_depth_max; the Word arm's own test builds one",
+        reason: "no generated document nests tables past render.table_depth_max; the Word arm's own test builds one",
         marks: &["render_table_depth"],
     },
     Unproducible {
-        reason: "no corpus document states overlapping vertical merges; the Word arm's own test builds one",
+        reason: "no generated document states overlapping vertical merges; the Word arm's own test builds one",
         marks: &["render_table_merged_overlap"],
     },
     Unproducible {
-        reason: "no corpus document splits a table row across a column of a different width; the Word arm's own test builds one",
+        reason: "no generated document splits a table row across a column of a different width; the Word arm's own test builds one",
         marks: &["render_table_line_split"],
     },
     Unproducible {
-        reason: "no corpus document states more than the report cap of unknown symbol codes on one page; the render arm's own test builds one",
+        reason: "no generated document states more than the report cap of unknown symbol codes on one page; the render arm's own test builds one",
         marks: &["render_symbol_more"],
     },
     Unproducible {
-        reason: "no corpus chart leaves a series unnamed, so no corpus legend draws the fallback label; the chart drawer's own test draws one",
+        reason: "no generated chart leaves a series unnamed, so no generated legend draws the fallback label; the chart drawer's own test draws one",
         marks: &["render_chart_series_name"],
     },
 ];

@@ -1,7 +1,7 @@
 //! The graphics state a `pdf_text` mark is drawn under, frozen, and the text a written PDF states
 //! for a run that was shaped.
 //!
-//! The canonical model compares a page's text runs and its path operators, and states that it does
+//! The comparison parser compares a page's text runs and its path operators, and states that it does
 //! not compare the colour, line width or dash a painted path is drawn under. No recorded case
 //! distinguishes one stroke colour or width from another, so the first part of this file pins what
 //! the crate draws for the one path it paints itself — a stamped mark's box — as the operators it

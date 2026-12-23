@@ -6,7 +6,7 @@
 //! are bold and its body rows' state `w:val="false"`; a cell may state its own shading and vertical
 //! alignment, which are written into its `w:tcPr` only when stated; a picture is a `wp:inline`
 //! drawing whose namespaces it declares itself, so it does not rely on what the part's root carries;
-//! a link's run carries its own colour and underline. The canonical model compares these as written,
+//! a link's run carries its own colour and underline. The comparison parser compares these as written,
 //! which is why they are reproduced element for element.
 
 use crate::package::family::DOCX_MEDIA_PREFIX;
@@ -277,7 +277,7 @@ pub(super) fn page_break() -> Node {
 
 /// The media part's own name, derived from the picture's bytes so one picture placed twice is one
 /// part. It is named with a SHA-1 of the bytes there and with a truncated SHA-256 here, so
-/// the name differs; the canonical model replaces a generated media name with one derived from the
+/// the name differs; the comparison parser replaces a generated media name with one derived from the
 /// content, which is why the digest's flavour is not compared.
 pub(super) fn media_name(picture: &Picture) -> String {
     use sha2::Digest as _;

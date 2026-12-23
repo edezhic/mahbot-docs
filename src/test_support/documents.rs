@@ -1799,7 +1799,7 @@ pub const RIGHT_TO_LEFT_TWO_COLUMNS_PDF: Document = Document {
     build: build::pdf_right_to_left_two_columns,
 };
 
-/// A PDF with a picture larger than the model's per-image charge.
+/// A PDF with a picture larger than the comparison's per-image decode limit.
 pub const LARGE_IMAGE_PDF: Document = Document {
     name: "large-image.pdf",
     build: build::pdf_large_image,
@@ -2058,8 +2058,9 @@ pub const PICTURE_TALL: Document = Document {
     name: "tall.png",
     build: build::tall_png,
 };
-/// A picture at the PDF model's per-image charge: 4096 by 4096 pixels, its samples incompressible so
-/// the produced file is near the harness's read limit.
+/// A picture at the comparison's per-image decode limit: 4096 by 4096 pixels, its samples
+/// incompressible so
+/// the produced file is near the comparison's read limit.
 pub const PICTURE_LARGE: Document = Document {
     name: "large.png",
     build: build::large_png,
@@ -2139,7 +2140,7 @@ pub const XLSX_CELL_PAINT: Document = Document {
     build: build::xlsx_cell_paint,
 };
 
-/// The corpus document with this name, when the corpus declares one: a reading document, one the
+/// The generated document with this name, when the generated corpus declares one: a reading document, one the
 /// writing half's own cases build, or one the renderer's own tests render.
 #[must_use]
 pub fn document(name: &str) -> Option<Document> {
@@ -3026,7 +3027,7 @@ pub fn reader_documents() -> Vec<Document> {
     documents
 }
 
-/// The fixed set of byte-level mutations over the corpus documents.
+/// The fixed set of byte-level mutations over the generated documents.
 #[must_use]
 pub fn mutations() -> Vec<Document> {
     build::mutations()

@@ -37,9 +37,9 @@ impl Page {
     /// The page a section that states none of its own is laid out as: the library's
     /// `sectionPageSizeDefaults` and `sectionMarginDefaults` — A4, an inch of margin and 708 twips
     /// of header and footer room — which is what the literals below are. A created document always
-    /// states its section, so these are unreachable from the create path; the derivation command
-    /// reads the layout bundle, and these defaults live in the writer bundle beside it, so it does
-    /// not ship them. The renderer starts from the vocabulary's canvas instead.
+    /// states its section, so these are unreachable from the create path; the crate's layout data
+    /// states only the constants the port reads, so these defaults are not carried in it. The
+    /// renderer starts from the vocabulary's canvas instead.
     pub(crate) fn defaults() -> Self {
         // The library's own defaults, in the twips it states them in: A4's 11 906 by 16 838, an
         // inch of margin and 708 twips of header and footer room. They are the writer's and must

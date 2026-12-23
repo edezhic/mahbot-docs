@@ -2,7 +2,7 @@
 //! whose shape changes its answer, and, where a function lifts over an array, the call that shows
 //! it lifting.
 //!
-//! The list is the corpus's answer to a real risk: a function whose range form, array form, error
+//! The list is the generated corpus's answer to a real risk: a function whose range form, array form, error
 //! form or omitted argument is wrong passes every test that only checks the one cell a family
 //! example states. [`witnesses`] is therefore complete over
 //! `manifest::IMPLEMENTED` — the completeness test fails
@@ -37,8 +37,8 @@
 //! | `Data!T1` | a formula cell, `SUM(Data!A1:A2)`, which `FORMULATEXT` and `ISFORMULA` read |
 //! | `Data!U1:U2` | a blocked spill anchor, `{1;2}`, and the value `7` in its way |
 //!
-//! A witness is a claim about Excel, and the outside opinion is what checks it: the same workbook
-//! is compared cell by cell against the record's own recalculation, so a witness whose engine
+//! A witness is a claim about Excel, and the recorded recalculation is what checks it: the same
+//! workbook is compared cell by cell against the recorded workbook's own recalculation, so a witness whose engine
 //! answer differs from Excel's is either a defect in the engine or a reviewed decision.
 //!
 //! The five functions whose answer depends on the moment — `NOW`, `RAND`, `RANDARRAY`, `RANDBETWEEN`
@@ -215,7 +215,7 @@ mod tests {
 
     /// Every witness's call computes, and every array call answers exactly the shape it states.
     ///
-    /// A call the engine cannot read would be compared against the record's answer as "nothing"
+    /// A call the engine cannot read would be compared against the recorded answer as "nothing"
     /// and read as an engine gap; a call whose array answers another shape would be laid out over
     /// the wrong cells. Both are the table's own mistakes, so both are caught here rather than in a
     /// comparison against another program.

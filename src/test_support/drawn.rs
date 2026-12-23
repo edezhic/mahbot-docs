@@ -1,4 +1,4 @@
-//! The drawn elements of an engine page, for the outside comparison: what the neutral page holds
+//! The drawn elements of an engine page, for the page-layout comparison: what the neutral page holds
 //! beside the lines and pictures the public answer states — its filled areas, its stroked paths,
 //! the colour and extent of each line, and the order in which the page paints everything.
 

@@ -1000,7 +1000,7 @@ pub(super) fn passes(content: &Content) -> Option<super::Estimate> {
 }
 
 /// The passes, at most `cap` of them: the seam a test uses to force the numbers that never settle,
-/// which no recorded case reaches.
+/// which no comparison case reaches.
 fn passes_until(content: &Content, cap: u32) -> Option<super::Estimate> {
     let mut numbers: BTreeMap<String, u32> = BTreeMap::new();
     let mut page_count: Option<u32> = None;
@@ -1295,7 +1295,7 @@ mod tests {
     #[test]
     fn a_stop_places_the_text_after_a_tab_by_its_alignment() {
         // No created document states a centred stop, so this pins the port's own arithmetic against
-        // the measurer rather than a recorded case: the text after a tab ends on a right stop, is
+        // the measurer rather than a comparison case: the text after a tab ends on a right stop, is
         // centred on a centred one, and starts at a left one — and it never starts behind where the
         // line already is.
         let font = Font::default();

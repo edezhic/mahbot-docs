@@ -1,6 +1,6 @@
 {
-  "data": "The Word layout data is this project's own measurement of the font programs below, cut to what a created Word document can reach: it is not the pinned `docx` package's tables. A path is relative to the crate root, except the one program the repository does not carry, which is relative to `$HOME` and fetched there.",
-  "command": "DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test measure -- --ignored --exact write",
+  "data": "The Word layout data is this project's own measurement of the font programs below, cut to what a created Word document can reach: it is not the pinned `docx` package's tables. A path is relative to the crate root, except the one program the crate does not ship, which is relative to `$HOME` and fetched there.",
+  "command": "The project's layout measurement pass writes this record and the four tables beside it; it is not part of the published crate.",
   "programs": [
     {
       "role": "the face a created document is measured in — the core table's widths and the line metrics",

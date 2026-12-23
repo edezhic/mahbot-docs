@@ -16,20 +16,21 @@ debug = false
 name = "document-engine"
 version = "0.2.0"
 edition = "2024"
-# The declared minimum, and the pin is `rust-toolchain.toml`.
+# The declared minimum, matching the toolchain this tree is developed and tested with.
 rust-version = "1.99.1"
 publish = true
 description = "The MahBot document engine: read documents, produce and edit them, and the vocabulary both halves share"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/edezhic/mahbot"
+repository = "https://github.com/edezhic/mahbot-docs"
 readme = "README.md"
 keywords = ["documents", "pdf", "docx", "xlsx", "pptx"]
 categories = ["text-processing"]
-# Publishing carries the crate's sources, tests, embedded data, vocabulary and its three documents,
-# and nothing else: the development tree under `dev/` and the repository's own notes never ship. The
-# list is explicit rather than an exclusion so that a packaging run outside a git checkout still
-# carries the `_rels` dotfiles the writer embeds; cargo's default walk hides dotfiles when the crate
-# is not in a repository, which silently drops them.
+# Publishing carries the crate's sources, tests, embedded data, vocabulary, its three documents and
+# its licence files, and nothing else: the project's development-only tooling and its repository
+# notes never ship. The list is explicit rather than an exclusion so that a packaging run outside a
+# git checkout still carries the `_rels` dotfiles the writer embeds; cargo's default walk hides
+# dotfiles when the crate is not in a repository, which silently drops them. `tests/standalone.rs`
+# holds this list to the files the crate ships.
 include = [
     "/src/**",
     "/tests/**",
@@ -43,8 +44,8 @@ include = [
 
 [features]
 # The generated corpus builders. Off for a normal build: the crate's own tests enable it through
-# the self dev-dependency below, and the development gate's corpus reads the same builders. A
-# published package has no self dev-dependency, so its tests run with `--features test-support`.
+# the self dev-dependency below. The project's development-only comparison tooling reads the same
+# builders.
 test-support = []
 
 [dependencies]
@@ -54,9 +55,10 @@ test-support = []
 # The sfnt and CFF parsers, the subsetter over `glyf` and the CFF subsetter live in `src/font/`, and
 # `src/writing/pdf/font.rs` keeps what a produced PDF needs of them: the glyph-level subset it embeds
 # and the widths it states. A font crate is not named. `skrifa`/`read-fonts` are already resolved
-# through hayro and already recorded in the gate's codec list, so naming one would change neither the
-# lockfile nor the recorded identity; it would tie this manifest's exact pin to whatever version hayro
-# resolves, and put a second parser beside the one the shaper reads. The faces this parser opens are
+# through hayro and already tracked among the crate's recorded codec versions, so naming one would
+# change no resolved version and nothing in the recorded build identity; it would add only a direct
+# dependency edge and tie this manifest's exact pin to whatever version hayro resolves, putting a
+# second parser beside the one the shaper reads. The faces this parser opens are
 # not the crate's own: a document embeds one and a machine supplies one, so a font is untrusted
 # input, and every count it states is read against the vocabulary and refused past its bound. A crate
 # written to trust the faces it is handed is the wrong parser for that, beside subset assembly,
@@ -64,20 +66,21 @@ test-support = []
 #
 # Format classification opens a CFB's directory and a ZIP's central directory; no entry is
 # decompressed to decide a family. A dependency is pinned exactly where its version decides a
-# recorded byte — a produced picture, a compared transcript or the build identity — rather than
-# everywhere.
+# recorded byte — a produced picture, a compared transcript or the recorded build identity — rather
+# than everywhere.
 #
-# Named `hayro_current` rather than `hayro`: the development gate's canonical PDF model is frozen
+# Named `hayro_current` rather than `hayro`: the project's development-only PDF comparison is frozen
 # on the `hayro 0.7.1` its answers were recorded with. One package cannot name two versions of one
-# crate by one name, so the engine's own 0.9 keeps the alias and the model keeps the plain name.
+# crate by one name, so the engine's own 0.9 keeps the alias and the comparison tooling keeps the
+# plain name.
 hayro_current = { package = "hayro", version = "=0.9.0" }
 # The PDF writing half compresses the streams it adds: the subset font program, an image's samples
 # and the content that draws them.
 flate2 = "=1.1.11"
 # The character properties the shaper and the line breaker read: a character's script, joining type,
-# combining class and mirrored pair. The crate is already resolved through the link parser's `idna`
-# tree — naming it changes nothing in the lockfile but which of the tree's crates the crate reaches
-# directly.
+# category, syllabic category, bidirectional class, mirrored glyph, ignorable status and variation
+# selector. The crate is already resolved through the link parser's `idna` tree — naming it changes
+# no resolved version in the lockfile, only which of the tree's crates the crate reaches directly.
 icu_properties = "=2.4.0"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 # The PDF page actions' object model: parsing, page-tree walking, deep-copying a page's objects
@@ -99,7 +102,7 @@ strum = { version = "0.28", features = ["derive"] }
 # A link's address is written as the host's own URL parser spells it — scheme and host lower-cased,
 # a default port dropped, the empty path's `/` appended, and the host punycoded — because a
 # hand-written subset diverges silently on shapes no case records. Pinned exactly: it decides a
-# compared byte, and its version joins the comparison's recorded identity.
+# compared byte, and its version joins the recorded build identity.
 url = "=2.5.8"
 tracing = "0.1"
 # The bidirectional algorithm (UAX #9) over a paragraph's characters: the order a right-to-left
@@ -125,23 +128,27 @@ tempfile = "3"
 toml = "0.8"
 
 # --- development-only dependencies and targets: not part of an ordinary build, and excluded from
-# --- the isolated copy
-# The gate's and the oracle's own dependencies. The canonical model parses a PDF through `hayro`
-# and a package through `zip` and `quick-xml`, frozen on the releases its answers were recorded
-# with while the engine's own code moves with newer ones. One package cannot name two versions of
-# one crate by one name, so the model's versions are aliased here and the gate binds the alias to
-# the plain name.
+# --- the isolated copy. The target paths below name the project's development-only sources, which
+# --- are not part of the package.
+# The project's development-only comparison tooling's own dependencies. These remain visible in the
+# packaged manifest as dev-dependencies, but nothing in the crate or its shipped tests uses them:
+# they belong to tooling that is not part of the package. Its PDF comparison parses through `hayro`
+# 0.7.1 and its package comparison through `zip` and `quick-xml`, frozen on the releases their
+# answers were recorded with while the engine's own code moves with newer ones. One package cannot
+# name two versions of one crate by one name, so the engine's `hayro` keeps the alias
+# `hayro_current` and the package comparison aliases `quick-xml` and `zip`; the comparison tooling
+# binds those aliases to the plain names.
 anyhow = "1.0"
 hayro = "=0.7.1"
 hayro-cmap = "=0.1.1"
 pinned_quick_xml = { package = "quick-xml", version = "=0.39.4", default-features = false }
 pinned_zip = { package = "zip", version = "=8.6.0", default-features = false, features = ["deflate"] }
 # The supervisor kills a timed-out case's whole process group, not just the direct child, and the
-# supervision tests send the gate signals.
+# supervision tests send the comparison tooling signals.
 libc = "0.2"
-# The oracle's comparison loads the outside rasteriser at run time: PDFium ships as a library with
-# no command-line tool, so the binding that drives it is resolved by name when a comparison runs and
-# never linked.
+# The page-layout comparison loads the outside rasteriser at run time: PDFium ships as a library
+# with no command-line tool, so the binding that drives it is resolved by name when a comparison
+# runs and never linked.
 libloading = "0.8"
 
 [[test]]

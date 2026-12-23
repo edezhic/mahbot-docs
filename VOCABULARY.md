@@ -108,7 +108,7 @@ The `enforced` map is the reading of every bound and every `reading_order` thres
   (`engine.scan_look_bytes_max`), and the four request numbers the crate refuses as usage failures:
   the most columns a table row may state as a `length` without holding cells
   (`engine.stated_columns_max`), the most inputs one merge may name, the most bytes one merge may
-  read, and the most parts one split may produce. The corpus holds no case for them, so each is
+  read, and the most parts one split may produce. No recorded case covers them, so each is
   read from the vocabulary and pinned by the crate's own tests;
 - the **rendering** half owns the page-renderer bounds: the pages one call may produce, the page a
   document may state, the things one page may draw, the names one report line lists, the picture and
@@ -120,9 +120,9 @@ The `enforced` map is the reading of every bound and every `reading_order` thres
   a page is surveyed, planned and drawn — including what each `render_face_*` names — is
   `src/font/pdf/draw.rs`'s. The picture's long side and scale ceiling are the reading's raster
   envelope, which the renderer enforces too, so those two entries name both sides; the line band, the
-  gap and the smallest picture are the record's thresholds too, and the oracle's extractor reads the
-  same entries. Both archive bounds — one entry by `limits.zip_entry_max_bytes` and the parts
-  together by `render.package_bytes_max` — are enforced by the reading, the writing and the
+  gap and the smallest picture are the page-layout comparison's thresholds too, and its extractor
+  reads the same entries. Both archive bounds — one entry by `limits.zip_entry_max_bytes` and the
+  parts together by `render.package_bytes_max` — are enforced by the reading, the writing and the
   rendering halves through the shared package layer (`src/package/`); a package past either is
   refused, with the reading, the writing and the rendering naming the bound through
   `package_part_too_large` and `package_too_large`. The total is not the PDF
@@ -155,11 +155,11 @@ file of never-ending streams to one pass over it.
 | bound | value | why it cannot refuse a file pdf-lib reads |
 |---|---|---|
 | `engine.object_depth_max` | 30 000 | Past it the scan keeps an object as the bytes it states — never refusing the file — so the bound costs nothing a reader can see. pdf-lib's own parser gives up in the same place: measured, a page dictionary holding a value nested 20 000 arrays deep is parsed and its page turned, one nested 30 000 is kept as the bytes it states, page and all, and the point between them is the runtime's own stack rather than a number. The bound sits above the deepest depth measured to parse, so nothing pdf-lib parses is carried here. A bound low enough for the language's own clone and drop to survive it was rejected on that evidence: it would carry a page pdf-lib turns. So the depth is not kept away from the language's recursion by this number — the walks are, and `writing/pdf/graph.rs` states that rule. |
-| `engine.container_decode_max_bytes` | 4 294 967 296 | A stream's filter chain applies stage by stage, so a chain of expanding filters multiplies rather than adds: a `RunLengthDecode` stage states up to sixty-four times its input, so five of them over two bytes state 2.1 GiB and a sixth states 135 GiB. The ceiling is the most a typed array holds, which is where pdf-lib's own decoder throws — measured, a five-stage chain decodes to 2.1 GiB in seconds, and a six-stage one, which would decode to 135 GiB, spends tens of seconds and produces too, its decoder having given up at that wall. The filters that expand — `FlateDecode`, `LZWDecode` and `RunLengthDecode` — count their output while they produce it, so a stage past the ceiling is abandoned rather than built, and its buffer can reserve up to twice the ceiling before it stops, a worst case of how the buffer doubles rather than a measurement (`LZWDecode` caps its reservation at the ceiling). `ASCIIHexDecode` builds its whole output too, but only shrinks its data, so its peak is no larger than the stage before it. `ASCII85Decode`, through the object model, builds its whole output and is measured afterwards, and a `z` states four bytes, so one stage of it can build four times the bytes it was given before the ceiling is consulted. What the ceiling does not do: it is 4 GiB, past what a small host holds, so a container at the ceiling is still an allocation failure there, and an allocation failure is not a panic the engine contains; and a chain's next stage holds that output while it builds its own, so a container at the ceiling can cost twice it. A container past it is not decoded here either, so it is carried rather than the file refused. A container in the corpus never reaches the ceiling; the bound's own witnesses are the crate's tests, which inject it (`writing/pdf/lzw.rs` and `writing/pdf/scan.rs`). The ceiling is held as a `u64` because it is past what a 32-bit `usize` states. |
+| `engine.container_decode_max_bytes` | 4 294 967 296 | A stream's filter chain applies stage by stage, so a chain of expanding filters multiplies rather than adds: a `RunLengthDecode` stage states up to sixty-four times its input, so five of them over two bytes state 2.1 GiB and a sixth states 135 GiB. The ceiling is the most a typed array holds, which is where pdf-lib's own decoder throws — measured, a five-stage chain decodes to 2.1 GiB in seconds, and a six-stage one, which would decode to 135 GiB, spends tens of seconds and produces too, its decoder having given up at that wall. The filters that expand — `FlateDecode`, `LZWDecode` and `RunLengthDecode` — count their output while they produce it, so a stage past the ceiling is abandoned rather than built, and its buffer can reserve up to twice the ceiling before it stops, a worst case of how the buffer doubles rather than a measurement (`LZWDecode` caps its reservation at the ceiling). `ASCIIHexDecode` builds its whole output too, but only shrinks its data, so its peak is no larger than the stage before it. `ASCII85Decode`, through the object model, builds its whole output and is measured afterwards, and a `z` states four bytes, so one stage of it can build four times the bytes it was given before the ceiling is consulted. What the ceiling does not do: it is 4 GiB, past what a small host holds, so a container at the ceiling is still an allocation failure there, and an allocation failure is not a panic the engine contains; and a chain's next stage holds that output while it builds its own, so a container at the ceiling can cost twice it. A container past it is not decoded here either, so it is carried rather than the file refused. A container in the crate's test documents never reaches the ceiling; the bound's own witnesses are the crate's tests, which inject it (`writing/pdf/lzw.rs` and `writing/pdf/scan.rs`). The ceiling is held as a `u64` because it is past what a 32-bit `usize` states. |
 | `engine.page_order_chars_max` | 65 536 | A page's reading order is reconstructed from where its characters sit, and the reconstruction is bounded by this count. A page past it is delivered in the order its content stream states, which is what the pass produces, so the bound costs a reader a better order on a page no real document holds and never refuses or drops a character. It is not a cap on a page's text: the text is delivered whole either way. What a page at the bound costs is stated in the page-order module's own doc. |
 | `engine.page_rules_max` | 3 000 | The drawn lines one page may keep while deciding whether it is tabular — a dense ruled table many times over. A page past it cannot be ruled out tabular, so it keeps the order its content stream states, and a crafted page's drawn paths cost a bounded amount of memory. |
 | `engine.page_order_bands_max` | 64 | The candidate gutters one page may measure — well past the gutters of a five-column page and of a page holding several tables. Each one costs a pass over the page's lines, so this is what bounds the sweep's work on a page of many aligned wide gaps; a page past it establishes no layout and keeps the order its content stream states. |
-| `engine.scan_look_bytes_max` | 512 | A look at what comes next inspects at most this many bytes of its own, so a body built of long comment or digit runs costs at most 4 096 byte-reads per byte of the file, and every other shape costs the file's own length except a container whose entries all name one offset, which costs the entries the file states (`PARSER.md` §3.18) — a stream's recovery scan included, which reads to the file's end and is remembered rather than bounded: a recovery that finds its marker ends the stream where the walk resumes past it, and the first one that reaches the end without balancing records the tail, so every later one inside it reads nothing and is answered by two lookups, except one that begins inside a recorded keyword, which reads the tail once itself (`PARSER.md` §3.4). An exhausted look is not a refusal — it answers "not here" and the walk steps one byte on, which is what pdf-lib does — so the bound costs no file, and no body walk has a budget of its own to refuse one with. Measured: with the look bound lowered to sixteen bytes, every corpus file still reads; 512 is thirty-two times that. |
+| `engine.scan_look_bytes_max` | 512 | A look at what comes next inspects at most this many bytes of its own, so a body built of long comment or digit runs costs at most 4 096 byte-reads per byte of the file, and every other shape costs the file's own length except a container whose entries all name one offset, which costs the entries the file states (`PARSER.md` §3.18) — a stream's recovery scan included, which reads to the file's end and is remembered rather than bounded: a recovery that finds its marker ends the stream where the walk resumes past it, and the first one that reaches the end without balancing records the tail, so every later one inside it reads nothing and is answered by two lookups, except one that begins inside a recorded keyword, which reads the tail once itself (`PARSER.md` §3.4). An exhausted look is not a refusal — it answers "not here" and the walk steps one byte on, which is what pdf-lib does — so the bound costs no file, and no body walk has a budget of its own to refuse one with. Measured: with the look bound lowered to sixteen bytes, every generated corpus document still reads; 512 is thirty-two times that. |
 
 A separate rule, not a bound, is that no value a file states is ever cloned or dropped with the
 language's own recursion — a stack overflow is not a panic the engine's containment can catch, so a
@@ -217,14 +217,14 @@ given producer prints; a mark both halves print (a Word mark, a chart label) app
 so in `printed_by`, and the reading ledger witnesses it. `printed_by` says which producers print a
 mark.
 
-The three ledgers in `src/test_support/coverage.rs` are the corpus's own account of that: every mark
-a reading prints is witnessed by a recorded reading or recorded unproducible with its reason, every
-mark only the writing half prints is witnessed by a recorded case's answer or recorded unreached
-with its reason, and every mark the renderer prints is witnessed by a rendered corpus page or
-recorded unrendered with its reason. The development tree's coverage checks compare them against the
-recorded baseline and the corpus, in both directions — a mark recorded as not produced must not be
-one a recorded answer prints — so a mark added without a witness is a failing test rather than an
-invisible gap.
+The three ledgers in `src/test_support/coverage.rs` are the crate's own account of that: every mark
+a reading prints is witnessed by a generated document or recorded unproducible with its reason,
+every mark only the writing half prints is witnessed by a comparison case's answer or recorded
+unreached with its reason, and every mark the renderer prints is witnessed by a rendered page or
+recorded unrendered with its reason. The project's coverage checks compare them against the recorded
+comparison and the generated corpus, in both directions — a mark recorded as not produced must not
+be one a recorded answer prints — so a mark added without a witness is a failing test rather than
+an invisible gap.
 
 ## What is deliberately not here
 
@@ -250,9 +250,10 @@ invisible gap.
 - **Format knowledge.** Magic bytes, part names, extensions and XML schema words are the reader's
   own knowledge of a format, not vocabulary. Where such a name happens to equal a mark, it is listed once in
   `tests/vocabulary.rs` with its reason, not exempted by a blanket rule.
-- **The corpus.** `src/test_support/` is generated test data — the one home of the document
-  builders, shared by the crate's tests and the harness. Its document names and round numbers are
-  not the engine's statement of a bound, so the mark check does not read it.
+- **The generated corpus.** `src/test_support/` is generated test data — the one home of the
+  document builders, shared by the crate's tests and the project's comparison tooling. Its document
+  names and round numbers are not the engine's statement of a bound, so the mark check does not read
+  it.
 
 ## The restatement check
 
@@ -334,10 +335,12 @@ and where it landed. The same statement is applied to the `include!`, `include_s
 `include_bytes!` paths the copied sources spell. `tests/common` holds it once, as `reaching_outside`.
 
 What that does not cover is stated beside it: a build script that reads a file, a
-`.cargo/config.toml` above the copy, an `include!` whose argument is not a string literal, and
-`cargo package`'s metadata — `include`, `exclude`, `readme`, `license-file` — which names files for
-packaging rather than for a build. The claim is that the paths this manifest names land inside the
-copy, not that the crate cannot reach outside.
+`.cargo/config.toml` above the copy, and an `include!` whose argument is not a string literal. The
+claim is that the paths this manifest names land inside the copy, not that the crate cannot reach
+outside. Packaging metadata — `include`, `exclude`, `readme`, `license-file` — names files for
+packaging rather than for a build, so it is not part of that claim; the manifest's include list is
+checked against the files the crate ships by `the_include_list_ships_every_file_it_should` in
+`tests/standalone.rs`, so every pattern must match a file and every shipped file must be selected.
 
 `tests/standalone.rs` keeps the other half over the crate's own `src/`: no code path names a caller's
 source, the development-only tree or a runtime, while prose may name them; `tests/common` names the
