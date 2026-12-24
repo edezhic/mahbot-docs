@@ -350,12 +350,12 @@ pub const WITNESSES: &[Witness] = &[
         witness: "(values only in the attached table)",
     },
     Witness {
-        mark: "docx_cell_part_of",
+        mark: "table_cell_part_of",
         document: "rich-table.docx",
         witness: "(part of R3C2)",
     },
     Witness {
-        mark: "docx_cell_spans",
+        mark: "table_cell_spans",
         document: "rich-table.docx",
         witness: "(spans C1-C2)",
     },
@@ -385,12 +385,12 @@ pub const WITNESSES: &[Witness] = &[
         witness: "[del]",
     },
     Witness {
-        mark: "docx_field",
+        mark: "field",
         document: "text-box.docx",
         witness: "[field PAGE \\* MERGEFORMAT]",
     },
     Witness {
-        mark: "docx_field_empty",
+        mark: "field_empty",
         document: "text-box.docx",
         witness: "[field]",
     },
@@ -786,11 +786,6 @@ pub const WITNESSES: &[Witness] = &[
         witness: "slide 1: 2 columns left out of table 1: the table states more columns than this reader reads",
     },
     Witness {
-        mark: "note_slide_fields_left_out",
-        document: "master-background.pptx",
-        witness: "slide 1: 1 field not read",
-    },
-    Witness {
         mark: "note_slide_unreadable",
         document: "broken-deck.pptx",
         witness: "slide 1 could not be read",
@@ -1034,11 +1029,6 @@ pub const WITNESSES: &[Witness] = &[
         mark: "pdf_radio_value",
         document: "rich-form.pdf",
         witness: "checked (one)",
-    },
-    Witness {
-        mark: "pptx_cell_merge",
-        document: "rich.pptx",
-        witness: "A1 (merged R1C1-R1C2)",
     },
     Witness {
         mark: "pptx_comment",
@@ -1415,6 +1405,61 @@ pub const WITNESSES: &[Witness] = &[
         document: "symbols.docx",
         witness: "[symbol Wingdings F0FF]",
     },
+    Witness {
+        mark: "pptx_master_header",
+        document: "layout-text.pptx",
+        witness: "Master:",
+    },
+    Witness {
+        mark: "pptx_layout_text_header",
+        document: "layout-text.pptx",
+        witness: "Layout 1: Content:",
+    },
+    Witness {
+        mark: "pptx_master_shapes_hidden",
+        document: "layout-text.pptx",
+        witness: "(master shapes hidden)",
+    },
+    Witness {
+        mark: "pptx_slide_number_from_layout",
+        document: "layout-text.pptx",
+        witness: "(slide number from the layout)",
+    },
+    Witness {
+        mark: "pptx_field_from_layout",
+        document: "layout-text.pptx",
+        witness: "(field from the layout)",
+    },
+    Witness {
+        mark: "drawing_text",
+        document: "vector-drawing.docx",
+        witness: "(drawing text)",
+    },
+    Witness {
+        mark: "note_drawing_text_failed",
+        document: "failed-vector.docx",
+        witness: "drawing word/media/bad.emf: its text could not be read",
+    },
+    Witness {
+        mark: "xlsx_shape_anchored",
+        document: "shapes.xlsx",
+        witness: "Shape at B2: Anchored shape",
+    },
+    Witness {
+        mark: "xlsx_shape_unanchored",
+        document: "shapes.xlsx",
+        witness: "Shape (unanchored): Floating shape",
+    },
+    Witness {
+        mark: "note_part_table_columns_left_out",
+        document: "layout-wide-table.pptx",
+        witness: "ppt/slideLayouts/slideLayout1.xml: 1 column left out of table 1: the table states more columns than this reader reads",
+    },
+    Witness {
+        mark: "note_xlsx_drawing_unreadable",
+        document: "broken-drawing.xlsx",
+        witness: "the drawing part xl/drawings/drawing1.xml could not be read",
+    },
 ];
 
 /// Why no generated document names a part whose ZIP entry cannot be read.
@@ -1577,8 +1622,23 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     },
     WritingWitness {
         mark: "edit_docx_addressed_text",
+        case: "docx/docx_edit/replace_text@absent",
+        witness: "a text box's own text and a table cell's are addressed",
+    },
+    WritingWitness {
+        mark: "edit_find_field",
         case: "docx/docx_edit/replace_text@field_result",
-        witness: "a text box's own text and a table cell's are addressed, a field's cached result is not",
+        witness: "a field's cached result",
+    },
+    WritingWitness {
+        mark: "edit_find_layout",
+        case: "pptx/pptx_edit/replace_text@layout_text",
+        witness: "layout or master text",
+    },
+    WritingWitness {
+        mark: "edit_find_unaddressed",
+        case: "docx/docx_edit/replace_text@field_result",
+        witness: "which an edit does not address",
     },
     WritingWitness {
         mark: "edit_docx_after_empty",
@@ -1612,8 +1672,8 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     },
     WritingWitness {
         mark: "edit_docx_find_absent",
-        case: "docx/docx_edit/replace_text@field_result",
-        witness: "is not in the document's body, its headers, its footers, its footnotes, its endnotes or its comments — a text box's own text and a table cell's are addressed, a field's cached result is not",
+        case: "docx/docx_edit/replace_text@absent",
+        witness: "is not in the document's body, its headers, its footers, its footnotes, its endnotes or its comments — a text box's own text and a table cell's are addressed",
     },
     WritingWitness {
         mark: "edit_docx_find_across",

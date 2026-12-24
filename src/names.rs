@@ -375,6 +375,12 @@ impl Scopes {
         name_of(self.declared_namespace(name)?)
     }
 
+    /// The namespace URI the element `name` is in, when it states one: a reader of a vocabulary
+    /// outside the OOXML namespaces resolves its own elements by this.
+    pub(crate) fn namespace_uri(&self, name: &str) -> Option<&str> {
+        self.declared_namespace(name)
+    }
+
     /// An element's conventional name, or `None` when its namespace is one the vocabulary does not
     /// state.
     fn known_element(&self, name: &str) -> Option<String> {

@@ -3,5 +3,6 @@
 
 pub mod canonical_pdf;
 pub mod compare;
+pub mod installation;
 pub mod pdfium_child;
 pub mod record;

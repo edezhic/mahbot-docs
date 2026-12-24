@@ -803,6 +803,103 @@ fn duplicating_a_slide_refuses_one_it_cannot_read_back() {
 }
 
 #[test]
+fn a_slide_find_in_a_layouts_diagram_text_names_the_layout() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("layout-text.pptx");
+    std::fs::write(&path, build::pptx_layout_text_deck()).expect("the fixture is written");
+    for find in ["Layout diagram", "Hidden layout text"] {
+        let request = request_with(
+            "pptx_edit",
+            json!({
+                "input": path.to_string_lossy(),
+                "edits": [{ "op": "replace_text", "slide": 1, "find": find, "replace": "x" }],
+            }),
+            &out,
+            "layout-text",
+        );
+        let failure = execute(&request).failure.expect("a refusal");
+        assert!(
+            failure.reason.contains("layout or master text"),
+            "{find}: {}",
+            failure.reason
+        );
+    }
+}
+
+#[test]
+fn a_slide_find_copied_from_a_layout_label_names_the_label() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("layout-text.pptx");
+    std::fs::write(&path, build::pptx_layout_text_deck()).expect("the fixture is written");
+    for find in [
+        "diagram text",
+        "Table 1",
+        "master shapes hidden",
+        "Layout 1",
+        "Content",
+    ] {
+        let request = request_with(
+            "pptx_edit",
+            json!({
+                "input": path.to_string_lossy(),
+                "edits": [{ "op": "replace_text", "slide": 1, "find": find, "replace": "x" }],
+            }),
+            &out,
+            "layout-label",
+        );
+        let failure = execute(&request).failure.expect("a refusal");
+        assert!(
+            failure.reason.contains("label the reader prints"),
+            "{find}: {}",
+            failure.reason
+        );
+    }
+}
+
+#[test]
+fn a_slide_find_between_two_layout_field_marks_names_layout_text() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("layout-two-fields.pptx");
+    std::fs::write(&path, build::pptx_layout_two_fields()).expect("the fixture is written");
+    let request = request_with(
+        "pptx_edit",
+        json!({
+            "input": path.to_string_lossy(),
+            "edits": [{ "op": "replace_text", "slide": 1, "find": "Between the fields", "replace": "x" }],
+        }),
+        &out,
+        "layout-two-fields",
+    );
+    let failure = execute(&request).failure.expect("a refusal");
+    assert!(
+        failure.reason.contains("layout or master text"),
+        "{}",
+        failure.reason
+    );
+}
+
+#[test]
+fn a_slide_find_in_a_layout_table_cell_names_layout_text() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("layout-text.pptx");
+    std::fs::write(&path, build::pptx_layout_text_deck()).expect("the fixture is written");
+    let request = request_with(
+        "pptx_edit",
+        json!({
+            "input": path.to_string_lossy(),
+            "edits": [{ "op": "replace_text", "slide": 1, "find": "A1", "replace": "x" }],
+        }),
+        &out,
+        "layout-cell",
+    );
+    let failure = execute(&request).failure.expect("a refusal");
+    assert!(
+        failure.reason.contains("layout or master text"),
+        "{}",
+        failure.reason
+    );
+}
+#[test]
 fn an_edit_is_not_refused_for_a_part_it_only_peeks_at_or_never_touches() {
     let (_directory, inputs, out) = workspace();
     for (name, bytes, operation, edit) in [

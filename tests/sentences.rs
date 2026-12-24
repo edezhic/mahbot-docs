@@ -310,6 +310,12 @@ const SENTENCES: &[(&str, &str)] = &[
         "edit_element_unclosed",
         "{what} holds <{name}> opened and never closed, so a second <{name}> cannot be written beside it",
     ),
+    ("edit_find_field", "a field's cached result"),
+    ("edit_find_layout", "layout or master text"),
+    (
+        "edit_find_unaddressed",
+        "the text {find} is {what}, which an edit does not address",
+    ),
     ("edit_font_empty", "font must not be empty"),
     (
         "edit_font_too_long",

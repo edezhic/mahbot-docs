@@ -36,9 +36,10 @@
 
 use super::chart;
 use super::{
-    DocOutcome, SkippedImages, append_entity, bound_unreadable, discard_artifacts, ensure_out_dir,
-    malformed, part_malformed_note, relationships_noted, resolve_part, scan_names_in,
-    unopened_parts, unreadable, write_media_parts,
+    DocOutcome, SkippedImages, append_entity, bound_unreadable, cell_annotation, cell_token,
+    discard_artifacts, ensure_out_dir, field_mark_value, malformed, part_malformed_note,
+    relationships_noted, resolve_part, scan_names_in, unopened_parts, unreadable,
+    write_media_parts,
 };
 use crate::names::Scopes;
 use crate::package::rels::{Relationship, related_part, targets};
@@ -56,16 +57,6 @@ use std::fmt::Write as _;
 use std::io::{Read, Seek};
 use std::path::Path;
 use std::rc::Rc;
-
-/// A cell annotation without the parentheses the shared mark carries: a cell line wraps every
-/// annotation in one pair, so the mark's own outer pair is dropped here.
-fn cell_annotation(key: &str, values: &[(&str, &str)]) -> String {
-    let text = note(key, values);
-    text.strip_prefix('(')
-        .and_then(|inner| inner.strip_suffix(')'))
-        .unwrap_or(&text)
-        .to_owned()
-}
 
 /// Maximum element nesting the walk enters. The walk recurses — one stack frame per
 /// level — on a blocking thread with a small stack, so a crafted package must not
@@ -100,9 +91,7 @@ fn max_style_chain() -> usize {
 /// A field instruction is reported up to this length — a runaway instruction must not
 /// dominate the text.
 fn max_field_instruction_chars() -> usize {
-    crate::vocabulary::vocabulary()
-        .limits
-        .docx_field_instruction_chars_max
+    crate::vocabulary::vocabulary().engine.field_mark_chars_max
 }
 
 /// A link's address is reported up to this length — it is document-controlled.
@@ -254,13 +243,15 @@ enum Ctx {
     Ignored,
 }
 
-/// One rendered block: its text and the chart parts whose content that text shows. A
-/// block placed into another carries them; one the walk drops takes them with it, so a
-/// chart never leaves both the reading and the report.
+/// One rendered block: its text and the parts whose text it delivered. A block placed into another
+/// carries them; one the walk drops takes them with it, so a chart or diagram never leaves both the
+/// reading and the report.
 #[derive(Default)]
 struct Sink {
     text: String,
-    charts: Vec<String>,
+    described: Vec<String>,
+    /// Where this sink's own hidden close mark ends, when its last output was a hidden region.
+    hidden_close: Option<usize>,
 }
 
 /// One open `w:p`: the markers printed at its end and the heading it is given.
@@ -384,6 +375,13 @@ struct Word {
     /// The notes the walk raised about parts it could not read: a peripheral part that is present
     /// but not readable XML is named with its own name and the fault, rather than vanishing.
     notes: Vec<String>,
+    /// The text the package's vector drawings carry, read once per media part.
+    vector: super::VectorTexts,
+    /// The diagram data parts read so far, keyed by part, so a diagram's text prints where it sits.
+    diagrams: super::DiagramCache,
+    /// One set per open drawing anchor, so a drawing's two references to one media part print its
+    /// text once.
+    anchors: Vec<HashSet<String>>,
 }
 
 impl Word {
@@ -395,6 +393,7 @@ impl Word {
         archive: &mut Package<R>,
         charts: HashMap<String, chart::ChartRead>,
         mut notes: Vec<String>,
+        vector: super::VectorTexts,
     ) -> Self {
         // The notes parts are named by relationship kind, so each is resolved
         // from the list before the list becomes the id lookup the walk needs.
@@ -447,6 +446,8 @@ impl Word {
             base_endnote_numbering.start,
         );
         let comments = Notes::load(NoteKind::Comment, &comments_part, archive, 1);
+        let mut diagrams = super::DiagramCache::default();
+        diagrams.load_rels(archive, rels, DOCX_BASE, &mut notes);
         Self {
             rel_targets: targets(rels),
             base: DOCX_BASE.to_owned(),
@@ -491,6 +492,9 @@ impl Word {
             walk: Ending::default(),
             scopes: Scopes::new(),
             notes,
+            vector,
+            diagrams,
+            anchors: Vec::new(),
         }
     }
 
@@ -530,15 +534,70 @@ impl Word {
         }
     }
 
-    /// Append a nested rendered block on a line of its own, carrying the chart parts it
-    /// shows into the enclosing sink.
-    fn block(&mut self, text: &str, charts: Vec<String>) {
+    /// Append a nested rendered block on a line of its own, carrying the parts it delivered into the
+    /// enclosing sink.
+    fn block(&mut self, text: &str, described: Vec<String>) {
         self.end_line();
         self.push_str(text);
         self.end_line();
         if let Some(sink) = self.buffers.last_mut() {
-            sink.charts.extend(charts);
+            sink.described.extend(described);
         }
+    }
+
+    /// Walk a drawing anchor, deduplicating the media parts its references name.
+    fn anchor(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
+        if empty {
+            return Ok(());
+        }
+        self.anchors.push(HashSet::new());
+        let result = self.flow(reader, level, false);
+        self.anchors.pop();
+        result
+    }
+
+    /// Walk an embedded object: its preview is not read as document text.
+    fn object(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
+        self.discarded(reader, level, empty)
+    }
+
+    /// Print the text a vector drawing reference carries where the drawing sits.
+    fn vector_reference(&mut self, elem: &Elem) {
+        if self.anchors.is_empty() {
+            return;
+        }
+        let Some(part) = elem
+            .attr("r:embed")
+            .or_else(|| elem.attr("r:id"))
+            .or_else(|| elem.attr("o:relid"))
+            .and_then(|id| self.rel(id))
+            .map(|target| resolve_part(&self.base, target))
+        else {
+            return;
+        };
+        if let Some(seen) = self.anchors.last_mut()
+            && !seen.insert(part.clone())
+        {
+            return;
+        }
+        let mut lines = Vec::new();
+        if self.vector.push(&part, &mut self.notes, &mut lines) {
+            self.block(&lines.join("\n"), Vec::new());
+        }
+    }
+
+    /// Print the text a SmartArt diagram's data model carries where the diagram sits.
+    fn diagram(&mut self, elem: &Elem) {
+        let (part, read) = super::diagram_at(
+            elem.attr("r:dm").map(str::to_owned),
+            |id| self.rel(id).map(|target| resolve_part(&self.base, target)),
+            &self.diagrams,
+        );
+        let described = super::diagram_described_part(part.as_deref(), &read)
+            .into_iter()
+            .collect();
+        let text = super::diagram_section_lines(&read).join("\n");
+        self.block(&text, described);
     }
 
     /// Append run text. Text between a field's `begin` and its `separate` is that field's
@@ -574,7 +633,7 @@ impl Word {
         let sink = self.read_part(xml, true).ok()?;
         self.note_depth(DOCX_BODY_PART);
         self.note_ending(DOCX_BODY_PART);
-        self.described.extend(sink.charts);
+        self.described.extend(sink.described);
         Some(sink.text)
     }
 
@@ -627,7 +686,10 @@ impl Word {
         // The part names its own notes, comments and charts nowhere else: a list that cannot be read
         // is named rather than left to the conventional names.
         let rels = relationships_noted(archive, &rels_part_for(part), &mut self.notes).or_default();
-        part_directory(part).clone_into(&mut self.base);
+        let base = part_directory(part);
+        self.diagrams
+            .load_rels(archive, &rels, base, &mut self.notes);
+        base.clone_into(&mut self.base);
         self.rel_targets = targets(&rels);
     }
 
@@ -658,6 +720,7 @@ impl Word {
         self.comment_ranges.clear();
         self.move_ranges.clear();
         self.text_boxes = 0;
+        self.anchors.clear();
         self.scopes = Scopes::new();
         self.fault = None;
         self.walk = Ending::default();
@@ -814,6 +877,10 @@ impl Word {
             return Ok(());
         }
         let start = self.buffers.last().map_or(0, |sink| sink.text.len());
+        let continues = self
+            .buffers
+            .last()
+            .is_some_and(|sink| sink.hidden_close == Some(start));
         // A run nested inside this one — a text box's own runs — must not clear this run's state.
         let outer = (
             self.run_style.take(),
@@ -825,11 +892,22 @@ impl Word {
         self.run_font_explicit = false;
         let result = self.content(reader, level + 1, Ctx::Flow);
         if self.run_is_hidden()
-            && let Some(sink) = self.buffers.last_mut().map(|sink| &mut sink.text)
-            && sink.len() > start
+            && let Some(sink) = self.buffers.last_mut()
+            && sink.text.len() > start
         {
-            sink.insert_str(start, mark("docx_hidden_open"));
-            sink.push_str(mark("docx_hidden_close"));
+            let open = mark("docx_hidden_open");
+            let close = mark("docx_hidden_close");
+            if continues {
+                // An adjacent hidden run continues the region: the previous close mark ends where
+                // this run begins, so the two share one pair.
+                let cut = start - close.len();
+                sink.text.replace_range(cut..start, "");
+                sink.text.push_str(close);
+            } else {
+                sink.text.insert_str(start, open);
+                sink.text.push_str(close);
+            }
+            sink.hidden_close = Some(sink.text.len());
         }
         self.run_style = outer.0;
         self.run_vanish = outer.1;
@@ -839,8 +917,9 @@ impl Word {
         result
     }
 
-    /// Whether the run being read is hidden: its own `w:vanish` wins, then its character style
-    /// chain, its paragraph's style chain, its table style and the document default.
+    /// Whether the run being read is hidden: its own `w:vanish` wins outright; otherwise the
+    /// character, paragraph and table style levels combine by the format's toggle rule, with the
+    /// document default standing where no level states one.
     fn run_is_hidden(&self) -> bool {
         if let Some(vanish) = self.run_vanish {
             return vanish;
@@ -853,7 +932,6 @@ impl Word {
             .and_then(|table| self.table_cell_context(table));
         self.styles
             .vanish(self.run_style.as_deref(), para_style, table_style, cell)
-            .unwrap_or(false)
     }
 
     /// The cell place in `table` whose conditional style regions a run in it resolves against.
@@ -1094,6 +1172,22 @@ impl Word {
             (Some("m"), "oMath" | "oMathPara") => self.equation(reader, elem, empty),
             (Some("c" | "cx"), "chart") => {
                 self.chart(elem);
+                self.ignored(reader, level, empty)
+            }
+            (Some("w"), "drawing" | "pict") => self.anchor(reader, level, empty),
+            (Some("w"), "object") | (Some("o"), "OLEObject") | (Some("p"), "oleObj") => {
+                self.object(reader, level, empty)
+            }
+            (Some("a"), "blip") => {
+                self.vector_reference(elem);
+                self.flow(reader, level, empty)
+            }
+            (Some("asvg"), "svgBlip") | (Some("v"), "imagedata") => {
+                self.vector_reference(elem);
+                self.ignored(reader, level, empty)
+            }
+            (Some("dgm"), "relIds") => {
+                self.diagram(elem);
                 self.ignored(reader, level, empty)
             }
             (Some("mc"), "AlternateContent") => self.alternate_content(reader, level, empty),
@@ -1692,7 +1786,7 @@ impl Word {
             text.push('\n');
             text.push_str(row);
         }
-        self.block(&text, table.charts);
+        self.block(&text, table.described);
     }
 
     fn table_grid(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
@@ -1896,7 +1990,7 @@ impl Word {
     ) -> Result<(), Fault> {
         let marker = elem
             .attr("w:instr")
-            .map_or_else(|| mark("docx_field_empty").to_owned(), field_marker);
+            .map_or_else(|| mark("field_empty").to_owned(), field_marker);
         self.push_str(&marker);
         self.flow(reader, level, empty)
     }
@@ -1991,7 +2085,7 @@ impl Word {
         }
         self.block(
             &text_lines(mark("docx_text_box"), &lines_of(text)),
-            inner.charts,
+            inner.described,
         );
         Ok(())
     }
@@ -2055,8 +2149,10 @@ impl Word {
         };
         match kept {
             Some(sink) if !renders_nothing(Some(&sink)) => {
-                let Sink { text, charts } = sink;
-                self.block(text.trim(), charts);
+                let Sink {
+                    text, described, ..
+                } = sink;
+                self.block(text.trim(), described);
             }
             // Nothing is rendered at all, so no copy's revisions are part of the
             // document's text either.
@@ -2150,7 +2246,7 @@ impl Word {
                 if sink.text.trim().is_empty() {
                     self.revisions.rollback(mark);
                 } else {
-                    self.described.extend(sink.charts);
+                    self.described.extend(sink.described);
                     rendered.push((&entry.labels, sink.text));
                 }
             } else {
@@ -2307,7 +2403,7 @@ impl Word {
             self.revisions.rollback(mark);
             return Ok(());
         }
-        self.described.extend(rendered.charts);
+        self.described.extend(rendered.described);
         let numbering = self.numbering(kind);
         let notes = self.notes_mut(kind);
         let (number, order) = notes.number(&id, &numbering);
@@ -2438,9 +2534,9 @@ struct Table {
     row_marks: Vec<Mark>,
     hmerge: Option<usize>,
     format_revised: bool,
-    /// The chart parts a cell of this table shows: a chart a cell holds is described where the
-    /// table prints, unless the cell is a merge continuation.
-    charts: Vec<String>,
+    /// The parts a cell of this table delivered: a chart or diagram a cell holds is described where
+    /// the table prints, unless the cell is a merge continuation.
+    described: Vec<String>,
     /// The table style the table names, or the document's default table style.
     style: Option<String>,
     /// The look flags `w:tblLook` states.
@@ -2777,7 +2873,7 @@ impl Table {
         let mut notes: Vec<String> = Vec::new();
         if let Some((origin_row, origin_column)) = origin {
             notes.push(cell_annotation(
-                "docx_cell_part_of",
+                "table_cell_part_of",
                 &[
                     ("r", &origin_row.to_string()),
                     ("c", &origin_column.to_string()),
@@ -2786,7 +2882,7 @@ impl Table {
         }
         if span > 1 {
             notes.push(cell_annotation(
-                "docx_cell_spans",
+                "table_cell_spans",
                 &[
                     ("a", &column.to_string()),
                     ("b", &(column + span - 1).to_string()),
@@ -2798,32 +2894,14 @@ impl Table {
         marks.dedup();
         notes.extend(marks.iter().map(|mark| mark.text().to_owned()));
         // A row is one line, so a cell's own line ends are spelled as spaces. A continuation
-        // shows no value, and so none of the charts that value's content names either.
+        // shows no value, and so none of the parts that value's content names either.
         let value = if holds_value {
-            self.charts.extend(rendered.charts.iter().cloned());
+            self.described.extend(rendered.described.iter().cloned());
             rendered.text.trim().replace('\n', " ")
         } else {
             String::new()
         };
-        let mut token = if notes.is_empty() {
-            note(
-                "block_table_cell",
-                &[("n", &column.to_string()), ("value", &value)],
-            )
-        } else {
-            note(
-                "block_table_cell_marks",
-                &[
-                    ("n", &column.to_string()),
-                    ("marks", &notes.join(", ")),
-                    ("value", &value),
-                ],
-            )
-        };
-        if value.is_empty() {
-            let trimmed = token.trim_end().len();
-            token.truncate(trimmed);
-        }
+        let token = cell_token(column, &value, &notes);
         self.cells.push(token);
         self.column = column + span;
         self.columns = self.columns.max(column + span - 1);
@@ -3478,20 +3556,33 @@ impl Styles {
         None
     }
 
-    /// The hidden state a run inherits: its character style chain, then its paragraph style
-    /// chain (or the default paragraph style), then its table style chain, then the document
-    /// default.
+    /// The hidden state a run inherits: the character, paragraph and table style levels combine by
+    /// the format's toggle rule (the effective value is true when an odd number of levels state
+    /// true), and the document default stands where no level states the property. A style's own
+    /// `w:basedOn` chain is one level, whose nearest statement wins.
     fn vanish(
         &self,
         run_style: Option<&str>,
         para_style: Option<&str>,
         table_style: Option<&str>,
         table_cell: Option<TableCellContext>,
-    ) -> Option<bool> {
-        self.chain_vanish(run_style)
-            .or_else(|| self.chain_vanish(para_style.or(self.default_paragraph.as_deref())))
-            .or_else(|| self.table_vanish(table_style, table_cell))
-            .or(self.default_vanish)
+    ) -> bool {
+        let levels = [
+            self.table_vanish(table_style, table_cell),
+            self.chain_vanish(para_style.or(self.default_paragraph.as_deref())),
+            self.chain_vanish(run_style),
+        ];
+        let mut stated = false;
+        let mut hidden = false;
+        for level in levels.into_iter().flatten() {
+            stated = true;
+            hidden ^= level;
+        }
+        if stated {
+            hidden
+        } else {
+            self.default_vanish.unwrap_or(false)
+        }
     }
 
     /// The hidden state `style` states through its `w:basedOn` chain, up to [`max_style_chain`].
@@ -3916,33 +4007,15 @@ struct Field {
     held: String,
 }
 
-/// The marker for a field: `[field PAGE]`. Runs split an instruction
-/// mid-token, so its pieces are whitespace-collapsed as it is reported, and
-/// copied only as far as [`max_field_instruction_chars`] allows: the
-/// instruction is document-controlled, so it is never collapsed in full first.
+/// The marker for a field: `[field PAGE]`. Runs split an instruction mid-token, so it is folded
+/// and capped by [`field_mark_value`]: the instruction is document-controlled, so it is never
+/// collapsed in full first.
 fn field_marker(instruction: &str) -> String {
-    let mut capped = String::new();
-    let mut chars = 0;
-    for word in instruction.split_whitespace() {
-        // The separator belongs to the word that follows it: a word the cap
-        // leaves no room for is dropped with its separator rather than leaving
-        // a trailing space behind.
-        let separator = usize::from(!capped.is_empty());
-        let room = max_field_instruction_chars().saturating_sub(chars + separator);
-        if room == 0 {
-            break;
-        }
-        if separator == 1 {
-            capped.push(' ');
-            chars += 1;
-        }
-        capped.extend(word.chars().take(room));
-        chars += word.chars().count().min(room);
-    }
+    let capped = field_mark_value(instruction, max_field_instruction_chars());
     if capped.is_empty() {
-        mark("docx_field_empty").to_owned()
+        mark("field_empty").to_owned()
     } else {
-        note("docx_field", &[("instruction", &capped)])
+        note("field", &[("instruction", &capped)])
     }
 }
 
@@ -4190,7 +4263,8 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     let rels = relationships_noted(archive, DOCX_RELS_PART, &mut notes).or_default();
 
     let charts = chart::read_charts(archive, DOCX_CHARTS_PREFIX, false);
-    let mut word = Word::new(&rels, archive, charts, notes);
+    let vector = super::VectorTexts::load(archive, DOCX_MEDIA_PREFIX);
+    let mut word = Word::new(&rels, archive, charts, notes, vector);
     let Some(body) = word.body(&body_xml) else {
         return match word.fault() {
             Some(reason) => malformed(DOCX_BODY_PART, reason),
@@ -4231,7 +4305,7 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     let mut skipped = SkippedImages::default();
     let images = write_media_parts(
         archive,
-        DOCX_MEDIA_PREFIX,
+        &word.vector,
         out_dir,
         &mut skipped,
         &mut unshown,
@@ -5109,6 +5183,16 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
     }
 
     #[test]
+    fn hidden_text_does_not_merge_with_a_visible_literal_close_mark() {
+        let close = mark("docx_hidden_close");
+        let body = format!(
+            r#"<w:p><w:r><w:t xml:space="preserve">see {close}</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t></w:r></w:p>"#
+        );
+        let text = text_of(&package(&body, &[]));
+        assert_eq!(text, format!("see {close}[hidden]secret[/hidden]"));
+    }
+
+    #[test]
     fn hidden_text_comes_from_a_style_or_the_document_default() {
         let styles = concat!(
             r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
@@ -5136,6 +5220,31 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
             &[],
         );
         assert_eq!(text_of(&mark_only), "kept");
+    }
+
+    #[test]
+    fn hidden_text_toggles_across_the_style_levels_and_direct_formatting_wins() {
+        let styles = concat!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+            r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>"#,
+            r#"<w:style w:type="paragraph" w:styleId="HiddenPara"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+            r#"<w:style w:type="paragraph" w:styleId="VisiblePara"><w:rPr><w:vanish w:val="0"/></w:rPr></w:style>"#,
+            r#"<w:style w:type="character" w:styleId="HiddenChar"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+            r#"<w:style w:type="character" w:styleId="VisibleChar"><w:rPr><w:vanish w:val="0"/></w:rPr></w:style>"#,
+            r#"</w:styles>"#,
+        );
+        let body = concat!(
+            r#"<w:p><w:r><w:t>defaults</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="VisiblePara"/></w:pPr><w:r><w:t>visible</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="HiddenPara"/></w:pPr><w:r><w:rPr><w:rStyle w:val="HiddenChar"/></w:rPr><w:t>toggled off</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="HiddenPara"/></w:pPr><w:r><w:rPr><w:rStyle w:val="VisibleChar"/></w:rPr><w:t>toggled on</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="HiddenPara"/></w:pPr><w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>direct</w:t></w:r></w:p>"#,
+        );
+        assert_eq!(
+            text_of(&package(body, &[("word/styles.xml", styles)])),
+            "[hidden]defaults[/hidden]\nvisible\ntoggled off\n[hidden]toggled on[/hidden]\ndirect"
+        );
     }
 
     #[test]
@@ -5170,7 +5279,7 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
         assert!(text.contains("\nb\n"), "{text}");
         assert!(text.contains("[hidden]c[/hidden]"), "{text}");
         assert!(text.contains("[hidden]d[/hidden]"), "{text}");
-        assert!(!text.contains("[hidden]e"), "{text}");
+        assert!(text.contains("[hidden]e[/hidden]"), "{text}");
     }
 
     #[test]
@@ -5985,6 +6094,17 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
         for (label, body, expected) in cases {
             assert_eq!(text_of(&package(body, &[])), expected, "{label}");
         }
+    }
+
+    #[test]
+    fn an_embedded_objects_preview_text_is_not_document_text() {
+        let body = r#"<w:p>\
+<w:r><w:t xml:space="preserve">before </w:t></w:r>\
+<w:r><w:object><v:shape><v:textbox><w:txbxContent>\
+<w:p><w:r><w:t>preview</w:t></w:r></w:p>\
+</w:txbxContent></v:textbox></v:shape></w:object></w:r>\
+<w:r><w:t>after</w:t></w:r></w:p>"#;
+        assert_eq!(text_of(&package(body, &[])), "before after");
     }
 
     /// A complex field's instruction is reported at its `separate` — the cached

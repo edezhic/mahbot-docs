@@ -2977,6 +2977,62 @@ pub const PDF_RENDER_LIMITS: Document = Document {
     build: build::pdf_render_limits,
 };
 
+/// A deck whose master and layouts carry text, a table, a diagram and fields, and whose slides
+/// inherit fields and hide the master's shapes.
+pub const LAYOUT_TEXT_PPTX: Document = Document {
+    name: "layout-text.pptx",
+    build: build::pptx_layout_text_deck,
+};
+
+/// A deck whose layout holds a table stating one column past the reader's bound.
+pub const LAYOUT_WIDE_TABLE_PPTX: Document = Document {
+    name: "layout-wide-table.pptx",
+    build: build::pptx_layout_wide_table,
+};
+
+/// A deck whose only slide text is a slide-number field.
+pub const FIELD_ONLY_PPTX: Document = Document {
+    name: "field-only.pptx",
+    build: build::pptx_field_only,
+};
+
+/// A workbook whose sheets carry shapes, a vector drawing and a diagram, one of them holding only
+/// shapes.
+pub const SHAPES_XLSX: Document = Document {
+    name: "shapes.xlsx",
+    build: build::xlsx_shapes,
+};
+
+/// A workbook whose sheet's drawing part is present but not readable XML.
+pub const BROKEN_DRAWING_XLSX: Document = Document {
+    name: "broken-drawing.xlsx",
+    build: build::xlsx_broken_drawing,
+};
+
+/// A Word document whose diagram text is read in the body, a header and a footnote.
+pub const DIAGRAM_STORIES_DOCX: Document = Document {
+    name: "diagram-stories.docx",
+    build: build::docx_diagram_stories,
+};
+
+/// A Word document whose anchored SVG, EMF and WMF drawings carry visible text.
+pub const VECTOR_DRAWING_DOCX: Document = Document {
+    name: "vector-drawing.docx",
+    build: build::docx_vector_drawing,
+};
+
+/// A Word document whose anchored vector drawing does not decode.
+pub const FAILED_VECTOR_DOCX: Document = Document {
+    name: "failed-vector.docx",
+    build: build::docx_failed_vector,
+};
+
+/// A Word document whose hidden text comes from a run, styles and the document defaults.
+pub const HIDDEN_STYLES_DOCX: Document = Document {
+    name: "hidden-styles.docx",
+    build: build::docx_hidden_styles,
+};
+
 /// Every document a reading is recorded on, in the order it is recorded: the original corpus
 /// first, the deeper-reading documents after it, and the fixed mutations last.
 #[must_use]
@@ -2994,6 +3050,15 @@ pub fn reader_documents() -> Vec<Document> {
         PPTX_MASTER_BACKGROUND,
         PPTX_TWO_TABLES,
         PPTX_WIDE_TABLE,
+        LAYOUT_TEXT_PPTX,
+        LAYOUT_WIDE_TABLE_PPTX,
+        FIELD_ONLY_PPTX,
+        SHAPES_XLSX,
+        BROKEN_DRAWING_XLSX,
+        DIAGRAM_STORIES_DOCX,
+        VECTOR_DRAWING_DOCX,
+        FAILED_VECTOR_DOCX,
+        HIDDEN_STYLES_DOCX,
         BASIC_PDF,
         PICTURE_PDF,
         FORM_PDF,

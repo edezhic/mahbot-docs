@@ -346,8 +346,6 @@ pub struct Limits {
     pub docx_table_columns_max: usize,
     /// The longest style-inheritance chain a Word run resolves.
     pub docx_style_chain_max: usize,
-    /// The longest field instruction a Word reading prints.
-    pub docx_field_instruction_chars_max: usize,
     /// The longest link target a Word reading prints.
     pub link_target_chars_max: usize,
     /// The most range-to-cell tests one sheet's marks may cost.
@@ -557,6 +555,12 @@ pub struct EngineBounds {
     /// malformed part is named with the fault the XML reader found, and that sentence is the part's
     /// own bytes as much as the reader's words, so it is cut rather than repeated whole.
     pub part_fault_chars_max: usize,
+    /// The most characters a field's stated type or instruction prints inside its mark.
+    pub field_mark_chars_max: usize,
+    /// The most lines one vector drawing's text prints.
+    pub vector_text_lines_max: usize,
+    /// The most characters one vector drawing's text prints across its lines.
+    pub vector_text_chars_max: usize,
 }
 
 /// The thresholds the reading's page-order reconstruction decides by: how a page's lines are
@@ -1242,9 +1246,15 @@ pub fn rules() -> &'static Value {
 pub struct PptMarks {
     pub title: String,
     pub hidden_slide: String,
+    pub no_text: String,
+}
+
+/// The marks a reading prints for a diagram, whichever family carries it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagramMarks {
     pub diagram_text: String,
     pub diagram_text_lost: String,
-    pub no_text: String,
 }
 
 /// The labels a presentation's reading prints, with `{n}` for the slide number.
@@ -1380,6 +1390,12 @@ rule_view!(
     PptMarks,
     "ppt_marks",
     "The marks a presentation's reading prints."
+);
+rule_view!(
+    pub diagram_marks,
+    DiagramMarks,
+    "diagram_marks",
+    "The marks a reading prints for a diagram, whichever family carries it."
 );
 rule_view!(
     pub ppt_slide_labels,

@@ -59,6 +59,16 @@ fn record() {
     std::process::exit(crate::oracle::modes::record::run(&arguments));
 }
 
+/// Report whether this machine's office suite is found and answers `--version`.
+///
+/// Absence is not a failure: it says what it looked for and passes. A launcher that is present but
+/// does not answer or answers wrongly fails.
+#[test]
+#[ignore]
+fn installation() {
+    std::process::exit(crate::oracle::modes::installation::run(&mode_arguments()));
+}
+
 /// Compare the engine's own PDF pages against PDFium, and report what was not compared.
 ///
 /// Where the machine has no rasteriser, it says so and passes, for the same reason.

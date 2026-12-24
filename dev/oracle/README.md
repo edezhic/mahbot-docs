@@ -52,6 +52,9 @@ one. A mode's own arguments follow its `--`.
 ```
 cargo test --test oracle -- --ignored --exact verify
                                           # verify the committed record against this machine's reference
+cargo test --test oracle -- --ignored --exact installation
+                                          # report whether this machine's LibreOffice is found and
+                                          # answers; absence passes, a broken launcher fails
 DOCUMENT_ENGINE_RECORD=1 cargo test --test oracle -- --ignored --exact record
                                           # deliberately re-record it (two runs, which must agree)
 DOCUMENT_ENGINE_RECORD=1 cargo test --test oracle -- --ignored --exact record -- \
@@ -75,7 +78,10 @@ cargo test --test oracle
 ```
 
 `verify` needs LibreOffice and `measure` needs PDFium; where a machine has none, they print one
-sentence naming what is missing and pass, so `cargo test` never requires either.
+sentence naming what is missing and pass, so `cargo test` never requires either. A launcher that is
+found but cannot answer is a refusal in `verify` and `record`, never an absence. `installation` is
+the explicit check of the machine's installation: a machine with none passes, naming what it looked
+for, while a present-but-unresponsive or broken launcher fails.
 `compare` needs only the committed record: its Office half compares every Office family on a machine
 whose faces match the record's, and reports them as not compared, with the reason, when they do not;
 its PDF half is reported as not compared, with the reason, when PDFium is absent.
@@ -130,20 +136,20 @@ it fails rather than reporting a partial record. The ceiling is what the corpus'
 the ones whose text the reference draws in a face it substitutes and the engine's own renderer
 resolves a face for, character by character — on a machine that is doing nothing else.
 
-The oracle's own tests need no network, no LibreOffice and no PDFium: every test builds its subject in
-code, except the ones that read the committed record — to prove it is whole, to bind it to the
+The oracle's own tests need no network, no LibreOffice and no PDFium: every test builds its subject
+in code, except the ones that read the committed record — to prove it is whole, to bind it to the
 engine's current output, and to state a font configuration that is a real one. The comparison's
 controls, calibration consistency, digest check, stale-decision check, Office comparison and
 determinism all run through the engine's own renderer, and the Office half renders the corpus
 documents with this machine's own faces (`Faces::system`): those tests — the ones that compare a
-corpus document's pages with an entry, and the one that asserts the Office half still compares without
-a rasteriser — depend on the host's face set, and on a machine whose set is not the record's the
-Office cases come back not compared rather than judged. Four other tests read what this machine
-happens to have — one asks a LibreOffice installation for its version, two read a system face and one
-the reference's own bundled Carlito — and each passes whether or not it is there, because the
-installation test asserts the sentence a run without one gives. The reference is otherwise exercised
-only by the explicit modes above, which is why the verification cannot be bypassed by a build that
-does not see it.
+corpus document's pages with an entry, and the one that asserts the Office half still compares
+without a rasteriser — depend on the host's face set, and on a machine whose set is not the record's
+the Office cases come back not compared rather than judged. Three other tests read what this machine
+happens to have — two read a system face and one the reference's own bundled Carlito — and each
+passes whether or not it is there. The reference is otherwise exercised only by the explicit modes
+above, including `installation`, which is why the verification cannot be bypassed by a build that
+does not see it and an ordinary test run never waits on a launcher that is installed but
+unresponsive.
 
 ## The corpus
 

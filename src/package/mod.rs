@@ -19,7 +19,7 @@ pub(crate) mod content_types;
 pub(crate) mod family;
 pub(crate) mod rels;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek};
 
 use zip::ZipArchive;
@@ -132,11 +132,12 @@ impl Bounds {
 }
 
 /// What the parts read so far cost toward the total bound: a streaming read of one name counts
-/// once, while [`Totals::charge_entry`] counts every archive entry, duplicate names included.
+/// once, a declined head is charged again only when a later full read adds the rest, while
+/// [`Totals::charge_entry`] counts every archive entry, duplicate names included.
 #[derive(Default)]
 pub(crate) struct Totals {
     total: u64,
-    seen: HashSet<String>,
+    seen: HashMap<String, u64>,
 }
 
 impl Totals {
@@ -185,32 +186,29 @@ impl Totals {
     }
 
     /// [`Totals::check_declared_entry`] for a streaming read, where a repeated name is charged
-    /// once.
+    /// once and a later full read charges only what the earlier head did not.
     pub(crate) fn check_declared(
         &mut self,
         bounds: Bounds,
         name: &str,
         len: u64,
     ) -> Result<(), PackageError> {
-        if self.seen.contains(name) {
-            return self.over(bounds).map_or(Ok(()), Err);
-        }
-        self.check_declared_entry(bounds, name, len)
+        let already = self.seen.get(name).copied().unwrap_or(0);
+        self.check_declared_entry(bounds, name, len.saturating_sub(already))
     }
 
-    /// Charge `len` bytes of `name` toward the total, counting a repeated name once.
+    /// Charge `len` bytes of `name` toward the total, counting a repeated name once: a full read
+    /// after a declined head adds only the bytes the head did not.
     pub(crate) fn charge(
         &mut self,
         bounds: Bounds,
         name: &str,
         len: usize,
     ) -> Result<(), PackageError> {
-        if self.seen.contains(name) {
-            return self.over(bounds).map_or(Ok(()), Err);
-        }
         let len = u64::try_from(len).unwrap_or(u64::MAX);
-        self.charge_entry(bounds, len)?;
-        self.seen.insert(name.to_owned());
+        let already = self.seen.get(name).copied().unwrap_or(0);
+        self.charge_entry(bounds, len.saturating_sub(already))?;
+        self.seen.insert(name.to_owned(), already.max(len));
         Ok(())
     }
 }
@@ -556,6 +554,20 @@ mod tests {
         assert!(matches!(
             package.fault(),
             Some(PackageError::Whole { max }) if *max == total
+        ));
+    }
+
+    #[test]
+    fn a_full_read_after_a_declined_head_charges_the_whole_entry() {
+        let mut totals = Totals::new();
+        let bounds = Bounds {
+            entry: u64::MAX,
+            total: 10,
+        };
+        totals.charge(bounds, "part", 4).expect("the declined head");
+        assert!(matches!(
+            totals.charge(bounds, "part", 12),
+            Err(PackageError::Whole { max: 10 })
         ));
     }
 

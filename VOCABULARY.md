@@ -25,8 +25,8 @@ from (`sources.json`).
 | `rules` | The shared writer/reader rules. It is kept as data, not restated as a typed graph: the code that reads a rule adds the view it needs. |
 | `reading` | The bounds and constants of the reading surface: the prefix a caller peeks, the input size a caller caps, the pictures a caller delivers and the text a caller spills, the page-text floor, the crop-box slack, the raster envelope (target, quality, scale ceiling) and the raster decode envelope applied to an embedded image. |
 | `reading_order` | The thresholds a PDF page's text order is reconstructed by: the duplicate-draw tolerance, what makes a column prose and a line one of the whole block, the narrowest gutter, the baseline band, the spacing that sets a page's own line apart from a column, the balance two columns must keep, and the length and aspect that make a drawn line a ruling line. They are not bounds. |
-| `limits` | The reader and producer caps: the ZIP entry, XML depth, Word table/style/field/link, Excel range-probe, chart, number-format, PDF mark/field/catalogue, edit-work and multi-file bounds. Three of them — `pdf_catalogue_max`, `pdf_catalogue_chars_max` and `edit_work_max_code_units` — are vocabulary values nothing re-derives. |
-| `engine` | The bounds the engine states for itself: the paragraph-, template- and object-nesting caps, the copies and bytes a fill may add, the gaps of one name a fill names, the depth of the object graph the PDF body scan builds, the bytes one look at what comes next may inspect, the bytes one PDF stream chain it decodes may expand to, the columns a table row may state and a PowerPoint table's grid is read over, a page's reading-order characters, drawn lines and candidate gutters, the longest fault one part's reader prints, the three an equation's walk is bounded by — its depth, the elements its tree may hold and the characters its linear form prints — and the bounds a formula's evaluation is held to, from its nesting to the longest defined name a workbook may state. Each entry's own doc states the value and what it counts. |
+| `limits` | The reader and producer caps: the ZIP entry, XML depth, Word table/style/link, Excel range-probe, chart, number-format, PDF mark/field/catalogue, edit-work and multi-file bounds. Three of them — `pdf_catalogue_max`, `pdf_catalogue_chars_max` and `edit_work_max_code_units` — are vocabulary values nothing re-derives. |
+| `engine` | The bounds the engine states for itself: the paragraph-, template- and object-nesting caps, the copies and bytes a fill may add, the gaps of one name a fill names, the depth of the object graph the PDF body scan builds, the bytes one look at what comes next may inspect, the bytes one PDF stream chain it decodes may expand to, the columns a table row may state and a PowerPoint table's grid is read over, the characters a field mark's stated type or instruction prints, the lines and characters one vector drawing's visible text prints, a page's reading-order characters, drawn lines and candidate gutters, the longest fault one part's reader prints, the three an equation's walk is bounded by — its depth, the elements its tree may hold and the characters its linear form prints — and the bounds a formula's evaluation is held to, from its nesting to the longest defined name a workbook may state. Each entry's own doc states the value and what it counts. |
 | `render` | The page renderer's bounds: the pages one call may produce, the page a document may state, the things one page may draw, the names one report line lists, the bytes its page rasters and the pictures they embed may hold, the bytes of picture parts it reads and of a package it reads, the elements one part's tree may hold, the tab stops a paragraph may state and the tabs it may hold, the depth a table may nest inside another table or a text box, the hash characters one workbook cell may draw, the line band, the gap that makes a space between two runs, the smallest box that counts as a picture, the bounds a font file is opened and parsed under (files discovered, their size, tables and glyphs, collection faces, composite depth, what a process and a document keep parsed, the decisions one document keeps, and the faces one page may draw in), and the three the shaper states for what a face's own layout tables may make of one unit. The picture's long side and scale ceiling stay in `reading`, where the raster envelope already lives, and name the renderer as a second enforcer; so does the largest side a picture a page embeds may claim, which the reading applies before it decodes an image and the renderer before it embeds one. Each bound's doc states the value and the reason it has that value; the three thresholds a line or a picture is grouped by are stated data rather than limits, and the section table names them. The shape renderer's guide-formula depth, custom path commands, group nesting, arrowhead size, picture-tile, curve-step, reflection-strip, alpha-step, gradient-stop and effect-entry bounds are stated with them. The PDF page report's scan of annotations and transparency groups is bounded by its work items and form depth. |
 | `page` | The one canvas the renderer draws a document that states none on, and the paper sizes a workbook's `pageSetup` names: the default width, height and margin, where a header and a footer stand from the page's own edges, the slide size a deck stating none is drawn at, the margins and header/footer distances a workbook stating none is printed with (Excel's own defaults), the default column width and row height in twips, the `paperSize` codes that mean this page, and the other codes' sizes. It is stated data rather than a bound, so it is not classified in `enforced`; the rendering half is its only reader — a created PDF's page is the `create` section's — so one page size is stated once. |
 | `create` | The layout a created PDF lays its content out with, and the fragments its Word-only refusal is composed from. `heading_size_points` states one point size per level of `rules.heading_levels`, and the list of levels stays in `rules`, its one home; a crate-side test holds the refusal sentence to it, so neither can drift. `pdf_page_width_pt` and `pdf_page_height_pt` state the page a created PDF is laid out on, apart from the rendering canvas so a change to one cannot move the other. `word_only_features` holds the words a block, a footnote, a running header and a running footer are named by; they are not marks — the sentence they are interpolated into is — but the mark check reads them too, so a fragment spelled in code fails it. |
@@ -89,7 +89,7 @@ The `enforced` map is the reading of every bound and every `reading_order` thres
 - the **reading** enforces its own raster target, quality and scale ceiling, its page-text floor,
   its crop-box slack, the raster decode envelope it applies before decoding an embedded image, the
   page-order thresholds it reconstructs a PDF page's text order by (the `reading_order` section),
-  and every `limits` cap it applies — the ZIP entry, XML depth, Word table/style/field/link, Excel
+  and every `limits` cap it applies — the ZIP entry, XML depth, Word table/style/link, Excel
   range-probe, chart, number-format and PDF mark/field bounds. Each is read through the typed field
   (`vocabulary().limits.<entry>`), so changing the JSON changes the reading; a test holds every
   entry the crate's own halves enforce to being read by such a field access (whether the enclosing
@@ -188,6 +188,18 @@ Two spill numbers are deliberately separate because they bound different things:
 is the read caller's budget for its whole composed answer, in bytes, and `text_spill_chars` is the
 inbound caller's cap on the extracted text it inlines, in characters. Neither is the reading's.
 
+### The reading's document-text bounds, and what fixes each
+
+The reading applies these bounds to document-controlled text outside PDF: the characters a field
+mark's stated type or instruction prints, and the lines and characters one vector drawing's visible
+text prints. Each is cut rather than repeated whole.
+
+| bound | value | what fixes it |
+|---|---|---|
+| `engine.field_mark_chars_max` | 80 | The most characters a field's stated type or instruction prints inside its mark; it is document-controlled, so it is cut rather than repeated whole. |
+| `engine.vector_text_lines_max` | 1 000 | The most lines one SVG, EMF or WMF drawing's visible text prints. |
+| `engine.vector_text_chars_max` | 65 536 | The most characters one vector drawing's visible text prints across its lines. |
+
 ### The page-order thresholds, and what fixes each
 
 The thresholds that decide the order a page's text is delivered in are the `reading_order` section's;
@@ -270,7 +282,7 @@ map names — not by a literal scan. The mark scan reads:
   exactly with a mark; a one-word mark included.
 
 The mark set is the `marks` section plus the `derived_marks` sections of `rules` a reading or the
-writing half prints (`ppt_marks`, `ppt_slide_labels`, `pdf_form_words`, `pdf_field_kinds`, each
+writing half prints (`ppt_marks`, `diagram_marks`, `ppt_slide_labels`, `pdf_form_words`, `pdf_field_kinds`, each
 `docx_marks` example, each `docx_peripheral_parts` kind that names a part of its own, and each PDF
 metadata field's key), plus the fragments the `create` section states for its Word-only refusal,
 which are composed into a sentence rather than printed on their own. The marks read from `rules` are

@@ -232,6 +232,36 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         )],
     ),
     (
+        "src/reading/ooxml/xlsx_drawing.rs",
+        &[
+            (
+                "row",
+                "the `<xdr:row>` element's local name, format knowledge rather than a printed word",
+            ),
+            (
+                "text",
+                "the shape line template's placeholder name, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/reading/vector.rs",
+        &[
+            (
+                "text",
+                "the SVG `<text>` element's local name, format knowledge rather than a printed word",
+            ),
+            (
+                "title",
+                "the SVG `<title>` element's local name, format knowledge rather than a printed word",
+            ),
+            (
+                "none",
+                "the SVG `display` value that hides an element, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
         "src/formula/lexer.rs",
         &[
             (

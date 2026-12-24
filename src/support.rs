@@ -663,6 +663,12 @@ pub(crate) fn folded_lines(text: &str, fold: &str) -> Option<String> {
     Some(out)
 }
 
+/// A document's text as one line: runs of whitespace folded to a single space, with no leading or
+/// trailing space.
+pub(crate) fn flatten(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The element's local name, whatever namespace the tree spells it in.
 pub(crate) fn local_name(name: &str) -> &str {
     let name = name.rsplit('}').next().unwrap_or(name);

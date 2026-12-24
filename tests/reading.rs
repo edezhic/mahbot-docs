@@ -1658,6 +1658,154 @@ fn a_cut_diagram_part_and_its_cached_drawing_are_named_with_their_part() {
 }
 
 #[test]
+fn a_decks_layout_and_master_text_is_read_once_before_its_slides() {
+    let dir = scratch();
+    let text = reading_text_of(dir.path(), documents::LAYOUT_TEXT_PPTX);
+    assert!(text.contains("Master:\n  Master note"), "{text}");
+    assert!(
+        text.contains("Layout 1: Content:\n  [field slidenum]7"),
+        "{text}"
+    );
+    assert!(text.contains("Layout note"), "{text}");
+    assert!(text.contains("Table 1: 2 rows, 2 columns"), "{text}");
+    assert!(
+        text.contains("(diagram text)\n    Layout diagram"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Click to add title") && !text.contains("Click to add footer"),
+        "placeholder prompt text is not text: {text}"
+    );
+    assert!(
+        text.contains("Layout 2: Hidden Master:\n  (master shapes hidden)"),
+        "{text}"
+    );
+    assert!(text.contains("(slide number from the layout)"), "{text}");
+    assert!(text.contains("(field from the layout)"), "{text}");
+    assert!(
+        text.contains("Slide 2:\n  (layout 2) Hidden Master\n  (master shapes hidden)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("(drawing text)\n    Vector on slide"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_deck_whose_only_text_is_a_field_has_text() {
+    let dir = scratch();
+    let text = reading_text_of(dir.path(), documents::FIELD_ONLY_PPTX);
+    assert!(text.contains("[field slidenum]3"), "{text}");
+    assert!(!text.contains("(no text)"), "{text}");
+}
+
+#[test]
+fn a_workbook_reads_shapes_vector_drawings_and_diagrams_in_drawing_order() {
+    let dir = scratch();
+    let text = reading_text_of(dir.path(), documents::SHAPES_XLSX);
+    assert!(text.contains("Shape at B2: Anchored shape"), "{text}");
+    assert!(text.contains("Shape at C1: Group one"), "{text}");
+    assert!(text.contains("Shape at D4: Connector"), "{text}");
+    assert!(
+        text.contains("Shape (unanchored): Floating shape"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Shape at E2: Caption [field slidenum]4"),
+        "{text}"
+    );
+    assert!(
+        text.contains("(drawing text)\n    Vector in sheet"),
+        "{text}"
+    );
+    assert!(text.contains("(diagram text)\n    Sheet diagram"), "{text}");
+    assert!(
+        text.contains("Sheet \"OnlyShapes\":\n  Shape (unanchored): Only shape"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Sheet \"OnlyShapes\": (no values)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_drawings_text_is_read_in_a_word_document_where_it_sits() {
+    let dir = scratch();
+    let text = reading_text_of(dir.path(), documents::DIAGRAM_STORIES_DOCX);
+    assert!(
+        text.contains("Before diagram\n(diagram text)\n  Body diagram\nAfter diagram"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Header before\n  (diagram text)\n    Header diagram"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Footnote text\n  (diagram text)\n    Footnote diagram"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_vector_drawings_visible_text_is_read_and_its_metadata_title_is_not() {
+    let dir = scratch();
+    let text = reading_text_of(dir.path(), documents::VECTOR_DRAWING_DOCX);
+    assert!(text.contains("(drawing text)\n  SVG label"), "{text}");
+    assert!(text.contains("(drawing text)\n  EMF label"), "{text}");
+    assert!(text.contains("(drawing text)\n  WMF label"), "{text}");
+    assert!(
+        !text.contains("Metadata title") && !text.contains("Metadata description"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_vector_drawing_that_fails_and_an_unreadable_drawing_are_named_and_counted() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::FAILED_VECTOR_DOCX);
+    let Reading::Text { notes, unshown, .. } =
+        read(&path, documents::FAILED_VECTOR_DOCX.name, dir.path())
+    else {
+        panic!("the document is still read");
+    };
+    assert!(
+        notes.iter().any(|line| line.contains("word/media/bad.emf")),
+        "{notes:?}"
+    );
+    assert_eq!(unshown, ["1 embedded drawing(s) not shown"]);
+
+    let path = document_in(dir.path(), documents::BROKEN_DRAWING_XLSX);
+    let Reading::Text { notes, unshown, .. } =
+        read(&path, documents::BROKEN_DRAWING_XLSX.name, dir.path())
+    else {
+        panic!("the workbook is still read");
+    };
+    assert!(
+        notes
+            .iter()
+            .any(|line| line.contains("xl/drawings/drawing1.xml")),
+        "{notes:?}"
+    );
+    assert_eq!(unshown, ["1 embedded drawing(s) not shown"]);
+}
+
+#[test]
+fn hidden_text_comes_from_every_source_with_the_style_toggle_and_one_region() {
+    let dir = scratch();
+    let text = reading_text_of(dir.path(), documents::HIDDEN_STYLES_DOCX);
+    assert_eq!(
+        text,
+        "[hidden]Default hidden[/hidden]\n\
+         Style visible\n\
+         [hidden]Paragraph hidden[/hidden]\n\
+         [hidden]Character hidden[/hidden]\n\
+         before [hidden]one two[/hidden] after"
+    );
+}
+
+#[test]
 fn a_chart_relationship_list_that_cannot_be_read_is_named_by_the_census() {
     let dir = scratch();
     let document = documents::DOCX_CHART_RELS_MALFORMED;

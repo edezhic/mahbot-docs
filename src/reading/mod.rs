@@ -36,6 +36,7 @@ pub(crate) mod ooxml;
 pub(crate) mod output;
 pub(crate) mod page_order;
 pub(crate) mod page_tree;
+pub(crate) mod vector;
 
 use crate::font::set::Faces;
 use crate::reading::output::note;

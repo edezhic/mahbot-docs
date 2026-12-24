@@ -22637,6 +22637,900 @@ pub fn pptx_objects_named_record() -> Vec<u8> {
     )
 }
 
+// ── reading corpus: layout text, fields, shapes, diagrams, vector drawings and hidden text ────
+
+/// An SVG drawing whose visible text is `text`, beside a metadata title and description that are
+/// not visible text.
+#[must_use]
+pub fn svg_with_text(text: &str) -> Vec<u8> {
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><title>Metadata title</title><desc>Metadata description</desc><text x="1" y="10">{text}</text></svg>"#
+    )
+    .into_bytes()
+}
+
+/// An EMF whose one text record draws `text`, after a standard EMF header.
+#[must_use]
+pub fn emf_with_text(text: &str) -> Vec<u8> {
+    let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut record = Vec::new();
+    let size = 76 + wide.len();
+    record.extend_from_slice(&84_u32.to_le_bytes());
+    record.extend_from_slice(&(size as u32).to_le_bytes());
+    record.extend_from_slice(&[0_u8; 16]);
+    record.extend_from_slice(&1_u32.to_le_bytes());
+    record.extend_from_slice(&0_f32.to_le_bytes());
+    record.extend_from_slice(&0_f32.to_le_bytes());
+    record.extend_from_slice(&0_i32.to_le_bytes());
+    record.extend_from_slice(&0_i32.to_le_bytes());
+    record.extend_from_slice(&(text.chars().count() as u32).to_le_bytes());
+    record.extend_from_slice(&76_u32.to_le_bytes());
+    record.extend_from_slice(&0_u32.to_le_bytes());
+    record.extend_from_slice(&[0_u8; 16]);
+    record.extend_from_slice(&0_u32.to_le_bytes());
+    record.extend_from_slice(&wide);
+    assert_eq!(record.len(), size);
+    let mut emf = emf_header(88 + 12 + record.len() + 20);
+    emf.extend_from_slice(&17_u32.to_le_bytes());
+    emf.extend_from_slice(&12_u32.to_le_bytes());
+    emf.extend_from_slice(&1_u32.to_le_bytes());
+    emf.extend_from_slice(&record);
+    emf.extend_from_slice(&14_u32.to_le_bytes());
+    emf.extend_from_slice(&20_u32.to_le_bytes());
+    emf.extend_from_slice(&[0_u8; 12]);
+    emf
+}
+
+/// A standard 88-byte EMF header whose file size is `total`.
+fn emf_header(total: usize) -> Vec<u8> {
+    let mut emf = Vec::new();
+    emf.extend_from_slice(&1_u32.to_le_bytes());
+    emf.extend_from_slice(&88_u32.to_le_bytes());
+    for value in [0_i32, 0, 4, 2] {
+        emf.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [0_i32, 0, 106, 53] {
+        emf.extend_from_slice(&value.to_le_bytes());
+    }
+    emf.extend_from_slice(&0x464D_4520_u32.to_le_bytes());
+    emf.extend_from_slice(&0x0001_0000_u32.to_le_bytes());
+    emf.extend_from_slice(&(total as u32).to_le_bytes());
+    emf.extend_from_slice(&4_u32.to_le_bytes());
+    emf.extend_from_slice(&1_u16.to_le_bytes());
+    emf.extend_from_slice(&0_u16.to_le_bytes());
+    emf.extend_from_slice(&0_u32.to_le_bytes());
+    emf.extend_from_slice(&0_u32.to_le_bytes());
+    emf.extend_from_slice(&0_u32.to_le_bytes());
+    emf.extend_from_slice(&1024_i32.to_le_bytes());
+    emf.extend_from_slice(&768_i32.to_le_bytes());
+    emf.extend_from_slice(&270_i32.to_le_bytes());
+    emf.extend_from_slice(&203_i32.to_le_bytes());
+    assert_eq!(emf.len(), 88);
+    emf
+}
+
+/// An EMF whose header is present but whose bytes stop before the header ends: decoding fails.
+#[must_use]
+pub fn emf_truncated() -> Vec<u8> {
+    let mut emf = vec![0_u8; 44];
+    emf[0..4].copy_from_slice(&1_u32.to_le_bytes());
+    emf[4..8].copy_from_slice(&88_u32.to_le_bytes());
+    emf[40..44].copy_from_slice(b" EMF");
+    emf
+}
+
+/// A placeable WMF whose one record draws `text`.
+#[must_use]
+pub fn wmf_with_text(text: &str) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&(text.len() as u16).to_le_bytes());
+    payload.extend_from_slice(text.as_bytes());
+    payload.extend_from_slice(&0_i16.to_le_bytes());
+    payload.extend_from_slice(&0_i16.to_le_bytes());
+    if payload.len() % 2 == 1 {
+        payload.push(0);
+    }
+    let mut record = Vec::new();
+    let size = 6 + payload.len();
+    record.extend_from_slice(&((size / 2) as u32).to_le_bytes());
+    record.extend_from_slice(&0x0521_u16.to_le_bytes());
+    record.extend_from_slice(&payload);
+    wmf_file(&record)
+}
+
+/// A Word drawing paragraph around one picture reference.
+fn docx_picture_drawing(rel_id: &str, blip_extra: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="38100" cy="19050"/>"#,
+            r#"<wp:docPr id="1" name="Picture"/><a:graphic><a:graphicData "#,
+            r#"uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>"#,
+            r#"<pic:nvPicPr><pic:cNvPr id="1" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill><a:blip r:embed="{rel_id}">{blip_extra}</a:blip>"#,
+            r#"<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>"#,
+            r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="38100" cy="19050"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        ),
+        rel_id = rel_id,
+        blip_extra = blip_extra,
+    )
+}
+
+/// A Word drawing paragraph around one SmartArt diagram reference.
+fn docx_diagram_drawing(rel_id: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="2000000"/>"#,
+            r#"<wp:docPr id="2" name="Diagram"/><a:graphic><a:graphicData "#,
+            r#"uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">"#,
+            r#"<dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" "#,
+            r#"r:dm="{rel_id}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        ),
+        rel_id = rel_id,
+    )
+}
+
+/// A diagram data part holding one node per `lines` entry.
+fn diagram_data(lines: &[&str]) -> Vec<u8> {
+    let mut points = String::new();
+    for line in lines {
+        points.push_str(&format!(
+            r#"<dgm:pt type="node"><dgm:t><a:p><a:r><a:t>{}</a:t></a:r></a:p></dgm:t></dgm:pt>"#,
+            escape(line)
+        ));
+    }
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst>{points}</dgm:ptLst></dgm:dataModel>"#
+    )
+    .into_bytes()
+}
+
+const DIAGRAM_DATA_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml";
+
+/// A Word document whose diagram text is read in the body, a header and a footnote, with the body
+/// diagram written in both copies of an `mc:AlternateContent`.
+#[must_use]
+pub fn docx_diagram_stories() -> Vec<u8> {
+    let namespaces = format!(
+        "{DOCX_NAMESPACES} xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\""
+    );
+    let body = format!(
+        concat!(
+            r#"<w:p><w:r><w:t>Before diagram</w:t></w:r></w:p>"#,
+            r#"<mc:AlternateContent><mc:Choice Requires="wps">"#,
+            "{body_diagram}",
+            r#"</mc:Choice><mc:Fallback>"#,
+            "{body_diagram}",
+            r#"</mc:Fallback></mc:AlternateContent>"#,
+            r#"<w:p><w:r><w:t>After diagram</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+        ),
+        body_diagram = docx_diagram_drawing("rIdBodyDiagram"),
+    );
+    let header = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+        r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
+        r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram">"#,
+        r#"<w:p><w:r><w:t>Header before</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="2000000"/>"#,
+        r#"<wp:docPr id="3" name="Header diagram"/><a:graphic><a:graphicData "#,
+        r#"uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">"#,
+        r#"<dgm:relIds r:dm="rIdHeaderDiagram"/></a:graphicData></a:graphic>"#,
+        r#"</wp:inline></w:drawing></w:r></w:p></w:hdr>"#,
+    );
+    let footnotes = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+        r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
+        r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram">"#,
+        r#"<w:footnote w:id="1"><w:p><w:r><w:t>Footnote text</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="2000000"/>"#,
+        r#"<wp:docPr id="4" name="Footnote diagram"/><a:graphic><a:graphicData "#,
+        r#"uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">"#,
+        r#"<dgm:relIds r:dm="rIdFootnoteDiagram"/></a:graphicData></a:graphic>"#,
+        r#"</wp:inline></w:drawing></w:r></w:p></w:footnote></w:footnotes>"#,
+    );
+    let rels = docx_rels(&[
+        ("rIdHeader", "header", "header1.xml"),
+        ("rIdFootnotes", "footnotes", "footnotes.xml"),
+        ("rIdBodyDiagram", "diagramData", "diagrams/data1.xml"),
+    ]);
+    let header_rels = docx_rels(&[("rIdHeaderDiagram", "diagramData", "diagrams/data2.xml")]);
+    let footnotes_rels = docx_rels(&[("rIdFootnoteDiagram", "diagramData", "diagrams/data3.xml")]);
+    let content_types = docx_content_types(
+        &[],
+        &[
+            ("/word/header1.xml", DOCX_HEADER_TYPE),
+            ("/word/footnotes.xml", DOCX_FOOTNOTES_TYPE),
+            ("/word/diagrams/data1.xml", DIAGRAM_DATA_TYPE),
+            ("/word/diagrams/data2.xml", DIAGRAM_DATA_TYPE),
+            ("/word/diagrams/data3.xml", DIAGRAM_DATA_TYPE),
+        ],
+    );
+    docx_package_around(
+        &body,
+        &namespaces,
+        &rels,
+        &content_types,
+        &[
+            ("word/header1.xml", header.as_bytes()),
+            ("word/_rels/header1.xml.rels", header_rels.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+            ("word/_rels/footnotes.xml.rels", footnotes_rels.as_bytes()),
+            ("word/diagrams/data1.xml", &diagram_data(&["Body diagram"])),
+            (
+                "word/diagrams/data2.xml",
+                &diagram_data(&["Header diagram"]),
+            ),
+            (
+                "word/diagrams/data3.xml",
+                &diagram_data(&["Footnote diagram"]),
+            ),
+        ],
+    )
+}
+
+/// A Word document whose anchored SVG, EMF and WMF drawings carry visible text, with the SVG
+/// naming its metadata title and description beside its visible text.
+#[must_use]
+pub fn docx_vector_drawing() -> Vec<u8> {
+    let namespaces = format!(
+        "{DOCX_NAMESPACES} xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\""
+    );
+    let svg_extra = r#"<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip r:embed="rIdSvg"/></a:ext></a:extLst>"#;
+    let body = format!(
+        "{}{}{}{}",
+        docx_picture_drawing("rIdSvg", svg_extra),
+        docx_picture_drawing("rIdEmf", ""),
+        docx_picture_drawing("rIdWmf", ""),
+        DOCX_FIXTURE_SECTION,
+    );
+    let rels = docx_rels(&[
+        ("rIdSvg", "image", "media/vector.svg"),
+        ("rIdEmf", "image", "media/vector.emf"),
+        ("rIdWmf", "image", "media/vector.wmf"),
+    ]);
+    let content_types = docx_content_types(
+        &[
+            ("svg", "image/svg+xml"),
+            ("emf", "image/x-emf"),
+            ("wmf", "image/x-wmf"),
+        ],
+        &[],
+    );
+    docx_package_around(
+        &body,
+        &namespaces,
+        &rels,
+        &content_types,
+        &[
+            ("word/media/vector.svg", &svg_with_text("SVG label")),
+            ("word/media/vector.emf", &emf_with_text("EMF label")),
+            ("word/media/vector.wmf", &wmf_with_text("WMF label")),
+        ],
+    )
+}
+
+/// A Word document with an anchored vector drawing whose bytes do not decode.
+#[must_use]
+pub fn docx_failed_vector() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        docx_picture_drawing("rIdBad", ""),
+        DOCX_FIXTURE_SECTION,
+    );
+    let rels = docx_rels(&[("rIdBad", "image", "media/bad.emf")]);
+    let content_types = docx_content_types(&[("emf", "image/x-emf")], &[]);
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &rels,
+        &content_types,
+        &[("word/media/bad.emf", &emf_truncated())],
+    )
+}
+
+/// A Word document whose hidden text comes from a run, a paragraph style, a character style and the
+/// document defaults, with the style toggle and adjacent hidden runs.
+#[must_use]
+pub fn docx_hidden_styles() -> Vec<u8> {
+    let body = format!(
+        concat!(
+            r#"<w:p><w:r><w:t>Default hidden</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="VisiblePara"/></w:pPr><w:r><w:t>Style visible</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="HiddenPara"/></w:pPr><w:r><w:t>Paragraph hidden</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="VisiblePara"/></w:pPr><w:r><w:rPr><w:rStyle w:val="HiddenChar"/></w:rPr><w:t>Character hidden</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="VisiblePara"/></w:pPr><w:r><w:t xml:space="preserve">before </w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>one</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve"> two</w:t></w:r><w:r><w:t xml:space="preserve"> after</w:t></w:r></w:p>"#,
+            "{}",
+        ),
+        DOCX_FIXTURE_SECTION,
+    );
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="VisiblePara"><w:basedOn w:val="Normal"/><w:rPr><w:vanish w:val="0"/></w:rPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="HiddenPara"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+        r#"<w:style w:type="character" w:styleId="HiddenChar"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+        r#"</w:styles>"#,
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId1", "styles", "styles.xml")]),
+        &docx_content_types(&[], &[("/word/styles.xml", DOCX_STYLES_TYPE)]),
+        &[("word/styles.xml", styles.as_bytes())],
+    )
+}
+
+/// A deck whose master and layouts carry text, a table, a diagram and fields, whose layouts and
+/// slides hide the master's shapes, and whose slides inherit a slide number and a date field.
+fn pptx_custom_deck(
+    master: &str,
+    layouts: &[&str],
+    slides: &[(&str, usize, &str)],
+    extra_parts: &[(&str, &[u8])],
+    extra_content: &str,
+    master_extra_rels: &str,
+    layout_extra_rels: &str,
+) -> Vec<u8> {
+    let mut presentation = format!("{DECLARATION}<p:presentation {PPTX_NAMESPACES}>");
+    presentation.push_str(
+        r#"<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdMaster"/></p:sldMasterIdLst><p:sldIdLst>"#,
+    );
+    for index in 0..slides.len() {
+        presentation.push_str(&format!(
+            r#"<p:sldId id="{}" r:id="rId{}"/>"#,
+            256 + index,
+            index + 1
+        ));
+    }
+    presentation.push_str(r#"</p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>"#);
+    let mut presentation_rels = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+    presentation_rels.push_str(&pptx_rel(
+        "rIdMaster",
+        "slideMaster",
+        "slideMasters/slideMaster1.xml",
+    ));
+    for index in 0..slides.len() {
+        presentation_rels.push_str(&pptx_rel(
+            &format!("rId{}", index + 1),
+            "slide",
+            &format!("slides/slide{}.xml", index + 1),
+        ));
+    }
+    presentation_rels.push_str("</Relationships>");
+    let mut content_types = String::from(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+        r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+        r#"<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>"#,
+        r#"<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>"#,
+        r#"<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#,
+    ));
+    for index in 1..=layouts.len() {
+        content_types.push_str(&format!(
+            r#"<Override PartName="/ppt/slideLayouts/slideLayout{index}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>"#
+        ));
+    }
+    for index in 1..=slides.len() {
+        content_types.push_str(&format!(
+            r#"<Override PartName="/ppt/slides/slide{index}.xml" ContentType="{PPTX_SLIDE_TYPE}"/>"#
+        ));
+    }
+    content_types.push_str(extra_content);
+    content_types.push_str("</Types>");
+    let mut master_rels = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+    for index in 1..=layouts.len() {
+        master_rels.push_str(&pptx_rel(
+            &format!("rId{index}"),
+            "slideLayout",
+            &format!("../slideLayouts/slideLayout{index}.xml"),
+        ));
+    }
+    master_rels.push_str(&pptx_rel("rIdTheme", "theme", "../theme/theme1.xml"));
+    master_rels.push_str(master_extra_rels);
+    master_rels.push_str("</Relationships>");
+    let layout_rels = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}{layout_extra_rels}</Relationships>"#,
+        pptx_rel(
+            "rIdMaster",
+            "slideMaster",
+            "../slideMasters/slideMaster1.xml"
+        ),
+    );
+    let mut parts: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".to_owned(), content_types.into_bytes()),
+        (
+            "_rels/.rels".to_owned(),
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>"#.to_vec(),
+        ),
+        ("ppt/presentation.xml".to_owned(), presentation.into_bytes()),
+        (
+            "ppt/_rels/presentation.xml.rels".to_owned(),
+            presentation_rels.into_bytes(),
+        ),
+        (
+            "ppt/slideMasters/slideMaster1.xml".to_owned(),
+            master.as_bytes().to_vec(),
+        ),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels".to_owned(),
+            master_rels.into_bytes(),
+        ),
+        (
+            "ppt/theme/theme1.xml".to_owned(),
+            PPTX_LAYOUT_DECK_THEME.as_bytes().to_vec(),
+        ),
+    ];
+    for (index, layout) in layouts.iter().enumerate() {
+        parts.push((
+            format!("ppt/slideLayouts/slideLayout{}.xml", index + 1),
+            layout.as_bytes().to_vec(),
+        ));
+        parts.push((
+            format!("ppt/slideLayouts/_rels/slideLayout{}.xml.rels", index + 1),
+            layout_rels.as_bytes().to_vec(),
+        ));
+    }
+    for (index, (slide, layout, extra_rels)) in slides.iter().enumerate() {
+        parts.push((
+            format!("ppt/slides/slide{}.xml", index + 1),
+            slide.as_bytes().to_vec(),
+        ));
+        let rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}{extra_rels}</Relationships>"#,
+            pptx_rel(
+                "rIdLayout",
+                "slideLayout",
+                &format!("../slideLayouts/slideLayout{layout}.xml"),
+            ),
+        );
+        parts.push((
+            format!("ppt/slides/_rels/slide{}.xml.rels", index + 1),
+            rels.into_bytes(),
+        ));
+    }
+    for (name, bytes) in extra_parts {
+        parts.push(((*name).to_owned(), bytes.to_vec()));
+    }
+    let entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    package(&entries)
+}
+
+/// A deck whose master and layouts carry text, a table, a diagram and fields, and whose slides
+/// inherit a slide number and a date field.
+#[must_use]
+pub fn pptx_layout_text_deck() -> Vec<u8> {
+    let master = format!(
+        concat!(
+            "{DECLARATION}<p:sldMaster {PPTX_NAMESPACES} xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\">",
+            "<p:cSld><p:spTree>{PPTX_EMPTY_TREE}{master_note}</p:spTree></p:cSld>",
+            "<p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" ",
+            "accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" ",
+            "hlink=\"hlink\" folHlink=\"folHlink\"/>",
+            "<p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/>",
+            "<p:sldLayoutId id=\"2147483650\" r:id=\"rId2\"/>",
+            "<p:sldLayoutId id=\"2147483651\" r:id=\"rId3\"/></p:sldLayoutIdLst>",
+            "<p:hf sldNum=\"1\" hdr=\"0\" ftr=\"1\" dt=\"1\"/>",
+            "<p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:titleStyle>",
+            "<p:bodyStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:bodyStyle>",
+            "<p:otherStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>",
+        ),
+        master_note = pptx_text_shape(30, "Master Note", "", "Master note"),
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let field_shape = |id: u32, kind: &str, cached: &str| {
+        format!(
+            concat!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Field"/>"#,
+                r#"<p:cNvSpPr/><p:nvPr><p:ph type="{ph}"/></p:nvPr></p:nvSpPr>"#,
+                r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>"#,
+                r#"<a:p><a:fld id="{id}" type="{kind}"><a:rPr lang="en-US"/>"#,
+                r#"<a:t>{cached}</a:t></a:fld></a:p></p:txBody></p:sp>"#,
+            ),
+            id = id,
+            ph = if kind == "datetime" { "dt" } else { "sldNum" },
+            kind = kind,
+            cached = cached,
+        )
+    };
+    let layout1 = format!(
+        concat!(
+            "{DECLARATION}<p:sldLayout {PPTX_NAMESPACES} xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\" ",
+            "type=\"obj\" preserve=\"1\"><p:cSld name=\"Content\"><p:spTree>{PPTX_EMPTY_TREE}",
+            "{title}{footer}{number}{note}{table}{diagram}",
+            "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
+        ),
+        title = pptx_text_shape(2, "Title", r#"<p:ph type="title"/>"#, "Click to add title"),
+        footer = pptx_text_shape(3, "Footer", r#"<p:ph type="ftr"/>"#, "Click to add footer"),
+        number = field_shape(4, "slidenum", "7"),
+        note = pptx_text_shape(5, "Layout Note", "", "Layout note"),
+        table = pptx_table(6, "Layout table", [["A1", "B1"], ["A2", "B2"]]),
+        diagram = pptx_diagram_frame("rIdDiagram"),
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let layout2 = format!(
+        concat!(
+            "{DECLARATION}<p:sldLayout {PPTX_NAMESPACES} showMasterSp=\"0\" ",
+            "type=\"titleOnly\" preserve=\"1\"><p:cSld name=\"Hidden Master\"><p:spTree>{PPTX_EMPTY_TREE}",
+            "{note}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
+        ),
+        note = pptx_text_shape(7, "Hidden Note", "", "Hidden layout text"),
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let layout3 = format!(
+        concat!(
+            "{DECLARATION}<p:sldLayout {PPTX_NAMESPACES} type=\"titleOnly\" preserve=\"1\">",
+            "<p:cSld name=\"Date Field\"><p:spTree>{PPTX_EMPTY_TREE}{date}",
+            "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
+        ),
+        date = field_shape(8, "datetime", "2026-01-01"),
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let slide1 = pptx_slide("");
+    let picture = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="20" name="Vector"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rIdVector"><a:extLst><a:ext "#,
+        r#"uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">"#,
+        r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" "#,
+        r#"r:embed="rIdVector"/></a:ext></a:extLst></a:blip>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr/></p:pic>"#,
+    );
+    let slide2 = format!(
+        "{DECLARATION}<p:sld {PPTX_NAMESPACES} showMasterSp=\"0\"><p:cSld><p:spTree>{PPTX_EMPTY_TREE}{}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>",
+        pptx_text_shape(
+            21,
+            "Text",
+            r#"<p:ph type="body" idx="1"/>"#,
+            "Slide hides master"
+        ),
+        picture,
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let slide3 = pptx_slide("");
+    let layout_extra = pptx_rel("rIdDiagram", "diagramData", "../diagrams/data1.xml");
+    let slide2_extra = pptx_rel("rIdVector", "image", "../media/vector.svg");
+    pptx_custom_deck(
+        &master,
+        &[&layout1, &layout2, &layout3],
+        &[
+            (&slide1, 1, ""),
+            (&slide2, 2, &slide2_extra),
+            (&slide3, 3, ""),
+        ],
+        &[
+            ("ppt/diagrams/data1.xml", &diagram_data(&["Layout diagram"])),
+            ("ppt/media/vector.svg", &svg_with_text("Vector on slide")),
+        ],
+        &format!(
+            r#"<Override PartName="/ppt/diagrams/data1.xml" ContentType="{DIAGRAM_DATA_TYPE}"/><Override PartName="/ppt/media/vector.svg" ContentType="image/svg+xml"/>"#
+        ),
+        "",
+        &layout_extra,
+    )
+}
+
+/// A deck whose layout line carries two field marks with visible text between them.
+#[must_use]
+pub fn pptx_layout_two_fields() -> Vec<u8> {
+    let master = format!(
+        concat!(
+            "{DECLARATION}<p:sldMaster {PPTX_NAMESPACES}><p:cSld><p:spTree>{PPTX_EMPTY_TREE}",
+            "</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" ",
+            "accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" ",
+            "accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/>",
+            "<p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst>",
+            "<p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:titleStyle>",
+            "<p:bodyStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:bodyStyle>",
+            "<p:otherStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>",
+        ),
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let shape = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Fields"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+        r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>"#,
+        r#"<a:p><a:fld id="1" type="slidenum"><a:rPr lang="en-US"/><a:t>7</a:t></a:fld>"#,
+        r#"<a:r><a:rPr lang="en-US"/><a:t>Between the fields</a:t></a:r>"#,
+        r#"<a:fld id="2" type="datetime"><a:rPr lang="en-US"/><a:t>2026-01-01</a:t></a:fld></a:p>"#,
+        r#"</p:txBody></p:sp>"#,
+    );
+    let layout = format!(
+        concat!(
+            "{DECLARATION}<p:sldLayout {PPTX_NAMESPACES} type=\"titleOnly\" preserve=\"1\">",
+            "<p:cSld name=\"Fields\"><p:spTree>{PPTX_EMPTY_TREE}{shape}",
+            "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
+        ),
+        shape = shape,
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let slide = pptx_slide("");
+    pptx_custom_deck(&master, &[&layout], &[(&slide, 1, "")], &[], "", "", "")
+}
+
+/// A deck whose layout holds a table stating one column past the reader's bound.
+#[must_use]
+pub fn pptx_layout_wide_table() -> Vec<u8> {
+    let columns = crate::vocabulary::vocabulary()
+        .engine
+        .pptx_table_columns_max
+        + 1;
+    let cells =
+        r#"<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>X</a:t></a:r></a:p></a:txBody></a:tc>"#
+            .repeat(columns);
+    let rows = format!(r#"<a:tr h="370840">{cells}</a:tr>"#);
+    let table = pptx_table_frame(2, "Wide", columns, &rows);
+    let master = format!(
+        concat!(
+            "{DECLARATION}<p:sldMaster {PPTX_NAMESPACES}><p:cSld><p:spTree>{PPTX_EMPTY_TREE}",
+            "</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" ",
+            "accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" ",
+            "accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/>",
+            "<p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst>",
+            "<p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:titleStyle>",
+            "<p:bodyStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:bodyStyle>",
+            "<p:otherStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>",
+        ),
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let layout = format!(
+        concat!(
+            "{DECLARATION}<p:sldLayout {PPTX_NAMESPACES} type=\"titleOnly\" preserve=\"1\">",
+            "<p:cSld name=\"Wide Table\"><p:spTree>{PPTX_EMPTY_TREE}{table}",
+            "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
+        ),
+        table = table,
+        DECLARATION = DECLARATION,
+        PPTX_NAMESPACES = PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE = PPTX_EMPTY_TREE,
+    );
+    let slide = pptx_slide("");
+    pptx_custom_deck(&master, &[&layout], &[(&slide, 1, "")], &[], "", "", "")
+}
+
+/// A deck whose only slide text is a slide-number field.
+#[must_use]
+pub fn pptx_field_only() -> Vec<u8> {
+    let slide = pptx_slide(concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Number"/>"#,
+        r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>"#,
+        r#"<a:p><a:fld id="1" type="slidenum"><a:rPr lang="en-US"/><a:t>3</a:t></a:fld></a:p>"#,
+        r#"</p:txBody></p:sp>"#,
+    ));
+    let deck = PptxSlide::new(slide);
+    pptx_deck(&[deck], "", "", &[])
+}
+
+/// A workbook whose sheets carry anchored, grouped, connecting, floating and field-carrying shapes,
+/// a vector drawing and a diagram, and one sheet holding only shapes.
+#[must_use]
+pub fn xlsx_shapes() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Shapes" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="OnlyShapes" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/drawings/drawing2.xml", XLSX_DRAWING_TYPE),
+        ("/xl/diagrams/data1.xml", DIAGRAM_DATA_TYPE),
+        ("/xl/media/vector.svg", "image/svg+xml"),
+    ]);
+    let sheet = |cell: &str| {
+        format!(
+            concat!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+                r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+                r#"<sheetData>{cell}</sheetData><drawing r:id="rId1"/></worksheet>"#,
+            ),
+            cell = cell,
+        )
+    };
+    let sheet1 = sheet(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#);
+    let sheet2 = sheet("");
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let sheet2_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing2.xml")]);
+    let shape = |id: u32, text: &str| {
+        format!(
+            concat!(
+                r#"<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="{id}" name="Shape {id}"/>"#,
+                r#"<xdr:cNvSpPr/><xdr:nvPr/></xdr:nvSpPr><xdr:spPr/>"#,
+                r#"<xdr:txBody><a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></xdr:txBody></xdr:sp>"#,
+            ),
+            id = id,
+            text = escape(text),
+        )
+    };
+    let field_shape = concat!(
+        r#"<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="9" name="Field Shape"/>"#,
+        r#"<xdr:cNvSpPr/><xdr:nvPr/></xdr:nvSpPr><xdr:spPr/>"#,
+        r#"<xdr:txBody><a:bodyPr/><a:p><a:r><a:t xml:space="preserve">Caption </a:t></a:r>"#,
+        r#"<a:fld id="1" type="slidenum"><a:rPr lang="en-US"/><a:t>4</a:t></a:fld></a:p></xdr:txBody></xdr:sp>"#,
+    );
+    let picture = concat!(
+        r#"<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="10" name="Vector"/>"#,
+        r#"<xdr:cNvPicPr/><xdr:nvPr/></xdr:nvPicPr><xdr:blipFill>"#,
+        r#"<a:blip r:embed="rIdSvg"><a:extLst><a:ext "#,
+        r#"uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">"#,
+        r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" "#,
+        r#"r:embed="rIdSvg"/></a:ext></a:extLst></a:blip>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr/></xdr:pic>"#,
+    );
+    let diagram_frame = concat!(
+        r#"<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="11" name="Diagram"/>"#,
+        r#"<xdr:cNvGraphicFramePr/><xdr:nvPr/></xdr:nvGraphicFramePr><xdr:xfrm>"#,
+        r#"<a:off x="0" y="0"/><a:ext cx="100" cy="100"/></xdr:xfrm><a:graphic>"#,
+        r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">"#,
+        r#"<dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" "#,
+        r#"r:dm="rIdDiagram"/></a:graphicData></a:graphic></xdr:graphicFrame>"#,
+    );
+    let drawing1 = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+            r#"<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to>"#,
+            r#"<xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>3</xdr:row>"#,
+            r#"<xdr:rowOff>0</xdr:rowOff></xdr:to>{anchored}<xdr:clientData/></xdr:twoCellAnchor>"#,
+            r#"<xdr:oneCellAnchor><xdr:from><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="100" cy="100"/>"#,
+            r#"<xdr:grpSp>{group_a}{group_b}</xdr:grpSp><xdr:clientData/></xdr:oneCellAnchor>"#,
+            r#"<xdr:twoCellAnchor><xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to>"#,
+            r#"<xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row>"#,
+            r#"<xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:cxnSp><xdr:nvCxnSpPr>"#,
+            r#"<xdr:cNvPr id="5" name="Connector"/><xdr:cNvCxnSpPr/><xdr:nvPr/></xdr:nvCxnSpPr>"#,
+            r#"<xdr:spPr/><xdr:txBody><a:bodyPr/><a:p><a:r><a:t>Connector</a:t></a:r></a:p>"#,
+            r#"</xdr:txBody></xdr:cxnSp><xdr:clientData/></xdr:twoCellAnchor>"#,
+            r#"<xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="100" cy="100"/>{floating}"#,
+            r#"<xdr:clientData/></xdr:absoluteAnchor>"#,
+            r#"<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to>"#,
+            r#"<xdr:col>5</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row>"#,
+            r#"<xdr:rowOff>0</xdr:rowOff></xdr:to>{field}<xdr:clientData/></xdr:twoCellAnchor>"#,
+            r#"<xdr:twoCellAnchor><xdr:from><xdr:col>5</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to>"#,
+            r#"<xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row>"#,
+            r#"<xdr:rowOff>0</xdr:rowOff></xdr:to>{picture}<xdr:clientData/></xdr:twoCellAnchor>"#,
+            r#"<xdr:twoCellAnchor><xdr:from><xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to>"#,
+            r#"<xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row>"#,
+            r#"<xdr:rowOff>0</xdr:rowOff></xdr:to>{diagram}<xdr:clientData/></xdr:twoCellAnchor>"#,
+            r#"</xdr:wsDr>"#,
+        ),
+        anchored = shape(2, "Anchored shape"),
+        group_a = shape(3, "Group one"),
+        group_b = shape(4, "Group two"),
+        floating = shape(6, "Floating shape"),
+        field = field_shape,
+        picture = picture,
+        diagram = diagram_frame,
+    );
+    let drawing1_rels = xlsx_rels(&[
+        ("rIdSvg", "image", "../media/vector.svg"),
+        ("rIdDiagram", "diagramData", "../diagrams/data1.xml"),
+    ]);
+    let drawing2 = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+            r#"<xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="100" cy="100"/>{only}"#,
+            r#"<xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#,
+        ),
+        only = shape(7, "Only shape"),
+    );
+    let drawing2_rels = xlsx_rels(&[]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet1.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/worksheets/sheet2.xml", sheet2.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                sheet2_rels.as_bytes(),
+            ),
+            ("xl/drawings/drawing1.xml", drawing1.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing1_rels.as_bytes(),
+            ),
+            ("xl/drawings/drawing2.xml", drawing2.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing2.xml.rels",
+                drawing2_rels.as_bytes(),
+            ),
+            ("xl/diagrams/data1.xml", &diagram_data(&["Sheet diagram"])),
+            ("xl/media/vector.svg", &svg_with_text("Vector in sheet")),
+        ],
+    )
+}
+
+/// A workbook whose sheet's drawing part is present but not readable XML.
+#[must_use]
+pub fn xlsx_broken_drawing() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+    ]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#,
+        r#"<drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/drawings/drawing1.xml", b"not xml at all"),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::deflate_fixed;

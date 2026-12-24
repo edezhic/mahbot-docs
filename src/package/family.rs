@@ -31,6 +31,7 @@ pub(crate) const DOCX_FOOTNOTES_RELS_PART: &str = "word/_rels/footnotes.xml.rels
 pub(crate) const DOCX_MEDIA_PREFIX: &str = "word/media/";
 pub(crate) const DOCX_CHARTS_PREFIX: &str = "word/charts/";
 pub(crate) const DOCX_DIAGRAMS_PREFIX: &str = "word/diagrams/";
+pub(crate) const PPTX_DIAGRAMS_PREFIX: &str = "ppt/diagrams/";
 pub(crate) const DOCX_EMBEDDINGS_PREFIX: &str = "word/embeddings/";
 
 pub(crate) const XLSX_BASE: &str = "xl/";

@@ -112,9 +112,18 @@ pub struct Reference {
 ///
 /// # Errors
 ///
-/// No installation is found, or it answers with no version.
+/// No installation is found, or it does not answer, fails, or answers with no version.
 pub fn find() -> Result<Reference, String> {
     let launcher = locate()?;
+    find_at(launcher)
+}
+
+/// Ask the launcher at `launcher` for its version and build.
+///
+/// # Errors
+///
+/// It does not answer, answers with a failure, or answers with no version.
+pub(crate) fn find_at(launcher: PathBuf) -> Result<Reference, String> {
     let installation = installation_of(&launcher);
     let mut command = Command::new(&launcher);
     command.arg("--version");
@@ -905,28 +914,6 @@ mod tests {
             !alive,
             "the grandchild {pid} outlived the run that killed its launcher"
         );
-    }
-
-    #[test]
-    fn find_answers_this_machines_installation_or_says_what_it_looked_for() {
-        let bundle = Path::new("/Applications/LibreOffice.app/Contents/MacOS/soffice");
-        match find() {
-            Ok(reference) => {
-                assert_eq!(reference.program, "LibreOffice");
-                assert!(!reference.version.is_empty());
-                assert!(reference.launcher.is_file(), "{:?}", reference.launcher);
-            }
-            Err(message) => {
-                assert!(
-                    !bundle.exists(),
-                    "the launcher is there and find() refused: {message}"
-                );
-                assert!(
-                    message.starts_with("the outside reference is not found"),
-                    "{message}"
-                );
-            }
-        }
     }
 
     #[test]

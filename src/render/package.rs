@@ -26,7 +26,7 @@ use quick_xml::events::{BytesStart, Event};
 use super::picture::Embedded;
 use crate::names::Scopes;
 use crate::picture;
-use crate::reading::ooxml::{PackageMedia, is_chart_part, is_numbered_part, package_media};
+use crate::reading::ooxml::{PackageMedia, is_chart_part, is_diagram_data_part, package_media};
 use crate::support::{Step, part_directory, rels_part_for, resolve_part, step};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
@@ -769,8 +769,8 @@ impl Folders {
                 PackageMedia::Image => Some(UnshownKind::Media),
             };
         }
-        // A diagram's numbered data parts are the diagram: one diagram, however many parts state it.
-        if is_numbered_part(name, &self.diagrams, "data") {
+        // A diagram's data parts are the diagram: one diagram, however many parts state it.
+        if is_diagram_data_part(name, &self.diagrams) {
             return Some(UnshownKind::Diagram);
         }
         if is_chart_part(name, &self.charts) {

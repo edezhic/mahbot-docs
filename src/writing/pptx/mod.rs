@@ -36,7 +36,6 @@ pub(crate) use create::captured_parts;
 pub(crate) use create::create;
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
@@ -106,50 +105,65 @@ struct SlideList {
     entries: Vec<(usize, String)>,
 }
 
-/// The diagram text a reading showed, keyed by the slide part it showed it for. It is derived from
-/// the deck as it was opened, through the reading's own derivation, so a refusal can only name text
-/// a reading really showed. The derivation opens the
-/// package again and walks every slide, so it runs the first time a refusal asks for it and not at
-/// all for an edit whose finds all land. The bytes are the editor's own, behind a shared handle.
-struct Diagrams {
+/// The text a reading delivered for a deck: its slides' diagram text and its layouts' and masters'
+/// text. Both are derived from the deck as it was opened, through the reading's own derivation, so
+/// a refusal can only name text a reading really showed. The derivation opens the package again and
+/// walks the deck, so it runs the first time a refusal asks for it and not at all for an edit whose
+/// finds all land. The bytes are the editor's own, behind a shared handle.
+struct ReadingText {
     source: Option<Arc<Vec<u8>>>,
-    shown: OnceCell<HashMap<String, Vec<String>>>,
+    text: OnceCell<crate::reading::ooxml::PptxText>,
 }
 
-impl Diagrams {
-    /// The diagram text of `editor`'s deck, not yet derived.
+impl ReadingText {
+    /// The deck text of `editor`'s presentation, not yet derived.
     fn of(editor: &Editor) -> Self {
         Self {
             source: editor.source(),
-            shown: OnceCell::new(),
+            text: OnceCell::new(),
         }
+    }
+
+    /// The deck text the reading delivered, derived on first use.
+    fn text(&self) -> &crate::reading::ooxml::PptxText {
+        self.text.get_or_init(|| {
+            self.source
+                .as_ref()
+                .map_or_else(crate::reading::ooxml::PptxText::default, |bytes| {
+                    crate::reading::ooxml::pptx_text(bytes)
+                })
+        })
     }
 
     /// The text the reading showed for `part`, or none when it showed that slide no diagram.
     fn shown(&self, part: &str) -> &[String] {
-        self.shown
-            .get_or_init(|| {
-                self.source.as_ref().map_or_else(HashMap::new, |bytes| {
-                    crate::reading::ooxml::pptx_diagram_text(bytes)
-                })
-            })
-            .get(part)
-            .map_or(&[], Vec::as_slice)
+        self.text().diagrams.get(part).map_or(&[], Vec::as_slice)
+    }
+
+    /// The layout and master text the reading delivered, including diagrams and vector drawing
+    /// text.
+    fn layout_text(&self) -> &[String] {
+        &self.text().layouts
+    }
+
+    /// Whether any layout or master text the reading delivered holds `needle`.
+    fn layout_holds(&self, needle: &str) -> bool {
+        self.layout_text().iter().any(|text| text.contains(needle))
     }
 }
 
 /// Carry out a presentation edit's sub-operations, in the order the call states them.
 pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> {
-    let diagrams = Diagrams::of(editor);
+    let reading = ReadingText::of(editor);
     for edit in edits {
         let operation = edit.get("op").and_then(Value::as_str).unwrap_or_default();
         match operation {
             "replace_text" | "remove_text" => {
-                text::edit_slide_text(editor, edit, operation == "replace_text", &diagrams)?;
+                text::edit_slide_text(editor, edit, operation == "replace_text", &reading)?;
             }
-            "format_text" => text::format_slide_text(editor, edit, &diagrams)?,
-            "add_paragraph" => text::add_slide_paragraph(editor, edit, &diagrams)?,
-            "remove_paragraph" => text::remove_slide_paragraphs(editor, edit, &diagrams)?,
+            "format_text" => text::format_slide_text(editor, edit, &reading)?,
+            "add_paragraph" => text::add_slide_paragraph(editor, edit, &reading)?,
+            "remove_paragraph" => text::remove_slide_paragraphs(editor, edit, &reading)?,
             "add_image" => draw::add_slide_image(editor, edit)?,
             "add_table" => draw::add_slide_table(editor, edit)?,
             "add_slide" => add_slide(editor, edit)?,

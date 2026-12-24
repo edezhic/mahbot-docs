@@ -25,9 +25,10 @@ use crate::names::Scopes;
 use crate::package::family::{
     PPT_BASE, PPTX_CHARTS_PREFIX as PPT_CHARTS_PREFIX,
     PPTX_COMMENT_AUTHORS_PART as PPT_COMMENT_AUTHORS_PART,
-    PPTX_EMBEDDINGS_PREFIX as PPT_EMBEDDINGS_PREFIX, PPTX_MEDIA_PREFIX as PPT_MEDIA_PREFIX,
-    PPTX_MODERN_AUTHORS_PART as PPT_MODERN_AUTHORS_PART, PRESENTATION, REL_AUTHORS,
-    REL_COMMENT_AUTHORS, REL_COMMENTS, REL_NOTES_SLIDE, REL_SLIDE_LAYOUT,
+    PPTX_DIAGRAMS_PREFIX as PPT_DIAGRAMS_PREFIX, PPTX_EMBEDDINGS_PREFIX as PPT_EMBEDDINGS_PREFIX,
+    PPTX_MEDIA_PREFIX as PPT_MEDIA_PREFIX, PPTX_MODERN_AUTHORS_PART as PPT_MODERN_AUTHORS_PART,
+    PPTX_SLIDE_LAYOUTS_PREFIX, PPTX_SLIDE_MASTERS_PREFIX, PRESENTATION, REL_AUTHORS,
+    REL_COMMENT_AUTHORS, REL_COMMENTS, REL_NOTES_SLIDE, REL_SLIDE_LAYOUT, REL_SLIDE_MASTER,
 };
 use crate::package::rels::{Declared, Relationship, related_part, targets};
 use crate::package::{Entry, Head, Package};
@@ -36,23 +37,25 @@ use crate::reading::output::{
 };
 use crate::reading::{DocOutcome, SkipReason, SkippedImages, deliver_picture, ensure_out_dir};
 use crate::support::{
-    Step, append_entity, attr, counted, mark, one_line, part_directory, part_note, rel_id,
+    Step, append_entity, attr, counted, flatten, mark, one_line, part_directory, part_note, rel_id,
     rels_part_for, resolve_part, scan_names, scan_names_in, scan_names_in_checked, step,
 };
 use crate::unshown::{Unshown, UnshownKind};
-use crate::vocabulary::{Family, ppt_marks};
+use crate::vocabulary::{Family, diagram_marks, ppt_marks};
 use quick_xml::Reader;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 mod chart;
 mod docx;
 pub(crate) use docx::{DOCX_BODY_PART, convert_docx};
 pub(crate) mod pptx_table;
 mod xlsx;
+mod xlsx_drawing;
 pub(crate) use xlsx::{SHARED_STRINGS_PART, WORKBOOK_PART, convert_xlsx, is_true};
 
 /// One slide's note, with the slide number the template carries.
@@ -81,9 +84,9 @@ pub(crate) fn family_of(path: &Path) -> Option<Family> {
 ///
 /// Comments and replies are read in both encodings a deck carries (legacy ISO 29500
 /// `ppt/comments/comment<N>.xml` and the 2018 threaded one), each author resolved
-/// through the deck's own registry. The deck's layouts are listed and named, and each
-/// slide names its own, but a layout's shapes are not read: a chart one of them draws
-/// is not described where it sits, and the report counts it.
+/// through the deck's own registry. The deck's layouts and masters are listed and their
+/// text read once before the slides; each slide names the layout it was built on and
+/// states the fields it inherits from it.
 #[must_use]
 pub(crate) fn convert_pptx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
     let Ok(mut archive) = Package::open(bytes) else {
@@ -110,8 +113,9 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         .unwrap_or(Entry::Unreadable)
         .bytes();
     let mut notes = Vec::new();
-    let presentation_rels =
-        relationships_noted(archive, &rels_part_for(PRESENTATION), &mut notes).or_default();
+    let (presentation_rels, presentation_rels_xml) =
+        relationships_noted_bytes(archive, &rels_part_for(PRESENTATION), &mut notes);
+    let presentation_rels = presentation_rels.or_default();
     let Some(parts) = resolve_slide_parts(
         archive,
         presentation.as_deref(),
@@ -124,6 +128,7 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     let layouts = crate::deck::layouts(&mut Archive::seeded(
         archive,
         presentation.as_deref(),
+        presentation_rels_xml.as_deref(),
         &mut notes,
     ));
 
@@ -132,9 +137,10 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     let charts = chart::read_charts(archive, PPT_CHARTS_PREFIX, false);
     let mut unshown = Unshown::default();
     let mut skipped = SkippedImages::default();
+    let vector = VectorTexts::load(archive, PPT_MEDIA_PREFIX);
     let images = write_media_parts(
         archive,
-        PPT_MEDIA_PREFIX,
+        &vector,
         out_dir,
         &mut skipped,
         &mut unshown,
@@ -147,11 +153,16 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         .iter()
         .map(|layout| (layout.part.as_str(), layout))
         .collect();
-    // A deck's slides share a handful of layouts, so a layout's title indices and a
-    // repeated diagram are read once for the whole presentation.
-    let mut title_indices: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut diagrams = DiagramCache::default();
-    let mut described = HashSet::new();
+    // A deck's slides share a handful of layouts, so a layout, a master and a repeated diagram are
+    // read once for the whole presentation.
+    let mut deck = DeckRead {
+        diagrams: DiagramCache::default(),
+        vector,
+        masters: HashMap::new(),
+        layouts: HashMap::new(),
+        described: HashSet::new(),
+    };
+    blocks.extend(layout_text_blocks(archive, &layouts, &mut deck, &mut notes));
     for (index, part) in parts.iter().enumerate() {
         let number = index + 1;
         // A slide the presentation declares but the package does not resolve costs its own
@@ -180,11 +191,23 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
             Rels::Named => None,
         };
         let rels = rels.as_deref();
-        // The layout is consulted for its title placeholders — its text never enters the answer.
-        let layout_titles = layout_title_indices(archive, base, rels, &mut title_indices);
+        // The layout is consulted for its title placeholders and for the fields it keeps; its text
+        // is read once in the layout block before the slides.
+        let layout_part = slide_layout_part(base, rels);
         // The slide's own layout names the deck's entry it was built on, when the deck lists it.
-        let layout =
-            slide_layout_part(base, rels).and_then(|part| by_part.get(part.as_str()).copied());
+        let layout = layout_part
+            .as_deref()
+            .and_then(|part| by_part.get(part).copied());
+        let layout_read = layout_part.as_deref().and_then(|part| {
+            read_layout_cached(
+                archive,
+                part,
+                layout.and_then(|listed| listed.master.as_deref()),
+                &mut deck,
+                &mut notes,
+            )
+        });
+        let layout_titles = layout_read.as_ref().map(|read| &read.text.titles);
         // A title placeholder names its type on the slide or leaves it to the layout; one that
         // names neither takes the schema's defaults (`obj`, idx 0).
         let is_title = |kind: Option<&str>, idx: Option<&str>| match kind {
@@ -194,7 +217,16 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
             }
             Some(_) => false,
         };
-        let content = match slide_text(&xml, is_title) {
+        let content_result = {
+            let mut media = SlideMedia {
+                vector: &mut deck.vector,
+                rels,
+                base,
+                notes: &mut notes,
+            };
+            slide_text(&xml, is_title, false, Some(&mut media))
+        };
+        let content = match content_result {
             Ok(content) => content,
             Err(reason) => {
                 // The slide is present, so a part that will not parse is named with its own name
@@ -207,16 +239,8 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
             notes.push(crate::support::too_deep_note(part));
         }
         crate::support::note_ending(&mut notes, part, content.cut, content.lost_chunk);
-        notes.extend(table_lost_notes(number, &content.lost));
-        if content.fields > 0 {
-            notes.push(crate::vocabulary::vocabulary().marks.format(
-                "note_slide_fields_left_out",
-                &[
-                    ("n", &number.to_string()),
-                    ("count", &content.fields.to_string()),
-                    ("s", crate::support::plural(content.fields)),
-                ],
-            ));
+        for line in table_lost_notes(number, &content.lost) {
+            note_once(&mut notes, line);
         }
         // The charts the slide draws are read where they sit: a chart whose content is printed
         // is not a loss. A slide whose block is not printed marks nothing, so nothing it
@@ -225,97 +249,60 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
             // The slide's own walk already named a cut in these bytes, so the scan's line is dropped.
             let (parts, _) = chart::chart_parts(&xml, rels, base, part);
             let (lines, chart_described) = chart::lines(&charts, &parts);
-            described.extend(chart_described);
+            deck.described.extend(chart_described);
             lines
         });
-        let shown = slide_diagrams(archive, base, &xml, rels, &mut diagrams, &mut notes);
-        blocks.push(slide_block(
+        let shown_pairs = slide_diagrams(archive, base, &xml, rels, &mut deck.diagrams, &mut notes);
+        deck.described.extend(described_parts(&shown_pairs));
+        let shown = shown_pairs
+            .into_iter()
+            .map(|(_, read)| read)
+            .collect::<Vec<_>>();
+        let hides_master = !shows_master_shapes(&xml, "sld");
+        let inherited = if content.title.is_empty()
+            && content.lines.is_empty()
+            && shown.is_empty()
+            && chart_lines.is_empty()
+        {
+            inherited_field_mark(layout_read.as_deref(), &content.placeholders, hides_master)
+        } else {
+            None
+        };
+        blocks.push(slide_block(&SlideBlock {
             number,
-            slide_hidden(&xml),
+            hidden: slide_hidden(&xml),
             layout,
-            &content,
-            &shown,
-            &chart_lines,
-        ));
+            content: &content,
+            diagrams: &shown,
+            charts: &chart_lines,
+            hides_master,
+            inherited: inherited.as_deref(),
+        }));
         // The comments block stands between the slide's own block and its notes.
         let comments = slide_comments(archive, base, rels, &authors);
         comments.place(number, &mut blocks, &mut notes);
-        slide_notes_block(archive, base, rels, number, &mut blocks, &mut notes);
+        slide_notes_block(
+            archive,
+            base,
+            rels,
+            number,
+            &mut deck.vector,
+            &mut blocks,
+            &mut notes,
+        );
     }
     unshown.merge(&unopened_parts(
         archive,
         PPT_CHARTS_PREFIX,
-        None, // a slide's diagrams are read: this arm prints their text
+        Some(PPT_DIAGRAMS_PREFIX),
         PPT_EMBEDDINGS_PREFIX,
         None, // a PowerPoint package has no chart sheets
-        &described,
+        &deck.described,
         &mut notes,
     ));
     notes.extend(skipped.notes());
     let text = blocks.join("\n\n").trim_end().to_string();
     DocOutcome::text(text, images, notes, unshown)
-}
-
-/// The diagram text a reading shows for each slide, keyed by the slide part the
-/// reading numbers: the text a slide's diagrams show — printed by the reader, never
-/// changed by the editor.
-///
-/// Read here rather than by a refusal pattern, so what a diagram shows is
-/// decided by the reader's rule alone (see [`slide_diagrams`]). A slide whose diagrams
-/// read as lost, one whose diagrams show no text, and one whose part cannot be read are
-/// absent from the map. Best effort: a package that is not a presentation, or whose
-/// bytes do not open, yields an empty map.
-pub(crate) fn pptx_diagram_text(bytes: &[u8]) -> HashMap<String, Vec<String>> {
-    let Ok(mut archive) = Package::open(bytes) else {
-        return HashMap::new();
-    };
-    let presentation = archive
-        .read(PRESENTATION)
-        .unwrap_or(Entry::Unreadable)
-        .bytes();
-    // This helper answers a diagram map rather than a reading, so a malformed part's note has no
-    // answer to go to: the numbered slides stand as they do for the reading.
-    let mut notes = Vec::new();
-    let presentation_rels =
-        relationships_noted(&mut archive, &rels_part_for(PRESENTATION), &mut notes).or_default();
-    let Some(parts) = resolve_slide_parts(
-        &mut archive,
-        presentation.as_deref(),
-        &presentation_rels,
-        &mut notes,
-    ) else {
-        return HashMap::new();
-    };
-    let mut cache = DiagramCache::default();
-    let mut text = HashMap::new();
-    for part in parts.into_iter().flatten() {
-        let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
-            continue;
-        };
-        let rels = read_relationships(&mut archive, &rels_part_for(&part))
-            .ok()
-            .and_then(|declared| declared.entries);
-        let shown: Vec<String> = slide_diagrams(
-            &mut archive,
-            part_directory(&part),
-            &xml,
-            rels.as_deref(),
-            &mut cache,
-            &mut notes,
-        )
-        .into_iter()
-        .filter_map(|diagram| match diagram {
-            // One entry per diagram that shows text: its points' lines joined the way a reading
-            // prints them.
-            DiagramRead::Text { lines, .. } if !lines.is_empty() => Some(lines.join("\n")),
-            _ => None,
-        })
-        .collect();
-        if !shown.is_empty() {
-            text.insert(part, shown);
-        }
-    }
-    text
 }
 
 /// What a part's relationship list answered, so a caller can tell a part that declares no list from
@@ -352,7 +339,53 @@ fn relationships_noted<R: Read + Seek>(
     name: &str,
     notes: &mut Vec<String>,
 ) -> Rels {
-    match crate::package::rels::reported(read_relationships(archive, name), name, notes) {
+    relationships_noted_bytes(archive, name, notes).0
+}
+
+/// [`relationships_noted`] with the bytes the part was read from, so a later traversal of the same
+/// part can use them instead of reading the archive again.
+fn relationships_noted_bytes<R: Read + Seek>(
+    archive: &mut Package<R>,
+    name: &str,
+    notes: &mut Vec<String>,
+) -> (Rels, Option<Vec<u8>>) {
+    let mut lines = Vec::new();
+    let entry = archive.read(name).unwrap_or(Entry::Unreadable);
+    let (declared, bytes) = match entry {
+        Entry::Bytes(xml) => {
+            let declared = if blank(&xml) {
+                Ok(Declared {
+                    entries: Some(Vec::new()),
+                    cut: false,
+                    lost_chunk: false,
+                })
+            } else {
+                crate::package::rels::parse(&xml)
+            };
+            (declared, Some(xml))
+        }
+        Entry::Missing => (
+            Ok(Declared {
+                entries: Some(Vec::new()),
+                cut: false,
+                lost_chunk: false,
+            }),
+            None,
+        ),
+        Entry::Unreadable => (
+            Ok(Declared {
+                entries: None,
+                cut: false,
+                lost_chunk: false,
+            }),
+            None,
+        ),
+    };
+    let declared = crate::package::rels::reported(declared, name, &mut lines);
+    for line in lines {
+        note_once(notes, line);
+    }
+    let rels = match declared {
         Some(declared) => match declared.entries {
             Some(rels) => Rels::List(rels),
             // A part cut before its own element declares no entry, and the line naming the cut
@@ -361,7 +394,8 @@ fn relationships_noted<R: Read + Seek>(
             None => Rels::Absent,
         },
         None => Rels::Named,
-    }
+    };
+    (rels, bytes)
 }
 
 /// The slide parts in presentation order, one slot per slide the presentation declares;
@@ -435,8 +469,12 @@ enum SlideNotes {
     /// when it held one: the lines around the loss are delivered, and the loss is named with the
     /// part.
     Text {
+        part: String,
         lines: Vec<String>,
         losses: Vec<String>,
+        /// The notes part's tables that state more columns than this reader reads, by the number
+        /// the reading gives each and the columns it left out.
+        lost: Vec<(usize, usize)>,
     },
     /// The slide declares a notes part, but the package does not hold it or it could not be read.
     /// A relationships part that could not be read names no notes part here: the caller states
@@ -456,6 +494,8 @@ fn slide_notes<R: Read + Seek>(
     archive: &mut Package<R>,
     base: &str,
     rels: Option<&[Relationship]>,
+    vector: &mut VectorTexts,
+    notes: &mut Vec<String>,
 ) -> SlideNotes {
     let Some(rels) = rels else {
         return SlideNotes::None;
@@ -469,17 +509,33 @@ fn slide_notes<R: Read + Seek>(
     };
     let part = resolve_part(base, target);
     match archive.read(&part).unwrap_or(Entry::Unreadable) {
-        Entry::Bytes(xml) => match slide_text(&xml, |_, _| false) {
-            Ok(text) => {
-                let mut losses = Vec::new();
-                crate::support::note_ending(&mut losses, &part, text.cut, text.lost_chunk);
-                SlideNotes::Text {
-                    lines: text.lines,
-                    losses,
+        Entry::Bytes(xml) => {
+            let notes_base = part_directory(&part);
+            let notes_rels =
+                relationships_noted(archive, &rels_part_for(&part), notes).or_default();
+            let result = {
+                let mut media = SlideMedia {
+                    vector,
+                    rels: Some(&notes_rels),
+                    base: notes_base,
+                    notes,
+                };
+                slide_text(&xml, |_, _| false, false, Some(&mut media))
+            };
+            match result {
+                Ok(text) => {
+                    let mut losses = Vec::new();
+                    crate::support::note_ending(&mut losses, &part, text.cut, text.lost_chunk);
+                    SlideNotes::Text {
+                        part,
+                        lines: text.lines,
+                        losses,
+                        lost: text.lost,
+                    }
                 }
+                Err(reason) => SlideNotes::Malformed(part, reason),
             }
-            Err(reason) => SlideNotes::Malformed(part, reason),
-        },
+        }
         Entry::Missing | Entry::Unreadable => SlideNotes::Unreadable,
     }
 }
@@ -643,7 +699,7 @@ fn comment_lines(
             }
         };
         scopes.advance(&event)?;
-        if runs.note(&event, &scopes) {
+        if runs.note(&event, &scopes, false) {
             flush_paragraph(&mut runs, &mut open);
         }
         match event {
@@ -758,6 +814,29 @@ fn author_entry(event: &BytesStart<'_>) -> Option<(String, String)> {
     (!name.is_empty()).then_some((id, name))
 }
 
+/// A placeholder shape's identity: the `p:ph` `idx` and `type`, either of which a part may leave
+/// out.
+#[derive(Clone, Default)]
+struct PlaceholderKey {
+    idx: Option<String>,
+    kind: Option<String>,
+}
+
+/// One placeholder shape that carries fields, with the types those fields state.
+#[derive(Clone, Default)]
+struct PlaceholderFields {
+    key: PlaceholderKey,
+    fields: Vec<String>,
+}
+
+/// One open `<p:sp>`: whether it is the title, the placeholder it names, and the fields it carries.
+#[derive(Default)]
+struct ShapeState {
+    title: bool,
+    placeholder: Option<PlaceholderKey>,
+    fields: Vec<String>,
+}
+
 /// A part's `<a:t>` text, split by whether it belongs to the title placeholder.
 struct SlideText {
     /// The title placeholder's lines, in part order (empty when there is no title).
@@ -767,9 +846,10 @@ struct SlideText {
     /// The tables that state more columns than this reader reads, by the number the reading gives
     /// each and the columns it left out, so the slide's note names them.
     lost: Vec<(usize, usize)>,
-    /// The `<a:fld>` fields the part states whose text the reading leaves out, so the slide's note
-    /// says so.
-    fields: usize,
+    /// The `idx` values of the title placeholders the part declares.
+    titles: HashSet<String>,
+    /// The placeholder shapes the part states that carry a field, with the field types.
+    placeholders: Vec<PlaceholderFields>,
     /// Whether the part nests past the depth bound: it was read down to it, and the caller names
     /// what it left out.
     deep: bool,
@@ -781,10 +861,10 @@ struct SlideText {
     lost_chunk: bool,
 }
 
-/// The text runs one part's walk accumulates: each `<a:t>`'s text joined into the
-/// paragraph being read, `<a:br/>` breaking it into lines, and an `<a:fld>`'s text left
-/// out. One implementation, so the slide, diagram and comments walks read a run alike —
-/// a legacy comment's `<p:text>` is a run's text too.
+/// The text runs one part's walk accumulates: each `<a:t>`'s text joined into the paragraph being
+/// read, `<a:br/>` breaking it into lines, and an `<a:fld>`'s type mark followed by its cached
+/// result. One implementation, so the slide, diagram and comments walks read a run alike — a
+/// legacy comment's `<p:text>` is a run's text too.
 #[derive(Default)]
 struct TextRuns {
     /// The paragraph being read right now: the run text seen since the last paragraph
@@ -793,11 +873,48 @@ struct TextRuns {
     /// Whether a run's text element is open — `a:t`, or the `p:text` a legacy comment
     /// writes its body in.
     in_text: bool,
-    /// How many `<a:fld>` elements are open: their text is the field's, not the run's.
+    /// How many `<a:fld>` elements are open: a placeholder's prompt text is skipped while its
+    /// field's cached result is read.
     fields: usize,
     /// The symbol face the current run names through `a:sym`, with the table family its name
     /// folds to, when it names one.
     symbol: Option<(String, Option<&'static str>)>,
+}
+
+/// A field's document-stated label as one mark value: control characters and whitespace folded,
+/// `]` removed so a crafted label cannot close the mark, and cut to `max` characters without
+/// leaving a trailing space.
+pub(crate) fn field_mark_value(value: &str, max: usize) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    let mut out = String::new();
+    let mut chars = 0;
+    for word in cleaned.split_whitespace() {
+        let word: String = word.chars().filter(|&character| character != ']').collect();
+        if word.is_empty() {
+            continue;
+        }
+        let separator = usize::from(!out.is_empty());
+        let room = max.saturating_sub(chars + separator);
+        if room == 0 {
+            break;
+        }
+        if separator == 1 {
+            out.push(' ');
+            chars += 1;
+        }
+        out.extend(word.chars().take(room));
+        chars += word.chars().count().min(room);
+    }
+    out
 }
 
 /// A run's symbol face and its table family.
@@ -811,15 +928,17 @@ impl TextRuns {
     /// Note one event of the walk, accumulating run text, and return `true` on the `</a:p>`
     /// that ends a paragraph. A name is read through the part's scopes: a `t` in a namespace the
     /// engine does not know is not a run's text, whatever it is called.
-    fn note(&mut self, event: &Event<'_>, scopes: &Scopes) -> bool {
+    fn note(&mut self, event: &Event<'_>, scopes: &Scopes, suppress_text: bool) -> bool {
+        let visible = !suppress_text || self.fields > 0;
         match event {
             Event::Start(event) => match (
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
                 (Some("a"), "t") | (Some("p"), "text") => self.in_text = true,
-                (Some("a"), "br") => self.paragraph.push('\n'),
+                (Some("a"), "br") if visible => self.paragraph.push('\n'),
                 (Some("a"), "fld") => {
+                    self.field_mark(attr(scopes, event, "type"));
                     self.fields += 1;
                     self.symbol = None;
                 }
@@ -833,17 +952,17 @@ impl TextRuns {
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
-                (Some("a"), "br") => self.paragraph.push('\n'),
+                (Some("a"), "br") if visible => self.paragraph.push('\n'),
+                (Some("a"), "fld") => self.field_mark(attr(scopes, event, "type")),
                 (Some("a"), "sym") => {
                     self.symbol = Some(symbol_run(attr(scopes, event, "typeface")));
                 }
                 _ => {}
             },
-            Event::Text(event) if self.in_text && self.fields == 0 => {
-                let text = event.xml10_content();
-                self.push_text(&text);
+            Event::Text(event) if self.in_text && visible => {
+                self.push_text(&event.xml10_content());
             }
-            Event::GeneralRef(event) if self.in_text && self.fields == 0 => {
+            Event::GeneralRef(event) if self.in_text && visible => {
                 let mut text = String::new();
                 append_entity(&mut text, event);
                 self.push_text(&text);
@@ -864,6 +983,22 @@ impl TextRuns {
             _ => {}
         }
         false
+    }
+
+    /// The mark naming what the part states for a field: its type for a drawing field, and the bare
+    /// mark when it states none. The field's cached result follows with no separator.
+    fn field_mark(&mut self, kind: Option<String>) {
+        let max = crate::vocabulary::vocabulary().engine.field_mark_chars_max;
+        let kind = kind.unwrap_or_default();
+        let kind = field_mark_value(&kind, max);
+        let mark = if kind.is_empty() {
+            mark("field_empty").to_owned()
+        } else {
+            crate::vocabulary::vocabulary()
+                .marks
+                .format("field", &[("instruction", &kind)])
+        };
+        self.paragraph.push_str(&mark);
     }
 
     /// Append run text: the slot codes a symbol face states are read through the symbol table,
@@ -1002,24 +1137,54 @@ fn skip_subtree(
 /// and its title's lines. A choice that ends with all three unchanged printed nothing.
 type Printed = (usize, usize, usize);
 
-/// The `mc:AlternateContent` blocks a slide walk has open.
+/// The `mc:AlternateContent` blocks a walk has open.
 ///
 /// The first choice of a block is the branch a reader that understands it draws, so a later choice
-/// and the fallback beside a choice that printed something are walked over rather than read: the
-/// text of a branch the page never draws is not page text.
+/// is walked over rather than read. The fallback beside a choice is walked over too, unless the
+/// caller asks for a fallback beside a choice that printed nothing to be read: a text walk needs
+/// that when its first choice was empty, while a non-text walk always takes the first choice.
 #[derive(Default)]
-struct Branches {
+pub(crate) struct Alternates {
     /// One entry per open block: whether one of its choices has been taken, which stands however
     /// that choice ends, and whether the choice taken printed nothing, so the fallback beside it is
     /// the branch the page draws.
     blocks: Vec<(bool, bool)>,
     /// One entry per open choice: what the walk had printed when it began.
     started: Vec<Printed>,
+    /// Whether a fallback beside a choice that printed nothing is read instead of walked over.
+    printed_fallback: bool,
 }
 
-impl Branches {
+impl Alternates {
+    /// A walk that reads the first choice and walks over its fallback.
+    pub(crate) fn first_choice() -> Self {
+        Self::default()
+    }
+
+    /// A text walk that reads a fallback beside a choice that printed nothing.
+    fn printed() -> Self {
+        Self {
+            printed_fallback: true,
+            ..Self::default()
+        }
+    }
+
     /// Note the start of the element `event` names, answering whether its subtree is walked over.
-    fn start(&mut self, event: &BytesStart<'_>, scopes: &Scopes, printed: Printed) -> bool {
+    pub(crate) fn start(&mut self, event: &BytesStart<'_>, scopes: &Scopes) -> bool {
+        self.start_with(event, scopes, None)
+    }
+
+    /// Note the start of `event` for a text walk that tracks what it has printed.
+    fn start_printed(&mut self, event: &BytesStart<'_>, scopes: &Scopes, printed: Printed) -> bool {
+        self.start_with(event, scopes, Some(printed))
+    }
+
+    fn start_with(
+        &mut self,
+        event: &BytesStart<'_>,
+        scopes: &Scopes,
+        printed: Option<Printed>,
+    ) -> bool {
         let namespace = scopes.namespace(event.name().as_ref());
         match (namespace, event.local_name().as_ref()) {
             (Some("mc"), "AlternateContent") => {
@@ -1031,7 +1196,9 @@ impl Branches {
                 if let Some((taken, _)) = self.blocks.last_mut() {
                     *taken = true;
                 }
-                self.started.push(printed);
+                if let Some(printed) = printed {
+                    self.started.push(printed);
+                }
                 false
             }
             // A fallback beside a choice that printed something is walked over: the choice is the
@@ -1040,20 +1207,30 @@ impl Branches {
             (Some("mc"), "Fallback") => self
                 .blocks
                 .last()
-                .is_some_and(|(taken, quiet)| *taken && !*quiet),
+                .is_some_and(|(taken, quiet)| *taken && !(self.printed_fallback && *quiet)),
             _ => false,
         }
     }
 
-    /// Note the end of the element `event` names: a choice that printed nothing has the fallback
-    /// beside it read, and a block that ends closes its own entry.
-    fn end(&mut self, event: &BytesEnd<'_>, scopes: &Scopes, printed: Printed) {
+    /// Note the end of the element `event` names, closing the block it ends.
+    pub(crate) fn end(&mut self, event: &BytesEnd<'_>, scopes: &Scopes) {
+        self.end_with(event, scopes, None);
+    }
+
+    /// Note the end of `event` for a text walk that tracks what it has printed.
+    fn end_printed(&mut self, event: &BytesEnd<'_>, scopes: &Scopes, printed: Printed) {
+        self.end_with(event, scopes, Some(printed));
+    }
+
+    fn end_with(&mut self, event: &BytesEnd<'_>, scopes: &Scopes, printed: Option<Printed>) {
         match (
             scopes.namespace(event.name().as_ref()),
             event.local_name().as_ref(),
         ) {
             (Some("mc"), "Choice") => {
-                if let Some(started) = self.started.pop()
+                if self.printed_fallback
+                    && let Some(printed) = printed
+                    && let Some(started) = self.started.pop()
                     && let Some((_, quiet)) = self.blocks.last_mut()
                 {
                     *quiet = printed == started;
@@ -1067,14 +1244,111 @@ impl Branches {
     }
 }
 
-/// A part's `<a:t>` text, in document order: a newline at `<a:br/>` and each `<a:p>`
-/// end, nothing from an `<a:fld>`. Text of a `<p:sp>` whose `<p:ph>` declares the title
-/// goes to [`SlideText::title`]; everything else to [`SlideText::lines`], except a table's
-/// cell text, which prints as a table block where the table sits. `is_title` receives each
-/// `<p:ph>`'s `type` and `idx`. Empty paragraphs are dropped; `Err` with the fault on any XML
-/// error that is no cut, a declaration this reader cannot unescape among them. A part cut short,
-/// and one holding a chunk that is not valid UTF-8, answer the text they reached and say what they
-/// lost, for the caller to name with the part.
+/// The package context a slide walk reads vector drawing text through.
+struct SlideMedia<'a> {
+    vector: &'a mut VectorTexts,
+    rels: Option<&'a [Relationship]>,
+    base: &'a str,
+    notes: &'a mut Vec<String>,
+}
+
+/// One vector drawing reference's surroundings, shared by the slide and workbook walks.
+struct VectorSite<'a> {
+    rels: &'a [Relationship],
+    base: &'a str,
+    vector: &'a mut VectorTexts,
+    notes: &'a mut Vec<String>,
+    lines: &'a mut Vec<String>,
+    seen: Option<&'a mut HashSet<String>>,
+}
+
+/// Print the text a vector drawing reference carries where the drawing sits.
+fn vector_text_at(elem: &BytesStart<'_>, scopes: &Scopes, site: &mut VectorSite<'_>) {
+    let Some(part) = attr(scopes, elem, "r:embed").and_then(|id| {
+        site.rels
+            .iter()
+            .find(|rel| rel.id == id)
+            .map(|rel| resolve_part(site.base, &rel.target))
+    }) else {
+        return;
+    };
+    if let Some(seen) = site.seen.as_mut()
+        && !seen.insert(part.clone())
+    {
+        return;
+    }
+    site.vector.push(&part, site.notes, site.lines);
+}
+
+/// Print the text a vector drawing reference in a slide carries where the drawing sits.
+fn slide_vector_text(
+    elem: &BytesStart<'_>,
+    scopes: &Scopes,
+    media: Option<&mut SlideMedia<'_>>,
+    lines: &mut Vec<String>,
+    anchors: &mut [HashSet<String>],
+) {
+    if anchors.is_empty() {
+        return;
+    }
+    let Some(media) = media else {
+        return;
+    };
+    let SlideMedia {
+        vector,
+        rels,
+        base,
+        notes,
+    } = media;
+    let Some(rels) = rels else {
+        return;
+    };
+    let mut site = VectorSite {
+        rels,
+        base,
+        vector,
+        notes,
+        lines,
+        seen: anchors.last_mut(),
+    };
+    vector_text_at(elem, scopes, &mut site);
+}
+
+/// Whether `xml`'s root element is `element` in the presentation namespace. A part whose first
+/// event is cut or malformed answers true, so the walk names its fault rather than a missing root.
+fn has_root(xml: &[u8], element: &str) -> bool {
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
+    loop {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(event) => {
+                if scopes.advance(&event).is_err() {
+                    return true;
+                }
+                match event {
+                    Event::Start(start) | Event::Empty(start) => {
+                        return scopes.namespace(start.name().as_ref()) == Some("p")
+                            && start.local_name().as_ref() == element;
+                    }
+                    Event::Eof => return false,
+                    _ => {}
+                }
+            }
+            Step::LostChunk => {}
+            Step::Cut | Step::Malformed(_) => return true,
+        }
+    }
+}
+
+/// A part's `<a:t>` text, in document order: a newline at `<a:br/>` and each `<a:p>` end, a field's
+/// mark and cached result in place. Text of a `<p:sp>` whose `<p:ph>` declares the title goes to
+/// [`SlideText::title`]; everything else to [`SlideText::lines`], except a table's cell text, which
+/// prints as a table block where the table sits. A layout or master walk skips placeholder prompt
+/// text while reading its fields. `is_title` receives each `<p:ph>`'s `type` and `idx`. Empty
+/// paragraphs are dropped; `Err` with the fault on any XML error that is no cut, a declaration this
+/// reader cannot unescape among them. A part cut short, and one holding a chunk that is not valid
+/// UTF-8, answer the text they reached and say what they lost, for the caller to name with the part.
 #[expect(
     clippy::too_many_lines,
     reason = "one walk of a slide part, with a line for each bound it can reach and the reason it \
@@ -1083,6 +1357,8 @@ impl Branches {
 fn slide_text(
     xml: &[u8],
     is_title: impl Fn(Option<&str>, Option<&str>) -> bool,
+    prompt_placeholders: bool,
+    mut media: Option<&mut SlideMedia<'_>>,
 ) -> Result<SlideText, String> {
     // A slide holding no table needs no table walk: the model parses the part a second time, so it
     // is asked for only where a table is stated. The probe reads the element's own name, not the
@@ -1094,20 +1370,23 @@ fn slide_text(
     };
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
-    // One entry per open `<p:sp>`: whether that shape is the title. `<p:ph>` sets the
-    // innermost entry, and a run with no shape open is body text.
-    let mut shapes: Vec<bool> = Vec::new();
+    // One entry per open `<p:sp>`: whether that shape is the title, the placeholder it names and
+    // the fields it carries. `<p:ph>` sets the innermost entry, and a run with no shape open is
+    // body text.
+    let mut shapes: Vec<ShapeState> = Vec::new();
     let mut runs = TextRuns::default();
     let mut title = Vec::new();
     let mut lines = Vec::new();
+    let mut titles: HashSet<String> = HashSet::new();
+    let mut placeholders: Vec<PlaceholderFields> = Vec::new();
     // How many `a:tbl` elements are open, so their cells' paragraphs never flush into the body,
     // and which table of the part is being printed, so each block is numbered in document order.
     let mut tables_open = 0_usize;
     let mut table_number = 0_usize;
     let mut table_index = 0_usize;
     let mut lost: Vec<(usize, usize)> = Vec::new();
-    let mut fields = 0_usize;
-    let mut branches = Branches::default();
+    let mut anchors: Vec<HashSet<String>> = Vec::new();
+    let mut alternates = Alternates::printed();
     let mut scopes = Scopes::new();
     let mut cut = false;
     let mut lost_chunk = false;
@@ -1142,7 +1421,7 @@ fn slide_text(
         match &event {
             // A later choice, and a fallback beside a choice that printed something, are walked
             // over: their tables are still tables of the part, so the walk keeps counting them.
-            Event::Start(start) if branches.start(start, &scopes, printed) => {
+            Event::Start(start) if alternates.start_printed(start, &scopes, printed) => {
                 match skip_subtree(&mut reader, &mut buffer, &mut scopes) {
                     Ok((tables, holed)) => {
                         table_index += tables;
@@ -1155,8 +1434,31 @@ fn slide_text(
                 }
                 continue;
             }
-            Event::End(end) => branches.end(end, &scopes, printed),
+            Event::End(end) => alternates.end_printed(end, &scopes, printed),
             _ => {}
+        }
+        // An embedded object's preview is not document text: its subtree is walked over, while
+        // the tables it states still count against the part's table list.
+        if let Event::Start(start) = &event
+            && matches!(
+                (
+                    scopes.namespace(start.name().as_ref()),
+                    start.local_name().as_ref()
+                ),
+                (Some("p" | "a"), "oleObj")
+            )
+        {
+            match skip_subtree(&mut reader, &mut buffer, &mut scopes) {
+                Ok((tables, holed)) => {
+                    table_index += tables;
+                    lost_chunk |= holed;
+                }
+                Err(fault) => match crate::support::scope_fault(&fault) {
+                    Some(reason) => return Err(reason),
+                    None => break,
+                },
+            }
+            continue;
         }
         // An equation is content of its own, printed as what it says rather than as its runs'
         // characters glued together; its subtree is consumed whole, so the walk never sees it.
@@ -1168,22 +1470,46 @@ fn slide_text(
             continue;
         }
         // Note the runs first, so a paragraph accumulates whichever event is
-        // the one that ends it.
-        let ended = runs.note(&event, &scopes);
+        // the one that ends it. A placeholder's prompt text is not text: in a layout or master
+        // walk its runs are skipped, while a field's cached result inside one is still read.
+        let suppress = prompt_placeholders
+            && shapes
+                .last()
+                .is_some_and(|shape| shape.placeholder.is_some());
+        let ended = runs.note(&event, &scopes, suppress);
         match event {
             Event::Start(event) => match (
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
-                (Some("p"), "sp") => shapes.push(false),
-                (Some("p"), "ph") => mark_title(&mut shapes, &event, &scopes, &is_title),
-                (Some("a"), "fld") => fields += 1,
+                (Some("p"), "sp") => shapes.push(ShapeState::default()),
+                (Some("p"), "ph") => {
+                    note_placeholder(&mut shapes, &event, &scopes, &is_title, &mut titles);
+                }
+                (Some("a"), "fld") => {
+                    if let Some(shape) = shapes.last_mut() {
+                        shape.fields.push(
+                            attr(&scopes, &event, "type")
+                                .unwrap_or_default()
+                                .trim()
+                                .to_owned(),
+                        );
+                    }
+                }
                 (Some("a"), "tbl") => {
                     tables_open += 1;
                     table_number += 1;
                     slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
                     table_index += 1;
                 }
+                (Some("p"), "pic") => anchors.push(HashSet::new()),
+                (Some("a"), "blip") | (Some("asvg"), "svgBlip") => slide_vector_text(
+                    &event,
+                    &scopes,
+                    media.as_deref_mut(),
+                    &mut lines,
+                    &mut anchors,
+                ),
                 _ => {}
             },
             Event::Empty(event) => {
@@ -1191,13 +1517,31 @@ fn slide_text(
                     scopes.namespace(event.name().as_ref()),
                     event.local_name().as_ref(),
                 ) {
-                    (Some("p"), "ph") => mark_title(&mut shapes, &event, &scopes, &is_title),
-                    (Some("a"), "fld") => fields += 1,
+                    (Some("p"), "ph") => {
+                        note_placeholder(&mut shapes, &event, &scopes, &is_title, &mut titles);
+                    }
+                    (Some("a"), "fld") => {
+                        if let Some(shape) = shapes.last_mut() {
+                            shape.fields.push(
+                                attr(&scopes, &event, "type")
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .to_owned(),
+                            );
+                        }
+                    }
                     (Some("a"), "tbl") => {
                         table_number += 1;
                         slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
                         table_index += 1;
                     }
+                    (Some("a"), "blip") | (Some("asvg"), "svgBlip") => slide_vector_text(
+                        &event,
+                        &scopes,
+                        media.as_deref_mut(),
+                        &mut lines,
+                        &mut anchors,
+                    ),
                     _ => {}
                 }
             }
@@ -1205,8 +1549,18 @@ fn slide_text(
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
+                (Some("p"), "pic") => {
+                    anchors.pop();
+                }
                 (Some("p"), "sp") => {
-                    shapes.pop();
+                    if let Some(shape) = shapes.pop()
+                        && let Some(key) = shape.placeholder
+                    {
+                        placeholders.push(PlaceholderFields {
+                            key,
+                            fields: shape.fields,
+                        });
+                    }
                 }
                 (Some("a"), "tbl") => tables_open = tables_open.saturating_sub(1),
                 _ => {}
@@ -1219,7 +1573,7 @@ fn slide_text(
             // own. A table's cell text is printed by its block, not as a body line.
             if tables_open > 0 {
                 runs.discard();
-            } else if shapes.last() == Some(&true) {
+            } else if shapes.last().is_some_and(|shape| shape.title) {
                 runs.lines(&mut title);
             } else {
                 runs.lines(&mut lines);
@@ -1230,7 +1584,8 @@ fn slide_text(
         title,
         lines,
         lost,
-        fields,
+        titles,
+        placeholders,
         deep: scopes.too_deep(),
         cut: crate::support::cut_short(cut, &scopes, lost_chunk),
         lost_chunk,
@@ -1245,15 +1600,24 @@ fn slide_notes_block<R: Read + Seek>(
     base: &str,
     rels: Option<&[Relationship]>,
     number: usize,
+    vector: &mut VectorTexts,
     blocks: &mut Vec<String>,
     notes: &mut Vec<String>,
 ) {
-    match slide_notes(archive, base, rels) {
-        SlideNotes::Text { lines, losses } => {
+    match slide_notes(archive, base, rels, vector, notes) {
+        SlideNotes::Text {
+            part,
+            lines,
+            losses,
+            lost,
+        } => {
             if !lines.is_empty() {
                 blocks.push(text_lines(&slide_notes_header(number), &lines));
             }
             notes.extend(losses);
+            for line in part_table_lost_notes(&part, &lost) {
+                note_once(notes, line);
+            }
         }
         SlideNotes::Unreadable => notes.push(slide_note("note_slide_notes_unreadable", number)),
         SlideNotes::Malformed(part, reason) => notes.push(part_malformed_note(&part, &reason)),
@@ -1264,18 +1628,8 @@ fn slide_notes_block<R: Read + Seek>(
 /// The notes a slide's tables raise: a table that states more columns than this reader reads keeps
 /// the columns it read and names the ones it left out, so a reading never drops text silently.
 fn table_lost_notes(number: usize, lost: &[(usize, usize)]) -> Vec<String> {
-    lost.iter()
-        .map(|(table, left_out)| {
-            note(
-                "note_slide_table_columns_left_out",
-                &[
-                    ("n", &number.to_string()),
-                    ("table", &table.to_string()),
-                    ("count", &counted(*left_out, mark("table_column_noun"))),
-                ],
-            )
-        })
-        .collect()
+    let n = number.to_string();
+    lost_column_notes("note_slide_table_columns_left_out", ("n", &n), lost)
 }
 
 /// Print the table at `index`, numbered `number`, and name the columns it states past the reader's
@@ -1295,10 +1649,10 @@ fn slide_table(
     }
 }
 
-/// The lines one table prints: its summary, then one line per grid row, each cell's paragraphs joined
-/// on the cell's one line. Every row states every column, so an absorbed cell keeps its place as an
-/// empty one; a merge's origin prints its text and the merge's own range. The Word arm's rows keep an
-/// empty cell's place the same way, trimming only whitespace.
+/// The lines one table prints: its summary, then one line per grid row, each cell labelled and its
+/// paragraphs joined on the cell's one line. Every row states every column, so an absorbed cell keeps
+/// its place as an empty one; the merge's origin states the columns it spans and every absorbed cell
+/// states the cell it is part of. The Word arm prints its rows the same way.
 fn table_lines(number: usize, table: &pptx_table::Table) -> Vec<String> {
     let rows = counted(table.rows, mark("table_row_noun"));
     let columns = counted(table.columns, mark("table_column_noun"));
@@ -1315,25 +1669,34 @@ fn table_lines(number: usize, table: &pptx_table::Table) -> Vec<String> {
             .map(|column| cell_text(table, row, column))
             .collect::<Vec<_>>()
             .join(" | ");
-        // Every row states every column, so an empty last cell keeps its separator and only the
-        // whitespace after it is trimmed: `R1: A1 (merged R1C1-R1C2) |`.
-        let cells = cells.trim_end();
-        lines.push(note(
+        let mut line = note(
             "block_table_row",
-            &[("n", &(row + 1).to_string()), ("cells", cells)],
-        ));
+            &[("n", &(row + 1).to_string()), ("cells", &cells)],
+        );
+        if cells.is_empty() {
+            let trimmed = line.trim_end().len();
+            line.truncate(trimmed);
+        }
+        lines.push(line);
     }
     lines
 }
 
-/// One cell's line: its paragraphs joined by one space, and the merge's range when the cell owns
-/// one. A slot the part states no cell for is empty, and so is an absorbed cell.
+/// One cell's token: its label, the merge annotations its place states, and its text. A slot the
+/// part states no cell for, and an absorbed cell, print an empty value.
 fn cell_text(table: &pptx_table::Table, row: usize, column: usize) -> String {
     let Some(cell) = table.cell(row, column) else {
-        return String::new();
+        return cell_token(column + 1, "", &[]);
     };
     if cell.owner != (row, column) {
-        return String::new();
+        let part_of = cell_annotation(
+            "table_cell_part_of",
+            &[
+                ("r", &(cell.owner.0 + 1).to_string()),
+                ("c", &(cell.owner.1 + 1).to_string()),
+            ],
+        );
+        return cell_token(column + 1, "", &[part_of]);
     }
     let text = cell
         .lines
@@ -1342,46 +1705,67 @@ fn cell_text(table: &pptx_table::Table, row: usize, column: usize) -> String {
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if cell.rows > 1 || cell.columns > 1 {
-        let merged = note(
-            "pptx_cell_merge",
+    let mut notes = Vec::new();
+    if cell.columns > 1 {
+        notes.push(cell_annotation(
+            "table_cell_spans",
             &[
-                ("text", &text),
-                (
-                    "range",
-                    &format!(
-                        "R{}C{}-R{}C{}",
-                        row + 1,
-                        column + 1,
-                        row + cell.rows,
-                        column + cell.columns
-                    ),
-                ),
+                ("a", &(column + 1).to_string()),
+                ("b", &(column + cell.columns).to_string()),
             ],
-        );
-        // A merged cell holding no text would otherwise start with the template's own space.
-        if text.is_empty() {
-            merged.trim_start().to_string()
-        } else {
-            merged
-        }
-    } else {
-        text
+        ));
     }
+    cell_token(column + 1, &text, &notes)
+}
+
+/// One cell annotation without its outer parentheses, the shape the cell token's `(marks)` slot
+/// takes.
+fn cell_annotation(key: &str, values: &[(&str, &str)]) -> String {
+    let text = note(key, values);
+    text.strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+        .unwrap_or(&text)
+        .to_owned()
+}
+
+/// One cell token in the Word table shape: `C{n}: value` or `C{n} (marks): value`, with the space
+/// after an empty value trimmed.
+fn cell_token(column: usize, value: &str, notes: &[String]) -> String {
+    let n = column.to_string();
+    let mut token = if notes.is_empty() {
+        note("block_table_cell", &[("n", &n), ("value", value)])
+    } else {
+        note(
+            "block_table_cell_marks",
+            &[("n", &n), ("marks", &notes.join(", ")), ("value", value)],
+        )
+    };
+    if value.is_empty() {
+        let trimmed = token.trim_end().len();
+        token.truncate(trimmed);
+    }
+    token
 }
 
 /// Set the innermost open `<p:sp>`'s title flag from a `<p:ph>`; a no-op when no shape is open.
-fn mark_title(
-    shapes: &mut [bool],
+fn note_placeholder(
+    shapes: &mut [ShapeState],
     event: &BytesStart<'_>,
     scopes: &Scopes,
     is_title: &impl Fn(Option<&str>, Option<&str>) -> bool,
+    titles: &mut HashSet<String>,
 ) {
+    let kind = attr(scopes, event, "type");
+    let idx = attr(scopes, event, "idx");
     if let Some(shape) = shapes.last_mut() {
-        *shape = is_title(
-            attr(scopes, event, "type").as_deref(),
-            attr(scopes, event, "idx").as_deref(),
-        );
+        shape.title = is_title(kind.as_deref(), idx.as_deref());
+        shape.placeholder = Some(PlaceholderKey {
+            idx: idx.clone(),
+            kind: kind.clone(),
+        });
+    }
+    if matches!(kind.as_deref(), Some("title" | "ctrTitle")) {
+        titles.insert(idx.unwrap_or_else(|| "0".to_owned()));
     }
 }
 
@@ -1415,6 +1799,9 @@ fn slide_hidden(xml: &[u8]) -> bool {
 struct Archive<'a, R: Read + Seek> {
     zip: &'a mut Package<R>,
     presentation: Option<&'a [u8]>,
+    /// The presentation relationship bytes the caller already read, so the traversal does not read
+    /// that part again.
+    presentation_rels: Option<&'a [u8]>,
     /// The notes the traversal raises about a part it could not read: a malformed layout, master or
     /// relationship list is named with its own name and the fault, as the page view names it.
     unreadable: &'a mut Vec<String>,
@@ -1426,11 +1813,13 @@ impl<'a, R: Read + Seek> Archive<'a, R> {
     fn seeded(
         archive: &'a mut Package<R>,
         presentation: Option<&'a [u8]>,
+        presentation_rels: Option<&'a [u8]>,
         notes: &'a mut Vec<String>,
     ) -> Self {
         Self {
             zip: archive,
             presentation,
+            presentation_rels,
             unreadable: notes,
         }
     }
@@ -1440,6 +1829,11 @@ impl<R: Read + Seek> crate::deck::Parts for Archive<'_, R> {
     fn part(&mut self, name: &str) -> Option<Cow<'_, [u8]>> {
         if name == PRESENTATION {
             return self.presentation.map(Cow::Borrowed);
+        }
+        if name == rels_part_for(PRESENTATION)
+            && let Some(bytes) = self.presentation_rels
+        {
+            return Some(Cow::Borrowed(bytes));
         }
         self.zip
             .read(name)
@@ -1462,9 +1856,7 @@ impl<R: Read + Seek> crate::deck::Parts for Archive<'_, R> {
     /// A part the traversal could not read whole is named once: the presentation's own list is read
     /// here and by the reading, so a cut part would otherwise be named twice.
     fn unreadable(&mut self, line: String) {
-        if !self.unreadable.contains(&line) {
-            self.unreadable.push(line);
-        }
+        note_once(self.unreadable, line);
     }
 }
 
@@ -1490,48 +1882,560 @@ fn slide_layout_part(base: &str, rels: Option<&[Relationship]>) -> Option<String
     Some(resolve_part(base, target))
 }
 
-/// The `idx` values of the title placeholders the slide's layout declares, memoized in
-/// `cache` by layout part; the layout's target resolves against `base`.
-///
-/// A slide's title placeholder sometimes carries its type on the layout, so the layout is
-/// consulted for its title indices and nothing else. `None` when the slide declares no
-/// layout relationship; a missing, unreadable or unparsable layout reads as one
-/// declaring nothing.
-fn layout_title_indices<'a, R: Read + Seek>(
+/// What reading one layout or master part answered: its block lines before diagram sections, the
+/// title placeholder indices, the placeholder shapes carrying fields, whether it hides the master's
+/// shapes, and its diagrams.
+#[derive(Default)]
+struct PartText {
+    present: bool,
+    lines: Vec<String>,
+    titles: HashSet<String>,
+    placeholders: Vec<PlaceholderFields>,
+    hides_master: bool,
+    diagrams: Vec<(Option<String>, DiagramRead)>,
+}
+
+/// A layout read once: its own text and the placeholder fields of the master behind it.
+struct LayoutRead {
+    text: PartText,
+    master_placeholders: Vec<PlaceholderFields>,
+}
+
+/// The caches and delivered-diagram set one deck reading threads through its layout, master and
+/// slide walks.
+struct DeckRead {
+    diagrams: DiagramCache,
+    vector: VectorTexts,
+    masters: HashMap<String, Option<Rc<PartText>>>,
+    layouts: HashMap<String, Option<Rc<LayoutRead>>>,
+    described: HashSet<String>,
+}
+
+/// Whether a part's root element shows the shapes behind it: `showMasterSp` absent or true shows
+/// them, and `0`/`false` hides them.
+fn shows_master_shapes(xml: &[u8], element: &str) -> bool {
+    scan_names_in(xml, &["p"], element, |scopes, event| {
+        attr(scopes, event, "showMasterSp")
+    })
+    .and_then(|(values, _)| values.into_iter().next())
+    .is_none_or(|value| !(value == "0" || value.eq_ignore_ascii_case("false")))
+}
+
+/// Push one note unless the same line is already reported.
+fn note_once(notes: &mut Vec<String>, line: String) {
+    if !notes.contains(&line) {
+        notes.push(line);
+    }
+}
+
+/// The lost-columns notes one table list raises under `template`, with `subject` naming the
+/// slide or part the tables belong to.
+fn lost_column_notes(
+    template: &str,
+    subject: (&str, &str),
+    lost: &[(usize, usize)],
+) -> Vec<String> {
+    lost.iter()
+        .map(|(table, left_out)| {
+            let table = table.to_string();
+            let count = counted(*left_out, mark("table_column_noun"));
+            note(template, &[subject, ("table", &table), ("count", &count)])
+        })
+        .collect()
+}
+
+/// The table lost-columns note for a layout or master part, naming the part.
+fn part_table_lost_notes(part: &str, lost: &[(usize, usize)]) -> Vec<String> {
+    let part = crate::support::sentence_value(part.to_owned());
+    lost_column_notes("note_part_table_columns_left_out", ("part", &part), lost)
+}
+
+/// The diagram a `dgm:relIds` element names, and its cached read: a reference that resolves to no
+/// part, or to a part not yet read, is lost.
+fn diagram_at(
+    id: Option<String>,
+    resolve: impl FnOnce(&str) -> Option<String>,
+    cache: &DiagramCache,
+) -> (Option<String>, DiagramRead) {
+    let part = id.and_then(|id| resolve(&id));
+    let read = part
+        .as_deref()
+        .and_then(|part| cache.get(part))
+        .cloned()
+        .unwrap_or(DiagramRead::Lost);
+    (part, read)
+}
+
+/// The lines one diagram prints where it sits: its heading and indented node lines, or the mark
+/// naming its loss.
+fn diagram_section_lines(diagram: &DiagramRead) -> Vec<String> {
+    let marks = diagram_marks();
+    match diagram {
+        DiagramRead::Lost => vec![marks.diagram_text_lost.clone()],
+        DiagramRead::Malformed(line) => vec![line.clone()],
+        DiagramRead::Text { lines: nodes } => {
+            let mut lines = vec![marks.diagram_text.clone()];
+            lines.extend(nodes.iter().map(|node| format!("  {node}")));
+            lines
+        }
+    }
+}
+
+/// Append the sections a part's diagrams print, in the order the part presents them.
+fn push_diagram_lines<'a>(
+    lines: &mut Vec<String>,
+    diagrams: impl IntoIterator<Item = &'a DiagramRead>,
+) {
+    for diagram in diagrams {
+        lines.extend(diagram_section_lines(diagram));
+    }
+}
+
+/// The diagram part whose text `read` delivered, so the census does not count it as not shown.
+fn diagram_described_part(part: Option<&str>, read: &DiagramRead) -> Option<String> {
+    match (part, read) {
+        (Some(part), DiagramRead::Text { lines }) if !lines.is_empty() => Some(part.to_owned()),
+        _ => None,
+    }
+}
+
+/// The diagram parts in `pairs` whose text was delivered.
+fn described_parts(pairs: &[(Option<String>, DiagramRead)]) -> Vec<String> {
+    pairs
+        .iter()
+        .filter_map(|(part, read)| diagram_described_part(part.as_deref(), read))
+        .collect()
+}
+
+/// The master part a layout's own relationships name, when it names one.
+fn layout_master_part(part: &str, rels: &[Relationship]) -> Option<String> {
+    rels.iter()
+        .find(|rel| rel.kind.ends_with(REL_SLIDE_MASTER))
+        .map(|rel| resolve_part(part_directory(part), &rel.target))
+}
+
+/// Read one layout or master part's text once: its non-prompt text, its tables read as tables, its
+/// diagrams, the placeholders carrying fields, whether it hides the master's shapes, and the part's
+/// relationships.
+fn read_part_text<R: Read + Seek>(
     archive: &mut Package<R>,
-    base: &str,
-    rels: Option<&[Relationship]>,
-    cache: &'a mut HashMap<String, HashSet<String>>,
-) -> Option<&'a HashSet<String>> {
-    let part = slide_layout_part(base, rels)?;
-    Some(
-        cache
-            .entry(part.clone())
-            .or_insert_with(|| read_layout_title_indices(archive, &part)),
+    part: &str,
+    element: &str,
+    deck: &mut DeckRead,
+    notes: &mut Vec<String>,
+) -> (PartText, Vec<Relationship>) {
+    let xml = match archive.read(part).unwrap_or(Entry::Unreadable) {
+        Entry::Bytes(xml) => xml,
+        Entry::Missing => return (PartText::default(), Vec::new()),
+        Entry::Unreadable => {
+            note_once(notes, crate::support::part_unreadable_note(part));
+            return (PartText::default(), Vec::new());
+        }
+    };
+    let rels = relationships_noted(archive, &rels_part_for(part), notes).or_default();
+    if !has_root(&xml, element) {
+        note_once(notes, crate::support::part_unreadable_note(part));
+        return (PartText::default(), rels);
+    }
+    let text_result = {
+        let mut media = SlideMedia {
+            vector: &mut deck.vector,
+            rels: Some(&rels),
+            base: part_directory(part),
+            notes,
+        };
+        slide_text(&xml, |_, _| false, true, Some(&mut media))
+    };
+    let text = match text_result {
+        Ok(text) => text,
+        Err(reason) => {
+            note_once(notes, part_malformed_note(part, &reason));
+            return (PartText::default(), rels);
+        }
+    };
+    if text.deep {
+        note_once(notes, crate::support::too_deep_note(part));
+    }
+    let mut ending = Vec::new();
+    crate::support::note_ending(&mut ending, part, text.cut, text.lost_chunk);
+    for line in ending {
+        note_once(notes, line);
+    }
+    if !text.lost.is_empty() {
+        for line in part_table_lost_notes(part, &text.lost) {
+            note_once(notes, line);
+        }
+    }
+    let diagrams = slide_diagrams(
+        archive,
+        part_directory(part),
+        &xml,
+        Some(&rels),
+        &mut deck.diagrams,
+        notes,
+    );
+    (
+        PartText {
+            present: true,
+            lines: text.lines,
+            titles: text.titles,
+            placeholders: text.placeholders,
+            hides_master: !shows_master_shapes(&xml, element),
+            diagrams,
+        },
+        rels,
     )
 }
 
-/// [`layout_title_indices`] for one layout part, read from the package.
-///
-/// A hole in a layout part is named by the deck's traversal, which reads the same bytes: this scan
-/// has no part to name ([`scan_names_in`]).
-fn read_layout_title_indices<R: Read + Seek>(
+/// Read a master part once for the whole deck, memoized in the deck's master cache.
+fn read_master_cached<R: Read + Seek>(
     archive: &mut Package<R>,
     part: &str,
-) -> HashSet<String> {
-    let Some(xml) = archive.read(part).unwrap_or(Entry::Unreadable).bytes() else {
-        return HashSet::new();
+    deck: &mut DeckRead,
+    notes: &mut Vec<String>,
+) -> Option<Rc<PartText>> {
+    if !deck.masters.contains_key(part) {
+        let (text, _rels) = read_part_text(archive, part, "sldMaster", deck, notes);
+        deck.masters
+            .insert(part.to_owned(), text.present.then(|| Rc::new(text)));
+    }
+    deck.masters.get(part).and_then(Clone::clone)
+}
+
+/// Read a layout part once for the whole deck, with its master's placeholder fields behind it.
+/// `fallback_master` is the master the deck's layout list places the layout under, used when the
+/// layout's own relationships do not name one.
+fn read_layout_cached<R: Read + Seek>(
+    archive: &mut Package<R>,
+    part: &str,
+    fallback_master: Option<&str>,
+    deck: &mut DeckRead,
+    notes: &mut Vec<String>,
+) -> Option<Rc<LayoutRead>> {
+    if !deck.layouts.contains_key(part) {
+        let (text, rels) = read_part_text(archive, part, "sldLayout", deck, notes);
+        let read = if text.present {
+            let mut master_placeholders = Vec::new();
+            if !text.hides_master {
+                let master = layout_master_part(part, &rels)
+                    .filter(|master| archive.holds(master))
+                    .or_else(|| fallback_master.map(str::to_owned));
+                if let Some(master) = master
+                    && let Some(master_read) = read_master_cached(archive, &master, deck, notes)
+                {
+                    master_placeholders.clone_from(&master_read.placeholders);
+                }
+            }
+            Some(Rc::new(LayoutRead {
+                text,
+                master_placeholders,
+            }))
+        } else {
+            None
+        };
+        deck.layouts.insert(part.to_owned(), read);
+    }
+    deck.layouts.get(part).and_then(Clone::clone)
+}
+
+/// The lines one layout or master part prints: its own text and the diagram sections where its
+/// diagrams sit.
+fn part_block_lines(base: &[String], diagrams: &[(Option<String>, DiagramRead)]) -> Vec<String> {
+    let mut lines = base.to_vec();
+    push_diagram_lines(&mut lines, diagrams.iter().map(|(_, read)| read));
+    lines
+}
+
+/// The lines one master part prints.
+fn master_block_lines(read: &PartText) -> Vec<String> {
+    part_block_lines(&read.lines, &read.diagrams)
+}
+
+/// The lines one layout part prints, including the mark that its master's shapes are hidden.
+fn layout_block_lines(read: &LayoutRead) -> Vec<String> {
+    let mut lines = part_block_lines(&read.text.lines, &read.text.diagrams);
+    if read.text.hides_master {
+        lines.insert(0, mark("pptx_master_shapes_hidden").to_owned());
+    }
+    lines
+}
+
+/// One layout or master part's delivered lines, in the order the reading prints them.
+struct LayoutBlock<'a> {
+    part: String,
+    lines: Vec<String>,
+    listed: Option<&'a crate::deck::Listed>,
+    described: Vec<String>,
+}
+
+/// The layout and master parts a deck lists, each master once, then each layout in the master's own
+/// layout order. A block whose part is present but empty is returned too; callers that print blocks
+/// filter empty ones.
+fn layout_blocks<'a, R: Read + Seek>(
+    archive: &mut Package<R>,
+    layouts: &'a [crate::deck::Listed],
+    deck: &mut DeckRead,
+    notes: &mut Vec<String>,
+) -> Vec<LayoutBlock<'a>> {
+    let mut blocks = Vec::new();
+    let mut seen_masters: HashSet<String> = HashSet::new();
+    for listed in layouts {
+        if let Some(master) = listed.master.as_deref()
+            && seen_masters.insert(master.to_owned())
+            && let Some(read) = read_master_cached(archive, master, deck, notes)
+        {
+            let lines = master_block_lines(&read);
+            blocks.push(LayoutBlock {
+                part: master.to_owned(),
+                lines,
+                listed: None,
+                described: described_parts(&read.diagrams),
+            });
+        }
+        if let Some(read) =
+            read_layout_cached(archive, &listed.part, listed.master.as_deref(), deck, notes)
+        {
+            let lines = layout_block_lines(&read);
+            blocks.push(LayoutBlock {
+                part: listed.part.clone(),
+                lines,
+                listed: Some(listed),
+                described: described_parts(&read.text.diagrams),
+            });
+        }
+    }
+    blocks
+}
+
+/// The header one layout or master block prints.
+fn layout_block_header(listed: Option<&crate::deck::Listed>) -> String {
+    match listed {
+        Some(listed) => note(
+            "pptx_layout_text_header",
+            &[
+                ("position", &listed.position.to_string()),
+                ("name", listed.display_name()),
+            ],
+        ),
+        None => mark("pptx_master_header").to_owned(),
+    }
+}
+
+/// The layout and master text blocks a deck carries before its slides: each master once, then each
+/// layout in the master's own layout order, with the placeholders' prompt text skipped.
+fn layout_text_blocks<R: Read + Seek>(
+    archive: &mut Package<R>,
+    layouts: &[crate::deck::Listed],
+    deck: &mut DeckRead,
+    notes: &mut Vec<String>,
+) -> Vec<String> {
+    let mut text = Vec::new();
+    for block in layout_blocks(archive, layouts, deck, notes) {
+        deck.described.extend(block.described);
+        push_layout_text(&mut text, &layout_block_header(block.listed), &block.lines);
+    }
+    text
+}
+
+/// Add one header-and-indented-lines block when it has lines: the reading's layout and master
+/// blocks and the refusal derivation's copy of them both take this shape.
+fn push_layout_text(blocks: &mut Vec<String>, header: &str, lines: &[String]) {
+    if !lines.is_empty() {
+        blocks.push(text_lines(header, lines));
+    }
+}
+
+/// Whether `name` is a direct XML part under `prefix`, not a relationships part or a nested one.
+fn direct_xml_part(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| !rest.contains('/'))
+        && crate::support::is_xml(name)
+}
+
+/// The text a reading delivered for a deck: each slide's diagram text, keyed by slide part, and
+/// the deck's layout and master text.
+#[derive(Default)]
+pub(crate) struct PptxText {
+    pub(crate) diagrams: HashMap<String, Vec<String>>,
+    pub(crate) layouts: Vec<String>,
+}
+
+/// Derive the deck text a reading delivered, through the reading's own walk, so a refusal can only
+/// name text a reading really showed. Best effort: a package that is not a presentation, or whose
+/// bytes do not open, yields no text.
+pub(crate) fn pptx_text(bytes: &[u8]) -> PptxText {
+    let Ok(mut archive) = Package::open(bytes) else {
+        return PptxText::default();
     };
-    scan_names_in(&xml, &["p"], "ph", |scopes, event| {
-        matches!(
-            attr(scopes, event, "type").as_deref(),
-            Some("title" | "ctrTitle")
-        )
-        .then(|| attr(scopes, event, "idx").unwrap_or_else(|| "0".to_owned()))
-    })
-    .map_or_default(|(indices, _)| indices)
-    .into_iter()
-    .collect()
+    let presentation = archive
+        .read(PRESENTATION)
+        .unwrap_or(Entry::Unreadable)
+        .bytes();
+    // This helper answers text for a refusal rather than a reading, so a malformed part's note has
+    // no answer to go to: the numbered slides stand as they do for the reading.
+    let mut notes = Vec::new();
+    let (presentation_rels, presentation_rels_xml) =
+        relationships_noted_bytes(&mut archive, &rels_part_for(PRESENTATION), &mut notes);
+    let presentation_rels = presentation_rels.or_default();
+    let layouts = crate::deck::layouts(&mut Archive::seeded(
+        &mut archive,
+        presentation.as_deref(),
+        presentation_rels_xml.as_deref(),
+        &mut notes,
+    ));
+    let mut deck = DeckRead {
+        diagrams: DiagramCache::default(),
+        vector: VectorTexts::load(&mut archive, PPT_MEDIA_PREFIX),
+        masters: HashMap::new(),
+        layouts: HashMap::new(),
+        described: HashSet::new(),
+    };
+    let mut seen = HashSet::new();
+    let mut layout_text = Vec::new();
+    for block in layout_blocks(&mut archive, &layouts, &mut deck, &mut notes) {
+        seen.insert(block.part);
+        push_layout_text(
+            &mut layout_text,
+            &layout_block_header(block.listed),
+            &block.lines,
+        );
+    }
+    // A layout or master a slide names without the deck listing it still has delivered text when it
+    // is present, so a find copied from it is named as layout or master text too.
+    let mut unlisted_masters = Vec::new();
+    let mut unlisted_layouts = Vec::new();
+    for name in archive.names() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if direct_xml_part(&name, PPTX_SLIDE_MASTERS_PREFIX) {
+            if let Some(read) = read_master_cached(&mut archive, &name, &mut deck, &mut notes) {
+                unlisted_masters.extend(master_block_lines(&read));
+            }
+        } else if direct_xml_part(&name, PPTX_SLIDE_LAYOUTS_PREFIX)
+            && let Some(read) = read_layout_cached(&mut archive, &name, None, &mut deck, &mut notes)
+        {
+            unlisted_layouts.extend(layout_block_lines(&read));
+        }
+    }
+    push_layout_text(
+        &mut layout_text,
+        &layout_block_header(None),
+        &unlisted_masters,
+    );
+    push_layout_text(
+        &mut layout_text,
+        mark("pptx_layouts_header"),
+        &unlisted_layouts,
+    );
+    let mut diagrams = HashMap::new();
+    if let Some(parts) = resolve_slide_parts(
+        &mut archive,
+        presentation.as_deref(),
+        &presentation_rels,
+        &mut notes,
+    ) {
+        for part in parts.into_iter().flatten() {
+            let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
+                continue;
+            };
+            let rels = read_relationships(&mut archive, &rels_part_for(&part))
+                .ok()
+                .and_then(|declared| declared.entries);
+            let shown: Vec<String> = slide_diagrams(
+                &mut archive,
+                part_directory(&part),
+                &xml,
+                rels.as_deref(),
+                &mut deck.diagrams,
+                &mut notes,
+            )
+            .into_iter()
+            .filter_map(|(_, diagram)| match diagram {
+                DiagramRead::Text { lines, .. } if !lines.is_empty() => Some(lines.join("\n")),
+                _ => None,
+            })
+            .collect();
+            if !shown.is_empty() {
+                diagrams.insert(part, shown);
+            }
+        }
+    }
+    PptxText {
+        diagrams,
+        layouts: layout_text,
+    }
+}
+
+/// Whether a slide placeholder names a layout placeholder: by `idx` when the slide states one, else
+/// by title family, else by kind.
+fn placeholder_named_by(slide: &PlaceholderKey, layout: &PlaceholderKey) -> bool {
+    if let Some(idx) = slide.idx.as_deref() {
+        return layout.idx.as_deref() == Some(idx);
+    }
+    if crate::deck::is_title(slide.kind.as_deref()) {
+        return crate::deck::is_title(layout.kind.as_deref());
+    }
+    if layout.kind.is_none() || slide.kind.is_none() {
+        return crate::deck::family(slide.kind.as_deref())
+            .matches(crate::deck::family(layout.kind.as_deref()));
+    }
+    layout.kind == slide.kind
+}
+
+/// Whether a layout placeholder serves a master placeholder of `kind`.
+fn placeholder_serves(layout: &PlaceholderKey, kind: Option<&str>) -> bool {
+    crate::deck::family(kind).matches(crate::deck::family(layout.kind.as_deref()))
+}
+
+/// The mark a slide with no text of its own states for a field its layout or master keeps: its
+/// slide number, or the field it carries. A placeholder the slide or layout overrides is not shown,
+/// and a master's placeholder is not shown when the layout or slide states one of its family.
+fn inherited_field_mark(
+    layout: Option<&LayoutRead>,
+    slide_placeholders: &[PlaceholderFields],
+    slide_hides_master: bool,
+) -> Option<String> {
+    let layout = layout?;
+    let mut fields: Vec<&str> = Vec::new();
+    for placeholder in &layout.text.placeholders {
+        if placeholder.fields.is_empty()
+            || slide_placeholders
+                .iter()
+                .any(|slide| placeholder_named_by(&slide.key, &placeholder.key))
+        {
+            continue;
+        }
+        fields.extend(placeholder.fields.iter().map(String::as_str));
+    }
+    if !slide_hides_master && !layout.text.hides_master {
+        for placeholder in &layout.master_placeholders {
+            if placeholder.fields.is_empty()
+                || layout
+                    .text
+                    .placeholders
+                    .iter()
+                    .any(|layout| placeholder_serves(&layout.key, placeholder.key.kind.as_deref()))
+                || slide_placeholders
+                    .iter()
+                    .any(|slide| placeholder_serves(&slide.key, placeholder.key.kind.as_deref()))
+            {
+                continue;
+            }
+            fields.extend(placeholder.fields.iter().map(String::as_str));
+        }
+    }
+    if fields.is_empty() {
+        return None;
+    }
+    Some(
+        if fields.contains(&"slidenum") {
+            mark("pptx_slide_number_from_layout")
+        } else {
+            mark("pptx_field_from_layout")
+        }
+        .to_owned(),
+    )
 }
 
 /// What reading one diagram on a slide produced.
@@ -1552,6 +2456,26 @@ enum DiagramRead {
 struct DiagramCache(HashMap<String, DiagramRead>);
 
 impl DiagramCache {
+    /// Load every diagram data part `rels` references, so a Word document or a workbook prints a
+    /// diagram's text where it sits without reading a part twice.
+    fn load_rels<R: Read + Seek>(
+        &mut self,
+        archive: &mut Package<R>,
+        rels: &[Relationship],
+        base: &str,
+        notes: &mut Vec<String>,
+    ) {
+        for rel in rels.iter().filter(|rel| rel.kind.ends_with("/diagramData")) {
+            let part = resolve_part(base, &rel.target);
+            self.read(archive, &part, notes);
+        }
+    }
+
+    /// The diagram read for `part`, when the parts loaded so far include it.
+    fn get(&self, part: &str) -> Option<&DiagramRead> {
+        self.0.get(part)
+    }
+
     /// The text of one diagram's data part, read on first use: `Lost` for a part
     /// the package does not hold or one [`diagram_text_lines`] cannot read. A part cut short
     /// delivers the text it reached and names the cut with the part; the cached drawing part the
@@ -1641,23 +2565,17 @@ fn slide_diagrams<R: Read + Seek>(
     rels: Option<&[Relationship]>,
     cache: &mut DiagramCache,
     notes: &mut Vec<String>,
-) -> Vec<DiagramRead> {
-    // A `dgm:relIds` carries `r:dm`, `r:lo`, `r:qs` and `r:cs`; the conventional `r:dm` is the
-    // data-model reference, whatever prefix the part binds the relationships namespace to. Every
-    // `relIds` a slide holds is collected: a frame whose `relIds` names no data model still shows
-    // a diagram, and one read as no diagram would be dropped in silence. A hole in these bytes is
-    // the slide's own walk's to name ([`scan_names_in`]), so the scan names nothing.
-    let Some((ids, _)) = scan_names_in(xml, &["dgm"], "relIds", |scopes, event| {
-        Some(attr(scopes, event, "r:dm"))
-    }) else {
+) -> Vec<(Option<String>, DiagramRead)> {
+    let ids = diagram_ids(xml);
+    if ids.is_empty() {
         return Vec::new();
-    };
+    }
     let mut seen = HashSet::new();
     let mut diagrams = Vec::new();
     for id in ids {
         // No reference to resolve and nothing to dedupe on: the frame keeps its section, lost.
         let Some(id) = id else {
-            diagrams.push(DiagramRead::Lost);
+            diagrams.push((None, DiagramRead::Lost));
             continue;
         };
         let part = rels.and_then(|rels| {
@@ -1671,13 +2589,59 @@ fn slide_diagrams<R: Read + Seek>(
         if !seen.insert(key) {
             continue;
         }
-        let read = match part {
-            Some(part) => cache.read(archive, &part, notes),
+        let read = match &part {
+            Some(part) => cache.read(archive, part, notes),
             None => DiagramRead::Lost,
         };
-        diagrams.push(read);
+        diagrams.push((part, read));
     }
     diagrams
+}
+
+/// The `r:dm` references a part's `dgm:relIds` state, reading one `mc:AlternateContent` branch
+/// once: its first choice, or its fallback when it states no choice.
+fn diagram_ids(xml: &[u8]) -> Vec<Option<String>> {
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
+    let mut alternates = Alternates::first_choice();
+    let mut ids = Vec::new();
+    loop {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => continue,
+            Step::Cut | Step::Malformed(_) => break,
+        };
+        if scopes.advance(&event).is_err() {
+            break;
+        }
+        let mut skip = false;
+        if let Event::Start(start) = &event {
+            skip = alternates.start(start, &scopes);
+        }
+        if skip {
+            if let Ok((_, _)) = skip_subtree(&mut reader, &mut buffer, &mut scopes) {
+                buffer.clear();
+                continue;
+            }
+            break;
+        }
+        match &event {
+            Event::Start(start) | Event::Empty(start) => {
+                if let (Some("dgm"), "relIds") = (
+                    scopes.namespace(start.name().as_ref()),
+                    start.local_name().as_ref(),
+                ) {
+                    ids.push(attr(&scopes, start, "r:dm"));
+                }
+            }
+            Event::End(end) => alternates.end(end, &scopes),
+            Event::Eof => break,
+            _ => {}
+        }
+        buffer.clear();
+    }
+    ids
 }
 
 /// One open `<dgm:pt>` of a diagram's data model: whether it is an editor
@@ -1731,7 +2695,7 @@ fn diagram_text_lines(xml: &[u8]) -> Result<Option<DiagramWalk>, crate::names::F
             }
         };
         scopes.advance(&event)?;
-        let ended = runs.note(&event, &scopes);
+        let ended = runs.note(&event, &scopes, false);
         match event {
             Event::Start(event) => match (
                 scopes.namespace(event.name().as_ref()),
@@ -1804,23 +2768,28 @@ fn mark_placeholder(points: &mut [DiagramPoint], event: &BytesStart<'_>, scopes:
         .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
 }
 
+/// One slide's content and state lines for its block.
+struct SlideBlock<'a> {
+    number: usize,
+    hidden: bool,
+    layout: Option<&'a crate::deck::Listed>,
+    content: &'a SlideText,
+    diagrams: &'a [DiagramRead],
+    charts: &'a [String],
+    hides_master: bool,
+    inherited: Option<&'a str>,
+}
+
 /// One slide block: `Slide {n}:`, ` (hidden slide)` when hidden, then its layout line when the
 /// deck lists the layout, the title lines, the body lines (a table printed where it sits), one
 /// section per diagram (its `(diagram text)` heading over indented node lines, or the unreadable
 /// mark) and one per chart, printed where it sits. A slide holding a diagram or chart thus never
 /// reads `(no text)`, which [`text_block`] supplies only for a slide holding nothing at all.
-fn slide_block(
-    number: usize,
-    hidden: bool,
-    layout: Option<&crate::deck::Listed>,
-    content: &SlideText,
-    diagrams: &[DiagramRead],
-    charts: &[String],
-) -> String {
+fn slide_block(block: &SlideBlock<'_>) -> String {
     let marks = ppt_marks();
-    let header = slide_header(number, hidden);
+    let header = slide_header(block.number, block.hidden);
     let mut lines: Vec<String> = Vec::new();
-    if let Some(layout) = layout {
+    if let Some(layout) = block.layout {
         lines.push(note(
             "pptx_layout_line",
             &[
@@ -1829,36 +2798,133 @@ fn slide_block(
             ],
         ));
     }
+    if block.hides_master {
+        lines.push(mark("pptx_master_shapes_hidden").to_owned());
+    }
     lines.extend(
-        content
+        block
+            .content
             .title
             .iter()
             .map(|line| format!("{} {line}", marks.title)),
     );
-    lines.extend(content.lines.iter().cloned());
-    for diagram in diagrams {
-        match diagram {
-            DiagramRead::Lost => lines.push(marks.diagram_text_lost.clone()),
-            DiagramRead::Malformed(line) => lines.push(line.clone()),
-            DiagramRead::Text { lines: nodes } => {
-                lines.push(marks.diagram_text.clone());
-                lines.extend(nodes.iter().map(|node| format!("  {node}")));
-            }
-        }
+    lines.extend(block.content.lines.iter().cloned());
+    push_diagram_lines(&mut lines, block.diagrams);
+    lines.extend(block.charts.iter().cloned());
+    if let Some(line) = block.inherited {
+        lines.push(line.to_owned());
     }
-    lines.extend(charts.iter().cloned());
     // A slide that holds no text of its own says so whether or not it names a layout: the layout
-    // line describes the slide, it is not text the slide holds. With no line at all the block is
-    // the compact one-line form, which `text_block` prints for an empty list.
-    if content.title.is_empty()
-        && content.lines.is_empty()
-        && diagrams.is_empty()
-        && charts.is_empty()
+    // line describes the slide, it is not text the slide holds. A slide showing a field its layout
+    // keeps states that instead. With no line at all the block is the compact one-line form, which
+    // `text_block` prints for an empty list.
+    if block.content.title.is_empty()
+        && block.content.lines.is_empty()
+        && block.diagrams.is_empty()
+        && block.charts.is_empty()
+        && block.inherited.is_none()
         && !lines.is_empty()
     {
         lines.push(marks.no_text.clone());
     }
     text_block(&header, &marks.no_text, &lines)
+}
+
+/// One media entry's sniff result, kept so the media writer does not read the archive a second time.
+enum MediaState {
+    Missing,
+    Unreadable,
+    Declined(Vec<u8>),
+    Bytes(crate::picture::Kind),
+}
+
+struct MediaEntry {
+    name: String,
+    state: MediaState,
+}
+
+/// The text a package's vector drawings carry, and the media entries the same walk saw. A part
+/// whose bytes could not be decoded is kept as failed and named once, when an anchored drawing
+/// first asks for it.
+#[derive(Default)]
+pub(crate) struct VectorTexts {
+    texts: HashMap<String, crate::reading::vector::Text>,
+    failed_noted: HashSet<String>,
+    media: Vec<MediaEntry>,
+}
+
+impl VectorTexts {
+    /// Read every media entry under `prefix` once, deciding its format by its bytes.
+    pub(crate) fn load<R: Read + Seek>(archive: &mut Package<R>, prefix: &str) -> Self {
+        let sniff_bytes = crate::vocabulary::vocabulary().reading.picture_sniff_bytes;
+        let mut texts = HashMap::new();
+        let mut media = Vec::new();
+        for entry in archive
+            .names()
+            .into_iter()
+            .filter(|name| name.starts_with(prefix))
+        {
+            let head = archive.read_head(&entry, sniff_bytes, |head| {
+                matches!(
+                    crate::picture::sniff(head),
+                    crate::picture::Format::Svg
+                        | crate::picture::Format::Emf
+                        | crate::picture::Format::Wmf
+                ) || crate::picture::xml_start(head)
+            });
+            let state = match head {
+                Ok(Head::Bytes(bytes)) => {
+                    let format = crate::picture::sniff(&bytes);
+                    if matches!(
+                        format,
+                        crate::picture::Format::Svg
+                            | crate::picture::Format::Emf
+                            | crate::picture::Format::Wmf
+                    ) {
+                        let text = crate::reading::vector::text(format, &bytes);
+                        if !matches!(text, crate::reading::vector::Text::None) {
+                            texts.insert(entry.clone(), text);
+                        }
+                    }
+                    MediaState::Bytes(format.kind())
+                }
+                Ok(Head::Missing) => MediaState::Missing,
+                Ok(Head::Unreadable) | Err(_) => MediaState::Unreadable,
+                Ok(Head::Declined(head)) => MediaState::Declined(head),
+            };
+            media.push(MediaEntry { name: entry, state });
+        }
+        Self {
+            texts,
+            failed_noted: HashSet::new(),
+            media,
+        }
+    }
+
+    /// Print one vector drawing's text where it sits: its mark, then one indented line per text
+    /// line.
+    pub(crate) fn push(
+        &mut self,
+        part: &str,
+        notes: &mut Vec<String>,
+        lines: &mut Vec<String>,
+    ) -> bool {
+        match self.texts.get(part) {
+            Some(crate::reading::vector::Text::Lines(text)) => {
+                lines.push(mark("drawing_text").to_owned());
+                lines.extend(text.iter().map(|line| format!("  {line}")));
+                true
+            }
+            Some(crate::reading::vector::Text::Failed) => {
+                if self.failed_noted.insert(part.to_owned()) {
+                    let part = crate::support::sentence_value(part.to_owned());
+                    notes.push(note("note_drawing_text_failed", &[("part", &part)]));
+                }
+                false
+            }
+            _ => false,
+        }
+    }
 }
 
 /// What a package's media part is as far as its file name says: a picture this pipeline
@@ -1892,76 +2958,71 @@ pub(crate) fn package_media(file_name: &str) -> PackageMedia {
     }
 }
 
-/// Write every entry under `prefix` that is a picture this crate delivers into `out_dir`,
-/// deciding by bytes rather than by name; every other entry is counted into `skipped` or
-/// `unshown`. A nested path takes a suffixed output name rather than overwriting its predecessor
-/// (only the base name survives).
+/// Write every media entry [`VectorTexts::load`] sniffed that is a picture this crate delivers into
+/// `out_dir`, deciding by bytes rather than by name; every other entry is counted into `skipped` or
+/// `unshown`. The entries were sniffed once by [`VectorTexts::load`]; a raster whose head was
+/// declined is read whole here, and a vector or XML part is counted from its sniffed kind. A
+/// nested path takes a suffixed output name rather than overwriting its predecessor (only the base
+/// name survives).
 fn write_media_parts<R: Read + Seek>(
     archive: &mut Package<R>,
-    prefix: &str,
+    media: &VectorTexts,
     out_dir: &Path,
     skipped: &mut SkippedImages,
     unshown: &mut Unshown,
     notes: &mut Vec<String>,
 ) -> Vec<PathBuf> {
-    let entries: Vec<String> = archive
-        .names()
-        // A media part names a file, i.e. carries an extension: directory entries and
-        // extension-less names would otherwise be ingested as a nonexistent image.
-        .into_iter()
-        .filter(|name| name.starts_with(prefix) && Path::new(name).extension().is_some())
-        .collect();
     let mut images = Vec::new();
     let mut next_suffix = HashMap::new();
-    for entry in entries {
+    for entry in &media.media {
         // Only the entry's file name is used: a crafted `../..` entry must
         // never escape `out_dir`.
-        let file_name = crate::support::neutralized_name(crate::support::file_name_or_path(&entry));
-        let sniff_bytes = crate::vocabulary::vocabulary().reading.picture_sniff_bytes;
-        let head = match archive.read_head(&entry, sniff_bytes, |head| {
-            matches!(
-                crate::picture::sniff(head).kind(),
-                crate::picture::Kind::Raster(_)
-            ) || crate::picture::xml_start(head)
-        }) {
-            Ok(head) => head,
-            Err(_) => Head::Unreadable,
+        let file_name =
+            crate::support::neutralized_name(crate::support::file_name_or_path(&entry.name));
+        let kind = match &entry.state {
+            MediaState::Missing | MediaState::Unreadable => {
+                media_unreadable(&file_name, skipped, unshown);
+                continue;
+            }
+            MediaState::Declined(head) => crate::picture::sniff(head).kind(),
+            MediaState::Bytes(kind) => *kind,
         };
-        let content = match head {
-            Head::Missing | Head::Unreadable => {
-                tracing::warn!(%file_name, "document: failed to read embedded image");
-                if crate::picture::is_verbatim_name(&file_name) {
-                    skipped.add(SkipReason::Failed);
-                } else {
-                    match package_media(&file_name) {
-                        PackageMedia::Image => skipped.add(SkipReason::Unsupported),
-                        PackageMedia::Unshown(kind) => unshown.add(kind, 1),
-                    }
+        if matches!(kind, crate::picture::Kind::Raster(_)) {
+            let content = match archive.read(&entry.name).unwrap_or(Entry::Unreadable) {
+                Entry::Bytes(content) => content,
+                Entry::Missing | Entry::Unreadable => {
+                    media_unreadable(&file_name, skipped, unshown);
+                    continue;
                 }
-                continue;
-            }
-            Head::Declined(head) => {
-                count_media(
-                    &file_name,
-                    crate::picture::sniff(&head).kind(),
-                    skipped,
-                    unshown,
-                );
-                continue;
-            }
-            Head::Bytes(content) => content,
-        };
-        images.extend(deliver_picture(
-            out_dir,
-            &file_name,
-            &content,
-            &mut next_suffix,
-            skipped,
-            unshown,
-            notes,
-        ));
+            };
+            images.extend(deliver_picture(
+                out_dir,
+                &file_name,
+                &content,
+                &mut next_suffix,
+                skipped,
+                unshown,
+                notes,
+            ));
+        } else {
+            count_media(&file_name, kind, skipped, unshown);
+        }
     }
     images
+}
+
+/// Count a media entry whose bytes could not be read: a verbatim picture is a failed write, and
+/// every other part is counted by what its name says it is.
+fn media_unreadable(file_name: &str, skipped: &mut SkippedImages, unshown: &mut Unshown) {
+    tracing::warn!(%file_name, "document: failed to read embedded image");
+    if crate::picture::is_verbatim_name(file_name) {
+        skipped.add(SkipReason::Failed);
+    } else {
+        match package_media(file_name) {
+            PackageMedia::Image => skipped.add(SkipReason::Unsupported),
+            PackageMedia::Unshown(kind) => unshown.add(kind, 1),
+        }
+    }
 }
 
 /// Count a part whose bytes are not a raster this crate delivers: a drawing, a format with no
@@ -2017,13 +3078,11 @@ pub(crate) fn is_numbered_part(name: &str, prefix: &str, stem: &str) -> bool {
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Count the `<stem><N>.xml` parts under `prefix`.
-fn count_numbered_parts<R: Read + Seek>(archive: &Package<R>, prefix: &str, stem: &str) -> usize {
-    archive
-        .names()
-        .into_iter()
-        .filter(|name| is_numbered_part(name, prefix, stem))
-        .count()
+/// Whether `name` is a diagram data part under `prefix`, numbered or not.
+pub(crate) fn is_diagram_data_part(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(".xml"))
+        .is_some_and(|rest| rest.starts_with("data") && !rest.contains('/'))
 }
 
 /// The parts a package keeps in one of its directories (`embeddings/`) that are parts of
@@ -2092,10 +3151,12 @@ fn unopened_parts<R: Read + Seek>(
         count_chart_parts(archive, charts, chart_sheets, described),
     );
     if let Some(diagrams) = diagrams {
-        unshown.add(
-            UnshownKind::Diagram,
-            count_numbered_parts(archive, diagrams, "data"),
-        );
+        let counted = archive
+            .names()
+            .into_iter()
+            .filter(|name| is_diagram_data_part(name, diagrams) && !described.contains(name))
+            .count();
+        unshown.add(UnshownKind::Diagram, counted);
     }
     let embedded = parts_under(archive, embeddings);
     // A chart's own data workbook is the chart's, not a part of its own: what is left of the
@@ -2135,12 +3196,6 @@ fn read_relationships<R: Read + Seek>(
             lost_chunk: false,
         }),
     }
-}
-
-/// A text as one line: every run of whitespace becomes one space — what a
-/// comment prints, whichever family's reader found it.
-fn flatten(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Whether a part's bytes carry nothing but whitespace (a byte-order mark included): an
@@ -2295,6 +3350,13 @@ mod tests {
         );
     }
     #[test]
+    fn a_field_mark_value_folds_whitespace_and_drops_a_closing_bracket() {
+        assert_eq!(field_mark_value("a]\n  b", 80), "a b");
+        assert_eq!(field_mark_value("a]b", 80), "ab");
+        assert_eq!(field_mark_value("a\u{1}b", 80), "a b");
+        assert_eq!(field_mark_value("abc", 2), "ab");
+    }
+    #[test]
     fn a_relationship_list_cut_before_its_own_element_names_the_cut() {
         // The walk stopped inside the root's start tag, so the part declares no entry — and the cut
         // is still the part's loss, which its reader names, not a list that declares nothing.
@@ -2355,14 +3417,92 @@ mod tests {
         };
         assert_eq!(
             text,
-            "Slide 1:\n  Second slide text\n\nSlide 1 notes:\n  Notes for the second slide\n\nSlide 2:\n  First slide\n  continued\n\nSlide 3: (no text)"
+            "Slide 1:\n  Second slide text\n\nSlide 1 notes:\n  Notes for the second slide\n\nSlide 2:\n  First slide\n  continued\n  [field slidenum]7\n\nSlide 3:\n  [field datetime]2026-01-01"
         );
         assert_eq!(images, vec![dir.path().join("pic.png")]);
         assert_eq!(unshown.lines(), ["1 chart(s) not shown"]);
-        assert_eq!(
-            notes,
-            ["slide 2: 1 field not read", "slide 3: 1 field not read"],
-            "the fields the reading leaves out are named"
+        assert!(notes.is_empty(), "the fields are delivered: {notes:?}");
+    }
+
+    #[test]
+    fn a_notes_table_is_numbered_in_its_own_block_and_keeps_its_lost_columns_note() {
+        let columns = crate::vocabulary::vocabulary()
+            .engine
+            .pptx_table_columns_max
+            + 1;
+        let cells = concat!(
+            r#"<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>X</a:t></a:r></a:p>"#,
+            "</a:txBody></a:tc>",
+        )
+        .repeat(columns);
+        let grid = "<a:gridCol/>".repeat(columns);
+        let table = format!(
+            concat!(
+                r#"<p:graphicFrame><a:graphic><a:graphicData>"#,
+                r#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+                "<a:tblGrid>{grid}</a:tblGrid><a:tr>{cells}</a:tr></a:tbl>",
+                "</a:graphicData></a:graphic></p:graphicFrame>",
+            ),
+            grid = grid,
+            cells = cells,
+        );
+        let slide = format!(
+            concat!(
+                r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+                r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+                r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+                "<p:cSld><p:spTree>{table}</p:spTree></p:cSld></p:sld>",
+            ),
+            table = table,
+        );
+        let notes_xml = format!(
+            concat!(
+                r#"<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+                r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+                r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+                "<p:cSld><p:spTree>{table}</p:spTree></p:cSld></p:notes>",
+            ),
+            table = table,
+        );
+        let bytes = zip_fixture(&[
+            (
+                "ppt/presentation.xml",
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#,
+            ),
+            ("ppt/slides/slide1.xml", slide.as_bytes()),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>"#,
+            ),
+            ("ppt/notesSlides/notesSlide1.xml", notes_xml.as_bytes()),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } = convert_pptx(&bytes, dir.path()) else {
+            panic!("expected Text outcome for a readable presentation");
+        };
+        assert!(
+            text.contains("Slide 1:\n  Table 1:"),
+            "the slide's table is table 1: {text}"
+        );
+        assert!(
+            text.contains("Slide 1 notes:\n  Table 1:"),
+            "the notes' table is numbered in its own block: {text}"
+        );
+        assert!(
+            notes.iter().any(|line| {
+                line == "slide 1: 1 column left out of table 1: the table states more columns than this reader reads"
+            }),
+            "the slide's lost columns are named: {notes:?}"
+        );
+        assert!(
+            notes.iter().any(|line| {
+                line == "ppt/notesSlides/notesSlide1.xml: 1 column left out of table 1: the table states more columns than this reader reads"
+            }),
+            "the notes' lost columns are kept: {notes:?}"
         );
     }
 
@@ -2427,9 +3567,10 @@ mod tests {
         let mut skipped = SkippedImages::default();
         let mut unshown = Unshown::default();
         let mut notes = Vec::new();
+        let vector = VectorTexts::load(&mut archive, "ppt/media/");
         let images = write_media_parts(
             &mut archive,
-            "ppt/media/",
+            &vector,
             dir.path(),
             &mut skipped,
             &mut unshown,
@@ -2493,6 +3634,15 @@ mod tests {
         }
         assert!(notes.is_empty(), "{notes:?}");
         assert!(unshown.lines().is_empty(), "{:?}", unshown.lines());
+    }
+
+    #[test]
+    fn an_extensionless_vector_media_part_is_counted_unshown() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><text>Drawing</text></svg>"#;
+        let (_dir, images, notes, unshown) = media_outcome(&[("ppt/media/vector", svg)]);
+        assert!(images.is_empty(), "{images:?}");
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(unshown.lines(), ["1 embedded drawing(s) not shown"]);
     }
 
     #[test]
@@ -2683,7 +3833,7 @@ mod tests {
         assert_eq!(
             text,
             "Slide 1: (hidden slide)\n  Hidden\n\n\
-             Slide 2:\n  Shown\n\n\
+             Slide 2:\n  (master shapes hidden)\n  Shown\n\n\
              Slide 3: (hidden slide) (no text)"
         );
     }
@@ -2898,7 +4048,7 @@ mod tests {
                 "2018 threaded comments",
                 threaded,
                 "Slide 1:\n  Slide text\n\n\
-                 Slide 1 comments:\n  Anna Petrova: Needs a citation for the figure\n  Ivan Petrov: Agreed",
+                 Slide 1 comments:\n  Anna Petrova: Needs a citation[field slidenum]7 for the figure\n  Ivan Petrov: Agreed",
             ),
         ] {
             let dir = tempfile::tempdir().expect("tempdir");
@@ -3149,8 +4299,36 @@ mod tests {
         };
         assert_eq!(
             text,
-            "Slide 1:\n  Before\n  Table 1: 2 rows, 2 columns\n    R1: A1 | B1\n    R2: A2 | B2\n  After"
+            "Slide 1:\n  Before\n  Table 1: 2 rows, 2 columns\n    R1: C1: A1 | C2: B1\n    R2: C1: A2 | C2: B2\n  After"
         );
+    }
+
+    #[test]
+    fn pptx_names_a_present_but_unreadable_layout_part() {
+        for layout in [b"not xml at all".as_slice(), b"<foo/>".as_slice()] {
+            let bytes = deck_with_unreadable_layout(layout);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let DocOutcome::Text { notes, .. } = convert_pptx(&bytes, dir.path()) else {
+                panic!("expected Text outcome for a readable presentation");
+            };
+            let expected =
+                crate::support::part_unreadable_note("ppt/slideLayouts/slideLayout1.xml");
+            assert!(notes.contains(&expected), "notes: {notes:?}");
+        }
+    }
+
+    #[test]
+    fn pptx_does_not_read_an_embedded_objects_preview_text() {
+        let shapes = concat!(
+            r"<p:sp><p:txBody><a:p><a:r><a:t>Shown</a:t></a:r></a:p></p:txBody></p:sp>",
+            r"<p:sp><p:oleObj><p:txBody><a:p><a:r><a:t>Preview</a:t></a:r></a:p></p:txBody></p:oleObj></p:sp>",
+        );
+        let bytes = deck_with_layouts(&[], &[(None, shapes)]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, .. } = convert_pptx(&bytes, dir.path()) else {
+            panic!("expected Text outcome for a readable presentation");
+        };
+        assert_eq!(text, "Slide 1:\n  Shown");
     }
 
     #[test]
@@ -3175,8 +4353,8 @@ mod tests {
         assert_eq!(
             text,
             "Slide 1:\n  Table 1: 2 rows, 2 columns\n\
-             \x20   R1: Merged (merged R1C1-R1C2) |\n\
-             \x20   R2: A2 | B2"
+             \x20   R1: C1 (spans C1-C2): Merged | C2 (part of R1C1):\n\
+             \x20   R2: C1: A2 | C2: B2"
         );
     }
 
@@ -3199,7 +4377,7 @@ mod tests {
         };
         assert_eq!(
             text,
-            "Slide 1:\n  Table 1: 2 rows, 3 columns\n    R1: A1 | B1 |\n    R2: A2 | B2 | C2"
+            "Slide 1:\n  Table 1: 2 rows, 3 columns\n    R1: C1: A1 | C2: B1 | C3:\n    R2: C1: A2 | C2: B2 | C3: C2"
         );
     }
 
@@ -3221,7 +4399,7 @@ mod tests {
         };
         assert_eq!(
             text,
-            "Slide 1:\n  Table 1: 1 row, 1 column\n    R1: one two"
+            "Slide 1:\n  Table 1: 1 row, 1 column\n    R1: C1: one two"
         );
     }
 
@@ -3245,7 +4423,7 @@ mod tests {
             let cell = &table.cells[index];
             assert_eq!((cell.row, cell.column), (index / 2, index % 2));
             assert_eq!(cell.owner, (index / 2, index % 2));
-            assert_eq!((cell.rows, cell.columns), (1, 1));
+            assert_eq!(cell.columns, 1);
             assert_eq!(cell.lines, vec![text.to_owned()]);
             let span = cell.body.expect("a cell's text body");
             let body = &xml[span.start..span.end];
@@ -3386,6 +4564,37 @@ mod tests {
         zip_owned(&entries)
     }
 
+    /// A deck whose one master lists one layout part holding `layout` bytes and one empty slide.
+    fn deck_with_unreadable_layout(layout: &[u8]) -> Vec<u8> {
+        let entries: Vec<(String, Vec<u8>)> = vec![
+            (
+                "ppt/presentation.xml".to_owned(),
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdMaster"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#.to_vec(),
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels".to_owned(),
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdMaster" Target="slideMasters/slideMaster1.xml"/><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#.to_vec(),
+            ),
+            (
+                "ppt/slideMasters/slideMaster1.xml".to_owned(),
+                br#"<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>"#.to_vec(),
+            ),
+            (
+                "ppt/slideMasters/_rels/slideMaster1.xml.rels".to_owned(),
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#.to_vec(),
+            ),
+            (
+                "ppt/slideLayouts/slideLayout1.xml".to_owned(),
+                layout.to_vec(),
+            ),
+            (
+                "ppt/slides/slide1.xml".to_owned(),
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>"#.to_vec(),
+            ),
+        ];
+        zip_owned(&entries)
+    }
+
     /// A shape holding one paragraph of body text.
     fn body_shape(text: &str) -> String {
         format!(r"<p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>")
@@ -3496,7 +4705,7 @@ mod tests {
             (
                 "points, their types and the placeholders among them",
                 points,
-                "Slide 1:\n  (diagram text)\n    North\n    Assistant\n    South\n\n\
+                "Slide 1:\n  (diagram text)\n    North\n    [field slidenum]7\n    Assistant\n    South\n\n\
                  Slide 2:\n  (diagram text)",
             ),
             (
@@ -3590,7 +4799,7 @@ mod tests {
     }
 
     #[test]
-    fn pptx_diagram_text_is_the_text_a_reading_showed_per_slide() {
+    fn pptx_text_is_the_diagram_text_a_reading_showed_per_slide() {
         let bytes = zip_fixture(&[
             (
                 "ppt/presentation.xml",
@@ -3651,7 +4860,7 @@ mod tests {
                 br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt><dgm:prSet phldr="1"/><dgm:t><a:p><a:r><a:t>Placeholder</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
         ]);
-        let text = pptx_diagram_text(&bytes);
+        let text = pptx_text(&bytes).diagrams;
         assert_eq!(text.len(), 1, "only slide 1 shows text: {text:?}");
         assert_eq!(
             text.get("ppt/slides/slide1.xml"),
@@ -3664,8 +4873,12 @@ mod tests {
 
         // A package that is not a presentation holds no diagram text, and one
         // whose bytes are not a package at all neither.
-        assert!(pptx_diagram_text(b"not a package").is_empty());
-        assert!(pptx_diagram_text(&zip_fixture(&[("word/document.xml", DOCX_BODY)])).is_empty());
+        assert!(pptx_text(b"not a package").diagrams.is_empty());
+        assert!(
+            pptx_text(&zip_fixture(&[("word/document.xml", DOCX_BODY)]))
+                .diagrams
+                .is_empty()
+        );
     }
 
     /// A media entry name carrying a bracket would close the `[File ...]` note
@@ -3688,14 +4901,14 @@ mod tests {
     #[test]
     fn a_deck_reads_the_fallback_of_a_choice_it_cannot_render() {
         let unrendered = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:ink/></mc:Choice><mc:Fallback><a:r><a:t>drawn by an older reader</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
-        let text = slide_text(unrendered, |_, _| false).expect("a slide");
+        let text = slide_text(unrendered, |_, _| false, false, None).expect("a slide");
         assert!(
             text.lines.iter().any(|line| line.contains("older reader")),
             "the fallback is read: {:?}",
             text.lines
         );
         let rendered = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a:r><a:t>newer markup</a:t></a:r></mc:Choice><mc:Fallback><a:r><a:t>older markup</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
-        let text = slide_text(rendered, |_, _| false).expect("a slide");
+        let text = slide_text(rendered, |_, _| false, false, None).expect("a slide");
         assert!(
             text.lines.iter().any(|line| line.contains("newer markup")),
             "the choice is read: {:?}",
@@ -3709,7 +4922,7 @@ mod tests {
         // A fallback with no choice before it in its block is the only branch there is: a page that
         // draws it is a page the reading delivers, however abnormal the markup.
         let alone = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Fallback><a:r><a:t>no choice at all</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
-        let text = slide_text(alone, |_, _| false).expect("a slide");
+        let text = slide_text(alone, |_, _| false, false, None).expect("a slide");
         assert!(
             text.lines.iter().any(|line| line.contains("no choice")),
             "a fallback standing alone is read: {:?}",

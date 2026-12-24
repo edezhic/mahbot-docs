@@ -10,14 +10,15 @@
 //! The grid is the part's own. A [`Table`] keeps one [`Cell`] per `a:tc` and none for a slot the
 //! part states no cell for, so a part that names a huge grid costs what it writes rather than what
 //! the grid would hold. `a:gridCol` states a column's width and no cell, so a table's width is the
-//! widest row's stated cells, clamped to the vocabulary's `pptx_table_columns_max`; a cell stated
-//! past that is dropped, and [`Table::stated_columns`] keeps the width the part stated so the
-//! reading can name what it left out.
+//! wider of the grid columns and the widest row's stated cells and spans, clamped to the
+//! vocabulary's `pptx_table_columns_max`; a cell stated past that is dropped, and
+//! [`Table::stated_columns`] keeps the width the part stated so the reading can name what it left
+//! out.
 //!
 //! Merges are DrawingML's own: the origin carries `a:tc/@gridSpan` / `@rowSpan`, and every grid cell
 //! it covers is still present as an `a:tc` carrying `@hMerge` / `@vMerge`. The origin owns the
 //! merge; an absorbed cell names it in [`Cell::owner`]. A count is clamped to at least one and to
-//! the grid it sits in, so a crafted span cannot loop.
+//! the column bound, so a crafted span cannot loop.
 //!
 //! The module reads XML bytes alone: it resolves no relationships, does not know which part it was
 //! given, and does not depend on the writing half. Names are resolved by [`crate::names`], so a
@@ -48,8 +49,6 @@ pub(crate) struct Cell {
     pub(crate) row: usize,
     /// The 0-based grid column the cell sits in.
     pub(crate) column: usize,
-    /// The merge's height, at its owner; 1 otherwise.
-    pub(crate) rows: usize,
     /// The merge's width, at its owner; 1 otherwise.
     pub(crate) columns: usize,
     /// The cell that owns this cell's merge — itself when unmerged.
@@ -67,10 +66,12 @@ pub(crate) struct Table {
     pub(crate) cells: Vec<Cell>,
     /// The number of `a:tr` rows.
     pub(crate) rows: usize,
-    /// The widest row's stated cells, clamped to `pptx_table_columns_max`.
+    /// The wider of the grid columns and the widest row's stated cells and spans, clamped to
+    /// `pptx_table_columns_max`.
     pub(crate) columns: usize,
-    /// The widest row's stated cells, before the clamp: more than [`Table::columns`] when the part
-    /// states more columns than this reader reads, so the reading can say what it left out.
+    /// The wider of the grid columns and the widest row's stated cells and spans, before the clamp:
+    /// more than [`Table::columns`] when the part states more columns than this reader reads, so the
+    /// reading can say what it left out.
     pub(crate) stated_columns: usize,
 }
 
@@ -132,7 +133,7 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
             scopes.consumed();
             continue;
         }
-        let ended = runs.note(&event, &scopes);
+        let ended = runs.note(&event, &scopes, false);
         match event {
             Event::Start(event) => match (
                 scopes.namespace(event.name().as_ref()),
@@ -141,6 +142,11 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
                 (Some("a"), "tbl") => {
                     out.push(None);
                     open.push((out.len() - 1, Open::default()));
+                }
+                (Some("a"), "gridCol") => {
+                    if let Some((_, open)) = open.last_mut() {
+                        open.grid = open.grid.saturating_add(1);
+                    }
                 }
                 (Some("a"), "tr") => {
                     if let Some((_, open)) = open.last_mut() {
@@ -167,6 +173,11 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
                     columns: 0,
                     stated_columns: 0,
                 })),
+                (Some("a"), "gridCol") => {
+                    if let Some((_, open)) = open.last_mut() {
+                        open.grid = open.grid.saturating_add(1);
+                    }
+                }
                 (Some("a"), "tr") => {
                     if let Some((_, open)) = open.last_mut() {
                         open.rows.push(Vec::new());
@@ -291,14 +302,27 @@ struct RawCell {
 struct Open {
     /// The `a:tr` rows, each its own `a:tc` cells.
     rows: Vec<Vec<RawCell>>,
+    /// The `a:tblGrid/a:gridCol` columns the table states.
+    grid: usize,
 }
 
 impl Open {
     /// Place the stated cells on the grid and resolve each merge's owner. A slot the part states no
-    /// cell for stays empty, and a cell stated past the grid's width is dropped.
+    /// cell for stays empty, and a cell stated past the column bound is dropped.
     fn finish(self, columns_max: usize) -> Table {
         let rows = self.rows.len();
-        let stated_columns = self.rows.iter().map(Vec::len).max().unwrap_or(0);
+        let stated_columns = self
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .enumerate()
+                    .map(|(column, raw)| column.saturating_add(raw.grid_span))
+                    .fold(row.len(), usize::max)
+            })
+            .max()
+            .unwrap_or(0)
+            .max(self.grid);
         let columns = stated_columns.min(columns_max);
         // Per column, the origin that covers it and the last row it reaches. A merge is live for
         // the rows up to and including that one, and the vector is the grid's width wide — never
@@ -318,7 +342,6 @@ impl Open {
                     cells.push(Cell {
                         row,
                         column,
-                        rows: 1,
                         columns: 1,
                         owner: (owner_row, owner_column),
                         lines: raw.lines,
@@ -337,7 +360,6 @@ impl Open {
                 cells.push(Cell {
                     row,
                     column,
-                    rows: row_span,
                     columns: grid_span,
                     owner: (row, column),
                     lines: raw.lines,
@@ -388,7 +410,7 @@ mod tests {
         let tables = tables(xml.as_bytes());
         assert_eq!(tables.len(), 1);
         let table = &tables[0];
-        assert_eq!((table.rows, table.columns), (2, 2));
+        assert_eq!((table.rows, table.columns), (2, 3));
         assert_eq!(table.cells.len(), 4);
         assert_eq!(
             table
@@ -401,7 +423,10 @@ mod tests {
     }
 
     #[test]
-    fn a_span_past_the_grid_is_clamped_to_it() {
+    fn a_span_past_the_grid_is_clamped_to_the_column_bound() {
+        let bound = crate::vocabulary::vocabulary()
+            .engine
+            .pptx_table_columns_max;
         let rows = format!(
             "<a:tr>{}</a:tr><a:tr>{}{}</a:tr>",
             cell(r#" gridSpan="999999999" rowSpan="999999999""#, "Merged"),
@@ -411,15 +436,37 @@ mod tests {
         let xml = slide("<a:gridCol/><a:gridCol/>", &rows);
         let tables = tables(xml.as_bytes());
         let table = &tables[0];
-        assert_eq!((table.rows, table.columns), (2, 2));
+        assert_eq!((table.rows, table.columns), (2, bound));
         let origin = table.cell(0, 0).expect("the merge's origin is stated");
-        assert_eq!((origin.rows, origin.columns), (2, 2));
+        assert_eq!(origin.columns, bound);
         assert_eq!(origin.owner, (0, 0));
         let absorbed = table
             .cell(1, 0)
             .expect("the cell under the merge is stated");
-        assert_eq!((absorbed.rows, absorbed.columns), (1, 1));
+        assert_eq!(absorbed.columns, 1);
         assert_eq!(absorbed.owner, (0, 0));
+    }
+
+    #[test]
+    fn a_span_wider_than_the_grid_widens_the_table() {
+        let rows = format!("<a:tr>{}</a:tr>", cell(r#" gridSpan="2""#, "Wide"));
+        let xml = slide("<a:gridCol/>", &rows);
+        let tables = tables(xml.as_bytes());
+        let table = &tables[0];
+        assert_eq!((table.rows, table.columns), (1, 2));
+        let origin = table.cell(0, 0).expect("the cell is stated");
+        assert_eq!(origin.columns, 2);
+    }
+
+    #[test]
+    fn a_grid_wider_than_the_cells_keeps_the_span_it_states() {
+        let rows = format!("<a:tr>{}</a:tr>", cell(r#" gridSpan="2""#, "Wide"));
+        let xml = slide("<a:gridCol/><a:gridCol/><a:gridCol/>", &rows);
+        let tables = tables(xml.as_bytes());
+        let table = &tables[0];
+        assert_eq!((table.rows, table.columns), (1, 3));
+        let origin = table.cell(0, 0).expect("the cell is stated");
+        assert_eq!(origin.columns, 2);
     }
 
     #[test]

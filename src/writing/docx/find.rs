@@ -48,6 +48,8 @@ enum PeripheralHold {
     Text(String),
     /// A tracked revision of the part's own text, and the phrase a refusal calls the part.
     Revised(String),
+    /// A field's cached result in the part, which no edit addresses.
+    Field,
     /// Only an equation's own text, which no edit addresses.
     Equation,
 }
@@ -65,6 +67,7 @@ fn docx_peripheral_holds(
     let mut found = Vec::new();
     for part in docx_peripheral_parts() {
         let mut revised = false;
+        let mut field = false;
         let mut equation = false;
         let mut holds = false;
         for at in document_parts(editor, &part.rel, part.part.as_deref())? {
@@ -87,6 +90,8 @@ fn docx_peripheral_holds(
                 .any(|line| line.contains(needle))
             {
                 revised = true;
+            } else if text::docx_field_holds(&part_text, needle) {
+                field = true;
             } else if crate::math::part_states(part_text.as_bytes(), needle) {
                 equation = true;
             }
@@ -95,6 +100,8 @@ fn docx_peripheral_holds(
             found.push(PeripheralHold::Text(part.phrase.clone()));
         } else if revised {
             found.push(PeripheralHold::Revised(part.phrase.clone()));
+        } else if field {
+            found.push(PeripheralHold::Field);
         } else if equation {
             found.push(PeripheralHold::Equation);
         }
@@ -119,11 +126,13 @@ fn peripheral_refusal(
     let marks = &vocabulary().marks;
     let mut held = Vec::new();
     let mut revised = Vec::new();
+    let mut field = false;
     let mut equation = false;
     for hold in docx_peripheral_holds(editor, needle)? {
         match hold {
             PeripheralHold::Text(phrase) => held.push(phrase),
             PeripheralHold::Revised(phrase) => revised.push(phrase),
+            PeripheralHold::Field => field = true,
             PeripheralHold::Equation => equation = true,
         }
     }
@@ -141,6 +150,12 @@ fn peripheral_refusal(
         return Ok(Some(marks.format(
             "edit_docx_find_peripheral_revised",
             &[("find", found), ("parts", &xml::listed(&revised, "and"))],
+        )));
+    }
+    if field {
+        return Ok(Some(marks.format(
+            "edit_find_unaddressed",
+            &[("find", found), ("what", marks.get("edit_find_field"))],
         )));
     }
     if equation {
@@ -204,6 +219,12 @@ pub(super) fn docx_find_refusal(
             return Ok(marks.format(
                 "edit_docx_find_contents",
                 &[("find", &found), ("edited", edited)],
+            ));
+        }
+        if text::docx_field_holds(xml_text, &trimmed) {
+            return Ok(marks.format(
+                "edit_find_unaddressed",
+                &[("find", &found), ("what", marks.get("edit_find_field"))],
             ));
         }
     }

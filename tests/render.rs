@@ -2410,7 +2410,7 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             ..
         } = render(&path, document.name, faces())
         else {
-            let held = content_words(&text, &std::collections::BTreeSet::new(), &areas);
+            let held = content_words(&path, &text, &std::collections::BTreeSet::new(), &areas);
             if held.is_empty() {
                 continue;
             }
@@ -2487,7 +2487,7 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             .chain(document_report.iter())
             .flat_map(|line| tokens(line))
             .collect();
-        let held = content_words(&text, &reported, &areas);
+        let held = content_words(&path, &text, &reported, &areas);
         if held.is_empty() {
             continue;
         }
@@ -2746,6 +2746,7 @@ fn extension(name: &str) -> Option<&str> {
 /// address, a table's coordinates, a link's target and display text, a merged range, a formula, a
 /// quoted name — and each is removed with the span that states it.
 fn content_words(
+    path: &Path,
     text: &str,
     reported: &std::collections::BTreeSet<String>,
     areas: &std::collections::BTreeMap<String, Vec<(u32, u32, u32, u32)>>,
@@ -2810,8 +2811,59 @@ fn content_words(
     for line in text.lines() {
         words.extend(line_words(&equation_carried(line), &hidden, None, areas));
     }
+    if text.contains("[field") {
+        excused.extend(field_carried(text, path));
+    }
     words.retain(|word| !excused.contains(word));
     words
+}
+
+/// The words a field's cached result carries after its mark: the reading delivers them, while the
+/// page draws the field itself and is not changed by the reading's field rule. Only the cached
+/// result the document states is excused, not the text following the field on the same line.
+fn field_carried(text: &str, path: &Path) -> std::collections::BTreeSet<String> {
+    let cached = document_engine::test_support::field_results(path);
+    let mut words = std::collections::BTreeSet::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("[field") {
+        let after = &rest[start + "[field".len()..];
+        let Some(close) = after.find(']') else {
+            break;
+        };
+        let result = &after[close + 1..];
+        let line = result.split('\n').next().unwrap_or_default();
+        let matched = cached
+            .iter()
+            .filter_map(|cached| Some((cached_result_end(line, cached)?, cached)))
+            .max_by_key(|(end, _)| *end);
+        if let Some((end, cached)) = matched {
+            words.extend(tokens(cached));
+            rest = &result[end..];
+        } else {
+            rest = result;
+        }
+    }
+    words
+}
+
+/// Where `cached`'s words end at the start of `line`, when the reading line begins with the field's
+/// cached result.
+fn cached_result_end(line: &str, cached: &str) -> Option<usize> {
+    let mut rest = line;
+    let mut offset = 0;
+    for token in cached.split_whitespace() {
+        let trimmed = rest.trim_start();
+        offset += rest.len() - trimmed.len();
+        if !trimmed.starts_with(token) {
+            return None;
+        }
+        rest = &trimmed[token.len()..];
+        if rest.chars().next().is_some_and(char::is_alphanumeric) {
+            return None;
+        }
+        offset += token.len();
+    }
+    Some(offset)
 }
 
 /// The words the equations of `line` carry, as the page draws them: the mark's own text and the form's
@@ -2850,6 +2902,22 @@ fn indentation(line: &str) -> usize {
         .count()
 }
 
+/// Whether `line` matches the reading mark `key`: a placeholder-free mark equals the line, and a
+/// mark with placeholders has the fixed ends they leave; a mark with no fixed end matches nothing.
+fn mark_matches(line: &str, key: &str) -> bool {
+    let text = vocabulary().marks.get(key);
+    if !text.contains('{') {
+        return line == text;
+    }
+    let (prefix, suffix) = shape(text);
+    if prefix.is_empty() && suffix.is_empty() {
+        return false;
+    }
+    line.len() >= prefix.len() + suffix.len()
+        && line.starts_with(prefix.as_str())
+        && line.ends_with(suffix.as_str())
+}
+
 /// Whether a label introduces a block that is not page text: a slide's speaker notes, a document's
 /// comments, a chart's cached numbers, a slide or sheet the document hides, a note the text does not
 /// reference, a deck's layouts. Each is something a reading describes and no page shows, and the
@@ -2872,7 +2940,13 @@ fn describes(line: &str) -> bool {
         || starts("Chart:")
         || starts("Chart (")
         || starts("Defined names:")
-        || starts("(diagram text")
+        || line == document_engine::vocabulary::diagram_marks().diagram_text
+        || line == document_engine::vocabulary::diagram_marks().diagram_text_lost
+        || mark_matches(line, "drawing_text")
+        || mark_matches(line, "pptx_master_header")
+        || mark_matches(line, "pptx_layout_text_header")
+        || mark_matches(line, "xlsx_shape_anchored")
+        || mark_matches(line, "xlsx_shape_unanchored")
         || (starts("Comment ") && line.ends_with(':'))
         || line.contains("(not referenced in the text):")
         // The deck's layouts: the block that lists them, and the line each slide names its own on.

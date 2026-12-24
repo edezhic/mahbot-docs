@@ -23,6 +23,7 @@ pub mod coverage;
 pub mod documents;
 pub mod docx_fixture;
 pub mod drawn;
+mod fields;
 pub mod font;
 pub mod formulas;
 pub mod layout;
@@ -77,6 +78,24 @@ pub fn xlsx_print_areas(
         return std::collections::BTreeMap::new();
     };
     crate::render::xlsx_print_areas(&parts)
+}
+
+/// Every field's cached result text in an Office package, read independently for comparison.
+#[must_use]
+pub fn field_results(path: &std::path::Path) -> Vec<String> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let Ok(parts) = crate::writing::read_package(&bytes) else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+    for (name, content) in parts {
+        if crate::support::is_xml(&name) {
+            results.extend(fields::results(&content));
+        }
+    }
+    results
 }
 
 /// One value a formula cell computed, in the shape a comparison outside the crate reads.

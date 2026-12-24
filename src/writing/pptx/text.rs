@@ -28,12 +28,13 @@ use super::super::{
     Editor, edit_text, hex_digits, in_span, interpolated, js_round, quoted, span_bounds,
     stringified,
 };
-use super::{Diagrams, addressed_slide, positive_index, related_part};
+use super::{ReadingText, addressed_slide, positive_index, related_part};
 use crate::operation::Failure;
 use crate::reading::ooxml::pptx_table::{Span, tables};
 use crate::reading::output::slide_label;
 use crate::vocabulary::{
-    Marks, ppt_marks, ppt_slide_labels, slide_alignments, slide_text_size_points, vocabulary,
+    Marks, diagram_marks, ppt_marks, ppt_slide_labels, slide_alignments, slide_text_size_points,
+    vocabulary,
 };
 
 /// A `<a:p>` paragraph and an `<a:r>` run of a slide part. `<a:pPr>` and `<a:rPr>` are not
@@ -48,6 +49,8 @@ static SLIDE_PPR_TAG: LazyLock<Arc<Regex>> =
     LazyLock::new(|| xml::pattern(xml::tag_shapes("a:pPr")));
 static SLIDE_RUN_PROPERTIES: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::element_pattern("a:rPr"));
 
+/// A drawing field: its cached result is not slide text an edit addresses.
+static SLIDE_FIELD: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::tag_pattern("a:fld"));
 /// The text element of a drawing part.
 static SLIDE_TEXT: LazyLock<Arc<Regex>> = LazyLock::new(|| {
     xml::pattern(format!(
@@ -212,8 +215,8 @@ fn slide_run_properties(run_xml: &str) -> Option<String> {
 }
 
 /// A paragraph's runs and text slots, shaped like the Word edit's so the shared
-/// [`replace_occurrences`] rewrites one. A slot is an `<a:t>` inside a run; a field's text (a slide
-/// number) is not addressed, the same text the reader leaves out of what it shows.
+/// [`replace_occurrences`] rewrites one. A slot is an `<a:t>` inside a run; a field's cached result
+/// is not addressed, while the reader delivers it after the field's mark.
 fn slide_runs(fragment: &str) -> Runs {
     let mut runs = Vec::new();
     let mut slots = Vec::new();
@@ -281,11 +284,34 @@ pub(super) fn paragraph_lines(xml_text: &str) -> String {
 }
 
 /// The labels the reader prints for a slide — its number, its notes, its comments, its layout and
-/// its tables — which are not the slide's own text, each as the pattern that finds it in a pasted
-/// fragment.
+/// master text, its tables, its fields and its drawing text — which are not the slide's own text,
+/// each as the pattern that finds it in a pasted fragment. Word's table marks are the same
+/// family-neutral marks a slide prints, so the table cell and merge labels are listed too.
 fn slide_labels(slide: &str) -> Vec<Arc<Regex>> {
+    let mut patterns = layout_labels(slide);
+    // The lines and marks carrying a table's cells: their content is text, so only a slide's own
+    // labels name them, never a find copied from a layout or master table.
+    patterns.extend(
+        ["block_table_row"]
+            .into_iter()
+            .filter_map(|key| template_regex(vocabulary().marks.get(key), true)),
+    );
+    patterns.extend(
+        ["block_table_cell", "block_table_cell_marks"]
+            .into_iter()
+            .filter_map(|key| template_regex(vocabulary().marks.get(key), false)),
+    );
+    patterns
+}
+
+/// The reader labels a slide reading prints — its number, notes, comments, title, hidden-slide
+/// mark, diagram and drawing marks, layout and master headers, and table labels that carry no
+/// content. The table row and cell templates are left to `slide_labels`, so a find copied from a
+/// layout or master table cell stays layout or master text.
+fn layout_labels(slide: &str) -> Vec<Arc<Regex>> {
     let templates = ppt_slide_labels();
     let marks = ppt_marks();
+    let diagrams = diagram_marks();
     let vocabulary = vocabulary();
     let mut patterns: Vec<Arc<Regex>> = [
         slide_label(&templates.slide, slide),
@@ -293,10 +319,19 @@ fn slide_labels(slide: &str) -> Vec<Arc<Regex>> {
         slide_label(&templates.comments, slide),
         marks.title.clone(),
         marks.hidden_slide.clone(),
-        marks.diagram_text.clone(),
-        marks.diagram_text_lost.clone(),
+        diagrams.diagram_text.clone(),
+        diagrams.diagram_text_lost.clone(),
         marks.no_text.clone(),
         vocabulary.marks.get("pptx_layouts_header").to_owned(),
+        vocabulary.marks.get("pptx_master_header").to_owned(),
+        vocabulary.marks.get("pptx_master_shapes_hidden").to_owned(),
+        vocabulary
+            .marks
+            .get("pptx_slide_number_from_layout")
+            .to_owned(),
+        vocabulary.marks.get("pptx_field_from_layout").to_owned(),
+        vocabulary.marks.get("drawing_text").to_owned(),
+        vocabulary.marks.get("field_empty").to_owned(),
     ]
     .iter()
     .map(|label| label_regex(label))
@@ -305,14 +340,22 @@ fn slide_labels(slide: &str) -> Vec<Arc<Regex>> {
     // copied from a reading of slide 2 is not text slide 1 holds.
     patterns.extend(SLIDE_LABEL_PATTERNS.iter().cloned());
     // The layout and table lines, whose templates are read rather than hand-copied: a wording change
-    // moves the label with it. Only the lines the PowerPoint reader prints are listed — a Word
-    // table's caption and cell marks are labels no slide reading states, and naming one as a label
-    // would say something untrue. The layout entry's `{position}. {name}` is left out for the same
-    // reason: its name is arbitrary, so any numbered line would read as a label.
+    // moves the label with it. The layout entry's `{position}. {name}` is left out: its name is
+    // arbitrary, so any numbered line would read as a label.
     patterns.extend(
-        ["pptx_layout_line", "block_table_summary", "block_table_row"]
+        [
+            "pptx_layout_line",
+            "pptx_layout_text_header",
+            "block_table_summary",
+        ]
+        .into_iter()
+        .filter_map(|key| template_regex(vocabulary.marks.get(key), true)),
+    );
+    // The labels printed inside a line: the merge marks and a field's mark.
+    patterns.extend(
+        ["table_cell_spans", "table_cell_part_of", "field"]
             .into_iter()
-            .filter_map(|key| template_regex(vocabulary.marks.get(key))),
+            .filter_map(|key| template_regex(vocabulary.marks.get(key), false)),
     );
     patterns
 }
@@ -339,13 +382,19 @@ static SLIDE_LABEL_PATTERNS: LazyLock<Vec<Arc<Regex>>> = LazyLock::new(|| {
 
 /// A mark template as the pattern that finds a line the reader printed: its literal text, with a
 /// numeric placeholder matched by a number and a text placeholder by a run of characters. Anchored
-/// at the start of a line, since a label is printed there, and `None` for a template with no
-/// literal text at all — such a pattern would match every fragment. A template the reader prints
-/// indented is matched from the line's first non-blank character, so a fragment a caller pasted with
-/// its indentation stripped is recognised too.
-fn template_regex(template: &str) -> Option<Arc<Regex>> {
+/// at the start of a line when the label is printed there, and matched anywhere for a label printed
+/// inside one; a non-numeric placeholder followed by a closing bracket stops at it, so an inline
+/// mark matches only itself rather than spanning the text between two marks; `None` for a template
+/// with no literal text at all — such a pattern would match every fragment. A template the reader
+/// prints indented is matched from the line's first non-blank character, so a fragment a caller
+/// pasted with its indentation stripped is recognised too.
+fn template_regex(template: &str, anchored: bool) -> Option<Arc<Regex>> {
     let template = template.trim_start();
-    let mut pattern = String::from("^[ \\t]*");
+    let mut pattern = if anchored {
+        String::from("^[ \\t]*")
+    } else {
+        String::new()
+    };
     let mut rest = template;
     let mut literal = false;
     while let Some(open) = rest.find('{') {
@@ -356,12 +405,15 @@ fn template_regex(template: &str) -> Option<Arc<Regex>> {
             break;
         };
         let name = &rest[open.saturating_add(1)..open.saturating_add(close)];
+        let after = &rest[open.saturating_add(close).saturating_add(1)..];
         pattern.push_str(if is_numeric_placeholder(name) {
             "\\d+"
+        } else if after.starts_with(']') {
+            r"[^\]]*"
         } else {
             ".*"
         });
-        rest = &rest[open.saturating_add(close).saturating_add(1)..];
+        rest = after;
     }
     pattern.push_str(&regex::escape(rest));
     literal |= !rest.is_empty();
@@ -369,10 +421,10 @@ fn template_regex(template: &str) -> Option<Arc<Regex>> {
 }
 
 /// Whether a template's placeholder holds a number the reading prints: a slide's own number, a
-/// table's, a row's, a cell's or a layout's position. A placeholder holding a counted noun
-/// (`2 rows`) is text, and is matched as one.
+/// table's, a row's, a cell's, a merge coordinate or a layout's position. A placeholder holding a
+/// counted noun (`2 rows`) is text, and is matched as one.
 fn is_numeric_placeholder(name: &str) -> bool {
-    matches!(name, "n" | "position")
+    matches!(name, "n" | "position" | "a" | "b" | "r" | "c")
 }
 
 /// The reader label `find` names, or `None` when it names none. The longest label that fits wins: a
@@ -383,6 +435,30 @@ fn named_slide_label(find: &str, slide: &str) -> Option<String> {
         .iter()
         .filter_map(|pattern| pattern.find(find).map(|found| found.as_str().to_string()))
         .collect();
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.len()));
+    candidates.into_iter().next()
+}
+
+/// The reader label a find names inside delivered layout or master text, or `None` when no label
+/// span of those lines covers it. A find copied as a substring of a label line is named as the
+/// label rather than as the layout or master text itself.
+fn layout_named_label(reading: &ReadingText, needle: &str, slide: &str) -> Option<String> {
+    let patterns = layout_labels(slide);
+    let mut candidates = Vec::new();
+    for block in reading.layout_text() {
+        for line in block.lines() {
+            if !line.contains(needle) {
+                continue;
+            }
+            for pattern in &patterns {
+                for found in pattern.find_iter(line) {
+                    if found.as_str().contains(needle) {
+                        candidates.push(found.as_str().to_string());
+                    }
+                }
+            }
+        }
+    }
     candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.len()));
     candidates.into_iter().next()
 }
@@ -400,15 +476,16 @@ struct Miss {
 /// The refusal a find that is not in the part states: the reason the part's own text gives, or the
 /// plain "not there" sentence when it gives none.
 fn miss_failure(marks: &Marks, miss: &Miss, xml_text: &str, find: &str) -> Failure {
-    part_miss_reason(marks, miss, xml_text, find).map_or_else(
-        || {
-            Failure::usage(marks.format(
-                "edit_pptx_find_absent",
-                &[("find", &quoted(find)), ("where", &miss.where_)],
-            ))
-        },
-        Failure::usage,
-    )
+    part_miss_reason(marks, miss, xml_text, find)
+        .map_or_else(|| absent_failure(marks, miss, find), Failure::usage)
+}
+
+/// The plain "not there" refusal for a find neither the part nor any addressed alternative holds.
+fn absent_failure(marks: &Marks, miss: &Miss, find: &str) -> Failure {
+    Failure::usage(marks.format(
+        "edit_pptx_find_absent",
+        &[("find", &quoted(find)), ("where", &miss.where_)],
+    ))
 }
 
 /// The reasons one part's own text gives for a miss, or `None` when none holds: a fragment reaching
@@ -478,6 +555,21 @@ fn part_miss_reason(marks: &Marks, miss: &Miss, xml_text: &str, find: &str) -> O
     None
 }
 
+/// The cached result text of every `<a:fld>` in `xml_text`, which an edit does not address.
+fn field_result_text(xml_text: &str) -> String {
+    let mut out = String::new();
+    for span in tag_spans(xml_text, &SLIDE_FIELD) {
+        let part = xml_text.get(span.start..span.end).unwrap_or_default();
+        for captures in SLIDE_TEXT.captures_iter(part) {
+            if let Some(body) = captures.get(1) {
+                out.push_str(&xml::xml_unescape(body.as_str()));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// The refusal a slide text op states when its `find` is not on the slide: a diagram's text, a
 /// slide's speaker notes, the fragment's own paragraph boundary, the indentation the reader printed
 /// under a block, the reader's own labels, and a tab or a line break it holds are all things a
@@ -489,11 +581,11 @@ fn slide_find_refusal(
     part: &str,
     find: &str,
     slide: &str,
-    diagrams: &Diagrams,
+    reading: &ReadingText,
 ) -> Failure {
     let marks = &vocabulary().marks;
     let needle = without_indent(find);
-    let shown = diagrams.shown(part);
+    let shown = reading.shown(part);
     if shown.iter().any(|text| text.contains(&needle)) {
         return Failure::usage(marks.format(
             "edit_pptx_find_diagram",
@@ -512,19 +604,60 @@ fn slide_find_refusal(
             &[("find", &quoted(find)), ("slide", slide)],
         ));
     }
+    if field_result_text(xml_text).contains(&needle) {
+        return Failure::usage(marks.format(
+            "edit_find_unaddressed",
+            &[
+                ("find", &quoted(find)),
+                ("what", marks.get("edit_find_field")),
+            ],
+        ));
+    }
     let miss = Miss {
         where_: marks.format("edit_pptx_miss_where_slide", &[("slide", slide)]),
         not_text: marks.get("edit_pptx_miss_not_text_slide").to_string(),
         what: marks.get("edit_pptx_miss_what_slide").to_string(),
         slide: slide.to_string(),
     };
-    miss_failure(marks, &miss, xml_text, find)
+    if let Some(reason) = part_miss_reason(marks, &miss, xml_text, find) {
+        return Failure::usage(reason);
+    }
+    if reading.layout_holds(&needle) {
+        if let Some(label) = layout_named_label(reading, &needle, slide) {
+            return Failure::usage(marks.format(
+                "edit_pptx_find_label",
+                &[
+                    ("find", &quoted(find)),
+                    ("where", &miss.where_),
+                    ("label", &quoted(&label)),
+                    ("not_text", &miss.not_text),
+                ],
+            ));
+        }
+        return Failure::usage(marks.format(
+            "edit_find_unaddressed",
+            &[
+                ("find", &quoted(find)),
+                ("what", marks.get("edit_find_layout")),
+            ],
+        ));
+    }
+    absent_failure(marks, &miss, find)
 }
 
 /// The refusal a notes edit that searched and found nothing states. Notes hold no diagram, so the
 /// reasons are the ones every part gives, each verified against the notes part's own text.
 fn missing_notes_find(find: &str, xml_text: &str, slide: &str) -> Failure {
     let marks = &vocabulary().marks;
+    if field_result_text(xml_text).contains(&without_indent(find)) {
+        return Failure::usage(marks.format(
+            "edit_find_unaddressed",
+            &[
+                ("find", &quoted(find)),
+                ("what", marks.get("edit_find_field")),
+            ],
+        ));
+    }
     let miss = Miss {
         where_: marks.format("edit_pptx_miss_where_notes", &[("slide", slide)]),
         not_text: marks.get("edit_pptx_miss_not_text_notes").to_string(),
@@ -593,13 +726,13 @@ pub(super) fn edit_slide_text(
     editor: &mut Editor,
     edit: &Value,
     replacing: bool,
-    diagrams: &Diagrams,
+    reading: &ReadingText,
 ) -> Result<(), Failure> {
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
     refuse_cell_address(edit)?;
     let slide = interpolated(edit.get("slide"));
     edit_part_text(editor, &part, edit, replacing, &|editor, find, xml_text| {
-        slide_find_refusal(editor, xml_text, &part, find, &slide, diagrams)
+        slide_find_refusal(editor, xml_text, &part, find, &slide, reading)
     })
 }
 
@@ -782,7 +915,7 @@ fn cell_no_body(edit: &Value) -> Failure {
 pub(super) fn add_slide_paragraph(
     editor: &mut Editor,
     edit: &Value,
-    diagrams: &Diagrams,
+    reading: &ReadingText,
 ) -> Result<(), Failure> {
     let marks = &vocabulary().marks;
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
@@ -854,7 +987,7 @@ pub(super) fn add_slide_paragraph(
                     )));
                 }
                 return Err(slide_find_refusal(
-                    editor, xml_text, &part, &after, &slide, diagrams,
+                    editor, xml_text, &part, &after, &slide, reading,
                 ));
             }
         } else if let Some((start, end)) = paragraphs.last() {
@@ -911,7 +1044,7 @@ fn add_cell_paragraph(
 pub(super) fn remove_slide_paragraphs(
     editor: &mut Editor,
     edit: &Value,
-    diagrams: &Diagrams,
+    reading: &ReadingText,
 ) -> Result<(), Failure> {
     let marks = &vocabulary().marks;
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
@@ -931,7 +1064,7 @@ pub(super) fn remove_slide_paragraphs(
         let matched = matched_paragraphs(xml_text, &spans, &find);
         if matched.is_empty() {
             return Err(slide_find_refusal(
-                editor, xml_text, &part, &find, &slide, diagrams,
+                editor, xml_text, &part, &find, &slide, reading,
             ));
         }
         // The paragraphs of each text body, so a body whose every paragraph goes is caught before
@@ -1394,7 +1527,7 @@ fn align_slide_paragraph(element: &str, align: &str) -> String {
 pub(super) fn format_slide_text(
     editor: &mut Editor,
     edit: &Value,
-    diagrams: &Diagrams,
+    reading: &ReadingText,
 ) -> Result<(), Failure> {
     let marks = &vocabulary().marks;
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
@@ -1471,7 +1604,7 @@ pub(super) fn format_slide_text(
         })?;
         if !found {
             return Err(slide_find_refusal(
-                editor, xml_text, &part, &find, &slide, diagrams,
+                editor, xml_text, &part, &find, &slide, reading,
             ));
         }
         Ok(out)

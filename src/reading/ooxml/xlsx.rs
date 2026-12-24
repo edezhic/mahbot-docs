@@ -34,9 +34,9 @@
 
 use super::chart;
 use super::{
-    Part, Rels, append_entity, bound_unreadable, discard_artifacts, flatten, malformed,
-    part_malformed_note, part_note, read_relationships, relationships_noted, resolve_part,
-    scan_names, unopened_parts, unreadable, write_media_parts,
+    DiagramCache, Part, Rels, VectorTexts, append_entity, bound_unreadable, discard_artifacts,
+    malformed, note_once, part_malformed_note, part_note, read_relationships, relationships_noted,
+    resolve_part, scan_names, unopened_parts, unreadable, write_media_parts,
 };
 use crate::names::Scopes;
 use crate::numfmt;
@@ -46,8 +46,8 @@ use crate::package::{Entry, Package};
 use crate::reading::output::{column_letters, note, sheet_header, text_block, text_lines};
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
 use crate::support::{
-    Step, attr, mark, one_line, part_directory, printed_x_string, rel_id, rels_part_for, step,
-    unescaped_x_string,
+    Step, attr, flatten, mark, one_line, part_directory, printed_x_string, rel_id, rels_part_for,
+    step, unescaped_x_string,
 };
 use crate::unshown::{Unshown, UnshownKind};
 use crate::vocabulary::Family;
@@ -58,6 +58,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::path::Path;
+use std::rc::Rc;
 
 use crate::package::family::{
     REL_CHART, REL_CHART_EX, REL_CHARTSHEET, REL_COMMENTS, REL_DRAWING, REL_PERSON,
@@ -175,9 +176,10 @@ fn convert_xlsx_package<R: Read + Seek>(
     let styles = read_styles(archive, &rels, &mut notes);
     let mut unshown = Unshown::default();
     let mut skipped = SkippedImages::default();
+    let mut vector = VectorTexts::load(archive, XLSX_MEDIA_PREFIX);
     let images = write_media_parts(
         archive,
-        XLSX_MEDIA_PREFIX,
+        &vector,
         out_dir,
         &mut skipped,
         &mut unshown,
@@ -190,16 +192,21 @@ fn convert_xlsx_package<R: Read + Seek>(
         date1904: workbook.date1904,
     };
     let charts = chart::read_charts(archive, XLSX_CHARTS_PREFIX, workbook.date1904);
+    let mut diagrams = DiagramCache::default();
     let (mut blocks, lost, chart_sheets, described) = sheet_blocks(
         archive,
-        &workbook,
-        &rels,
-        &book,
-        &computed,
-        &persons,
-        &mut notes,
-        &mut unshown,
-        &charts,
+        SheetWalk {
+            workbook: &workbook,
+            rels: &rels,
+            book,
+            computed: &computed,
+            persons: &persons,
+            charts: &charts,
+            notes: &mut notes,
+            unshown: &mut unshown,
+            vector: &mut vector,
+            diagrams: &mut diagrams,
+        },
     );
     // Census after the sheets: a chart sheet draws one of its charts, and a chart printed
     // where it sits is not a loss.
@@ -239,32 +246,61 @@ fn convert_xlsx_package<R: Read + Seek>(
     DocOutcome::text(text, images, notes, unshown)
 }
 
+/// The workbook and caches one sheet walk threads through.
+struct SheetWalk<'a> {
+    workbook: &'a Workbook,
+    rels: &'a [Relationship],
+    book: Book<'a>,
+    computed: &'a formula::Computed,
+    persons: &'a HashMap<String, String>,
+    charts: &'a HashMap<String, chart::ChartRead>,
+    notes: &'a mut Vec<String>,
+    unshown: &'a mut Unshown,
+    vector: &'a mut VectorTexts,
+    diagrams: &'a mut DiagramCache,
+}
+
 /// Walk every sheet the workbook declares, in workbook order: their blocks, the shared-string
 /// cells they lose between them, the chart parts the chart sheets draw — excluded from the
 /// caller's census so no chart is named twice — and those printed where they sit.
-#[expect(clippy::too_many_arguments)] // one parameter per part the walk threads through
 fn sheet_blocks<R: Read + Seek>(
     archive: &mut Package<R>,
-    workbook: &Workbook,
-    rels: &[Relationship],
-    book: &Book<'_>,
-    computed: &formula::Computed,
-    persons: &HashMap<String, String>,
-    notes: &mut Vec<String>,
-    unshown: &mut Unshown,
-    charts: &HashMap<String, chart::ChartRead>,
+    walk: SheetWalk<'_>,
 ) -> (Vec<String>, usize, HashSet<String>, HashSet<String>) {
+    let SheetWalk {
+        workbook,
+        rels,
+        book,
+        computed,
+        persons,
+        charts,
+        notes,
+        unshown,
+        vector,
+        diagrams,
+    } = walk;
     let mut blocks = Vec::new();
     let mut lost = 0usize;
     let mut chart_sheets: HashSet<String> = HashSet::new();
     let mut described = HashSet::new();
+    let mut seen_drawings: HashSet<String> = HashSet::new();
+    let mut drawing_cache = SheetDrawingCache::default();
     for (index, entry) in workbook.sheets.iter().enumerate() {
         let name = entry.shown();
         let (part, is_chart_sheet) = resolve_sheet(rels, entry, index);
         // The sheet's own relationships name its comments and hyperlink targets, the latter
         // resolving through the shared id -> target map.
         let sheet_rels = sheet_relationships(archive, &part, &name, notes);
-        let charts_here = sheet_charts(archive, &part, &sheet_rels, notes);
+        diagrams.load_rels(archive, &sheet_rels, part_directory(&part), notes);
+        let drawings = sheet_drawing_parts(
+            archive,
+            &part,
+            &sheet_rels,
+            &mut drawing_cache,
+            diagrams,
+            notes,
+        );
+        let charts_here = sheet_charts(&part, &sheet_rels, &drawings, notes);
         let (mut chart_lines, chart_described) = chart::lines(charts, &charts_here);
         // A chart sheet's tab always says what it is, and its chart follows under that line; the
         // sheet's loss is said unless every chart it draws was described where it sits.
@@ -290,7 +326,7 @@ fn sheet_blocks<R: Read + Seek>(
             .map(|xml| {
                 sheet_rows(
                     &xml,
-                    *book,
+                    book,
                     &link_targets,
                     computed.sheet(&entry.name),
                     &mut scopes,
@@ -322,6 +358,15 @@ fn sheet_blocks<R: Read + Seek>(
                 let comments = cell_comments(archive, &sheet_rels, &name, persons, notes);
                 lines.extend(comment_lines(comments, &name, notes));
                 lines.extend(chart_lines);
+                lines.extend(sheet_drawings(
+                    &drawings,
+                    diagrams,
+                    vector,
+                    notes,
+                    unshown,
+                    &mut described,
+                    &mut seen_drawings,
+                ));
                 blocks.push(sheet_block(entry, &lines));
             }
             Some(Err(PartFault::Malformed(reason))) => {
@@ -1192,15 +1237,67 @@ fn sheet_relationships<R: Read + Seek>(
     }
 }
 
+/// One drawing part a sheet names: its part, its bytes when readable, and the relationships read
+/// once for both the chart and the text walks.
+struct SheetDrawing {
+    part: String,
+    xml: Option<Vec<u8>>,
+    rels: Vec<Relationship>,
+}
+
+/// The drawing parts one workbook names, read once even when several sheets share one.
+#[derive(Default)]
+struct SheetDrawingCache {
+    parts: HashMap<String, Rc<SheetDrawing>>,
+}
+
+/// The drawing parts one sheet names, in relationship order, each read once.
+fn sheet_drawing_parts<R: Read + Seek>(
+    archive: &mut Package<R>,
+    sheet_part: &str,
+    rels: &[Relationship],
+    cache: &mut SheetDrawingCache,
+    diagrams: &mut DiagramCache,
+    notes: &mut Vec<String>,
+) -> Vec<Rc<SheetDrawing>> {
+    let base = part_directory(sheet_part);
+    let mut parts = Vec::new();
+    for rel in rels.iter().filter(|rel| rel.kind.ends_with(REL_DRAWING)) {
+        let part = resolve_part(base, &rel.target);
+        let drawing = if let Some(drawing) = cache.parts.get(&part) {
+            Rc::clone(drawing)
+        } else {
+            let xml = archive.read(&part).unwrap_or(Entry::Unreadable).bytes();
+            let drawing_rels = if xml.is_some() {
+                let drawing_rels =
+                    relationships_noted(archive, &rels_part_for(&part), notes).or_default();
+                diagrams.load_rels(archive, &drawing_rels, part_directory(&part), notes);
+                drawing_rels
+            } else {
+                Vec::new()
+            };
+            let drawing = Rc::new(SheetDrawing {
+                part: part.clone(),
+                xml,
+                rels: drawing_rels,
+            });
+            cache.parts.insert(part, Rc::clone(&drawing));
+            drawing
+        };
+        parts.push(drawing);
+    }
+    parts
+}
+
 /// The chart parts a sheet draws, in order: a chart sheet's own chart, named by its
 /// relationships or by the drawing it references (what Excel writes), and a worksheet's
 /// charts, named by its drawing — which may hold several. A drawing this reader cannot follow names
 /// no chart, and the census names the chart part it would have described; a drawing whose own
 /// relationships cannot be read is named in `notes` with the part and the fault.
-fn sheet_charts<R: Read + Seek>(
-    archive: &mut Package<R>,
+fn sheet_charts(
     part: &str,
     rels: &[Relationship],
+    drawings: &[Rc<SheetDrawing>],
     notes: &mut Vec<String>,
 ) -> Vec<String> {
     let base = part_directory(part);
@@ -1214,16 +1311,19 @@ fn sheet_charts<R: Read + Seek>(
             charts.push(chart);
         }
     }
-    for rel in rels.iter().filter(|rel| rel.kind.ends_with(REL_DRAWING)) {
-        let drawing = resolve_part(base, &rel.target);
-        let Some(xml) = archive.read(&drawing).unwrap_or(Entry::Unreadable).bytes() else {
+    for drawing in drawings {
+        let Some(xml) = drawing.xml.as_deref() else {
             continue;
         };
-        let drawing_rels =
-            relationships_noted(archive, &rels_part_for(&drawing), notes).or_default();
-        let (named, lines) =
-            chart::chart_parts(&xml, &drawing_rels, part_directory(&drawing), &drawing);
-        notes.extend(lines);
+        let (named, lines) = chart::chart_parts(
+            xml,
+            &drawing.rels,
+            part_directory(&drawing.part),
+            &drawing.part,
+        );
+        for line in lines {
+            note_once(notes, line);
+        }
         for chart in named {
             if !charts.contains(&chart) {
                 charts.push(chart);
@@ -1231,6 +1331,56 @@ fn sheet_charts<R: Read + Seek>(
         }
     }
     charts
+}
+
+/// The text one sheet's drawing parts carry, in drawing order: its shapes, vector drawings and
+/// diagrams. A drawing part present but not readable is named and counted.
+fn sheet_drawings(
+    drawings: &[Rc<SheetDrawing>],
+    diagrams: &DiagramCache,
+    vector: &mut VectorTexts,
+    notes: &mut Vec<String>,
+    unshown: &mut Unshown,
+    described: &mut HashSet<String>,
+    seen: &mut HashSet<String>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for drawing in drawings {
+        let first = seen.insert(drawing.part.clone());
+        let result = drawing.xml.as_deref().map_or(Err(()), |xml| {
+            super::xlsx_drawing::drawing_lines(
+                xml,
+                &drawing.rels,
+                part_directory(&drawing.part),
+                diagrams,
+                vector,
+                notes,
+                described,
+            )
+            .map_err(|_| ())
+        });
+        match result {
+            Ok(read) => {
+                if first {
+                    if read.deep {
+                        note_once(notes, crate::support::too_deep_note(&drawing.part));
+                    }
+                    crate::support::note_ending(notes, &drawing.part, read.cut, read.lost_chunk);
+                }
+                lines.extend(read.lines);
+            }
+            Err(()) if first => {
+                let part = crate::support::sentence_value(drawing.part.clone());
+                note_once(
+                    notes,
+                    note("note_xlsx_drawing_unreadable", &[("part", &part)]),
+                );
+                unshown.add(UnshownKind::Drawing, 1);
+            }
+            Err(()) => {}
+        }
+    }
+    lines
 }
 
 /// The workbook's person names, from the part its `/person` relationship names: a `personId`
@@ -3209,6 +3359,43 @@ mod tests {
         );
         assert!(images.is_empty(), "a workbook with no media writes none");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    #[test]
+    fn xlsx_does_not_read_an_embedded_objects_preview_text() {
+        let bytes = zip_fixture(&[
+            (
+                "xl/workbook.xml",
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><drawing r:id="rId1"/></worksheet>"#,
+            ),
+            (
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/drawings/drawing1.xml",
+                br#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:row>0</xdr:row></xdr:from><xdr:to><xdr:col>1</xdr:col><xdr:row>1</xdr:row></xdr:to><xdr:sp><xdr:txBody><a:p><a:r><a:t>Visible</a:t></a:r></a:p></xdr:txBody><xdr:oleObj><xdr:txBody><a:p><a:r><a:t>Preview</a:t></a:r></a:p></xdr:txBody></xdr:oleObj></xdr:sp></xdr:twoCellAnchor></xdr:wsDr>"#,
+            ),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#,
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(text, "Sheet \"Data\":\n  A1: 1\n  Shape at A1: Visible");
     }
 
     /// A phonetic run is a reading of the cell, drawn above it rather than being part of its text,

@@ -245,9 +245,11 @@
     "ppt_marks": {
       "title": "(title)",
       "hidden_slide": "(hidden slide)",
-      "diagram_text": "(diagram text)",
-      "diagram_text_lost": "(diagram text could not be read)",
       "no_text": "(no text)"
+    },
+    "diagram_marks": {
+      "diagram_text": "(diagram text)",
+      "diagram_text_lost": "(diagram text could not be read)"
     },
     "ppt_slide_labels": {
       "slide": "Slide {n}:",
@@ -480,7 +482,6 @@
     "xml_element_depth_max": 128,
     "docx_table_columns_max": 256,
     "docx_style_chain_max": 10,
-    "docx_field_instruction_chars_max": 80,
     "link_target_chars_max": 300,
     "xlsx_range_probes_max": 16777216,
     "chart_parts_max": 64,
@@ -533,7 +534,10 @@
     "formula_derived_passes_max": 8,
     "docx_header_passes_max": 7,
     "formula_name_length_max": 255,
-    "part_fault_chars_max": 240
+    "part_fault_chars_max": 240,
+    "field_mark_chars_max": 80,
+    "vector_text_lines_max": 1000,
+    "vector_text_chars_max": 65536
   },
   "reading_order": {
     "duplicate_draw_pt": 0.5,
@@ -1006,6 +1010,13 @@
       "uris": [
         "http://schemas.microsoft.com/office/powerpoint/2010/main"
       ]
+    },
+    {
+      "name": "asvg",
+      "prefix": "asvg",
+      "uris": [
+        "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
+      ]
     }
   ],
   "marks": {
@@ -1387,13 +1398,13 @@
         "writing"
       ]
     },
-    "docx_cell_part_of": {
+    "table_cell_part_of": {
       "text": "(part of R{r}C{c})",
       "printed_by": [
         "reading"
       ]
     },
-    "docx_cell_spans": {
+    "table_cell_spans": {
       "text": "(spans C{a}-C{b})",
       "printed_by": [
         "reading"
@@ -1411,13 +1422,13 @@
         "reading"
       ]
     },
-    "docx_field": {
+    "field": {
       "text": "[field {instruction}]",
       "printed_by": [
         "reading"
       ]
     },
-    "docx_field_empty": {
+    "field_empty": {
       "text": "[field]",
       "printed_by": [
         "reading"
@@ -1710,6 +1721,18 @@
     },
     "note_slide_table_columns_left_out": {
       "text": "slide {n}: {count} left out of table {table}: the table states more columns than this reader reads",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_part_table_columns_left_out": {
+      "text": "{part}: {count} left out of table {table}: the table states more columns than this reader reads",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_xlsx_drawing_unreadable": {
+      "text": "the drawing part {part} could not be read",
       "printed_by": [
         "reading"
       ]
@@ -2034,17 +2057,65 @@
         "reading"
       ]
     },
+    "pptx_master_header": {
+      "text": "Master:",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_layout_text_header": {
+      "text": "Layout {position}: {name}:",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_master_shapes_hidden": {
+      "text": "(master shapes hidden)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_slide_number_from_layout": {
+      "text": "(slide number from the layout)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_field_from_layout": {
+      "text": "(field from the layout)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "drawing_text": {
+      "text": "(drawing text)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_drawing_text_failed": {
+      "text": "drawing {part}: its text could not be read",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_shape_anchored": {
+      "text": "Shape at {cell}: {text}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_shape_unanchored": {
+      "text": "Shape (unanchored): {text}",
+      "printed_by": [
+        "reading"
+      ]
+    },
     "pptx_layout_unnamed": {
       "text": "(no name)",
       "printed_by": [
         "reading",
         "writing"
-      ]
-    },
-    "pptx_cell_merge": {
-      "text": "{text} (merged {range})",
-      "printed_by": [
-        "reading"
       ]
     },
     "render_unreadable": {
@@ -4116,6 +4187,24 @@
         "writing"
       ]
     },
+    "edit_find_unaddressed": {
+      "text": "the text {find} is {what}, which an edit does not address",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_find_field": {
+      "text": "a field's cached result",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_find_layout": {
+      "text": "layout or master text",
+      "printed_by": [
+        "writing"
+      ]
+    },
     "edit_docx_find_absent": {
       "text": "the text {find} is not in the document's body, its headers, its footers, its footnotes, its endnotes or its comments — {addressed}",
       "printed_by": [
@@ -5667,12 +5756,6 @@
         "rendering"
       ]
     },
-    "note_slide_fields_left_out": {
-      "text": "slide {n}: {count} field{s} not read",
-      "printed_by": [
-        "reading"
-      ]
-    },
     "render_sheets_truncated": {
       "text": "the workbook's sheets past the first {max} were not drawn: {sheets}",
       "printed_by": [
@@ -5964,6 +6047,10 @@
       "reading",
       "writing"
     ],
+    "diagram_marks": [
+      "reading",
+      "writing"
+    ],
     "ppt_slide_labels": [
       "reading",
       "writing"
@@ -6055,9 +6142,6 @@
     "docx_style_chain_max": [
       "reading",
       "rendering"
-    ],
-    "docx_field_instruction_chars_max": [
-      "reading"
     ],
     "math_depth_max": [
       "reading",
@@ -6179,6 +6263,15 @@
       "reading",
       "rendering",
       "writing"
+    ],
+    "field_mark_chars_max": [
+      "reading"
+    ],
+    "vector_text_lines_max": [
+      "reading"
+    ],
+    "vector_text_chars_max": [
+      "reading"
     ],
     "duplicate_draw_pt": [
       "reading"

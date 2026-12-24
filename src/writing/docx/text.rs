@@ -177,6 +177,15 @@ pub(super) fn docx_deleted_texts(xml_text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether a field's cached result in `xml_text` holds `needle`: the `<w:t>` runs inside a
+/// `<w:fldSimple>` or a complex field's region, which an edit does not address.
+pub(super) fn docx_field_holds(xml_text: &str, needle: &str) -> bool {
+    field_regions(xml_text).into_iter().any(|(start, end)| {
+        let region = xml_text.get(start..end).unwrap_or_default();
+        run_text(region, &DOCX_TEXT).contains(needle)
+    })
+}
+
 /// Every run's text of a part, joined — what the part's own markup spells, whether or not an edit
 /// addresses it.
 pub(super) fn spelled_text(xml_text: &str) -> String {
