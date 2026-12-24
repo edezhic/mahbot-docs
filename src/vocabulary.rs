@@ -126,10 +126,6 @@ fn marks_from_rules(rules: &Value) -> Vec<(String, String, &'static str)> {
             "chart_unreadable",
             example(r"\(the chart part could not be read\)"),
         ),
-        (
-            "chart_extended",
-            example(r"\(an extended chart kind[^)]*\)"),
-        ),
         ("pdf_field_no_value", word("no_value")),
         ("pdf_field_unnamed", word("unnamed")),
     ];
@@ -332,6 +328,12 @@ pub struct ReadingLimits {
     pub picture_svg_prologue_max_bytes: usize,
     /// The most image file directories a TIFF's page chain is followed through.
     pub picture_tiff_pages_max: usize,
+    /// The most embedded pictures one reading decodes to apply a stated crop, rotation or flip.
+    pub crop_decode_max: usize,
+    /// The deepest form-XObject nesting one PDF content walk follows.
+    pub form_depth_max: usize,
+    /// The most form-XObject visits one PDF page's content walk makes.
+    pub form_visits_max: usize,
 }
 
 /// The reader and producer caps that are not input rules.

@@ -36,6 +36,7 @@ pub(crate) mod ooxml;
 pub(crate) mod output;
 pub(crate) mod page_order;
 pub(crate) mod page_tree;
+pub(crate) mod pictures;
 pub(crate) mod vector;
 
 use crate::font::set::Faces;
@@ -753,7 +754,7 @@ fn convert_pdf(bytes: Vec<u8>, out_dir: &Path, input: Option<&InputFile>) -> Doc
     let entries = pdf.as_ref().map_or_default(page_tree::entries);
     ensure_out_dir(out_dir);
     // Where every picture of this reading goes.
-    let place = Place { out_dir, input };
+    let place = OutputPlace { out_dir, input };
     let mut pages = read_pdf_pages(&reader, pdf.as_ref(), &entries, place, &declared);
     // The marks the pages carry (description, comments, form fields) are document content too:
     // the description leads, the page-named marks follow the pages, and none is gated on the
@@ -780,10 +781,15 @@ fn convert_pdf(bytes: Vec<u8>, out_dir: &Path, input: Option<&InputFile>) -> Doc
     // What a rasterised page's picture raised: the face sentences the document's answers state, the
     // findings about what the pictures drew, and the characters no face holds.
     notes.extend(picture_lines(&mut pages, &declared));
+    notes.extend(page_picture_notes(&pages.pictured_pages));
+    notes.extend(form_cap_notes(&pages.capped_form_pages));
     // The description is the document's own statement about itself, so it leads the reading.
     let mut blocks = pages.blocks;
     if let Some(description) = marks.description.take() {
         blocks.insert(0, description);
+    }
+    if let Some(block) = crate::reading::pictures::block(&pages.statements) {
+        blocks.push(block);
     }
     blocks.extend(marks.annotations.take());
     blocks.extend(marks.fields.take());
@@ -887,6 +893,12 @@ struct PdfPageReading {
     /// The characters no face holds where the document states them, kept distinct across the
     /// document so the reading can state once how many there are.
     undrawn: crate::font::unicode::Undrawn,
+    /// The place statements for the embedded pictures delivered from pages delivered as text.
+    statements: Vec<String>,
+    /// The pages delivered as a picture rather than as text.
+    pictured_pages: Vec<usize>,
+    /// The pages whose form walk stopped at the visit cap.
+    capped_form_pages: Vec<usize>,
     /// What the set answered for the faces the file names, shared across pages so a name answered
     /// on one page is not named absent on another.
     answers: Arc<std::sync::Mutex<crate::font::pdf::Answers>>,
@@ -897,7 +909,7 @@ fn read_pdf_pages(
     reader: &PdfTextReader,
     pdf: Option<&Pdf>,
     entries: &[PageEntry<'_>],
-    place: Place<'_>,
+    place: OutputPlace<'_>,
     declared: &crate::font::pdf::Facts,
 ) -> PdfPageReading {
     // Every page either list names: the tree's entries include the reader's pages, so either list
@@ -912,6 +924,9 @@ fn read_pdf_pages(
         unshown: Unshown::default(),
         notes: Vec::new(),
         undrawn: crate::font::unicode::Undrawn::default(),
+        statements: Vec::new(),
+        pictured_pages: Vec::new(),
+        capped_form_pages: Vec::new(),
         unaligned: false,
         unread: UnreadablePages {
             total: page_count,
@@ -995,15 +1010,19 @@ fn read_pdf_pages(
             }
         } else if let Some((page, inherited)) = delivered {
             // The page's own pictures, from its own resources and the ones it inherits.
-            write_embedded_images(
-                page,
-                inherited,
+            let mut delivery = PdfDelivery {
                 page_number,
                 place,
-                &mut written,
-                &mut reading.images,
-                &mut reading.skipped,
-            );
+                written: &mut written,
+                images: &mut reading.images,
+                skipped: &mut reading.skipped,
+                notes: &mut reading.notes,
+                statements: &mut reading.statements,
+                capped_form_pages: &mut reading.capped_form_pages,
+                slot: 0,
+                position: 0,
+            };
+            write_embedded_images(page, inherited, &mut delivery);
         }
     }
     reading
@@ -1272,6 +1291,30 @@ pub(crate) fn page_list(pages: &[usize]) -> String {
     format!("{noun} {}", page_ranges(pages))
 }
 
+/// The one sentence a reading states for the pages it delivered as pictures: a single page is
+/// named on its own, several collapse to their bounded page list.
+fn page_picture_notes(pages: &[usize]) -> Vec<String> {
+    if pages.is_empty() {
+        return Vec::new();
+    }
+    if pages.len() == 1 {
+        return vec![note("note_page_picture", &[("n", &pages[0].to_string())])];
+    }
+    vec![note("note_pages_picture", &[("pages", &page_list(pages))])]
+}
+
+/// The one sentence naming the pages whose form walk stopped at the visit cap.
+fn form_cap_notes(pages: &[usize]) -> Vec<String> {
+    if pages.is_empty() {
+        return Vec::new();
+    }
+    let max = crate::vocabulary::vocabulary().reading.form_visits_max;
+    vec![note(
+        "note_pdf_form_visits_capped",
+        &[("pages", &page_list(pages)), ("max", &max.to_string())],
+    )]
+}
+
 /// `3, 7-9, 12` for ascending `pages`: a run of three or more collapses, [`max_note_ranges`] bound.
 fn page_ranges(pages: &[usize]) -> String {
     let max = max_note_ranges();
@@ -1349,107 +1392,804 @@ pub(crate) enum SkipReason {
     Oversized,
 }
 
-/// The images already written for the document: image XObject identities plus the form
-/// XObjects whose inline images have been collected. A producer shows one image on many pages.
-#[derive(Default)]
-struct WrittenImages {
-    x_objects: HashSet<ObjectIdentifier>,
-    forms: HashSet<ObjectIdentifier>,
+impl From<crate::picture::DecodeError> for SkipReason {
+    fn from(reason: crate::picture::DecodeError) -> Self {
+        match reason {
+            crate::picture::DecodeError::Oversized => Self::Oversized,
+            crate::picture::DecodeError::Unsupported => Self::Unsupported,
+            crate::picture::DecodeError::Failed => Self::Failed,
+        }
+    }
 }
 
-/// Write every image in scope for `page` — its image XObjects, plus the inline images its own
-/// content stream and those of the forms it paints through draw — into `place`'s directory as
-/// `page_<n>_img_<k>.jpg`, pushing each path onto `images` and counting each one left out onto
-/// `skipped`. `inherited` is the `/Resources` chain the page tree gives the page, most specific
-/// first; `written` carries what the document has already written: an image object is skipped when
-/// an earlier page wrote it, and a form when an earlier page collected its images.
+/// The images already written for the document, keyed by the visible result a page paints: one
+/// producer shows one image on many pages, and a page that clips it differently is a different
+/// picture. The stored name lets a later placement name the file it shares.
+#[derive(Default)]
+struct WrittenImages {
+    files: HashMap<PdfImageKey, String>,
+    /// The pictures already refused once, so a later page sharing the same image does not count
+    /// the same refusal again.
+    skipped: HashSet<PdfImageKey>,
+    /// Crop-forced decodes performed so far, bounded by `reading.crop_decode_max`.
+    crop_decodes: usize,
+    /// The delivered files already named as uncropped when the crop decode limit was reached.
+    crop_failed_noted: HashSet<String>,
+    next_unique: usize,
+}
+
+/// The identity of one delivered PDF picture: its image object, the visible part it was painted
+/// with, and whether the page named it without drawing it. Inline and direct images carry a unique
+/// slot because they have no object identity to share.
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct PdfImageKey {
+    id: Option<ObjectIdentifier>,
+    crop: Option<[u64; 4]>,
+    clipped: bool,
+    not_drawn: bool,
+    unique: usize,
+}
+
+/// One image a page's content stream paints, with the visible part it paints and whether it is
+/// clipped.
+struct PdfPaint<'a> {
+    source: PaintSource<'a>,
+    crop: Option<[f64; 4]>,
+    clipped: bool,
+    object_id: Option<ObjectIdentifier>,
+    not_drawn: bool,
+}
+
+enum PaintSource<'a> {
+    Image(Stream<'a>),
+    Inline(Result<InlineImage, SkipReason>),
+}
+
+/// One inline image's pixels: a lone DCT stream kept as its JPEG bytes, otherwise the decoded
+/// raster waiting for the visible part and one encode.
+enum InlineImage {
+    Jpeg(Vec<u8>),
+    Raster(RgbImage),
+}
+
+/// One graphics state while walking a page's content stream.
+#[derive(Clone, Copy)]
+struct PdfState {
+    ctm: [f64; 6],
+    clip: (f64, f64, f64, f64),
+}
+
+impl PdfState {
+    fn identity(clip: (f64, f64, f64, f64)) -> Self {
+        Self {
+            ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            clip,
+        }
+    }
+}
+
+/// One painted form XObject at one graphics state: a form reached twice at the same state paints
+/// the same visible result and is walked once.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PaintedForm {
+    id: ObjectIdentifier,
+    ctm: [u64; 6],
+    clip: [u64; 4],
+}
+
+impl PaintedForm {
+    fn new(id: ObjectIdentifier, state: &PdfState) -> Self {
+        let (x0, y0, x1, y1) = state.clip;
+        Self {
+            id,
+            ctm: state.ctm.map(f64::to_bits),
+            clip: [x0.to_bits(), y0.to_bits(), x1.to_bits(), y1.to_bits()],
+        }
+    }
+}
+
+/// The forms one page's content walk has entered: painted states are deduplicated, forms already
+/// painted are not walked again as unpainted, and the visit count is bounded per page.
+struct FormWalk {
+    painted_states: HashSet<PaintedForm>,
+    painted_ids: HashSet<ObjectIdentifier>,
+    unpainted_ids: HashSet<ObjectIdentifier>,
+    path: Vec<ObjectIdentifier>,
+    visits: usize,
+    max_visits: usize,
+    /// Painted forms the visit cap stopped the walk from entering, and whether one of them had no
+    /// object id to name it by. Images under these forms are not falsely stated as not drawn.
+    skipped_painted_forms: HashSet<ObjectIdentifier>,
+    skipped_painted_unknown: bool,
+    truncated: bool,
+}
+
+impl FormWalk {
+    fn new() -> Self {
+        Self {
+            painted_states: HashSet::new(),
+            painted_ids: HashSet::new(),
+            unpainted_ids: HashSet::new(),
+            path: Vec::new(),
+            visits: 0,
+            max_visits: crate::vocabulary::vocabulary().reading.form_visits_max,
+            skipped_painted_forms: HashSet::new(),
+            skipped_painted_unknown: false,
+            truncated: false,
+        }
+    }
+
+    /// Record that the visit cap stopped the walk before `id` was entered; `painted` says whether
+    /// the skipped form was reached through the page's painted walk.
+    fn skip_form(&mut self, id: Option<ObjectIdentifier>, painted: bool) {
+        self.truncated = true;
+        if painted {
+            if let Some(id) = id {
+                self.skipped_painted_forms.insert(id);
+            } else {
+                self.skipped_painted_unknown = true;
+            }
+        }
+    }
+}
+
+/// One content walk's shared inputs: the visible page area and the sinks it records into.
+struct ContentWalk<'a, 'w> {
+    visible: (f64, f64, f64, f64),
+    events: &'w mut Vec<PdfPaint<'a>>,
+    walk: &'w mut FormWalk,
+}
+
+/// The page's picture delivery state: the next file slot, the next place position, and the
+/// document's written images and report sinks.
+struct PdfDelivery<'s, 'p> {
+    page_number: usize,
+    place: OutputPlace<'p>,
+    written: &'s mut WrittenImages,
+    images: &'s mut Vec<PathBuf>,
+    skipped: &'s mut SkippedImages,
+    notes: &'s mut Vec<String>,
+    statements: &'s mut Vec<String>,
+    capped_form_pages: &'s mut Vec<usize>,
+    slot: usize,
+    position: usize,
+}
+
+impl PdfDelivery<'_, '_> {
+    /// Write one painted or unpainted image, share an already-written file with the same visible
+    /// result, and append its place statement.
+    fn deliver(&mut self, event: &PdfPaint<'_>) {
+        let unique = if event.object_id.is_some() {
+            0
+        } else {
+            self.written.next_unique += 1;
+            self.written.next_unique
+        };
+        let exact = PdfImageKey {
+            id: event.object_id,
+            crop: event.crop.map(|crop| crop.map(f64::to_bits)),
+            clipped: event.clipped,
+            not_drawn: event.not_drawn,
+            unique,
+        };
+        if let Some(name) = self.written.files.get(&exact) {
+            let name = name.clone();
+            self.record(&name, event.clipped, event.not_drawn);
+            return;
+        }
+        let max = crate::vocabulary::vocabulary().reading.crop_decode_max;
+        let capped = event.clipped && event.crop.is_some() && self.written.crop_decodes >= max;
+        let exact_skipped = self.written.skipped.contains(&exact);
+        let mut key = exact;
+        if capped {
+            key.crop = None;
+            key.clipped = false;
+        }
+        let clipped = event.clipped && !capped;
+        let crop = if capped { None } else { event.crop };
+        if exact_skipped || (capped && self.written.skipped.contains(&key)) {
+            return;
+        }
+        let existing = capped
+            .then(|| self.written.files.get(&key).cloned())
+            .flatten();
+        let name = if let Some(name) = existing {
+            name
+        } else {
+            if clipped && crop.is_some() {
+                self.written.crop_decodes += 1;
+            }
+            let jpeg = match &event.source {
+                PaintSource::Image(stream) => {
+                    if clipped && crop.is_some() {
+                        embedded_image_cropped(stream, crop)
+                    } else {
+                        embedded_image_jpeg(stream)
+                    }
+                }
+                PaintSource::Inline(image) => match image {
+                    Ok(InlineImage::Jpeg(jpeg)) if clipped && crop.is_some() => {
+                        crop_jpeg(jpeg, crop.unwrap_or_default())
+                    }
+                    Ok(InlineImage::Jpeg(jpeg)) => Ok(jpeg.clone()),
+                    Ok(InlineImage::Raster(raster)) => {
+                        let cropped = if clipped && crop.is_some() {
+                            crop_rgb(raster, crop.unwrap_or_default())
+                        } else {
+                            None
+                        };
+                        encode_jpeg(cropped.as_ref().unwrap_or(raster))
+                            .map_err(|()| SkipReason::Failed)
+                    }
+                    Err(reason) => Err(*reason),
+                },
+            };
+            let jpeg = match jpeg {
+                Ok(jpeg) => jpeg,
+                Err(reason) => {
+                    self.written.skipped.insert(key.clone());
+                    self.skipped.add(reason);
+                    return;
+                }
+            };
+            match write_pdf_jpeg(
+                jpeg,
+                self.page_number,
+                &mut self.slot,
+                self.place,
+                self.images,
+            ) {
+                Ok(name) => name,
+                Err(reason) => {
+                    self.written.skipped.insert(key.clone());
+                    self.skipped.add(reason);
+                    return;
+                }
+            }
+        };
+        self.written
+            .files
+            .entry(key)
+            .or_insert_with(|| name.clone());
+        if capped && self.written.crop_failed_noted.insert(name.clone()) {
+            self.notes.push(note(
+                "note_crop_decode_capped",
+                &[("name", &name), ("max", &max.to_string())],
+            ));
+        }
+        self.record(&name, clipped, event.not_drawn);
+    }
+
+    /// Append one place statement, advancing the page's place position.
+    fn record(&mut self, name: &str, clipped: bool, not_drawn: bool) {
+        self.position += 1;
+        let mut placement = crate::reading::pictures::Placement::new(
+            name.to_owned(),
+            crate::reading::pictures::Place::Page {
+                page: self.page_number,
+                position: self.position,
+            },
+        );
+        placement.clipped = clipped;
+        placement.not_drawn = not_drawn;
+        self.statements
+            .push(crate::reading::pictures::statement_line(name, &placement));
+    }
+}
+
+/// Write every image in scope for `page` — the images its content stream paints, in paint order,
+/// each cropped to the visible part it shows and stated as clipped where it is, plus the images
+/// its resources name and never paint, stated as not drawn — into `place`'s directory as
+/// `page_<n>_img_<k>.jpg`. `inherited` is the `/Resources` chain the page tree gives the page, most
+/// specific first.
 fn write_embedded_images(
     page: &Page<'_>,
     inherited: &[Dict<'_>],
-    page_number: usize,
-    place: Place<'_>,
-    written: &mut WrittenImages,
-    images: &mut Vec<PathBuf>,
-    skipped: &mut SkippedImages,
+    delivery: &mut PdfDelivery<'_, '_>,
 ) {
-    let mut slot = 0;
     let (image_streams, form_streams) = page_image_streams(page, inherited);
-    for stream in image_streams {
-        if let Some(id) = stream.dict().obj_id()
-            && !written.x_objects.insert(id)
-        {
-            continue;
-        }
-        if let Some(reason) = write_embedded_image(&stream, page_number, &mut slot, place, images) {
-            skipped.add(reason);
-        }
-    }
+    let crop_box = page.intersected_crop_box();
+    let visible = (crop_box.x0, crop_box.y0, crop_box.x1, crop_box.y1);
+    let resources = page_x_objects_named(page, inherited);
+    let mut events = Vec::new();
+    let mut walk = FormWalk::new();
     if let Some(content) = page.page_stream() {
-        write_inline_images(content, page_number, &mut slot, place, images, skipped);
+        let mut sink = ContentWalk {
+            visible,
+            events: &mut events,
+            walk: &mut walk,
+        };
+        walk_pdf_content(
+            content,
+            &resources,
+            PdfState::identity(visible),
+            0,
+            false,
+            &mut sink,
+        );
     }
-    // A form is a content stream an inline image can sit in just as well.
-    for form in form_streams {
-        if let Some(id) = form.dict().obj_id()
-            && !written.forms.insert(id)
+    // An image painted through a form is painted; an inline image in a form the page never paints
+    // is still collected, stated as not drawn.
+    for form in &form_streams {
+        let id = form.dict().obj_id();
+        if let Some(id) = id
+            && (walk.painted_ids.contains(&id) || walk.unpainted_ids.contains(&id))
         {
             continue;
         }
-        if let Ok(content) = form.decoded() {
-            write_inline_images(&content, page_number, &mut slot, place, images, skipped);
+        if walk.visits >= walk.max_visits {
+            walk.skip_form(id, false);
+            break;
         }
+        if let Some(id) = id {
+            walk.unpainted_ids.insert(id);
+        }
+        let Ok(form_content) = form.decoded() else {
+            continue;
+        };
+        walk.visits += 1;
+        let form_resources = form_x_objects_named(form);
+        let mut sink = ContentWalk {
+            visible,
+            events: &mut events,
+            walk: &mut walk,
+        };
+        walk_pdf_content(
+            &form_content,
+            &form_resources,
+            PdfState::identity(visible),
+            0,
+            true,
+            &mut sink,
+        );
+    }
+    if walk.truncated {
+        delivery.capped_form_pages.push(delivery.page_number);
+    }
+    let skipped_images = images_under_skipped_forms(&form_streams, &walk);
+    let mut handled_ids: HashSet<ObjectIdentifier> = HashSet::new();
+    let mut handled_streams: Vec<Stream<'_>> = Vec::new();
+    for event in events {
+        if let Some(id) = event.object_id {
+            handled_ids.insert(id);
+        } else if let PaintSource::Image(stream) = &event.source {
+            handled_streams.push(stream.clone());
+        }
+        delivery.deliver(&event);
+    }
+    for stream in image_streams {
+        let id = stream.dict().obj_id();
+        if id.is_some_and(|id| handled_ids.contains(&id)) {
+            continue;
+        }
+        if id.is_none() && handled_streams.contains(&stream) {
+            continue;
+        }
+        let skipped = match id {
+            Some(id) => skipped_images
+                .iter()
+                .any(|image| image.dict().obj_id() == Some(id)),
+            None => skipped_images.contains(&stream),
+        };
+        let event = PdfPaint {
+            source: PaintSource::Image(stream.clone()),
+            crop: None,
+            clipped: false,
+            object_id: id,
+            not_drawn: !walk.skipped_painted_unknown && !skipped,
+        };
+        delivery.deliver(&event);
     }
 }
 
-/// Write one decoded image as `page_<n>_img_<k>.jpg`, advancing `slot`; a name that resolves to the
-/// file being read is suffixed, so a reading never overwrites its input. An image that could not be
-/// written or placed is as absent as one that could not be decoded.
-fn write_embedded_image(
-    stream: &Stream<'_>,
+/// The image XObjects reachable through the painted forms the visit cap stopped the walk from
+/// entering.
+fn images_under_skipped_forms<'a>(forms: &[Stream<'a>], walk: &FormWalk) -> Vec<Stream<'a>> {
+    let roots = forms
+        .iter()
+        .filter(|form| {
+            form.dict()
+                .obj_id()
+                .is_some_and(|id| walk.skipped_painted_forms.contains(&id))
+        })
+        .cloned();
+    reachable_x_objects(roots).0
+}
+
+/// Write one JPEG as `page_<n>_img_<k>.jpg`, advancing `slot`; a name that resolves to the file
+/// being read is suffixed, so a reading never overwrites its input. The delivered file's base name
+/// is returned for the place statement.
+fn write_pdf_jpeg(
+    jpeg: Vec<u8>,
     page_number: usize,
     slot: &mut usize,
-    place: Place<'_>,
+    place: OutputPlace<'_>,
     images: &mut Vec<PathBuf>,
-) -> Option<SkipReason> {
-    let jpeg = match embedded_image_jpeg(stream) {
-        Ok(jpeg) => jpeg,
-        Err(reason) => return Some(reason),
-    };
-    // The slot advances before the name search, so a picture that cannot be placed does not make
-    // the next one reuse its number.
+) -> Result<String, SkipReason> {
     let name = format!("page_{page_number}_img_{slot}.jpg");
     *slot += 1;
     let Some(path) = name_avoiding_input(place.out_dir, &name, place.input) else {
-        return Some(SkipReason::Failed);
+        return Err(SkipReason::Failed);
     };
     match std::fs::write(&path, jpeg) {
         Ok(()) => {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or(name);
             images.push(path);
-            None
+            Ok(name)
         }
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "document: failed to write embedded PDF image");
-            Some(SkipReason::Failed)
+            Err(SkipReason::Failed)
         }
     }
 }
 
-/// Write the inline images (`BI`/`ID`/`EI`) a content stream paints, counting each one left
-/// out onto `skipped`. They carry no object identity to deduplicate by, and are painted once.
-fn write_inline_images(
+/// Walk one content stream, recording each image it paints in paint order with the visible part the
+/// current transform and clip give it. A form XObject it paints is walked through with the form's
+/// matrix and resources, so an image painted through a form is painted by the page.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the content walk's graphics state, visible area and event sink"
+)]
+fn walk_pdf_content<'a>(
     content: &[u8],
-    page_number: usize,
-    slot: &mut usize,
-    place: Place<'_>,
-    images: &mut Vec<PathBuf>,
-    skipped: &mut SkippedImages,
+    resources: &[(Name<'a>, Stream<'a>)],
+    state: PdfState,
+    depth: usize,
+    unpainted: bool,
+    sink: &mut ContentWalk<'a, '_>,
 ) {
+    let max_depth = crate::vocabulary::vocabulary().reading.form_depth_max;
+    if depth > max_depth {
+        return;
+    }
+    let mut ctm = state.ctm;
+    let mut clip = state.clip;
+    let mut stack: Vec<PdfState> = Vec::new();
+    let mut path: Option<(f64, f64, f64, f64)> = None;
+    let mut pending_clip: Option<(f64, f64, f64, f64)> = None;
     let mut operations = TypedIter::new(content);
     while let Some(operation) = operations.next() {
-        if let TypedInstruction::InlineImage(image) = operation
-            && let Some(reason) = write_embedded_image(image.0, page_number, slot, place, images)
-        {
-            skipped.add(reason);
+        match operation {
+            TypedInstruction::SaveState(_) => stack.push(PdfState { ctm, clip }),
+            TypedInstruction::RestoreState(_) => {
+                if let Some(saved) = stack.pop() {
+                    ctm = saved.ctm;
+                    clip = saved.clip;
+                }
+            }
+            TypedInstruction::Transform(transform) => {
+                let matrix = [
+                    transform.0.as_f64(),
+                    transform.1.as_f64(),
+                    transform.2.as_f64(),
+                    transform.3.as_f64(),
+                    transform.4.as_f64(),
+                    transform.5.as_f64(),
+                ];
+                ctm = concat_matrix(ctm, matrix);
+            }
+            TypedInstruction::MoveTo(point) => {
+                add_path_point(
+                    &mut path,
+                    apply_matrix(ctm, point.0.as_f64(), point.1.as_f64()),
+                );
+            }
+            TypedInstruction::LineTo(point) => {
+                add_path_point(
+                    &mut path,
+                    apply_matrix(ctm, point.0.as_f64(), point.1.as_f64()),
+                );
+            }
+            TypedInstruction::CubicTo(curve) => {
+                for (x, y) in [(curve.0, curve.1), (curve.2, curve.3), (curve.4, curve.5)] {
+                    add_path_point(&mut path, apply_matrix(ctm, x.as_f64(), y.as_f64()));
+                }
+            }
+            TypedInstruction::CubicStartTo(curve) => {
+                for (x, y) in [(curve.0, curve.1), (curve.2, curve.3)] {
+                    add_path_point(&mut path, apply_matrix(ctm, x.as_f64(), y.as_f64()));
+                }
+            }
+            TypedInstruction::CubicEndTo(curve) => {
+                for (x, y) in [(curve.0, curve.1), (curve.2, curve.3)] {
+                    add_path_point(&mut path, apply_matrix(ctm, x.as_f64(), y.as_f64()));
+                }
+            }
+            TypedInstruction::RectPath(rect) => {
+                let x = rect.0.as_f64();
+                let y = rect.1.as_f64();
+                let w = rect.2.as_f64();
+                let h = rect.3.as_f64();
+                for (px, py) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
+                    add_path_point(&mut path, apply_matrix(ctm, px, py));
+                }
+            }
+            TypedInstruction::ClipNonZero(_) | TypedInstruction::ClipEvenOdd(_) => {
+                pending_clip = path;
+            }
+            TypedInstruction::StrokePath(_)
+            | TypedInstruction::CloseAndStrokePath(_)
+            | TypedInstruction::FillPathNonZero(_)
+            | TypedInstruction::FillPathNonZeroCompatibility(_)
+            | TypedInstruction::FillPathEvenOdd(_)
+            | TypedInstruction::FillAndStrokeNonZero(_)
+            | TypedInstruction::FillAndStrokeEvenOdd(_)
+            | TypedInstruction::CloseFillAndStrokeNonZero(_)
+            | TypedInstruction::CloseFillAndStrokeEvenOdd(_)
+            | TypedInstruction::EndPath(_) => {
+                if let Some(bbox) = pending_clip.take() {
+                    clip = intersect_rect(clip, bbox).unwrap_or((0.0, 0.0, 0.0, 0.0));
+                }
+                path = None;
+            }
+            TypedInstruction::XObject(xobject) => {
+                let name = xobject.0;
+                let Some((_, stream)) = resources
+                    .iter()
+                    .find(|(resource, _)| resource.as_ref() == name.as_ref())
+                else {
+                    continue;
+                };
+                match x_object_subtype(stream) {
+                    XObjectSubtype::Image => {
+                        if !unpainted {
+                            let (crop, clipped, outside) = visible_part(ctm, sink.visible, clip);
+                            sink.events.push(PdfPaint {
+                                source: PaintSource::Image(stream.clone()),
+                                crop,
+                                clipped,
+                                object_id: stream.dict().obj_id(),
+                                not_drawn: outside,
+                            });
+                        }
+                    }
+                    XObjectSubtype::Form => {
+                        if depth >= max_depth {
+                            continue;
+                        }
+                        let id = stream.dict().obj_id();
+                        if unpainted {
+                            if let Some(id) = id
+                                && (sink.walk.painted_ids.contains(&id)
+                                    || !sink.walk.unpainted_ids.insert(id))
+                            {
+                                continue;
+                            }
+                        } else if let Some(id) = id {
+                            sink.walk.painted_ids.insert(id);
+                        }
+                        if id.is_some_and(|id| sink.walk.path.contains(&id)) {
+                            continue;
+                        }
+                        let form_state = PdfState {
+                            ctm: concat_matrix(ctm, form_matrix(stream)),
+                            clip,
+                        };
+                        if !unpainted
+                            && let Some(id) = id
+                            && !sink
+                                .walk
+                                .painted_states
+                                .insert(PaintedForm::new(id, &form_state))
+                        {
+                            continue;
+                        }
+                        if sink.walk.visits >= sink.walk.max_visits {
+                            sink.walk.skip_form(id, !unpainted);
+                            continue;
+                        }
+                        let Ok(form_content) = stream.decoded() else {
+                            continue;
+                        };
+                        if let Some(id) = id {
+                            sink.walk.path.push(id);
+                        }
+                        sink.walk.visits += 1;
+                        let form_resources = form_x_objects_named(stream);
+                        walk_pdf_content(
+                            &form_content,
+                            &form_resources,
+                            form_state,
+                            depth + 1,
+                            unpainted,
+                            sink,
+                        );
+                        if id.is_some() {
+                            sink.walk.path.pop();
+                        }
+                    }
+                    XObjectSubtype::Other => {}
+                }
+            }
+            TypedInstruction::InlineImage(image) => {
+                let (crop, clipped, outside) = if unpainted {
+                    (None, false, true)
+                } else {
+                    visible_part(ctm, sink.visible, clip)
+                };
+                let jpeg = embedded_inline_image(image.0);
+                sink.events.push(PdfPaint {
+                    source: PaintSource::Inline(jpeg),
+                    crop,
+                    clipped,
+                    object_id: None,
+                    not_drawn: unpainted || outside,
+                });
+            }
+            _ => {}
         }
+    }
+}
+
+/// The matrix a form XObject states, or the identity when it states none.
+fn form_matrix(form: &Stream<'_>) -> [f64; 6] {
+    let Some(array) = form.dict().get::<Array<'_>>(b"Matrix") else {
+        return [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    };
+    let mut matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    for (index, number) in array
+        .iter::<hayro_current::hayro_syntax::object::Number>()
+        .take(6)
+        .enumerate()
+    {
+        matrix[index] = number.as_f64();
+    }
+    matrix
+}
+
+/// Concatenate `matrix` onto `ctm` as PDF's `cm` does: a point is transformed by `matrix` and then
+/// by `ctm`.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "PDF affine matrix entries are conventionally named a through f"
+)]
+fn concat_matrix(ctm: [f64; 6], matrix: [f64; 6]) -> [f64; 6] {
+    let [a1, b1, c1, d1, e1, f1] = ctm;
+    let [a, b, c, d, e, f] = matrix;
+    [
+        a1 * a + c1 * b,
+        b1 * a + d1 * b,
+        a1 * c + c1 * d,
+        b1 * c + d1 * d,
+        a1 * e + c1 * f + e1,
+        b1 * e + d1 * f + f1,
+    ]
+}
+
+/// One point transformed by a matrix.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "PDF affine matrix entries are conventionally named a through f"
+)]
+fn apply_matrix(ctm: [f64; 6], x: f64, y: f64) -> (f64, f64) {
+    let [a, b, c, d, e, f] = ctm;
+    (a * x + c * y + e, b * x + d * y + f)
+}
+
+/// The inverse of a matrix, or `None` when it is degenerate.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "PDF affine matrix entries are conventionally named a through f"
+)]
+fn invert_matrix(ctm: [f64; 6]) -> Option<[f64; 6]> {
+    let [a, b, c, d, e, f] = ctm;
+    let determinant = a * d - b * c;
+    if determinant.abs() < f64::EPSILON {
+        return None;
+    }
+    Some([
+        d / determinant,
+        -b / determinant,
+        -c / determinant,
+        a / determinant,
+        (c * f - d * e) / determinant,
+        (b * e - a * f) / determinant,
+    ])
+}
+
+fn add_path_point(path: &mut Option<(f64, f64, f64, f64)>, (x, y): (f64, f64)) {
+    *path = Some(match *path {
+        Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+        None => (x, y, x, y),
+    });
+}
+
+fn intersect_rect(
+    a: (f64, f64, f64, f64),
+    b: (f64, f64, f64, f64),
+) -> Option<(f64, f64, f64, f64)> {
+    let rect = (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3));
+    (rect.2 > rect.0 && rect.3 > rect.1).then_some(rect)
+}
+
+/// What the visible page area and clip leave of an image painted through `ctm`.
+enum VisiblePart {
+    /// The whole image is visible.
+    Whole,
+    /// Only this crop of the image is visible.
+    Clipped([f64; 4]),
+    /// The page shows none of the image.
+    Outside,
+}
+
+/// The visible part of an image painted through `ctm` inside `visible` and the current `clip`.
+fn visible_crop(
+    ctm: [f64; 6],
+    visible: (f64, f64, f64, f64),
+    clip: (f64, f64, f64, f64),
+) -> VisiblePart {
+    let corners = [
+        apply_matrix(ctm, 0.0, 0.0),
+        apply_matrix(ctm, 1.0, 0.0),
+        apply_matrix(ctm, 0.0, 1.0),
+        apply_matrix(ctm, 1.0, 1.0),
+    ];
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (x, y) in corners {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let Some(rect) = intersect_rect(visible, clip) else {
+        return VisiblePart::Outside;
+    };
+    let slack = 1e-6;
+    if min_x >= rect.0 - slack
+        && max_x <= rect.2 + slack
+        && min_y >= rect.1 - slack
+        && max_y <= rect.3 + slack
+    {
+        return VisiblePart::Whole;
+    }
+    let Some(inverse) = invert_matrix(ctm) else {
+        return VisiblePart::Outside;
+    };
+    let ix0 = min_x.max(rect.0);
+    let iy0 = min_y.max(rect.1);
+    let ix1 = max_x.min(rect.2);
+    let iy1 = max_y.min(rect.3);
+    if ix1 <= ix0 || iy1 <= iy0 {
+        return VisiblePart::Outside;
+    }
+    let mut u_min = f64::INFINITY;
+    let mut u_max = f64::NEG_INFINITY;
+    let mut v_min = f64::INFINITY;
+    let mut v_max = f64::NEG_INFINITY;
+    for (x, y) in [(ix0, iy0), (ix1, iy0), (ix0, iy1), (ix1, iy1)] {
+        let (u, v) = apply_matrix(inverse, x, y);
+        u_min = u_min.min(u);
+        u_max = u_max.max(u);
+        v_min = v_min.min(v);
+        v_max = v_max.max(v);
+    }
+    let left = u_min.clamp(0.0, 1.0);
+    let right = (1.0 - u_max).clamp(0.0, 1.0);
+    let top = (1.0 - v_max).clamp(0.0, 1.0);
+    let bottom = v_min.clamp(0.0, 1.0);
+    if left < slack && right < slack && top < slack && bottom < slack {
+        return VisiblePart::Whole;
+    }
+    VisiblePart::Clipped([left, top, right, bottom])
+}
+
+/// The crop, clipping flag and outside flag for one painted image.
+fn visible_part(
+    ctm: [f64; 6],
+    visible: (f64, f64, f64, f64),
+    clip: (f64, f64, f64, f64),
+) -> (Option<[f64; 4]>, bool, bool) {
+    match visible_crop(ctm, visible, clip) {
+        VisiblePart::Whole => (None, false, false),
+        VisiblePart::Clipped(crop) => (Some(crop), true, false),
+        VisiblePart::Outside => (None, false, true),
     }
 }
 
@@ -1460,11 +2200,22 @@ fn page_image_streams<'a>(
     page: &Page<'a>,
     inherited: &[Dict<'a>],
 ) -> (Vec<Stream<'a>>, Vec<Stream<'a>>) {
+    reachable_x_objects(
+        page_x_objects_named(page, inherited)
+            .into_iter()
+            .map(|(_, stream)| stream),
+    )
+}
+
+/// The image and form XObjects reachable from `roots`: a form reached down more than one path is
+/// entered once, which also bounds the walk.
+fn reachable_x_objects<'a>(
+    roots: impl IntoIterator<Item = Stream<'a>>,
+) -> (Vec<Stream<'a>>, Vec<Stream<'a>>) {
     let mut images = Vec::new();
     let mut forms = Vec::new();
-    // A form reachable down more than one path is entered once, which also bounds the walk.
     let mut visited: HashSet<ObjectIdentifier> = HashSet::new();
-    let mut pending: VecDeque<Stream<'a>> = page_x_objects(page, inherited).into();
+    let mut pending: VecDeque<Stream<'a>> = roots.into_iter().collect();
     while let Some(stream) = pending.pop_front() {
         if let Some(id) = stream.dict().obj_id()
             && !visited.insert(id)
@@ -1474,7 +2225,11 @@ fn page_image_streams<'a>(
         match x_object_subtype(&stream) {
             XObjectSubtype::Image => images.push(stream),
             XObjectSubtype::Form => {
-                pending.extend(form_x_objects(&stream));
+                pending.extend(
+                    form_x_objects_named(&stream)
+                        .into_iter()
+                        .map(|(_, stream)| stream),
+                );
                 forms.push(stream);
             }
             XObjectSubtype::Other => {}
@@ -1483,15 +2238,16 @@ fn page_image_streams<'a>(
     (images, forms)
 }
 
-/// The XObjects in scope for `page`: the page's own resources first, then the `/Resources`
+/// The named XObjects in scope for `page`: the page's own resources first, then the `/Resources`
 /// dictionaries it inherits from its ancestors — the structure reader keeps only the nearest, so
 /// the inheritance is carried here. A name defined twice is taken from the most specific
 /// definition.
-fn page_x_objects<'a>(page: &Page<'a>, inherited: &[Dict<'a>]) -> Vec<Stream<'a>> {
+fn page_x_objects_named<'a>(
+    page: &Page<'a>,
+    inherited: &[Dict<'a>],
+) -> Vec<(Name<'a>, Stream<'a>)> {
     let mut seen: HashSet<Name<'a>> = HashSet::new();
     let mut streams = Vec::new();
-    // A page the tree walk did not name has no chain to carry: the reader's nearest resources are
-    // all there is.
     let nearest = inherited
         .is_empty()
         .then(|| page.resources().x_objects.clone());
@@ -1504,15 +2260,15 @@ fn page_x_objects<'a>(page: &Page<'a>, inherited: &[Dict<'a>]) -> Vec<Stream<'a>
             if seen.insert(name.clone())
                 && let Some(stream) = x_objects.get::<Stream<'a>>(&name)
             {
-                streams.push(stream);
+                streams.push((name, stream));
             }
         }
     }
     streams
 }
 
-/// The XObjects a form XObject's own resources name.
-fn form_x_objects<'a>(form: &Stream<'a>) -> Vec<Stream<'a>> {
+/// The named XObjects a form XObject's own resources name.
+fn form_x_objects_named<'a>(form: &Stream<'a>) -> Vec<(Name<'a>, Stream<'a>)> {
     let Some(x_objects) = form
         .dict()
         .get::<Dict<'a>>(b"Resources")
@@ -1522,7 +2278,11 @@ fn form_x_objects<'a>(form: &Stream<'a>) -> Vec<Stream<'a>> {
     };
     x_objects
         .keys()
-        .filter_map(|name| x_objects.get::<Stream<'a>>(&name))
+        .filter_map(|name| {
+            x_objects
+                .get::<Stream<'a>>(&name)
+                .map(|stream| (name, stream))
+        })
         .collect()
 }
 
@@ -1547,6 +2307,73 @@ fn x_object_subtype(stream: &Stream<'_>) -> XObjectSubtype {
 /// both spellings, because an inline image abbreviates all of them.
 fn embedded_image_jpeg(stream: &Stream<'_>) -> Result<Vec<u8>, SkipReason> {
     let dict = stream.dict();
+    declared_image_size(dict)?;
+    // Checked before the colour space and bit depth: a JPEG whose dictionary misnames either is
+    // still a complete JPEG.
+    if is_lone_dct(dict) {
+        return Ok(stream.raw_data().into_owned());
+    }
+    let raster = embedded_image_raster(stream)?;
+    encode_jpeg(&raster).map_err(|()| SkipReason::Failed)
+}
+
+/// One inline image's pixels, keeping a lone JPEG as its bytes and decoding anything else once so
+/// the visible part and the final encode happen at delivery.
+fn embedded_inline_image(stream: &Stream<'_>) -> Result<InlineImage, SkipReason> {
+    let dict = stream.dict();
+    declared_image_size(dict)?;
+    if is_lone_dct(dict) {
+        return Ok(InlineImage::Jpeg(stream.raw_data().into_owned()));
+    }
+    let raster = embedded_image_raster(stream)?;
+    Ok(InlineImage::Raster(raster))
+}
+
+/// The JPEG bytes of one image with its visible part applied: the decoded raster is cropped to the
+/// part the page shows and encoded back.
+fn embedded_image_cropped(
+    stream: &Stream<'_>,
+    crop: Option<[f64; 4]>,
+) -> Result<Vec<u8>, SkipReason> {
+    let Some(crop) = crop else {
+        return embedded_image_jpeg(stream);
+    };
+    let raster = embedded_image_raster(stream)?;
+    let raster = crop_rgb(&raster, crop).unwrap_or(raster);
+    encode_jpeg(&raster).map_err(|()| SkipReason::Failed)
+}
+
+/// Crop a decoded RGB image to the fractions `left, top, right, bottom` removed from its sides.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the clamped fractions map to pixel counts bounded by the image's own dimensions"
+)]
+fn crop_rgb(image: &RgbImage, crop: [f64; 4]) -> Option<RgbImage> {
+    let (x0, y0, x1, y1) =
+        crate::reading::pictures::crop_rect(image.width(), image.height(), crop, false)?;
+    Some(
+        image::imageops::crop_imm(
+            image,
+            x0 as u32,
+            y0 as u32,
+            (x1 - x0) as u32,
+            (y1 - y0) as u32,
+        )
+        .to_image(),
+    )
+}
+
+/// Crop a lone-DCT inline JPEG to the fractions `left, top, right, bottom` removed from its sides.
+fn crop_jpeg(jpeg: &[u8], crop: [f64; 4]) -> Result<Vec<u8>, SkipReason> {
+    let decoded = crate::picture::decode(jpeg).map_err(SkipReason::from)?;
+    let raster = image::DynamicImage::ImageRgba8(decoded.image).to_rgb8();
+    let raster = crop_rgb(&raster, crop).unwrap_or(raster);
+    encode_jpeg(&raster).map_err(|()| SkipReason::Failed)
+}
+
+/// The declared width and height of an image, bounded before any decode.
+fn declared_image_size(dict: &Dict<'_>) -> Result<(u32, u32), SkipReason> {
     let width = dict
         .get::<u32>(b"Width")
         .or_else(|| dict.get::<u32>(b"W"))
@@ -1565,10 +2392,17 @@ fn embedded_image_jpeg(stream: &Stream<'_>) -> Result<Vec<u8>, SkipReason> {
     if width > largest || height > largest {
         return Err(SkipReason::Oversized);
     }
-    // Checked before the colour space and bit depth: a JPEG whose dictionary misnames either is
-    // still a complete JPEG.
+    Ok((width, height))
+}
+
+/// Decode one image into an 8-bit RGB raster within the reading's decode envelope.
+fn embedded_image_raster(stream: &Stream<'_>) -> Result<RgbImage, SkipReason> {
+    let dict = stream.dict();
+    let (width, height) = declared_image_size(dict)?;
     if is_lone_dct(dict) {
-        return Ok(stream.raw_data().into_owned());
+        let raw = stream.raw_data();
+        let decoded = crate::picture::decode(&raw).map_err(SkipReason::from)?;
+        return Ok(image::DynamicImage::ImageRgba8(decoded.image).to_rgb8());
     }
     let is_mask = dict
         .get::<bool>(b"ImageMask")
@@ -1649,8 +2483,7 @@ fn embedded_image_jpeg(stream: &Stream<'_>) -> Result<Vec<u8>, SkipReason> {
             .as_ref()
             .and_then(|data| data.alpha.as_deref()),
     };
-    let raster = samples_to_raster(&shape, &decoded.data).ok_or(SkipReason::Failed)?;
-    encode_jpeg(&raster).map_err(|()| SkipReason::Failed)
+    samples_to_raster(&shape, &decoded.data).ok_or(SkipReason::Failed)
 }
 
 /// Whether `dict`'s only filter is `DCTDecode` (or `DCT`), i.e. the raw bytes are already a JPEG.
@@ -1969,7 +2802,7 @@ fn encode_jpeg(image: &RgbImage) -> Result<Vec<u8>, ()> {
 fn rasterize_page(
     page: Option<&Page<'_>>,
     page_number: usize,
-    place: Place<'_>,
+    place: OutputPlace<'_>,
     reading: &mut PdfPageReading,
     declared: &crate::font::pdf::Facts,
 ) -> bool {
@@ -2008,6 +2841,7 @@ fn rasterize_page(
                     reading.faces.extend(drawn);
                     reading.pictured = true;
                     reading.notes.extend(findings);
+                    reading.pictured_pages.push(page_number);
                     true
                 }
                 Err(e) => {
@@ -2026,7 +2860,7 @@ fn rasterize_page(
 /// Where one reading's pictures are written: the caller's directory, and the file being read, which
 /// an artifact name must never resolve to.
 #[derive(Clone, Copy)]
-struct Place<'a> {
+struct OutputPlace<'a> {
     out_dir: &'a Path,
     input: Option<&'a InputFile>,
 }
@@ -2114,7 +2948,7 @@ pub(crate) fn ensure_out_dir(out_dir: &Path) {
 /// worth trying per name.
 ///
 /// A write failure is counted into `skipped`, never raised: the document itself was read.
-fn write_picture(
+pub(crate) fn write_picture(
     out_dir: &Path,
     file_name: &str,
     data: &[u8],
@@ -2142,7 +2976,7 @@ fn write_picture(
 /// The name a delivered picture takes: `file_name` unchanged when its extension already names
 /// `format`, otherwise the same stem with `format`'s extension. A decoded picture is delivered as
 /// PNG, so its name ends `.png`.
-fn delivered_picture_name(file_name: &str, format: crate::picture::Format) -> String {
+pub(crate) fn delivered_picture_name(file_name: &str, format: crate::picture::Format) -> String {
     if crate::picture::Format::of_name(file_name) == Some(format) {
         file_name.to_owned()
     } else {
@@ -2167,6 +3001,14 @@ pub(crate) fn deliver_picture(
     match crate::picture::sniff(data).kind() {
         crate::picture::Kind::Raster(format) if format.verbatim() => {
             ensure_out_dir(out_dir);
+            // A verbatim picture's bytes are delivered as they stand; a header this crate cannot
+            // read dimensions from is no reason to withhold the part's own bytes.
+            if let Err(crate::picture::DecodeError::Oversized) =
+                crate::picture::check_dimensions(data, format)
+            {
+                skipped.add(SkipReason::Oversized);
+                return None;
+            }
             let name = delivered_picture_name(file_name, format);
             let path = write_picture(out_dir, &name, data, next_suffix, skipped)?;
             note_picture_frames(notes, &name, crate::picture::image_count(data));
@@ -2196,16 +3038,8 @@ fn write_decoded_picture(
 ) -> Option<PathBuf> {
     let decoded = match crate::picture::decode(data) {
         Ok(decoded) => decoded,
-        Err(crate::picture::DecodeError::Oversized) => {
-            skipped.add(SkipReason::Oversized);
-            return None;
-        }
-        Err(crate::picture::DecodeError::Unsupported) => {
-            skipped.add(SkipReason::Unsupported);
-            return None;
-        }
-        Err(crate::picture::DecodeError::Failed) => {
-            skipped.add(SkipReason::Failed);
+        Err(reason) => {
+            skipped.add(SkipReason::from(reason));
             return None;
         }
     };
@@ -2220,7 +3054,7 @@ fn write_decoded_picture(
 }
 
 /// Name the frame count a multi-image picture carries, once its file is written.
-fn note_picture_frames(notes: &mut Vec<String>, name: &str, images: usize) {
+pub(crate) fn note_picture_frames(notes: &mut Vec<String>, name: &str, images: usize) {
     if images > 1 {
         notes.push(crate::vocabulary::vocabulary().marks.format(
             "note_picture_frames",
@@ -2482,6 +3316,35 @@ mod tests {
                 .last()
                 .is_some_and(|line| line.contains("2 characters") && line.contains("no face holds")),
             "the characters no face holds are counted once: {lines:?}"
+        );
+    }
+
+    /// A verbatim picture whose stated dimensions exceed the raster envelope is skipped under the
+    /// oversized reason rather than written out.
+    #[test]
+    fn an_oversized_verbatim_picture_is_skipped() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut next_suffix = HashMap::new();
+        let mut skipped = SkippedImages::default();
+        let mut unshown = Unshown::default();
+        let mut notes = Vec::new();
+        let result = deliver_picture(
+            dir.path(),
+            "image1.png",
+            &crate::test_support::build::oversized_png_header(),
+            &mut next_suffix,
+            &mut skipped,
+            &mut unshown,
+            &mut notes,
+        );
+        assert!(result.is_none());
+        assert!(
+            skipped
+                .notes()
+                .iter()
+                .any(|line| line.contains("over the image size limit")),
+            "{:?}",
+            skipped.notes()
         );
     }
 
@@ -2948,6 +3811,342 @@ mod tests {
         }
     }
 
+    /// A form chain past the form-depth bound is not painted through.
+    #[test]
+    fn a_form_chain_past_the_depth_bound_is_not_walked_as_painted() {
+        let max = crate::vocabulary::vocabulary().reading.form_depth_max;
+        let forms = max + 1;
+        let first_form_id = 5;
+        let content_id = first_form_id + forms;
+        let mut objects: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources \
+                 << /Font << /F1 3 0 R >> /XObject << /Fm0 {first_form_id} 0 R >> >> \
+                 /Contents {content_id} 0 R >>"
+            )
+            .into_bytes(),
+        ];
+        for index in 0..forms {
+            let (body, resources) = if index + 1 < forms {
+                (
+                    format!("/Fm{} Do", index + 1),
+                    format!(
+                        " /Resources << /XObject << /Fm{} {} 0 R >> >>",
+                        index + 1,
+                        first_form_id + index + 1
+                    ),
+                )
+            } else {
+                (solid_rgb_inline_image(), String::new())
+            };
+            objects.push(
+                format!(
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792]{resources} \
+                     /Length {} >>\nstream\n{body}\nendstream",
+                    body.len()
+                )
+                .into_bytes(),
+            );
+        }
+        let page_content = "/Fm0 Do".to_owned();
+        objects.push(
+            format!(
+                "<< /Length {} >>\nstream\n{page_content}\nendstream",
+                page_content.len()
+            )
+            .into_bytes(),
+        );
+        let pdf = Pdf::new(assemble_pdf(&objects)).expect("load the PDF structure");
+        let page = pdf.pages().first().expect("one page");
+        let resources = page_x_objects_named(page, &[]);
+        let content = page.page_stream().expect("page content");
+        let crop_box = page.intersected_crop_box();
+        let visible = (crop_box.x0, crop_box.y0, crop_box.x1, crop_box.y1);
+        let mut events = Vec::new();
+        let mut walk = FormWalk::new();
+        let mut sink = ContentWalk {
+            visible,
+            events: &mut events,
+            walk: &mut walk,
+        };
+        walk_pdf_content(
+            content,
+            &resources,
+            PdfState::identity(visible),
+            0,
+            false,
+            &mut sink,
+        );
+        assert!(
+            events.is_empty(),
+            "no image is reached past the depth bound"
+        );
+    }
+
+    /// A painted form reached twice through the same graphics state is walked once, so a diamond
+    /// of form references cannot multiply its images.
+    #[test]
+    fn a_painted_form_reached_twice_at_one_state_is_walked_once() {
+        let inline = solid_rgb_inline_image();
+        let objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources \
+              << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"
+                .to_vec(),
+            b"<< /Length 7 >>\nstream\n/Fm0 Do\nendstream".to_vec(),
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+              /Resources << /XObject << /Fm1 7 0 R /Fm2 8 0 R >> >> /Length 15 >>\nstream\n/Fm1 Do /Fm2 Do\nendstream"
+                .to_vec(),
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+              /Resources << /XObject << /Fm3 9 0 R >> >> /Length 7 >>\nstream\n/Fm3 Do\nendstream"
+                .to_vec(),
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+              /Resources << /XObject << /Fm3 9 0 R >> >> /Length 7 >>\nstream\n/Fm3 Do\nendstream"
+                .to_vec(),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length {} >>\nstream\n{inline}\nendstream",
+                inline.len()
+            )
+            .into_bytes(),
+        ];
+        let pdf = Pdf::new(assemble_pdf(&objects)).expect("load the PDF structure");
+        let page = pdf.pages().first().expect("one page");
+        let resources = page_x_objects_named(page, &[]);
+        let content = page.page_stream().expect("page content");
+        let crop_box = page.intersected_crop_box();
+        let visible = (crop_box.x0, crop_box.y0, crop_box.x1, crop_box.y1);
+        let mut events = Vec::new();
+        let mut walk = FormWalk::new();
+        let mut sink = ContentWalk {
+            visible,
+            events: &mut events,
+            walk: &mut walk,
+        };
+        walk_pdf_content(
+            content,
+            &resources,
+            PdfState::identity(visible),
+            0,
+            false,
+            &mut sink,
+        );
+        assert_eq!(events.len(), 1, "the shared form is walked once");
+    }
+
+    /// An unpainted form reached through two paths is walked once, so its inline image is not
+    /// delivered twice.
+    #[test]
+    fn an_unpainted_form_reached_twice_is_walked_once() {
+        let inline = solid_rgb_inline_image();
+        let page_content = "BT /F1 24 Tf 72 700 Td (Hello PDF text layer) Tj ET";
+        let objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources \
+              << /Font << /F1 3 0 R >> /XObject << /Fm0 5 0 R /Fm1 6 0 R >> >> \
+              /Contents 8 0 R >>"
+                .to_vec(),
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+              /Resources << /XObject << /Fm2 7 0 R >> >> /Length 7 >>\nstream\n/Fm2 Do\nendstream"
+                .to_vec(),
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+              /Resources << /XObject << /Fm2 7 0 R >> >> /Length 7 >>\nstream\n/Fm2 Do\nendstream"
+                .to_vec(),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length {} >>\nstream\n{inline}\nendstream",
+                inline.len()
+            )
+            .into_bytes(),
+            format!(
+                "<< /Length {} >>\nstream\n{page_content}\nendstream",
+                page_content.len()
+            )
+            .into_bytes(),
+        ];
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outcome = convert_document(
+            assemble_pdf(&objects),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
+        let DocOutcome::Text { text, images, .. } = outcome else {
+            panic!("expected Text outcome for a text-layer PDF");
+        };
+        assert_eq!(images.len(), 1);
+        assert!(text.contains(mark("picture_not_drawn")), "{text:?}");
+    }
+
+    /// A form past the visit cap is named; a painted skipped form's image is not stated as not
+    /// drawn, while an unpainted skipped form's image is.
+    #[test]
+    fn a_form_past_the_visit_cap_names_skipped_forms_by_painted_state() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outcome = convert_document(
+            crate::test_support::build::pdf_with_form_visits_cap(),
+            "form-cap.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
+        let DocOutcome::Text {
+            text,
+            images,
+            notes,
+            ..
+        } = outcome
+        else {
+            panic!("expected Text outcome for a text-layer PDF");
+        };
+        assert_eq!(images.len(), 2, "the skipped forms' images are delivered");
+        assert_eq!(
+            text.matches(mark("picture_not_drawn")).count(),
+            1,
+            "only the unpainted skipped form's image is stated as not drawn: {text:?}"
+        );
+        let max = crate::vocabulary::vocabulary().reading.form_visits_max;
+        assert!(
+            notes.contains(&note(
+                "note_pdf_form_visits_capped",
+                &[("pages", "page 1"), ("max", &max.to_string())],
+            )),
+            "the page names the visit cap: {notes:?}"
+        );
+    }
+
+    /// One A4 text page whose content paints `painted` empty forms, optionally beside an unpainted
+    /// form whose resources hold a solid image.
+    fn pdf_with_painted_forms(painted: usize, unpainted_image: bool) -> Vec<u8> {
+        use std::fmt::Write as _;
+        let mut objects: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            Vec::new(),
+            Vec::new(),
+        ];
+        let mut xobjects = String::new();
+        let mut content = String::from("BT /F1 24 Tf 72 700 Td (Hello PDF text layer) Tj ET ");
+        for index in 0..painted {
+            let _ = write!(xobjects, "/Fm{index} {} 0 R ", 6 + index);
+            let _ = write!(content, "/Fm{index} Do ");
+        }
+        for _ in 0..painted {
+            objects.push(
+                b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length 0 >>\nstream\n\nendstream"
+                    .to_vec(),
+            );
+        }
+        if unpainted_image {
+            let form_id = objects.len() + 1;
+            let image_id = form_id + 1;
+            let _ = write!(xobjects, "/FmU {form_id} 0 R ");
+            objects.push(
+                format!(
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+                     /Resources << /XObject << /Im0 {image_id} 0 R >> >> /Length 0 >>\nstream\n\nendstream"
+                )
+                .into_bytes(),
+            );
+            objects.push(ImageXObject::rgb(4, 2, None, solid_rgb_samples()).body());
+        }
+        objects[3] = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
+             /Resources << /Font << /F1 3 0 R >> /XObject << {xobjects} >> >> /Contents 5 0 R >>"
+        )
+        .into_bytes();
+        objects[4] = format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+        .into_bytes();
+        assemble_pdf(&objects)
+    }
+
+    /// A painted walk that exactly meets the visit cap has skipped nothing, so it names no cap.
+    #[test]
+    fn a_painted_walk_meeting_the_visit_cap_exactly_is_not_capped() {
+        let max = crate::vocabulary::vocabulary().reading.form_visits_max;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outcome = convert_document(
+            pdf_with_painted_forms(max, false),
+            "exact-cap.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
+        let DocOutcome::Text { notes, .. } = outcome else {
+            panic!("expected Text outcome for a text-layer PDF");
+        };
+        assert!(
+            !notes.contains(&note(
+                "note_pdf_form_visits_capped",
+                &[("pages", "page 1"), ("max", &max.to_string())],
+            )),
+            "nothing was skipped: {notes:?}"
+        );
+    }
+
+    /// An image reachable only through an unpainted form skipped by the visit cap is still stated
+    /// as not drawn on the page.
+    #[test]
+    fn an_image_under_a_skipped_unpainted_form_stays_not_drawn() {
+        let max = crate::vocabulary::vocabulary().reading.form_visits_max;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outcome = convert_document(
+            pdf_with_painted_forms(max, true),
+            "unpainted-cap.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
+        let DocOutcome::Text {
+            text,
+            images,
+            notes,
+            ..
+        } = outcome
+        else {
+            panic!("expected Text outcome for a text-layer PDF");
+        };
+        assert_eq!(
+            images.len(),
+            1,
+            "the skipped unpainted form's image is delivered"
+        );
+        assert!(
+            text.contains(mark("picture_not_drawn")),
+            "the skipped unpainted form's image is stated as not drawn: {text:?}"
+        );
+        assert!(
+            notes.contains(&note(
+                "note_pdf_form_visits_capped",
+                &[("pages", "page 1"), ("max", &max.to_string())],
+            )),
+            "the page names the visit cap: {notes:?}"
+        );
+    }
+
+    /// The visit cap is stated once for all the pages whose form walk stopped at it.
+    #[test]
+    fn form_cap_notes_collapse_pages() {
+        let max = crate::vocabulary::vocabulary().reading.form_visits_max;
+        assert_eq!(
+            form_cap_notes(&[1, 2]),
+            vec![note(
+                "note_pdf_form_visits_capped",
+                &[("pages", "pages 1, 2"), ("max", &max.to_string())],
+            )]
+        );
+    }
+
     /// An inline image lives in the content stream, not the resources, so a text page needs this
     /// pass to show it.
     #[test]
@@ -3182,6 +4381,7 @@ mod tests {
             vec![
                 "the text of page 2 could not be read (1 of 4 pages)",
                 "the text of page 4 could not be read in full (1 of 4 pages)",
+                "pages 2, 4 were delivered as pictures",
             ]
         );
         assert!(!all_page_text_lost);
@@ -3219,7 +4419,10 @@ mod tests {
         );
         assert_eq!(
             notes,
-            vec!["the text of pages 1, 2 could not be read in full (2 of 2 pages)"]
+            vec![
+                "the text of pages 1, 2 could not be read in full (2 of 2 pages)",
+                "pages 1, 2 were delivered as pictures",
+            ]
         );
         assert!(
             !all_page_text_lost,
@@ -3254,7 +4457,10 @@ mod tests {
         assert_eq!(images, vec![dir.path().join("page_1.jpg")]);
         assert_eq!(
             notes,
-            vec!["the text of page 1 could not be read (1 of 1 pages)"]
+            vec![
+                "the text of page 1 could not be read (1 of 1 pages)",
+                "page 1 was delivered as a picture",
+            ]
         );
         assert!(all_page_text_lost);
 
@@ -3296,7 +4502,10 @@ mod tests {
         );
         assert_eq!(
             notes,
-            vec!["the text of page 2 could not be read (1 of 2 pages)"],
+            vec![
+                "the text of page 2 could not be read (1 of 2 pages)",
+                "pages 1, 2 were delivered as pictures",
+            ],
             "only the page that could not be read is named"
         );
         assert!(
@@ -3381,7 +4590,7 @@ mod tests {
             text.contains(&page_block(2, plain_page_text(&bytes, 2).trim())),
             "the uncropped page reads exactly as the plain output reads it: {text:?}"
         );
-        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(notes, ["page 3 was delivered as a picture"]);
     }
 
     /// A page that could not be delivered is not silently absent: the report names it.
@@ -3488,7 +4697,7 @@ mod tests {
         };
         assert!(text.trim().is_empty(), "no text layer to extract: {text:?}");
         assert_eq!(images, vec![dir.path().join("page_1.jpg")]);
-        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+        assert_eq!(notes, ["page 1 was delivered as a picture"]);
         let page = image::open(&images[0]).expect("decode the rasterized page");
         // The 792 px letter page is scaled onto the raster_long_side_px() target, short of it by
         // pixel-grid rounding.
@@ -3546,7 +4755,7 @@ mod tests {
             vec![dir.path().join("page_2.jpg"), dir.path().join("page_3.jpg")],
             "the text-free page and the short page are both rasterized"
         );
-        assert!(notes.is_empty(), "nothing failed: {notes:?}");
+        assert_eq!(notes, ["pages 2, 3 were delivered as pictures",]);
         assert!(!all_page_text_lost);
     }
 
@@ -3640,7 +4849,7 @@ mod tests {
         };
         assert_eq!(text, "Form fields:\nName (text) on page 1: value");
         assert_eq!(images, vec![dir.path().join("page_1.jpg")]);
-        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(notes, ["page 1 was delivered as a picture"]);
         assert!(!page_text, "the only text is the form list");
         assert!(
             !all_page_text_lost,

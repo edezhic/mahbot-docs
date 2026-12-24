@@ -3033,6 +3033,82 @@ pub const HIDDEN_STYLES_DOCX: Document = Document {
     build: build::docx_hidden_styles,
 };
 
+/// A Word document with a cropped, rotated and flipped picture placed twice, a VML-cropped
+/// picture and an unreferenced media part.
+pub const CROPPED_PICTURE_DOCX: Document = Document {
+    name: "cropped-picture.docx",
+    build: build::docx_with_cropped_picture,
+};
+
+/// A Word document whose chart plots percentages, number first with its display beside it.
+pub const PERCENTAGE_CHART_DOCX: Document = Document {
+    name: "percentage-chart.docx",
+    build: build::docx_with_percentage_chart,
+};
+
+/// A Word document whose charts reference an external workbook and the workbook the package
+/// carries.
+pub const EXTERNAL_CHART_DOCX: Document = Document {
+    name: "external-chart.docx",
+    build: build::docx_with_external_chart,
+};
+
+/// A workbook whose chart plots an indexed external workbook reference resolved through the
+/// package's external link.
+pub const EXTERNAL_CHART_XLSX: Document = Document {
+    name: "external-chart.xlsx",
+    build: build::xlsx_with_external_chart,
+};
+
+/// A Word document whose extended charts record every kind and layout fact the reading states.
+pub const EXTENDED_CHART_DOCX: Document = Document {
+    name: "extended-chart.docx",
+    build: build::docx_with_extended_chart,
+};
+
+/// A Word document with placed embedded objects — a program object, an untyped fallback and a
+/// package — and an ActiveX control.
+pub const PLACED_OBJECT_DOCX: Document = Document {
+    name: "placed-object.docx",
+    build: build::docx_with_placed_object,
+};
+
+/// A PDF page with a clipped image, an unpainted resource image and readable text.
+pub const IMAGE_EDGES_PDF: Document = Document {
+    name: "image-edges.pdf",
+    build: build::pdf_with_image_edges,
+};
+
+/// A PDF page whose painted forms reach the reading's form-visit cap.
+pub const FORM_CAP_PDF: Document = Document {
+    name: "form-cap.pdf",
+    build: build::pdf_with_form_visits_cap,
+};
+
+/// A deck whose slides place a cropped, rotated and flipped picture.
+pub const PLACED_PICTURE_PPTX: Document = Document {
+    name: "placed-picture.pptx",
+    build: build::pptx_with_placed_picture,
+};
+
+/// A workbook whose sheet anchors pictures by cell range, cell and absolute position.
+pub const PLACED_PICTURE_XLSX: Document = Document {
+    name: "placed-picture.xlsx",
+    build: build::xlsx_with_placed_picture,
+};
+
+/// A workbook whose percentage-formatted cell states the number first and its display beside it.
+pub const PERCENTAGE_CELL_XLSX: Document = Document {
+    name: "percentage-cell.xlsx",
+    build: build::xlsx_with_percentage_cell,
+};
+
+/// A Word document whose distinct cropped placements reach the reading's crop-decode cap.
+pub const CROP_CAP_DOCX: Document = Document {
+    name: "crop-cap.docx",
+    build: build::docx_with_crop_cap,
+};
+
 /// Every document a reading is recorded on, in the order it is recorded: the original corpus
 /// first, the deeper-reading documents after it, and the fixed mutations last.
 #[must_use]
@@ -3168,6 +3244,20 @@ pub fn reader_documents() -> Vec<Document> {
         DOCX_MATH_LONG,
         DOCX_MATH_STORY,
         PPTX_MATH,
+        CROPPED_PICTURE_DOCX,
+        PERCENTAGE_CHART_DOCX,
+        EXTERNAL_CHART_DOCX,
+        EXTERNAL_CHART_XLSX,
+        EXTENDED_CHART_DOCX,
+        PLACED_OBJECT_DOCX,
+        IMAGE_EDGES_PDF,
+        PLACED_PICTURE_PPTX,
+        PLACED_PICTURE_XLSX,
+        PERCENTAGE_CELL_XLSX,
+        CROP_CAP_DOCX,
+        FORM_CAP_PDF,
+        OBJECT_PREVIEW_PPTX,
+        OBJECTS_NAMED_PPTX,
     ]);
     documents.extend(mutations());
     documents

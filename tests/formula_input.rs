@@ -94,7 +94,7 @@ fn a_stated_moment_is_the_date_the_reading_shows() {
     let out = directory.path().join("read");
     let (text, _) = read_clock(&path, &out, &stated_moment());
     assert!(
-        text.contains("A1: 06-01-24 (=TODAY()) (computed)"),
+        text.contains("A1: 45444 (06-01-24) (=TODAY()) (computed)"),
         "the clock reads the moment the caller stated: {text}"
     );
     assert!(

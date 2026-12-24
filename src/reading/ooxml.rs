@@ -22,6 +22,7 @@
 //! and a writer refuses it).
 
 use crate::names::Scopes;
+use crate::package::content_types::ContentTypes;
 use crate::package::family::{
     PPT_BASE, PPTX_CHARTS_PREFIX as PPT_CHARTS_PREFIX,
     PPTX_COMMENT_AUTHORS_PART as PPT_COMMENT_AUTHORS_PART,
@@ -35,7 +36,8 @@ use crate::package::{Entry, Head, Package};
 use crate::reading::output::{
     note, slide_comments_header, slide_header, slide_notes_header, text_block, text_lines,
 };
-use crate::reading::{DocOutcome, SkipReason, SkippedImages, deliver_picture, ensure_out_dir};
+use crate::reading::pictures::{self, Crop, Extent, Place, Placement, Transform};
+use crate::reading::{DocOutcome, SkipReason, SkippedImages, ensure_out_dir, write_picture};
 use crate::support::{
     Step, append_entity, attr, counted, flatten, mark, one_line, part_directory, part_note, rel_id,
     rels_part_for, resolve_part, scan_names, scan_names_in, scan_names_in_checked, step,
@@ -138,14 +140,9 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     let mut unshown = Unshown::default();
     let mut skipped = SkippedImages::default();
     let vector = VectorTexts::load(archive, PPT_MEDIA_PREFIX);
-    let images = write_media_parts(
-        archive,
-        &vector,
-        out_dir,
-        &mut skipped,
-        &mut unshown,
-        &mut notes,
-    );
+    let mut placements: Vec<Placement> = Vec::new();
+    let mut named_objects: HashSet<String> = HashSet::new();
+    let content_types = ContentTypes::load(archive);
 
     let mut blocks = layout_block(&layouts);
     // The deck's layouts by part, so a slide names the entry it was built on without a search.
@@ -158,6 +155,7 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     let mut deck = DeckRead {
         diagrams: DiagramCache::default(),
         vector,
+        content_types,
         masters: HashMap::new(),
         layouts: HashMap::new(),
         described: HashSet::new(),
@@ -223,6 +221,12 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
                 rels,
                 base,
                 notes: &mut notes,
+                slide: number,
+                notes_slide: false,
+                position: 0,
+                pictures: &mut placements,
+                named_objects: &mut named_objects,
+                content_types: &deck.content_types,
             };
             slide_text(&xml, is_title, false, Some(&mut media))
         };
@@ -282,13 +286,18 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         let comments = slide_comments(archive, base, rels, &authors);
         comments.place(number, &mut blocks, &mut notes);
         slide_notes_block(
-            archive,
-            base,
-            rels,
-            number,
-            &mut deck.vector,
+            SlideNotesRead {
+                archive,
+                base,
+                rels,
+                number,
+                vector: &mut deck.vector,
+                content_types: &deck.content_types,
+                pictures: &mut placements,
+                named_objects: &mut named_objects,
+                notes: &mut notes,
+            },
             &mut blocks,
-            &mut notes,
         );
     }
     unshown.merge(&unopened_parts(
@@ -298,8 +307,21 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         PPT_EMBEDDINGS_PREFIX,
         None, // a PowerPoint package has no chart sheets
         &deck.described,
+        &named_objects,
         &mut notes,
     ));
+    let (images, statements) = deliver_pictures(
+        archive,
+        &deck.vector,
+        &placements,
+        out_dir,
+        &mut skipped,
+        &mut unshown,
+        &mut notes,
+    );
+    if let Some(block) = crate::reading::pictures::block(&statements) {
+        blocks.push(block);
+    }
     notes.extend(skipped.notes());
     let text = blocks.join("\n\n").trim_end().to_string();
     DocOutcome::text(text, images, notes, unshown)
@@ -484,20 +506,27 @@ enum SlideNotes {
     Malformed(String, String),
 }
 
+/// The slide's notes delivery context.
+struct SlideNotesRead<'a, R: Read + Seek> {
+    archive: &'a mut Package<R>,
+    base: &'a str,
+    rels: Option<&'a [Relationship]>,
+    number: usize,
+    vector: &'a mut VectorTexts,
+    content_types: &'a ContentTypes,
+    pictures: &'a mut Vec<Placement>,
+    named_objects: &'a mut HashSet<String>,
+    notes: &'a mut Vec<String>,
+}
+
 /// The speaker notes a slide declares through `rels` — their targets resolved
 /// against the slide part's own directory (`base`) — as their non-empty text
 /// lines: never by slide index, and never a note of another slide's. A notes part
 /// the slide declares but the package does not hold is [`SlideNotes::Unreadable`];
 /// one that is present but not readable XML is [`SlideNotes::Malformed`]; one holding a chunk that
 /// is not valid UTF-8 answers the lines around the hole and the line naming it with the part.
-fn slide_notes<R: Read + Seek>(
-    archive: &mut Package<R>,
-    base: &str,
-    rels: Option<&[Relationship]>,
-    vector: &mut VectorTexts,
-    notes: &mut Vec<String>,
-) -> SlideNotes {
-    let Some(rels) = rels else {
+fn slide_notes<R: Read + Seek>(read: &mut SlideNotesRead<'_, R>) -> SlideNotes {
+    let Some(rels) = read.rels else {
         return SlideNotes::None;
     };
     let Some(target) = rels
@@ -507,18 +536,24 @@ fn slide_notes<R: Read + Seek>(
     else {
         return SlideNotes::None;
     };
-    let part = resolve_part(base, target);
-    match archive.read(&part).unwrap_or(Entry::Unreadable) {
+    let part = resolve_part(read.base, target);
+    match read.archive.read(&part).unwrap_or(Entry::Unreadable) {
         Entry::Bytes(xml) => {
             let notes_base = part_directory(&part);
             let notes_rels =
-                relationships_noted(archive, &rels_part_for(&part), notes).or_default();
+                relationships_noted(read.archive, &rels_part_for(&part), read.notes).or_default();
             let result = {
                 let mut media = SlideMedia {
-                    vector,
+                    vector: read.vector,
                     rels: Some(&notes_rels),
                     base: notes_base,
-                    notes,
+                    notes: read.notes,
+                    slide: read.number,
+                    notes_slide: true,
+                    position: 0,
+                    pictures: read.pictures,
+                    named_objects: read.named_objects,
+                    content_types: read.content_types,
                 };
                 slide_text(&xml, |_, _| false, false, Some(&mut media))
             };
@@ -1244,12 +1279,349 @@ impl Alternates {
     }
 }
 
-/// The package context a slide walk reads vector drawing text through.
+/// The package context a slide walk reads vector drawing text and picture placements through.
 struct SlideMedia<'a> {
     vector: &'a mut VectorTexts,
     rels: Option<&'a [Relationship]>,
     base: &'a str,
     notes: &'a mut Vec<String>,
+    slide: usize,
+    notes_slide: bool,
+    position: usize,
+    pictures: &'a mut Vec<Placement>,
+    named_objects: &'a mut HashSet<String>,
+    content_types: &'a ContentTypes,
+}
+
+/// The picture a `p:pic` or `xdr:pic` element states: the media part it names, its crop, transform
+/// and extent.
+#[derive(Default)]
+pub(crate) struct PictureCapture {
+    pub(crate) part: Option<String>,
+    pub(crate) crop: Crop,
+    pub(crate) transform: Transform,
+    pub(crate) extent: Extent,
+}
+
+impl PictureCapture {
+    /// The placement this capture states, when it names a media part.
+    pub(crate) fn placement(self, place: Place, extent: Extent) -> Option<Placement> {
+        let part = self.part?;
+        let mut placement = Placement::new(part, place);
+        placement.extent = extent;
+        placement.crop = self.crop;
+        placement.transform = self.transform;
+        Some(placement)
+    }
+}
+
+/// Read one picture-related element of a `p:pic` or `xdr:pic` subtree.
+pub(crate) fn capture_picture_element(
+    elem: &BytesStart<'_>,
+    scopes: &Scopes,
+    rels: Option<&[Relationship]>,
+    base: &str,
+    capture: &mut PictureCapture,
+) {
+    match (
+        scopes.namespace(elem.name().as_ref()),
+        elem.local_name().as_ref(),
+    ) {
+        (Some("a"), "blip") => {
+            if let Some(rels) = rels
+                && let Some(id) = attr(scopes, elem, "r:embed")
+                && let Some(rel) = rels.iter().find(|rel| rel.id == id)
+            {
+                capture.part = Some(resolve_part(base, &rel.target));
+            }
+        }
+        (Some("a"), "srcRect") => {
+            capture.crop = pictures::crop_from_src_rect(
+                attr(scopes, elem, "l").as_deref(),
+                attr(scopes, elem, "t").as_deref(),
+                attr(scopes, elem, "r").as_deref(),
+                attr(scopes, elem, "b").as_deref(),
+            );
+        }
+        (Some("a"), "xfrm") => {
+            capture.transform.rotation_deg =
+                pictures::rotation_from_attr(attr(scopes, elem, "rot").as_deref());
+            capture.transform.flip_h =
+                pictures::flip_from_attr(attr(scopes, elem, "flipH").as_deref());
+            capture.transform.flip_v =
+                pictures::flip_from_attr(attr(scopes, elem, "flipV").as_deref());
+        }
+        (Some("a"), "ext") => {
+            if let Some(points) = pictures::extent_points(
+                attr(scopes, elem, "cx").as_deref(),
+                attr(scopes, elem, "cy").as_deref(),
+            ) {
+                capture.extent.points = Some(points);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Read one picture-related element of a slide's `p:pic` subtree.
+fn slide_picture_event(
+    event: &BytesStart<'_>,
+    scopes: &Scopes,
+    media: Option<&SlideMedia<'_>>,
+    capture: &mut Option<PictureCapture>,
+) {
+    let Some(capture) = capture.as_mut() else {
+        return;
+    };
+    let (rels, base) = media.map_or((None, ""), |media| (media.rels, media.base));
+    capture_picture_element(event, scopes, rels, base, capture);
+}
+
+/// Finish the picture a `p:pic` element stated, recording its placement on the slide.
+fn finish_slide_picture(capture: Option<PictureCapture>, media: Option<&mut SlideMedia<'_>>) {
+    let Some(mut capture) = capture else {
+        return;
+    };
+    let Some(media) = media else {
+        return;
+    };
+    let position = media.position + 1;
+    let place = if media.notes_slide {
+        Place::NotesSlide {
+            slide: media.slide,
+            position,
+        }
+    } else {
+        Place::Slide {
+            number: media.slide,
+            position,
+        }
+    };
+    let extent = std::mem::take(&mut capture.extent);
+    let Some(placement) = capture.placement(place, extent) else {
+        return;
+    };
+    media.position = position;
+    media.pictures.push(placement);
+}
+
+/// Name an ActiveX control where it sits on a slide.
+fn slide_control(
+    elem: &BytesStart<'_>,
+    scopes: &Scopes,
+    media: &mut SlideMedia<'_>,
+    lines: &mut Vec<String>,
+) {
+    lines.push(control_object_line(
+        elem,
+        scopes,
+        media.rels,
+        media.base,
+        media.content_types,
+        media.named_objects,
+        None,
+    ));
+}
+
+/// The program, control flag and relationship identifier an OLE object element states.
+#[derive(Default)]
+pub(crate) struct OleAttrs {
+    pub(crate) prog_id: Option<String>,
+    pub(crate) control: bool,
+    pub(crate) rel_id: Option<String>,
+}
+
+impl OleAttrs {
+    pub(crate) fn read_attrs(
+        &mut self,
+        prog_id: Option<&str>,
+        type_attr: Option<&str>,
+        rel_id: Option<&str>,
+    ) {
+        if let Some(value) = prog_id {
+            self.prog_id = Some(value.to_owned());
+        }
+        if type_attr.is_some_and(|kind| kind.eq_ignore_ascii_case("control")) {
+            self.control = true;
+        }
+        if let Some(id) = rel_id {
+            self.rel_id = Some(id.to_owned());
+        }
+    }
+
+    pub(crate) fn read(&mut self, elem: &BytesStart<'_>, scopes: &Scopes) {
+        self.read_attrs(
+            attr(scopes, elem, "progId")
+                .or_else(|| attr(scopes, elem, "ProgID"))
+                .as_deref(),
+            attr(scopes, elem, "Type").as_deref(),
+            attr(scopes, elem, "r:id")
+                .or_else(|| attr(scopes, elem, "r:embed"))
+                .as_deref(),
+        );
+    }
+}
+
+/// What one embedded-object subtree walk reports to its family.
+trait ObjectVisitor {
+    type Error;
+    fn start(
+        &mut self,
+        event: &Event,
+        start: &BytesStart<'_>,
+        scopes: &Scopes,
+    ) -> Result<(), Self::Error>;
+    fn end(
+        &mut self,
+        event: &Event,
+        end: &BytesEnd<'_>,
+        scopes: &Scopes,
+    ) -> Result<(), Self::Error>;
+    fn fault(&mut self, fault: crate::names::Fault) -> Result<(), Self::Error>;
+}
+
+/// Walk one embedded object's subtree through `visitor`, answering whether a chunk was lost.
+fn walk_object_subtree<V: ObjectVisitor>(
+    reader: &mut Reader<&[u8]>,
+    buffer: &mut Vec<u8>,
+    scopes: &mut Scopes,
+    visitor: &mut V,
+) -> Result<bool, V::Error> {
+    let mut depth = 1_usize;
+    let mut lost_chunk = false;
+    loop {
+        match step(reader, buffer) {
+            Step::Event(event) => {
+                if let Err(fault) = scopes.advance(&event) {
+                    visitor.fault(fault)?;
+                }
+                match &event {
+                    Event::Start(start) => {
+                        depth += 1;
+                        visitor.start(&event, start, scopes)?;
+                    }
+                    Event::Empty(start) => visitor.start(&event, start, scopes)?,
+                    Event::End(end) => {
+                        visitor.end(&event, end, scopes)?;
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    Event::Eof => break,
+                    _ => {}
+                }
+            }
+            Step::Cut | Step::Malformed(_) => break,
+            Step::LostChunk => lost_chunk = true,
+        }
+        buffer.clear();
+    }
+    Ok(lost_chunk)
+}
+
+struct SlideObjectVisitor<'m, 'a> {
+    attrs: OleAttrs,
+    tables: usize,
+    capture: Option<PictureCapture>,
+    media: Option<&'m mut SlideMedia<'a>>,
+}
+
+impl ObjectVisitor for SlideObjectVisitor<'_, '_> {
+    type Error = crate::names::Fault;
+
+    fn start(
+        &mut self,
+        event: &Event,
+        start: &BytesStart<'_>,
+        scopes: &Scopes,
+    ) -> Result<(), Self::Error> {
+        let namespace = scopes.namespace(start.name().as_ref());
+        let local = start.local_name();
+        let local = local.as_ref();
+        if namespace == Some("a") && local == "tbl" {
+            self.tables += 1;
+        }
+        if matches!(namespace, Some("p" | "a")) && local == "oleObj" {
+            self.attrs.read(start, scopes);
+        }
+        if namespace == Some("p")
+            && local == "embed"
+            && let Some(id) = attr(scopes, start, "r:id")
+        {
+            self.attrs.rel_id = Some(id);
+        }
+        if namespace == Some("p") && local == "pic" && matches!(event, Event::Start(_)) {
+            self.capture = Some(PictureCapture::default());
+        }
+        slide_picture_event(start, scopes, self.media.as_deref(), &mut self.capture);
+        Ok(())
+    }
+
+    fn end(
+        &mut self,
+        _event: &Event,
+        end: &BytesEnd<'_>,
+        scopes: &Scopes,
+    ) -> Result<(), Self::Error> {
+        let namespace = scopes.namespace(end.name().as_ref());
+        let local = end.local_name();
+        if namespace == Some("p") && local.as_ref() == "pic" {
+            finish_slide_picture(self.capture.take(), self.media.as_deref_mut());
+        }
+        Ok(())
+    }
+
+    fn fault(&mut self, fault: crate::names::Fault) -> Result<(), Self::Error> {
+        Err(fault)
+    }
+}
+
+/// Name one embedded object on a slide where it sits.
+fn name_slide_object(
+    attrs: &OleAttrs,
+    media: Option<&mut SlideMedia<'_>>,
+    lines: &mut Vec<String>,
+) {
+    if let Some(media) = media {
+        lines.push(named_object_at(
+            attrs,
+            false,
+            media.rels,
+            media.base,
+            media.content_types,
+            media.named_objects,
+            None,
+        ));
+    }
+}
+
+/// Walk an embedded object's subtree on a slide: name its kind where it sits, mark its embedded
+/// part as named, and record the preview picture it carries as an ordinary picture.
+fn slide_object(
+    attrs: OleAttrs,
+    reader: &mut Reader<&[u8]>,
+    buffer: &mut Vec<u8>,
+    scopes: &mut Scopes,
+    media: Option<&mut SlideMedia<'_>>,
+    lines: &mut Vec<String>,
+) -> Result<(usize, bool), crate::names::Fault> {
+    let mut visitor = SlideObjectVisitor {
+        attrs,
+        tables: 0,
+        capture: None,
+        media,
+    };
+    let lost_chunk = walk_object_subtree(reader, buffer, scopes, &mut visitor)?;
+    let SlideObjectVisitor {
+        attrs,
+        tables,
+        capture,
+        mut media,
+    } = visitor;
+    finish_slide_picture(capture, media.as_deref_mut());
+    name_slide_object(&attrs, media, lines);
+    Ok((tables, lost_chunk))
 }
 
 /// One vector drawing reference's surroundings, shared by the slide and workbook walks.
@@ -1299,6 +1671,7 @@ fn slide_vector_text(
         rels,
         base,
         notes,
+        ..
     } = media;
     let Some(rels) = rels else {
         return;
@@ -1386,6 +1759,7 @@ fn slide_text(
     let mut table_index = 0_usize;
     let mut lost: Vec<(usize, usize)> = Vec::new();
     let mut anchors: Vec<HashSet<String>> = Vec::new();
+    let mut picture_capture: Option<PictureCapture> = None;
     let mut alternates = Alternates::printed();
     let mut scopes = Scopes::new();
     let mut cut = false;
@@ -1437,9 +1811,9 @@ fn slide_text(
             Event::End(end) => alternates.end_printed(end, &scopes, printed),
             _ => {}
         }
-        // An embedded object's preview is not document text: its subtree is walked over, while
-        // the tables it states still count against the part's table list.
-        if let Event::Start(start) = &event
+        // An embedded object is named where it sits: its preview is not document text, while the
+        // tables it states still count against the part's table list.
+        if let Event::Start(start) | Event::Empty(start) = &event
             && matches!(
                 (
                     scopes.namespace(start.name().as_ref()),
@@ -1448,7 +1822,20 @@ fn slide_text(
                 (Some("p" | "a"), "oleObj")
             )
         {
-            match skip_subtree(&mut reader, &mut buffer, &mut scopes) {
+            let mut attrs = OleAttrs::default();
+            attrs.read(start, &scopes);
+            if matches!(&event, Event::Empty(_)) {
+                name_slide_object(&attrs, media.as_deref_mut(), &mut lines);
+                continue;
+            }
+            match slide_object(
+                attrs,
+                &mut reader,
+                &mut buffer,
+                &mut scopes,
+                media.as_deref_mut(),
+                &mut lines,
+            ) {
                 Ok((tables, holed)) => {
                     table_index += tables;
                     lost_chunk |= holed;
@@ -1502,14 +1889,28 @@ fn slide_text(
                     slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
                     table_index += 1;
                 }
-                (Some("p"), "pic") => anchors.push(HashSet::new()),
-                (Some("a"), "blip") | (Some("asvg"), "svgBlip") => slide_vector_text(
-                    &event,
-                    &scopes,
-                    media.as_deref_mut(),
-                    &mut lines,
-                    &mut anchors,
-                ),
+                (Some("p"), "control") => {
+                    if let Some(media) = media.as_deref_mut() {
+                        slide_control(&event, &scopes, media, &mut lines);
+                    }
+                }
+                (Some("p"), "pic") => {
+                    anchors.push(HashSet::new());
+                    picture_capture = Some(PictureCapture::default());
+                }
+                (Some("a"), "srcRect" | "xfrm" | "ext") => {
+                    slide_picture_event(&event, &scopes, media.as_deref(), &mut picture_capture);
+                }
+                (Some("a"), "blip") | (Some("asvg"), "svgBlip") => {
+                    slide_picture_event(&event, &scopes, media.as_deref(), &mut picture_capture);
+                    slide_vector_text(
+                        &event,
+                        &scopes,
+                        media.as_deref_mut(),
+                        &mut lines,
+                        &mut anchors,
+                    );
+                }
                 _ => {}
             },
             Event::Empty(event) => {
@@ -1535,13 +1936,34 @@ fn slide_text(
                         slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
                         table_index += 1;
                     }
-                    (Some("a"), "blip") | (Some("asvg"), "svgBlip") => slide_vector_text(
-                        &event,
-                        &scopes,
-                        media.as_deref_mut(),
-                        &mut lines,
-                        &mut anchors,
-                    ),
+                    (Some("p"), "control") => {
+                        if let Some(media) = media.as_deref_mut() {
+                            slide_control(&event, &scopes, media, &mut lines);
+                        }
+                    }
+                    (Some("a"), "srcRect" | "xfrm" | "ext") => {
+                        slide_picture_event(
+                            &event,
+                            &scopes,
+                            media.as_deref(),
+                            &mut picture_capture,
+                        );
+                    }
+                    (Some("a"), "blip") | (Some("asvg"), "svgBlip") => {
+                        slide_picture_event(
+                            &event,
+                            &scopes,
+                            media.as_deref(),
+                            &mut picture_capture,
+                        );
+                        slide_vector_text(
+                            &event,
+                            &scopes,
+                            media.as_deref_mut(),
+                            &mut lines,
+                            &mut anchors,
+                        );
+                    }
                     _ => {}
                 }
             }
@@ -1551,6 +1973,7 @@ fn slide_text(
             ) {
                 (Some("p"), "pic") => {
                     anchors.pop();
+                    finish_slide_picture(picture_capture.take(), media.as_deref_mut());
                 }
                 (Some("p"), "sp") => {
                     if let Some(shape) = shapes.pop()
@@ -1595,16 +2018,9 @@ fn slide_text(
 /// A slide's speaker notes: the block they print as, or the note that says they could not be read.
 /// The slide declares a notes part, so the text it holds is lost — said, rather than reported as a
 /// slide with no notes.
-fn slide_notes_block<R: Read + Seek>(
-    archive: &mut Package<R>,
-    base: &str,
-    rels: Option<&[Relationship]>,
-    number: usize,
-    vector: &mut VectorTexts,
-    blocks: &mut Vec<String>,
-    notes: &mut Vec<String>,
-) {
-    match slide_notes(archive, base, rels, vector, notes) {
+fn slide_notes_block<R: Read + Seek>(mut read: SlideNotesRead<'_, R>, blocks: &mut Vec<String>) {
+    let number = read.number;
+    match slide_notes(&mut read) {
         SlideNotes::Text {
             part,
             lines,
@@ -1614,13 +2030,17 @@ fn slide_notes_block<R: Read + Seek>(
             if !lines.is_empty() {
                 blocks.push(text_lines(&slide_notes_header(number), &lines));
             }
-            notes.extend(losses);
+            read.notes.extend(losses);
             for line in part_table_lost_notes(&part, &lost) {
-                note_once(notes, line);
+                note_once(read.notes, line);
             }
         }
-        SlideNotes::Unreadable => notes.push(slide_note("note_slide_notes_unreadable", number)),
-        SlideNotes::Malformed(part, reason) => notes.push(part_malformed_note(&part, &reason)),
+        SlideNotes::Unreadable => read
+            .notes
+            .push(slide_note("note_slide_notes_unreadable", number)),
+        SlideNotes::Malformed(part, reason) => {
+            read.notes.push(part_malformed_note(&part, &reason));
+        }
         SlideNotes::None => {}
     }
 }
@@ -1906,6 +2326,7 @@ struct LayoutRead {
 struct DeckRead {
     diagrams: DiagramCache,
     vector: VectorTexts,
+    content_types: ContentTypes,
     masters: HashMap<String, Option<Rc<PartText>>>,
     layouts: HashMap<String, Option<Rc<LayoutRead>>>,
     described: HashSet<String>,
@@ -2038,11 +2459,19 @@ fn read_part_text<R: Read + Seek>(
         return (PartText::default(), rels);
     }
     let text_result = {
+        let mut no_pictures = Vec::new();
+        let mut no_objects = HashSet::new();
         let mut media = SlideMedia {
             vector: &mut deck.vector,
             rels: Some(&rels),
             base: part_directory(part),
             notes,
+            slide: 0,
+            notes_slide: false,
+            position: 0,
+            pictures: &mut no_pictures,
+            named_objects: &mut no_objects,
+            content_types: &deck.content_types,
         };
         slide_text(&xml, |_, _| false, true, Some(&mut media))
     };
@@ -2286,6 +2715,7 @@ pub(crate) fn pptx_text(bytes: &[u8]) -> PptxText {
     let mut deck = DeckRead {
         diagrams: DiagramCache::default(),
         vector: VectorTexts::load(&mut archive, PPT_MEDIA_PREFIX),
+        content_types: ContentTypes::load(&mut archive),
         masters: HashMap::new(),
         layouts: HashMap::new(),
         described: HashSet::new(),
@@ -2934,7 +3364,7 @@ pub(crate) enum PackageMedia {
     /// A picture this pipeline does not convert: counted with its reason in
     /// [`SkippedImages`] rather than named by kind of its own, because that is what
     /// it is. The formats the pipeline does convert never reach here —
-    /// [`write_media_parts`] writes those out first.
+    /// [`deliver_pictures`] writes those out first.
     Image,
     /// Content of a kind the report names as what it is.
     Unshown(UnshownKind),
@@ -2958,30 +3388,388 @@ pub(crate) fn package_media(file_name: &str) -> PackageMedia {
     }
 }
 
-/// Write every media entry [`VectorTexts::load`] sniffed that is a picture this crate delivers into
-/// `out_dir`, deciding by bytes rather than by name; every other entry is counted into `skipped` or
-/// `unshown`. The entries were sniffed once by [`VectorTexts::load`]; a raster whose head was
-/// declined is read whole here, and a vector or XML part is counted from its sniffed kind. A
-/// nested path takes a suffixed output name rather than overwriting its predecessor (only the base
-/// name survives).
-fn write_media_parts<R: Read + Seek>(
+/// The identity of one visible picture: its part and the crop, rotation and flip a placement
+/// states. Placements stating the same result share one delivered file.
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct PictureKey {
+    part: String,
+    crop: Option<[u64; 4]>,
+    rotation: u64,
+    flip_h: bool,
+    flip_v: bool,
+}
+
+impl PictureKey {
+    fn of(placement: &Placement) -> Self {
+        let rotation = placement.transform.rotation_deg.rem_euclid(360.0);
+        // Normalise -0.0 to 0.0 so a stated "-0" and an omitted rotation share one key.
+        let rotation = if rotation == 0.0 { 0.0 } else { rotation };
+        Self {
+            part: placement.part.clone(),
+            crop: placement.crop.values.map(|values| values.map(f64::to_bits)),
+            rotation: rotation.to_bits(),
+            flip_h: placement.transform.flip_h,
+            flip_v: placement.transform.flip_v,
+        }
+    }
+}
+
+/// One delivered file and whether it is the part as held rather than the placement's transform.
+struct Delivered {
+    name: String,
+    degraded: bool,
+}
+
+/// Why a placement's crop or orientation could not be applied.
+#[derive(Clone, Copy)]
+enum HeldFailure {
+    InvalidCrop,
+    Capped,
+    FailedCrop,
+}
+
+/// What transforming one placement produced.
+enum Prepared {
+    /// The transformed picture, ready to write.
+    Image {
+        bytes: Vec<u8>,
+        format: crate::picture::Format,
+    },
+    /// The crop or orientation could not be applied, so the picture is delivered as the part holds
+    /// it.
+    Unchanged { failure: HeldFailure },
+    /// The picture could not be delivered at all.
+    Failed(SkipReason),
+}
+
+/// The state one package's picture delivery carries across its placements.
+struct PictureSink<'a> {
+    out_dir: &'a Path,
+    skipped: &'a mut SkippedImages,
+    unshown: &'a mut Unshown,
+    notes: &'a mut Vec<String>,
+    next_suffix: HashMap<String, u32>,
+    counted: HashSet<String>,
+    crop_failed_noted: HashSet<String>,
+    crop_decodes: usize,
+    crop_decode_max: usize,
+    delivered: HashMap<PictureKey, Delivered>,
+    failed: HashSet<PictureKey>,
+    images: Vec<PathBuf>,
+    statements: Vec<String>,
+}
+
+impl PictureSink<'_> {
+    /// Count one unreadable media part once, however many places name it.
+    fn count_unreadable(&mut self, part: &str, file_name: &str) {
+        if self.counted.insert(part.to_owned()) {
+            media_unreadable(file_name, self.skipped, self.unshown);
+        }
+    }
+
+    /// Count one non-raster media part once, however many places name it.
+    fn count_media(&mut self, part: &str, file_name: &str, kind: crate::picture::Kind) {
+        if self.counted.insert(part.to_owned()) {
+            count_media(file_name, kind, self.skipped, self.unshown);
+        }
+    }
+
+    /// Deliver one picture as its bytes stand.
+    fn deliver_raw(&mut self, file_name: &str, content: &[u8]) -> Option<PathBuf> {
+        crate::reading::deliver_picture(
+            self.out_dir,
+            file_name,
+            content,
+            &mut self.next_suffix,
+            self.skipped,
+            self.unshown,
+            self.notes,
+        )
+    }
+
+    /// Name one delivered file's crop or orientation failure, once per file.
+    fn note_held_failure(&mut self, name: &str, failure: HeldFailure) {
+        if self.crop_failed_noted.insert(name.to_owned()) {
+            match failure {
+                HeldFailure::Capped => self.notes.push(note(
+                    "note_crop_decode_capped",
+                    &[("name", name), ("max", &self.crop_decode_max.to_string())],
+                )),
+                HeldFailure::InvalidCrop | HeldFailure::FailedCrop => self
+                    .notes
+                    .push(note("note_picture_crop_failed", &[("name", name)])),
+            }
+        }
+    }
+
+    /// Record one delivered picture and its place statement, returning the name it was written
+    /// under.
+    fn record_delivered(
+        &mut self,
+        key: PictureKey,
+        path: PathBuf,
+        placement: &Placement,
+    ) -> String {
+        let name = written_name(&path);
+        self.delivered.insert(
+            key,
+            Delivered {
+                name: name.clone(),
+                degraded: false,
+            },
+        );
+        self.images.push(path);
+        self.statements
+            .push(crate::reading::pictures::statement_line(&name, placement));
+        name
+    }
+
+    /// Record a placement's degraded alias to an already-delivered as-held file.
+    fn record_degraded(&mut self, requested: &PictureKey, effective: &PictureKey, name: &str) {
+        if requested != effective {
+            self.delivered.insert(
+                requested.clone(),
+                Delivered {
+                    name: name.to_owned(),
+                    degraded: true,
+                },
+            );
+        }
+    }
+
+    /// Deliver one placement as the part holds it, sharing an already-delivered as-held result,
+    /// naming its failure once, and recording the placement's degraded result.
+    fn deliver_held(
+        &mut self,
+        requested: &PictureKey,
+        placement: &Placement,
+        content: &[u8],
+        file_name: &str,
+        failure: HeldFailure,
+    ) {
+        let effective = placement.held();
+        let key = PictureKey::of(&effective);
+        if let Some(delivered) = self.delivered.get(&key) {
+            let name = delivered.name.clone();
+            self.record_degraded(requested, &key, &name);
+            self.note_held_failure(&name, failure);
+            self.statements
+                .push(crate::reading::pictures::statement_line(&name, &effective));
+            return;
+        }
+        if self.failed.contains(&key) {
+            self.failed.insert(requested.clone());
+            return;
+        }
+        let Some(path) = self.deliver_raw(file_name, content) else {
+            self.failed.insert(key);
+            self.failed.insert(requested.clone());
+            return;
+        };
+        let name = self.record_delivered(key.clone(), path, &effective);
+        self.record_degraded(requested, &key, &name);
+        self.note_held_failure(&name, failure);
+    }
+
+    /// Deliver one placement, sharing an already-delivered result or counting why it could not be
+    /// delivered.
+    fn deliver_placement<R: Read + Seek>(
+        &mut self,
+        archive: &mut Package<R>,
+        by_name: &HashMap<&str, &MediaEntry>,
+        placement: &Placement,
+    ) {
+        let file_name =
+            crate::support::neutralized_name(crate::support::file_name_or_path(&placement.part));
+        let requested = if placement.crop.invalid {
+            PictureKey::of(&placement.held())
+        } else {
+            PictureKey::of(placement)
+        };
+        let delivered = self
+            .delivered
+            .get(&requested)
+            .map(|delivered| (delivered.name.clone(), delivered.degraded));
+        if let Some((name, degraded)) = delivered {
+            if placement.crop.invalid {
+                self.note_held_failure(&name, HeldFailure::InvalidCrop);
+            }
+            let effective = if degraded || placement.crop.invalid {
+                placement.held()
+            } else {
+                placement.clone()
+            };
+            self.statements
+                .push(crate::reading::pictures::statement_line(&name, &effective));
+            return;
+        }
+        if self.failed.contains(&requested) || self.counted.contains(&placement.part) {
+            return;
+        }
+        let (kind, read) = match by_name.get(placement.part.as_str()) {
+            Some(entry) => match &entry.state {
+                MediaState::Missing | MediaState::Unreadable => {
+                    self.count_unreadable(&placement.part, &file_name);
+                    return;
+                }
+                MediaState::Declined(head) => (crate::picture::sniff(head).kind(), None),
+                MediaState::Bytes(kind) => (*kind, None),
+            },
+            None => match archive.read(&placement.part).unwrap_or(Entry::Unreadable) {
+                Entry::Bytes(bytes) => (crate::picture::sniff(&bytes).kind(), Some(bytes)),
+                Entry::Missing | Entry::Unreadable => {
+                    self.count_unreadable(&placement.part, &file_name);
+                    return;
+                }
+            },
+        };
+        if !matches!(kind, crate::picture::Kind::Raster(_)) {
+            self.count_media(&placement.part, &file_name, kind);
+            return;
+        }
+        let content = match read {
+            Some(content) => content,
+            None => match archive.read(&placement.part).unwrap_or(Entry::Unreadable) {
+                Entry::Bytes(content) => content,
+                Entry::Missing | Entry::Unreadable => {
+                    self.count_unreadable(&placement.part, &file_name);
+                    return;
+                }
+            },
+        };
+        if !placement.crop.stated() && placement.transform.identity() {
+            if let Some(path) = self.deliver_raw(&file_name, &content) {
+                self.record_delivered(requested, path, placement);
+            } else {
+                self.failed.insert(requested);
+            }
+            return;
+        }
+        match self.prepare(&content, placement) {
+            Prepared::Image { bytes, format } => {
+                let base = crate::reading::delivered_picture_name(&file_name, format);
+                ensure_out_dir(self.out_dir);
+                let Some(path) = write_picture(
+                    self.out_dir,
+                    &base,
+                    &bytes,
+                    &mut self.next_suffix,
+                    self.skipped,
+                ) else {
+                    self.failed.insert(requested);
+                    return;
+                };
+                self.record_delivered(requested, path, placement);
+            }
+            Prepared::Unchanged { failure } => {
+                self.deliver_held(&requested, placement, &content, &file_name, failure);
+            }
+            Prepared::Failed(reason) => {
+                if self.failed.insert(requested) {
+                    self.skipped.add(reason);
+                }
+            }
+        }
+    }
+
+    /// Apply one placement's crop and transform within the reading's raster bounds.
+    fn prepare(&mut self, content: &[u8], placement: &Placement) -> Prepared {
+        if placement.crop.invalid {
+            return Prepared::Unchanged {
+                failure: HeldFailure::InvalidCrop,
+            };
+        }
+        let crop_stated = placement.crop.values.is_some();
+        let transform_needed = crop_stated || !placement.transform.identity();
+        if transform_needed && self.crop_decodes >= self.crop_decode_max {
+            return Prepared::Unchanged {
+                failure: HeldFailure::Capped,
+            };
+        }
+        if transform_needed {
+            self.crop_decodes += 1;
+        }
+        let decoded = match crate::picture::decode(content) {
+            Ok(decoded) => decoded,
+            Err(reason) => {
+                if crop_stated {
+                    return Prepared::Unchanged {
+                        failure: HeldFailure::FailedCrop,
+                    };
+                }
+                return Prepared::Failed(SkipReason::from(reason));
+            }
+        };
+        let Some((image, cropped)) = crate::reading::pictures::transform_image(
+            decoded.image,
+            &placement.crop,
+            &placement.transform,
+        ) else {
+            return Prepared::Failed(SkipReason::Oversized);
+        };
+        if crop_stated && !cropped {
+            return Prepared::Unchanged {
+                failure: HeldFailure::FailedCrop,
+            };
+        }
+        let part_format = crate::picture::sniff(content);
+        match crate::reading::pictures::encode_as(&image, part_format) {
+            Some((bytes, format)) => Prepared::Image { bytes, format },
+            None => Prepared::Failed(SkipReason::Failed),
+        }
+    }
+}
+
+/// Deliver every picture the package holds: the placed ones in the order a reader meets them, each
+/// place statement naming the file it describes, and the media parts no place references after
+/// them, stated as belonging to no place. A placement stating the same visible result shares one
+/// delivered picture; a crop that cannot be applied is named and delivered as the part holds it.
+pub(crate) fn deliver_pictures<R: Read + Seek>(
     archive: &mut Package<R>,
     media: &VectorTexts,
+    placements: &[Placement],
     out_dir: &Path,
     skipped: &mut SkippedImages,
     unshown: &mut Unshown,
     notes: &mut Vec<String>,
-) -> Vec<PathBuf> {
-    let mut images = Vec::new();
-    let mut next_suffix = HashMap::new();
+) -> (Vec<PathBuf>, Vec<String>) {
+    let mut referenced: HashSet<&str> = HashSet::new();
+    let crop_decode_max = crate::vocabulary::vocabulary().reading.crop_decode_max;
+    let mut sink = PictureSink {
+        out_dir,
+        skipped,
+        unshown,
+        notes,
+        next_suffix: HashMap::new(),
+        counted: HashSet::new(),
+        crop_failed_noted: HashSet::new(),
+        crop_decodes: 0,
+        crop_decode_max,
+        delivered: HashMap::new(),
+        failed: HashSet::new(),
+        images: Vec::new(),
+        statements: Vec::new(),
+    };
+    let by_name: HashMap<&str, &MediaEntry> = media
+        .media
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry))
+        .collect();
+    for placement in placements {
+        referenced.insert(placement.part.as_str());
+        sink.deliver_placement(archive, &by_name, placement);
+    }
     for entry in &media.media {
+        if referenced.contains(entry.name.as_str()) {
+            continue;
+        }
         // Only the entry's file name is used: a crafted `../..` entry must
         // never escape `out_dir`.
         let file_name =
             crate::support::neutralized_name(crate::support::file_name_or_path(&entry.name));
         let kind = match &entry.state {
             MediaState::Missing | MediaState::Unreadable => {
-                media_unreadable(&file_name, skipped, unshown);
+                sink.count_unreadable(&entry.name, &file_name);
                 continue;
             }
             MediaState::Declined(head) => crate::picture::sniff(head).kind(),
@@ -2991,24 +3779,30 @@ fn write_media_parts<R: Read + Seek>(
             let content = match archive.read(&entry.name).unwrap_or(Entry::Unreadable) {
                 Entry::Bytes(content) => content,
                 Entry::Missing | Entry::Unreadable => {
-                    media_unreadable(&file_name, skipped, unshown);
+                    sink.count_unreadable(&entry.name, &file_name);
                     continue;
                 }
             };
-            images.extend(deliver_picture(
-                out_dir,
-                &file_name,
-                &content,
-                &mut next_suffix,
-                skipped,
-                unshown,
-                notes,
-            ));
+            if let Some(path) = sink.deliver_raw(&file_name, &content) {
+                let name = written_name(&path);
+                let placement = Placement::new(entry.name.clone(), Place::None);
+                sink.statements
+                    .push(crate::reading::pictures::statement_line(&name, &placement));
+                sink.images.push(path);
+            }
         } else {
-            count_media(&file_name, kind, skipped, unshown);
+            sink.count_media(&entry.name, &file_name, kind);
         }
     }
-    images
+    (sink.images, sink.statements)
+}
+
+/// The name a delivered picture was written under.
+fn written_name(path: &Path) -> String {
+    path.file_name()
+        .expect("a written picture path names its file")
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Count a media entry whose bytes could not be read: a verbatim picture is a failed write, and
@@ -3132,10 +3926,163 @@ fn chart_data_parts<R: Read + Seek>(
     data_parts.len()
 }
 
+/// Resolve a relationship id against `rels` and the part's directory, when both name a part.
+pub(crate) fn relationship_part(
+    rels: Option<&[Relationship]>,
+    base: &str,
+    rel_id: Option<&str>,
+) -> Option<String> {
+    let id = rel_id?;
+    let rel = rels?.iter().find(|rel| rel.id == id)?;
+    Some(resolve_part(base, &rel.target))
+}
+
+/// Name one embedded object whose part a relationship id names, resolving it against `rels` and
+/// `base`.
+pub(crate) fn named_object_at(
+    attrs: &OleAttrs,
+    fragment: bool,
+    rels: Option<&[Relationship]>,
+    base: &str,
+    content_types: &ContentTypes,
+    named_objects: &mut HashSet<String>,
+    cell: Option<&str>,
+) -> String {
+    let part = relationship_part(rels, base, attrs.rel_id.as_deref());
+    named_object_line(
+        attrs,
+        fragment,
+        part.as_deref(),
+        content_types,
+        named_objects,
+        cell,
+    )
+}
+
+/// Name an embedded object where it sits and mark its part as named: the program or part content
+/// type it states, an included fragment, or a control.
+pub(crate) fn named_object_line(
+    attrs: &OleAttrs,
+    fragment: bool,
+    part: Option<&str>,
+    content_types: &ContentTypes,
+    named_objects: &mut HashSet<String>,
+    cell: Option<&str>,
+) -> String {
+    let kind = object_kind(
+        attrs.prog_id.as_deref(),
+        attrs.control,
+        fragment,
+        part,
+        content_types,
+    );
+    if let Some(part) = part {
+        named_objects.insert(part.to_owned());
+    }
+    object_line(&kind, cell)
+}
+
+/// The line naming an embedded object, anchored at a cell when it has one.
+fn object_line(kind: &str, cell: Option<&str>) -> String {
+    match cell {
+        Some(cell) => note("object_line_anchored", &[("kind", kind), ("cell", cell)]),
+        None => note("object_line", &[("kind", kind)]),
+    }
+}
+
+/// The line naming one ActiveX control where it sits, resolving the part its relationship names.
+pub(crate) fn control_object_line(
+    elem: &BytesStart<'_>,
+    scopes: &Scopes,
+    rels: Option<&[Relationship]>,
+    base: &str,
+    content_types: &ContentTypes,
+    named_objects: &mut HashSet<String>,
+    cell: Option<&str>,
+) -> String {
+    let attrs = OleAttrs {
+        prog_id: None,
+        control: true,
+        rel_id: attr(scopes, elem, "r:id"),
+    };
+    named_object_at(
+        &attrs,
+        false,
+        rels,
+        base,
+        content_types,
+        named_objects,
+        cell,
+    )
+}
+
+/// The identifier an embedded object is named by: the program that owns it where the object states
+/// one, the embedded part's own content type where the object names only the generic container or
+/// nothing, and never a bare uninformative word. A control is named as a control and a document
+/// fragment included by reference as an included fragment.
+fn object_kind(
+    prog_id: Option<&str>,
+    control: bool,
+    fragment: bool,
+    part: Option<&str>,
+    content_types: &crate::package::content_types::ContentTypes,
+) -> String {
+    if control {
+        return mark("object_kind_control").to_owned();
+    }
+    if fragment {
+        return mark("object_kind_fragment").to_owned();
+    }
+    if let Some(prog_id) = prog_id.map(str::trim).filter(|value| !value.is_empty())
+        && !is_generic_object_name(prog_id)
+    {
+        return one_line(prog_id.to_owned());
+    }
+    if let Some(part) = part {
+        if let Some(content_type) = content_types.of_part(part)
+            && !content_type.is_empty()
+            && !is_generic_content_type(content_type)
+        {
+            return one_line(content_type.to_owned());
+        }
+        if let Some(extension) = std::path::Path::new(part)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| !extension.is_empty() && !is_uninformative_extension(extension))
+        {
+            return one_line(extension.to_owned());
+        }
+    }
+    mark("object_kind_embedded").to_owned()
+}
+
+fn is_uninformative_extension(extension: &str) -> bool {
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "bin" | "dat" | "tmp" | "ole" | "object" | "package" | "unknown" | "none"
+    )
+}
+
+fn is_generic_object_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "package" | "ole" | "oleobject" | "object" | "unknown" | "none"
+    )
+}
+
+fn is_generic_content_type(content_type: &str) -> bool {
+    let content_type = content_type.to_ascii_lowercase();
+    content_type == "application/octet-stream" || content_type.ends_with(".oleobject")
+}
+
 /// The parts of one package that no reading opens, counted for the report: charts no
 /// chart sheet draws and no reading described, the diagrams whose data parts sit under
 /// `diagrams/`, and the `embeddings/` parts that are no other part's companion. Each
 /// family passes its own directories, so the three arms cannot count one kind twice.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the package census and the report sinks its findings land in"
+)]
 fn unopened_parts<R: Read + Seek>(
     archive: &mut Package<R>,
     charts: &str,
@@ -3143,6 +4090,7 @@ fn unopened_parts<R: Read + Seek>(
     embeddings: &str,
     chart_sheets: Option<&HashSet<String>>,
     described: &HashSet<String>,
+    named_objects: &HashSet<String>,
     notes: &mut Vec<String>,
 ) -> Unshown {
     let mut unshown = Unshown::default();
@@ -3159,10 +4107,21 @@ fn unopened_parts<R: Read + Seek>(
         unshown.add(UnshownKind::Diagram, counted);
     }
     let embedded = parts_under(archive, embeddings);
-    // A chart's own data workbook is the chart's, not a part of its own: what is left of the
-    // counted parts is what the document embeds.
+    // A chart's own data workbook is the chart's, not a part of its own, and an embedded object
+    // named where it sits is no longer a loss: what is left of the counted parts is what the
+    // document embeds and no place names.
     let data_parts = chart_data_parts(archive, charts, &embedded, notes);
-    unshown.add(UnshownKind::Object, embedded.len() - data_parts);
+    let named = embedded
+        .iter()
+        .filter(|part| named_objects.contains(part.as_str()))
+        .count();
+    unshown.add(
+        UnshownKind::Object,
+        embedded
+            .len()
+            .saturating_sub(data_parts)
+            .saturating_sub(named),
+    );
     unshown
 }
 
@@ -3417,7 +4376,7 @@ mod tests {
         };
         assert_eq!(
             text,
-            "Slide 1:\n  Second slide text\n\nSlide 1 notes:\n  Notes for the second slide\n\nSlide 2:\n  First slide\n  continued\n  [field slidenum]7\n\nSlide 3:\n  [field datetime]2026-01-01"
+            "Slide 1:\n  Second slide text\n\nSlide 1 notes:\n  Notes for the second slide\n\nSlide 2:\n  First slide\n  continued\n  [field slidenum]7\n\nSlide 3:\n  [field datetime]2026-01-01\n\nPictures:\n  pic.png: no place"
         );
         assert_eq!(images, vec![dir.path().join("pic.png")]);
         assert_eq!(unshown.lines(), ["1 chart(s) not shown"]);
@@ -3556,7 +4515,7 @@ mod tests {
         assert_eq!(images, vec![dir.path().join("pic.png")]);
     }
 
-    /// Read the package's media parts through [`write_media_parts`] and return what it delivered,
+    /// Read the package's media parts through [`deliver_pictures`] and return what it delivered,
     /// reported and left unshown.
     fn media_outcome(
         entries: &[(&str, &[u8])],
@@ -3568,9 +4527,10 @@ mod tests {
         let mut unshown = Unshown::default();
         let mut notes = Vec::new();
         let vector = VectorTexts::load(&mut archive, "ppt/media/");
-        let images = write_media_parts(
+        let (images, _) = deliver_pictures(
             &mut archive,
             &vector,
+            &[],
             dir.path(),
             &mut skipped,
             &mut unshown,
@@ -4328,7 +5288,78 @@ mod tests {
         let DocOutcome::Text { text, .. } = convert_pptx(&bytes, dir.path()) else {
             panic!("expected Text outcome for a readable presentation");
         };
-        assert_eq!(text, "Slide 1:\n  Shown");
+        assert_eq!(text, "Slide 1:\n  Shown\n  Embedded object (embedded part)");
+    }
+
+    #[test]
+    fn pptx_names_a_self_closing_embedded_object() {
+        let shapes = r#"<p:sp><p:oleObj progId="Excel.Sheet.12"/></p:sp>"#;
+        let bytes = deck_with_layouts(&[], &[(None, shapes)]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, .. } = convert_pptx(&bytes, dir.path()) else {
+            panic!("expected Text outcome for a readable presentation");
+        };
+        assert_eq!(text, "Slide 1:\n  Embedded object (Excel.Sheet.12)");
+    }
+
+    #[test]
+    fn a_generic_embedded_part_extension_is_not_printed_as_its_kind() {
+        let content_types = crate::package::content_types::ContentTypes {
+            overrides: Vec::new(),
+            defaults: vec![(
+                "bin".to_owned(),
+                "application/vnd.openxmlformats-officedocument.oleobject".to_owned(),
+            )],
+        };
+        assert_eq!(
+            object_kind(
+                None,
+                false,
+                false,
+                Some("word/embeddings/oleObject2.bin"),
+                &content_types,
+            ),
+            mark("object_kind_embedded")
+        );
+    }
+
+    #[test]
+    fn an_embedded_object_kind_stays_on_one_line() {
+        let empty = crate::package::content_types::ContentTypes {
+            overrides: Vec::new(),
+            defaults: Vec::new(),
+        };
+        assert_eq!(
+            object_kind(Some("Excel.Sheet.12\nInjected"), false, false, None, &empty),
+            "Excel.Sheet.12\\nInjected"
+        );
+        let content_types = crate::package::content_types::ContentTypes {
+            overrides: vec![(
+                "word/embeddings/object1.xyz".to_owned(),
+                "application/x-object\nInjected".to_owned(),
+            )],
+            defaults: Vec::new(),
+        };
+        assert_eq!(
+            object_kind(
+                None,
+                false,
+                false,
+                Some("word/embeddings/object1.xyz"),
+                &content_types,
+            ),
+            "application/x-object\\nInjected"
+        );
+        assert_eq!(
+            object_kind(
+                None,
+                false,
+                false,
+                Some("word/embeddings/object.xyz\nInjected"),
+                &empty,
+            ),
+            "xyz\\nInjected"
+        );
     }
 
     #[test]
@@ -4928,5 +5959,37 @@ mod tests {
             "a fallback standing alone is read: {:?}",
             text.lines
         );
+    }
+    #[test]
+    fn a_rotation_only_decode_obeys_the_decode_cap() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut skipped = SkippedImages::default();
+        let mut unshown = Unshown::default();
+        let mut notes = Vec::new();
+        let max = crate::vocabulary::vocabulary().reading.crop_decode_max;
+        let mut sink = PictureSink {
+            out_dir: dir.path(),
+            skipped: &mut skipped,
+            unshown: &mut unshown,
+            notes: &mut notes,
+            next_suffix: HashMap::new(),
+            counted: HashSet::new(),
+            crop_failed_noted: HashSet::new(),
+            crop_decodes: max,
+            crop_decode_max: max,
+            delivered: HashMap::new(),
+            failed: HashSet::new(),
+            images: Vec::new(),
+            statements: Vec::new(),
+        };
+        let mut placement = Placement::new("word/media/pic.png".to_owned(), Place::None);
+        placement.transform.rotation_deg = 90.0;
+        let content = crate::test_support::build::png();
+        assert!(matches!(
+            sink.prepare(&content, &placement),
+            Prepared::Unchanged {
+                failure: HeldFailure::Capped
+            }
+        ));
     }
 }

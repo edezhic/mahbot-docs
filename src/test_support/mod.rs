@@ -385,6 +385,31 @@ fn docx_request(values: serde_json::Map<String, serde_json::Value>) -> crate::op
     }
 }
 
+/// Whether `text` is a date or time display: a month name or an AM/PM marker beside a digit, such
+/// as `Oct-23`, `October 23, 2024` or `10:30 AM`.
+pub fn is_date_display(text: &str) -> bool {
+    let mut month = false;
+    let mut clock = false;
+    let mut digit = false;
+    for token in text
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+    {
+        if token.chars().all(|character| character.is_ascii_digit()) {
+            digit = true;
+        } else if crate::numfmt::MONTH_NAMES.iter().any(|(short, whole)| {
+            token.eq_ignore_ascii_case(short) || token.eq_ignore_ascii_case(whole)
+        }) {
+            month = true;
+        } else if token.eq_ignore_ascii_case("am") || token.eq_ignore_ascii_case("pm") {
+            clock = true;
+        } else {
+            return false;
+        }
+    }
+    digit && (month || clock)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

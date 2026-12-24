@@ -130,11 +130,6 @@ pub const WITNESSES: &[Witness] = &[
         witness: "3 more value(s)",
     },
     Witness {
-        mark: "chart_extended",
-        document: "broken-chart.docx",
-        witness: "(an extended chart kind, not read)",
-    },
-    Witness {
         mark: "chart_header",
         document: "every-chart-kind.docx",
         witness: "Chart:",
@@ -1181,6 +1176,11 @@ pub const WITNESSES: &[Witness] = &[
         witness: "Footnotes",
     },
     Witness {
+        mark: "word_body",
+        document: "cropped-picture.docx",
+        witness: "body, position 1",
+    },
+    Witness {
         mark: "word_header",
         document: "basic.docx",
         witness: "Header",
@@ -1459,6 +1459,291 @@ pub const WITNESSES: &[Witness] = &[
         mark: "note_xlsx_drawing_unreadable",
         document: "broken-drawing.xlsx",
         witness: "the drawing part xl/drawings/drawing1.xml could not be read",
+    },
+    Witness {
+        mark: "number_with_display",
+        document: "percentage-chart.docx",
+        witness: "0.25 (25.0%)",
+    },
+    Witness {
+        mark: "pictures_header",
+        document: "cropped-picture.docx",
+        witness: "Pictures:",
+    },
+    Witness {
+        mark: "picture_line",
+        document: "cropped-picture.docx",
+        witness: "image1.png: body, position 1",
+    },
+    Witness {
+        mark: "picture_place_story",
+        document: "cropped-picture.docx",
+        witness: "body, position 1",
+    },
+    Witness {
+        mark: "picture_place_slide",
+        document: "placed-picture.pptx",
+        witness: "slide 1, position 1",
+    },
+    Witness {
+        mark: "picture_place_notes_slide",
+        document: "placed-picture.pptx",
+        witness: "slide 1 notes, position 1",
+    },
+    Witness {
+        mark: "picture_place_page",
+        document: "image-edges.pdf",
+        witness: "page 1, position 1",
+    },
+    Witness {
+        mark: "picture_place_sheet_cell",
+        document: "placed-picture.xlsx",
+        witness: "sheet \"Data\", cell D1",
+    },
+    Witness {
+        mark: "picture_place_sheet_range",
+        document: "placed-picture.xlsx",
+        witness: "sheet \"Data\", cells A1:C4",
+    },
+    Witness {
+        mark: "picture_place_sheet_absolute",
+        document: "placed-picture.xlsx",
+        witness: "sheet \"Data\", absolute position",
+    },
+    Witness {
+        mark: "picture_place_none",
+        document: "cropped-picture.docx",
+        witness: "image2.png: no place",
+    },
+    Witness {
+        mark: "picture_extent_points",
+        document: "cropped-picture.docx",
+        witness: "extent 120 x 60 pt",
+    },
+    Witness {
+        mark: "picture_extent_cells",
+        document: "placed-picture.xlsx",
+        witness: "extent A1:C4",
+    },
+    Witness {
+        mark: "picture_crop",
+        document: "cropped-picture.docx",
+        witness: "crop 25% left, 0% top, 0% right, 0% bottom",
+    },
+    Witness {
+        mark: "picture_rotation",
+        document: "cropped-picture.docx",
+        witness: "rotation 90 degrees",
+    },
+    Witness {
+        mark: "picture_flip_horizontal",
+        document: "cropped-picture.docx",
+        witness: "flip horizontal",
+    },
+    Witness {
+        mark: "picture_flip_vertical",
+        document: "cropped-picture.docx",
+        witness: "flip vertical",
+    },
+    Witness {
+        mark: "picture_flip_both",
+        document: "cropped-picture.docx",
+        witness: "flip horizontal and vertical",
+    },
+    Witness {
+        mark: "picture_clipped",
+        document: "image-edges.pdf",
+        witness: "clipped to the visible area",
+    },
+    Witness {
+        mark: "picture_not_drawn",
+        document: "image-edges.pdf",
+        witness: "not drawn on the page",
+    },
+    Witness {
+        mark: "note_picture_crop_failed",
+        document: "cropped-picture.docx",
+        witness: "its crop could not be applied, so it is delivered as the part holds it",
+    },
+    Witness {
+        mark: "note_crop_decode_capped",
+        document: "crop-cap.docx",
+        witness: "the reading's picture transform decode limit (32) was reached",
+    },
+    Witness {
+        mark: "note_pdf_form_visits_capped",
+        document: "form-cap.pdf",
+        witness: "the form walk stopped after 256 form visits, so forms past that limit were not walked",
+    },
+    Witness {
+        mark: "note_page_picture",
+        document: "undrawn.pdf",
+        witness: "page 1 was delivered as a picture",
+    },
+    Witness {
+        mark: "note_pages_picture",
+        document: "basic.pdf",
+        witness: "pages 1, 2 were delivered as pictures",
+    },
+    Witness {
+        mark: "object_line",
+        document: "placed-object.docx",
+        witness: "Embedded object (Excel.Sheet.12)",
+    },
+    Witness {
+        mark: "object_line_anchored",
+        document: "placed-picture.xlsx",
+        witness: "Embedded object (Word.Document.12) at A1",
+    },
+    Witness {
+        mark: "object_kind_control",
+        document: "placed-object.docx",
+        witness: "Embedded object (ActiveX control)",
+    },
+    Witness {
+        mark: "object_kind_fragment",
+        document: "all-media.docx",
+        witness: "Embedded object (included fragment)",
+    },
+    Witness {
+        mark: "object_kind_embedded",
+        document: "placed-object.docx",
+        witness: "Embedded object (embedded part)",
+    },
+    Witness {
+        mark: "chart_reference_values",
+        document: "percentage-chart.docx",
+        witness: "; values: Sheet1!$B$2:$B$3",
+    },
+    Witness {
+        mark: "chart_reference_categories",
+        document: "percentage-chart.docx",
+        witness: "; categories: Sheet1!$A$2:$A$3",
+    },
+    Witness {
+        mark: "chart_reference_x_values",
+        document: "percentage-chart.docx",
+        witness: "; x values: Sheet1!$C$2:$C$3",
+    },
+    Witness {
+        mark: "chart_reference_sizes",
+        document: "percentage-chart.docx",
+        witness: "; sizes: Sheet1!$E$2:$E$3",
+    },
+    Witness {
+        mark: "chart_reference_name",
+        document: "percentage-chart.docx",
+        witness: "; name: Sheet1!$B$1",
+    },
+    Witness {
+        mark: "chart_kind_separator",
+        document: "every-chart-kind.docx",
+        witness: "area chart + 3-D area chart",
+    },
+    Witness {
+        mark: "chart_label_separator",
+        document: "extended-chart.docx",
+        witness: "A1 / A0",
+    },
+    Witness {
+        mark: "chart_external_workbook",
+        document: "external-chart.docx",
+        witness: "the values live in Budget.xlsx, a workbook this reading does not read",
+    },
+    Witness {
+        mark: "chart_cached_values",
+        document: "percentage-chart.docx",
+        witness: "the values shown are the last values the chart used",
+    },
+    Witness {
+        mark: "chart_levels_line",
+        document: "extended-chart.docx",
+        witness: "Levels: 2",
+    },
+    Witness {
+        mark: "chart_subtotals_line",
+        document: "extended-chart.docx",
+        witness: "Subtotals: 1, 3",
+    },
+    Witness {
+        mark: "chart_binning_line",
+        document: "extended-chart.docx",
+        witness: "Binning: bin count 5, closed on the left, underflow automatic, overflow automatic",
+    },
+    Witness {
+        mark: "chart_bin_size",
+        document: "extended-chart.docx",
+        witness: "bin size 10",
+    },
+    Witness {
+        mark: "chart_bin_count",
+        document: "extended-chart.docx",
+        witness: "bin count 5",
+    },
+    Witness {
+        mark: "chart_bin_interval_left",
+        document: "extended-chart.docx",
+        witness: "closed on the left",
+    },
+    Witness {
+        mark: "chart_bin_interval_right",
+        document: "extended-chart.docx",
+        witness: "closed on the right",
+    },
+    Witness {
+        mark: "chart_bin_underflow",
+        document: "extended-chart.docx",
+        witness: "underflow automatic",
+    },
+    Witness {
+        mark: "chart_bin_overflow",
+        document: "extended-chart.docx",
+        witness: "overflow automatic",
+    },
+    Witness {
+        mark: "chart_bin_automatic",
+        document: "extended-chart.docx",
+        witness: "underflow automatic",
+    },
+    Witness {
+        mark: "chart_quartile_line",
+        document: "extended-chart.docx",
+        witness: "Quartile method: inclusive",
+    },
+    Witness {
+        mark: "chart_kind_histogram",
+        document: "extended-chart.docx",
+        witness: "histogram chart",
+    },
+    Witness {
+        mark: "chart_kind_pareto_line",
+        document: "extended-chart.docx",
+        witness: "Pareto line chart",
+    },
+    Witness {
+        mark: "chart_kind_waterfall",
+        document: "extended-chart.docx",
+        witness: "waterfall chart",
+    },
+    Witness {
+        mark: "chart_kind_box_whisker",
+        document: "extended-chart.docx",
+        witness: "box-and-whisker chart",
+    },
+    Witness {
+        mark: "chart_kind_funnel",
+        document: "extended-chart.docx",
+        witness: "funnel chart",
+    },
+    Witness {
+        mark: "chart_kind_treemap",
+        document: "extended-chart.docx",
+        witness: "treemap chart",
+    },
+    Witness {
+        mark: "chart_kind_sunburst",
+        document: "extended-chart.docx",
+        witness: "sunburst chart",
     },
 ];
 
@@ -3558,7 +3843,7 @@ pub const RENDER_WITNESSES: &[Witness] = &[
     Witness {
         mark: "render_unshown_object",
         document: "all-media.docx",
-        witness: "1 embedded object part not drawn",
+        witness: "2 embedded object parts not drawn",
     },
     Witness {
         mark: "render_unshown_missing_part",

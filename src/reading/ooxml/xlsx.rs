@@ -36,14 +36,17 @@ use super::chart;
 use super::{
     DiagramCache, Part, Rels, VectorTexts, append_entity, bound_unreadable, discard_artifacts,
     malformed, note_once, part_malformed_note, part_note, read_relationships, relationships_noted,
-    resolve_part, scan_names, unopened_parts, unreadable, write_media_parts,
+    resolve_part, scan_names, unopened_parts, unreadable,
 };
 use crate::names::Scopes;
-use crate::numfmt;
 use crate::package::address::{Accept, leading_column, parse_cell};
+use crate::package::content_types::ContentTypes;
 use crate::package::rels::{Relationship, related_part, targets};
 use crate::package::{Entry, Package};
-use crate::reading::output::{column_letters, note, sheet_header, text_block, text_lines};
+use crate::reading::output::{
+    column_letters, note, sheet_header, stated_number, text_block, text_lines,
+};
+use crate::reading::pictures::Placement;
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
 use crate::support::{
     Step, attr, flatten, mark, one_line, part_directory, printed_x_string, rel_id, rels_part_for,
@@ -177,14 +180,9 @@ fn convert_xlsx_package<R: Read + Seek>(
     let mut unshown = Unshown::default();
     let mut skipped = SkippedImages::default();
     let mut vector = VectorTexts::load(archive, XLSX_MEDIA_PREFIX);
-    let images = write_media_parts(
-        archive,
-        &vector,
-        out_dir,
-        &mut skipped,
-        &mut unshown,
-        &mut notes,
-    );
+    let mut placements: Vec<Placement> = Vec::new();
+    let mut named_objects: HashSet<String> = HashSet::new();
+    let content_types = ContentTypes::load(archive);
 
     let book = Book {
         shared,
@@ -206,8 +204,23 @@ fn convert_xlsx_package<R: Read + Seek>(
             unshown: &mut unshown,
             vector: &mut vector,
             diagrams: &mut diagrams,
+            pictures: &mut placements,
+            named_objects: &mut named_objects,
+            content_types: &content_types,
         },
     );
+    let (images, statements) = super::deliver_pictures(
+        archive,
+        &vector,
+        &placements,
+        out_dir,
+        &mut skipped,
+        &mut unshown,
+        &mut notes,
+    );
+    if let Some(block) = crate::reading::pictures::block(&statements) {
+        blocks.push(block);
+    }
     // Census after the sheets: a chart sheet draws one of its charts, and a chart printed
     // where it sits is not a loss.
     unshown.merge(&unopened_parts(
@@ -217,6 +230,7 @@ fn convert_xlsx_package<R: Read + Seek>(
         XLSX_EMBEDDINGS_PREFIX,
         Some(&chart_sheets),
         &described,
+        &named_objects,
         &mut notes,
     ));
     // Defined names are workbook-level: they follow every sheet, never repeated into one.
@@ -258,11 +272,18 @@ struct SheetWalk<'a> {
     unshown: &'a mut Unshown,
     vector: &'a mut VectorTexts,
     diagrams: &'a mut DiagramCache,
+    pictures: &'a mut Vec<Placement>,
+    named_objects: &'a mut HashSet<String>,
+    content_types: &'a crate::package::content_types::ContentTypes,
 }
 
 /// Walk every sheet the workbook declares, in workbook order: their blocks, the shared-string
 /// cells they lose between them, the chart parts the chart sheets draw — excluded from the
 /// caller's census so no chart is named twice — and those printed where they sit.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk over every sheet and its drawing and chart parts"
+)]
 fn sheet_blocks<R: Read + Seek>(
     archive: &mut Package<R>,
     walk: SheetWalk<'_>,
@@ -278,6 +299,9 @@ fn sheet_blocks<R: Read + Seek>(
         unshown,
         vector,
         diagrams,
+        pictures,
+        named_objects,
+        content_types,
     } = walk;
     let mut blocks = Vec::new();
     let mut lost = 0usize;
@@ -360,12 +384,18 @@ fn sheet_blocks<R: Read + Seek>(
                 lines.extend(chart_lines);
                 lines.extend(sheet_drawings(
                     &drawings,
-                    diagrams,
-                    vector,
-                    notes,
-                    unshown,
-                    &mut described,
-                    &mut seen_drawings,
+                    &name,
+                    &mut DrawingReads {
+                        diagrams,
+                        vector,
+                        pictures,
+                        named_objects,
+                        content_types,
+                        notes,
+                        unshown,
+                        described: &mut described,
+                        seen: &mut seen_drawings,
+                    },
                 ));
                 blocks.push(sheet_block(entry, &lines));
             }
@@ -1333,29 +1363,36 @@ fn sheet_charts(
     charts
 }
 
+/// The workbook walk's context for one sheet's drawing parts.
+pub(super) struct DrawingReads<'a> {
+    pub(super) diagrams: &'a DiagramCache,
+    pub(super) vector: &'a mut VectorTexts,
+    pub(super) pictures: &'a mut Vec<Placement>,
+    pub(super) named_objects: &'a mut HashSet<String>,
+    pub(super) content_types: &'a ContentTypes,
+    pub(super) notes: &'a mut Vec<String>,
+    pub(super) unshown: &'a mut Unshown,
+    pub(super) described: &'a mut HashSet<String>,
+    pub(super) seen: &'a mut HashSet<String>,
+}
+
 /// The text one sheet's drawing parts carry, in drawing order: its shapes, vector drawings and
 /// diagrams. A drawing part present but not readable is named and counted.
 fn sheet_drawings(
     drawings: &[Rc<SheetDrawing>],
-    diagrams: &DiagramCache,
-    vector: &mut VectorTexts,
-    notes: &mut Vec<String>,
-    unshown: &mut Unshown,
-    described: &mut HashSet<String>,
-    seen: &mut HashSet<String>,
+    sheet: &str,
+    reads: &mut DrawingReads<'_>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for drawing in drawings {
-        let first = seen.insert(drawing.part.clone());
+        let first = reads.seen.insert(drawing.part.clone());
         let result = drawing.xml.as_deref().map_or(Err(()), |xml| {
             super::xlsx_drawing::drawing_lines(
                 xml,
                 &drawing.rels,
                 part_directory(&drawing.part),
-                diagrams,
-                vector,
-                notes,
-                described,
+                sheet,
+                reads,
             )
             .map_err(|_| ())
         });
@@ -1363,19 +1400,24 @@ fn sheet_drawings(
             Ok(read) => {
                 if first {
                     if read.deep {
-                        note_once(notes, crate::support::too_deep_note(&drawing.part));
+                        note_once(reads.notes, crate::support::too_deep_note(&drawing.part));
                     }
-                    crate::support::note_ending(notes, &drawing.part, read.cut, read.lost_chunk);
+                    crate::support::note_ending(
+                        reads.notes,
+                        &drawing.part,
+                        read.cut,
+                        read.lost_chunk,
+                    );
                 }
                 lines.extend(read.lines);
             }
             Err(()) if first => {
                 let part = crate::support::sentence_value(drawing.part.clone());
                 note_once(
-                    notes,
+                    reads.notes,
                     note("note_xlsx_drawing_unreadable", &[("part", &part)]),
                 );
-                unshown.add(UnshownKind::Drawing, 1);
+                reads.unshown.add(UnshownKind::Drawing, 1);
             }
             Err(()) => {}
         }
@@ -3248,7 +3290,7 @@ impl Cell {
         let Some((id, code)) = self.format(book) else {
             return fallback();
         };
-        match numfmt::general_or_display(value, id, code, book.date1904) {
+        match stated_number(value, id, code, book.date1904) {
             Some(shown) => Shown::displayed(shown),
             None => fallback(),
         }
@@ -3395,7 +3437,10 @@ mod tests {
         else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
-        assert_eq!(text, "Sheet \"Data\":\n  A1: 1\n  Shape at A1: Visible");
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 1\n  Embedded object (embedded part) at A1\n  Shape at A1: Visible"
+        );
     }
 
     /// A phonetic run is a reading of the cell, drawn above it rather than being part of its text,
@@ -3566,8 +3611,9 @@ mod tests {
                         br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts><cellXfs count="1"><xf numFmtId="164"/></cellXfs><"#.as_slice(),
                     ),
                 ],
-                // The format the part states is delivered, and the cut is named with the part.
-                "Sheet \"Data\":\n  A1: 2.50",
+                // A plain decimal display adds nothing to the stored number, and the cut is named
+                // with the part.
+                "Sheet \"Data\":\n  A1: 2.5",
                 &[styles_cut.as_str()][..],
             ),
             (
@@ -3861,7 +3907,7 @@ mod tests {
                 ]),
                 "Sheet \"Data\":\n  A1: 1\n\n\
                  Sheet \"Chart1\":\n  (chart sheet)\n  Chart: (the chart part could not be read)\n\n\
-                 Sheet \"Chart2\":\n  (chart sheet)\n  Chart: (an extended chart kind, not read)",
+                 Sheet \"Chart2\":\n  (chart sheet)\n  Chart:\n    (no values in the chart part)",
                 &["2 chart sheet(s) not shown"][..],
                 &[] as &[&str],
             ),
@@ -3871,7 +3917,8 @@ mod tests {
                 "Sheet \"Chart1\":\n  (chart sheet)\n  \
                  Chart (column chart):\n    \
                  Title: Sales\n    \
-                 Series \"Revenue\": Jan: 10, Feb: 20",
+                 Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n    \
+                 the values shown are the last values the chart used",
                 &[] as &[&str],
                 &[] as &[&str],
             ),
@@ -4023,9 +4070,11 @@ mod tests {
             "Sheet \"S\":\n  A1: 1\n  \
              Chart (column chart):\n    \
              Title: Sales\n    \
-             Series \"Revenue\": Jan: 10, Feb: 20\n  \
+             Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n    \
+             the values shown are the last values the chart used\n  \
              Chart (pie chart):\n    \
-             Series \"Share\": East: 7"
+             Series \"Share\": East: 7\n    \
+             the values shown are the last values the chart used"
         );
         assert!(
             unshown.lines().is_empty(),
@@ -4142,7 +4191,7 @@ mod tests {
         };
         assert_eq!(
             text,
-            "Sheet \"Data\":\n  A1: 10-05-26\n  B1: 25%\n  C1: 1,234.50 €\n  D1: 1 1/2\n  E1: 5 (stored number, format not shown)\n  F1: 42\n  G1: 1,234.50 €\n  H1: 1"
+            "Sheet \"Data\":\n  A1: 46300 (10-05-26)\n  B1: 0.25 (25%)\n  C1: 1234.5 (1,234.50 €)\n  D1: 1.5 (1 1/2)\n  E1: 5 (stored number, format not shown)\n  F1: 42\n  G1: 1234.5 (1,234.50 €)\n  H1: 1"
         );
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
     }
@@ -4173,7 +4222,7 @@ mod tests {
         else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
-        assert_eq!(text, "Sheet \"Data\":\n  A1: 01-01-04");
+        assert_eq!(text, "Sheet \"Data\":\n  A1: 0 (01-01-04)");
     }
 
     /// A cell shows the format its style gives it: a cell format declaring none of its own shows
@@ -4191,16 +4240,16 @@ mod tests {
                 "a cell format inheriting from its base style",
                 base_styles,
                 br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" s="0"><v>45000</v></c><c r="B1" s="1"><v>45000</v></c><c r="C1" s="2"><v>0.25</v></c><c r="D1" s="3"><v>45000</v></c><c r="E1" s="4"><v>45000</v></c><c r="F1" s="5"><v>45000</v></c><c r="G1" s="6"><v>45000</v></c><c r="H1" s="7"><v>45000</v></c><c r="I1" s="8"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
-                "Sheet \"Data\":\n  A1: 45000\n  B1: 03-15-23\n  C1: 25%\n  D1: 45000\n  \
+                "Sheet \"Data\":\n  A1: 45000\n  B1: 45000 (03-15-23)\n  C1: 0.25 (25%)\n  D1: 45000\n  \
                  E1: 45000 (stored number, format not shown)\n  \
-                 F1: 45000 (stored number, format not shown)\n  G1: 03-15-23\n  \
+                 F1: 45000 (stored number, format not shown)\n  G1: 45000 (03-15-23)\n  \
                  H1: 45000 (stored number, format not shown)\n  I1: 45000",
             ),
             (
                 "a row's or column's default cell style",
                 default_styles,
                 br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><cols><col min="2" max="2" style="2"/><col min="4" max="4" style="1"/></cols><sheetData><row r="1" s="1" customFormat="1"><c r="A1"><v>45000</v></c><c r="B1"><v>45000</v></c><c r="C1" s="0"><v>45000</v></c></row><row r="2"><c r="A2"><v>45000</v></c><c><v>0.25</v></c><c r="D2"><v>45000</v></c></row><row r="3" s="1"><c r="A3"><v>45000</v></c></row><row r="4" customFormat="1"><c r="B4"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
-                "Sheet \"Data\":\n  A1: 03-15-23\n  B1: 03-15-23\n  C1: 45000\n  A2: 45000\n  B2: 25%\n  D2: 03-15-23\n  A3: 45000\n  B4: 45000",
+                "Sheet \"Data\":\n  A1: 45000 (03-15-23)\n  B1: 45000 (03-15-23)\n  C1: 45000\n  A2: 45000\n  B2: 0.25 (25%)\n  D2: 45000 (03-15-23)\n  A3: 45000\n  B4: 45000",
             ),
         ];
         for (label, styles, sheet, expected_text) in cases {
@@ -4962,7 +5011,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
                 "Sheet \"Data\\nSet\":\n  A1: x (link: Cap\\ntion -> Sheet2!A1)\n  \
                  B1: 1 (=SUM(A1,\\nB1)) (the file's stored value) (not computed: a circular \
                  reference and the workbook does not iterate)\n  \
-                 C1: 1a\\nb\n  \
+                 C1: 1 (1a\\nb)\n  \
                  A1 comment (Ivan\\nPetrov): note\n\n\
                  Defined names:\n  Ra\\nte (sheet \"Data\\nSet\"): Data\\nSet!$B$1",
             ),
@@ -5128,7 +5177,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         assert_eq!(
             text,
             "Sheet \"Отчёт\":\n  (hidden columns: C)\n  A1: Итого (merged A1:B1)\n  \
-             C1: 10-05-26\n  A2: Ставка\n  B2: 12.50%\n  C2: 1,234.50 ₽\n  \
+             C1: 46300 (10-05-26)\n  A2: Ставка\n  B2: 0.125 (12.50%)\n  C2: 1234.5 (1,234.50 ₽)\n  \
              A4: Сайт (link: https://example.com)\n  B4: 2024-02-29T13:45:07Z\n  \
              B2 comment (Иван Петров): Проверить ставку\n\n\
              Sheet \"Служебный\" (hidden):\n  B1: 1\n\n\

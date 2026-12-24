@@ -373,6 +373,10 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "a `p:ph` placeholder type, format knowledge rather than a printed word",
             ),
             (
+                "body",
+                "a `p:ph` placeholder type, format knowledge rather than a printed word",
+            ),
+            (
                 "none",
                 "the `u` and `strike` values a run states for no decoration, format knowledge \
                  rather than a printed word",
@@ -422,14 +426,24 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("title", "the `title` value an `add_slide` names"),
             ("text", "the `text` value an edit names"),
+            (
+                "body",
+                "a `p:ph` placeholder type, format knowledge rather than a printed word",
+            ),
         ],
     ),
     (
         "src/writing/pptx/layout.rs",
-        &[(
-            "title",
-            "the `p:ph` placeholder type, format knowledge rather than a printed word",
-        )],
+        &[
+            (
+                "title",
+                "the `p:ph` placeholder type, format knowledge rather than a printed word",
+            ),
+            (
+                "body",
+                "a `p:ph` placeholder type, format knowledge rather than a printed word",
+            ),
+        ],
     ),
     (
         "src/deck.rs",
@@ -607,7 +621,18 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "src/reading/ooxml/chart.rs",
-        &[("title", "a chart title element the reader matches")],
+        &[
+            ("title", "a chart title element the reader matches"),
+            ("series", "the extended chart's series element name"),
+            (
+                "line",
+                "the `ST_LayoutId` value naming a line chart, format knowledge rather than a printed word",
+            ),
+            (
+                "column",
+                "the `ST_LayoutId` value naming a column chart, format knowledge rather than a printed word",
+            ),
+        ],
     ),
     (
         "src/reading/ooxml/docx.rs",
@@ -658,6 +683,7 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "the `author` name a presentation comment resolves",
             ),
             ("text", "the `text` name a presentation comment resolves"),
+            ("none", "a generic embedded-object identifier"),
         ],
     ),
     (

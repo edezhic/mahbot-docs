@@ -111,7 +111,7 @@ fn a_page_tree_nested_thousands_of_levels_is_read() {
     assert!(text.contains("Page one text"), "{text}");
     assert_eq!(block_heads(&text), vec![block(1)], "{text}");
     assert_eq!(pictures, vec!["page_1.jpg".to_string()]);
-    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(notes, [mark("note_page_picture", &[("n", "1")])]);
     assert!(unshown.is_empty(), "the page was delivered: {unshown:?}");
     assert!(!lost, "the text pass read the page");
 }
@@ -165,7 +165,7 @@ fn a_declined_naming_that_carries_text_is_reported_not_dropped() {
     assert_eq!(block_heads(&text), vec![block(1), block(2)], "{text}");
     assert_eq!(pictures, vec!["page_1.jpg".to_string()]);
     assert_eq!(unshown, vec![pages_not_shown(1)]);
-    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(notes, [mark("note_page_picture", &[("n", "1")])]);
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn a_kid_the_file_does_not_hold_is_reported_as_a_page_not_shown() {
     // delivered for, so it is reported rather than passed over.
     assert_eq!(block_heads(&text), vec![block(1)], "{text}");
     assert_eq!(unshown, vec![pages_not_shown(1)]);
-    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(notes, [mark("note_page_picture", &[("n", "1")])]);
     assert_eq!(pictures, vec!["page_1.jpg".to_string()]);
 }
 
@@ -213,7 +213,7 @@ fn a_kid_that_is_not_a_dictionary_is_not_a_page() {
     assert_eq!(block_heads(&text), vec![block(1)], "{text}");
     assert_eq!(pictures, vec!["page_1.jpg".to_string()]);
     assert!(unshown.is_empty(), "{unshown:?}");
-    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(notes, [mark("note_page_picture", &[("n", "1")])]);
 }
 
 #[test]
@@ -229,7 +229,17 @@ fn two_pages_stated_inline_under_one_node_are_both_delivered() {
         vec!["page_1.jpg".to_string(), "page_2.jpg".to_string()]
     );
     assert!(unshown.is_empty(), "{unshown:?}");
-    assert_eq!(notes.len(), 1, "the lost text is stated: {notes:?}");
+    assert_eq!(
+        notes,
+        [
+            mark(
+                "note_page_text_lost",
+                &[("pages", "pages 1, 2"), ("count", "2"), ("total", "2")]
+            ),
+            mark("note_pages_picture", &[("pages", "pages 1, 2")]),
+        ],
+        "the lost text and both delivered pictures are stated"
+    );
 }
 
 #[test]
@@ -238,7 +248,11 @@ fn a_picture_defined_on_an_ancestor_is_still_delivered() {
     let (text, notes, unshown, _lost) = text(reading);
     // The page's own resources name only its font; the picture is on the node above it.
     assert_eq!(pictures, vec!["page_1_img_0.jpg".to_string()]);
-    assert_eq!(block_heads(&text), vec![block(1)], "{text}");
+    assert_eq!(
+        block_heads(&text),
+        vec![block(1), "Pictures:".to_string()],
+        "{text}"
+    );
     assert!(notes.is_empty(), "{notes:?}");
     assert!(unshown.is_empty(), "{unshown:?}");
 }
@@ -274,7 +288,13 @@ fn a_hostile_count_cannot_inflate_the_not_shown_report() {
         vec!["page_1.jpg".to_string(), "page_2.jpg".to_string()]
     );
     assert_eq!(unshown, vec![pages_not_shown(2)]);
-    assert_eq!(notes, vec![mark("note_pages_unaligned", &[])]);
+    assert_eq!(
+        notes,
+        vec![
+            mark("note_pages_unaligned", &[]),
+            mark("note_pages_picture", &[("pages", "pages 1, 2")]),
+        ]
+    );
     assert!(!lost, "the text pass read every page");
 }
 
@@ -293,7 +313,13 @@ fn a_picture_is_not_paired_by_position_when_the_page_lists_cannot_be_aligned() {
     );
     assert_eq!(block_heads(&text), vec![block(1)], "{text}");
     assert!(unshown.is_empty(), "{unshown:?}");
-    assert_eq!(notes, vec![mark("note_pages_unaligned", &[])]);
+    assert_eq!(
+        notes,
+        vec![
+            mark("note_pages_unaligned", &[]),
+            mark("note_pages_picture", &[("pages", "pages 1, 2")]),
+        ]
+    );
 }
 
 #[test]
@@ -306,7 +332,13 @@ fn a_declined_page_between_two_delivered_ones_is_stated() {
     // comes from the last page.
     assert_eq!(block_heads(&text), vec![block(1), block(2)], "{text}");
     assert_eq!(unshown, vec![pages_not_shown(1)]);
-    assert_eq!(notes, vec![mark("note_pages_unaligned", &[])]);
+    assert_eq!(
+        notes,
+        vec![
+            mark("note_pages_unaligned", &[]),
+            mark("note_pages_picture", &[("pages", "pages 1, 3")]),
+        ]
+    );
     assert_eq!(
         pictures,
         vec!["page_1.jpg".to_string(), "page_3.jpg".to_string()]

@@ -492,6 +492,26 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Decoded, DecodeError> {
     decode_within(bytes, u64::MAX)
 }
 
+/// Check a verbatim picture's stated dimensions against the raster envelope without decoding its
+/// samples: a verbatim picture is delivered as its own bytes, and still must obey the bound.
+pub(crate) fn check_dimensions(bytes: &[u8], format: Format) -> Result<(), DecodeError> {
+    let image_format = match format {
+        Format::Png => image::ImageFormat::Png,
+        Format::Jpeg => image::ImageFormat::Jpeg,
+        Format::Webp => image::ImageFormat::WebP,
+        _ => return Err(DecodeError::Unsupported),
+    };
+    let (max_dim, max_alloc) = envelope();
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image_format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(max_dim);
+    limits.max_image_height = Some(max_dim);
+    limits.max_alloc = Some(max_alloc);
+    reader.limits(limits);
+    let dimensions = reader.into_dimensions().map_err(|error| classify(&error))?;
+    check_size(dimensions.0, dimensions.1, max_dim, max_alloc)
+}
+
 /// Decode a picture's primary image only when its RGBA samples fit `budget` bytes as well as the
 /// raster envelope.
 pub(crate) fn decode_within(bytes: &[u8], budget: u64) -> Result<Decoded, DecodeError> {

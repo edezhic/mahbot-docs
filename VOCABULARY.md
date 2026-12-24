@@ -88,6 +88,9 @@ The `enforced` map is the reading of every bound and every `reading_order` thres
 
 - the **reading** enforces its own raster target, quality and scale ceiling, its page-text floor,
   its crop-box slack, the raster decode envelope it applies before decoding an embedded image, the
+  cap on the crop-forced decodes one reading may run, the deepest form-XObject nesting its PDF
+  content walk follows (`reading.form_depth_max`) and the most form-XObject visits one PDF page's
+  walk makes (`reading.form_visits_max`), the
   page-order thresholds it reconstructs a PDF page's text order by (the `reading_order` section),
   and every `limits` cap it applies — the ZIP entry, XML depth, Word table/style/link, Excel
   range-probe, chart, number-format and PDF mark/field bounds. Each is read through the typed field

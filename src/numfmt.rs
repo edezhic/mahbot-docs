@@ -131,16 +131,35 @@ const fn builtin(id: u32) -> Option<&'static str> {
     })
 }
 
+/// The format `id` and `code` resolve to: a non-empty declared code wins over the built-in
+/// meaning of `id`, while an empty declared code names no format this reader can show.
+fn resolved_format(id: u32, code: Option<&str>) -> Option<&str> {
+    match code {
+        Some("") => None,
+        Some(code) => Some(code),
+        None => builtin(id),
+    }
+}
+
+/// The tokens of the section `value` selects under `id` and `code`, and whether the section leaves
+/// the value's sign to this reader.
+fn resolved_tokens(id: u32, code: Option<&str>, value: f64) -> Option<(Vec<Tok>, bool)> {
+    let format = resolved_format(id, code)?;
+    if format.len() > max_format_length() {
+        return None;
+    }
+    let sections = split_sections(format)?;
+    let Selection { body, signed } = select_section(&sections, value)?;
+    if body.trim().is_empty() {
+        return None;
+    }
+    Some((tokenize(body), signed))
+}
+
 /// Whether a cell shows its stored text: the format its `id` and `code` resolve to is `General`.
 #[must_use]
 pub(crate) fn is_general(id: u32, code: Option<&str>) -> bool {
-    match code {
-        // An empty declared code names no format this reader can show, so the caller
-        // falls through to the stored value marked as stored.
-        Some("") => false,
-        Some(code) => is_general_code(code),
-        None => builtin(id).is_some_and(is_general_code),
-    }
+    resolved_format(id, code).is_some_and(is_general_code)
 }
 
 /// `General` under the directives a workbook wraps it in (`[DBNum1][$-804]General`),
@@ -170,21 +189,7 @@ pub(crate) fn display(value: f64, id: u32, code: Option<&str>, date1904: bool) -
     if !value.is_finite() {
         return None;
     }
-    // A declared non-empty code always wins over the built-in meaning of `id`.
-    let format = match code {
-        Some("") => return None,
-        Some(code) => code,
-        None => builtin(id)?,
-    };
-    if format.len() > max_format_length() {
-        return None;
-    }
-    let sections = split_sections(format)?;
-    let Selection { body, signed } = select_section(&sections, value)?;
-    if body.trim().is_empty() {
-        return None;
-    }
-    let tokens = tokenize(body);
+    let (tokens, signed) = resolved_tokens(id, code, value)?;
     let rendered = if is_date(&tokens) {
         render_date(value, date1904, &tokens)?
     } else {
@@ -229,6 +234,60 @@ pub(crate) fn general_or_display(
         return Some(crate::number::general(value));
     }
     display(value, id, code, date1904)
+}
+
+/// A stored number as the reading states it: the number the value is, and the display beside it
+/// only when the display says something the number does not. A General number, or a format that
+/// spells the number plainly, answers the number alone; a percentage, a currency, a date or any
+/// other display answers both. `None` when the format cannot be reproduced, as [`display`].
+#[must_use]
+pub(crate) fn stated(value: f64, id: u32, code: Option<&str>, date1904: bool) -> Option<Stated> {
+    let number = crate::number::general(value);
+    let display = general_or_display(value, id, code, date1904)?;
+    let plain = display == number || is_plain_number_display(&display, &number);
+    Some(Stated {
+        number,
+        display: (!plain).then_some(display),
+    })
+}
+
+/// Whether `display` writes `number` as a plain decimal — digits, an optional sign, decimal point
+/// and grouping commas — so the display says nothing the stored number does not.
+fn is_plain_number_display(display: &str, number: &str) -> bool {
+    let mut cleaned = String::with_capacity(display.len());
+    for ch in display.trim().chars() {
+        match ch {
+            '0'..='9' | '+' | '-' | '.' => cleaned.push(ch),
+            ',' => {}
+            _ => return false,
+        }
+    }
+    if cleaned.starts_with('+') {
+        cleaned.remove(0);
+    }
+    if let Some(dot) = cleaned.find('.') {
+        while cleaned.ends_with('0') && cleaned.len() > dot + 1 {
+            cleaned.pop();
+        }
+        if cleaned.ends_with('.') {
+            cleaned.pop();
+        }
+    }
+    cleaned == number
+}
+
+/// One stored number as the reading states it: the number itself and, when the format shows
+/// something the number does not, the display beside it.
+pub(crate) struct Stated {
+    pub(crate) number: String,
+    pub(crate) display: Option<String>,
+}
+
+/// Whether the format `id` and `code` resolve to is a date or time format, so a category or
+/// x-value the document states as a date is shown as that date rather than as its serial number.
+#[must_use]
+pub(crate) fn is_date_format(id: u32, code: Option<&str>) -> bool {
+    resolved_tokens(id, code, 0.0).is_some_and(|(tokens, _)| is_date(&tokens))
 }
 
 /// One date unit at the width its run states: a run of two pads to two digits, a run of one does not.
@@ -834,25 +893,28 @@ fn render_date(value: f64, date1904: bool, tokens: &[Tok]) -> Option<String> {
     Some(out)
 }
 
+/// The month names a date format can spell, short and whole, in English as the reading's one
+/// locale spells them.
+pub(crate) const MONTH_NAMES: [(&str, &str); 12] = [
+    ("Jan", "January"),
+    ("Feb", "February"),
+    ("Mar", "March"),
+    ("Apr", "April"),
+    ("May", "May"),
+    ("Jun", "June"),
+    ("Jul", "July"),
+    ("Aug", "August"),
+    ("Sep", "September"),
+    ("Oct", "October"),
+    ("Nov", "November"),
+    ("Dec", "December"),
+];
+
 /// The month a `mmm`-`mmmmm` run names, its short form and its whole one, in English as the
 /// reading's one locale spells it.
 fn month_name(month: u32, run: usize) -> Option<&'static str> {
-    const MONTHS: [(&str, &str); 12] = [
-        ("Jan", "January"),
-        ("Feb", "February"),
-        ("Mar", "March"),
-        ("Apr", "April"),
-        ("May", "May"),
-        ("Jun", "June"),
-        ("Jul", "July"),
-        ("Aug", "August"),
-        ("Sep", "September"),
-        ("Oct", "October"),
-        ("Nov", "November"),
-        ("Dec", "December"),
-    ];
     let month = usize::try_from(month).ok()?.checked_sub(1)?;
-    name_form(*MONTHS.get(month)?, run)
+    name_form(*MONTH_NAMES.get(month)?, run)
 }
 
 /// The weekday a `ddd` or `dddd` run names, Saturday first because the 1900 system's day 0 is the
@@ -1887,6 +1949,21 @@ mod tests {
         assert_eq!(by_id(5.0, 0), None);
         assert_eq!(display(5.0, 164, Some("General"), false), None);
         assert_eq!(display(5.0, 164, Some("[$-409]general"), false), None);
+    }
+
+    #[test]
+    fn a_plain_decimal_display_adds_nothing_to_the_stored_number() {
+        let plain = stated(5.0, 164, Some("0.00"), false).expect("a plain decimal");
+        assert_eq!(plain.number, "5");
+        assert_eq!(plain.display, None);
+        let grouped = stated(1234.0, 164, Some("#,##0"), false).expect("a grouped number");
+        assert_eq!(grouped.number, "1234");
+        assert_eq!(grouped.display, None);
+        let percentage = stated(0.25, 164, Some("0.00%"), false).expect("a percentage");
+        assert_eq!(percentage.number, "0.25");
+        assert_eq!(percentage.display.as_deref(), Some("25.00%"));
+        let currency = stated(5.0, 164, Some("$0.00"), false).expect("a currency");
+        assert_eq!(currency.display.as_deref(), Some("$5.00"));
     }
 
     /// The plain, grouped and percentage sections of the builtin table: the places

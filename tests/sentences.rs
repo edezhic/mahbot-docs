@@ -13,7 +13,6 @@ use document_engine::vocabulary::{Producer, vocabulary};
 
 /// The exact sentence of every mark the producing half prints, frozen.
 const SENTENCES: &[(&str, &str)] = &[
-    ("chart_extended", "(an extended chart kind, not read)"),
     ("chart_no_values", "(no values in the chart part)"),
     ("chart_unreadable", "(the chart part could not be read)"),
     (

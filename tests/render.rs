@@ -20,7 +20,7 @@ use document_engine::render::{Rendered, RenderedPage, render, render_with};
 use document_engine::test_support::font::Builder;
 use document_engine::test_support::marks::sentence;
 use document_engine::test_support::{
-    Faces, build, coverage, documents, equation_forms, equation_words,
+    Faces, build, coverage, documents, equation_forms, equation_words, is_date_display,
 };
 use document_engine::vocabulary::{Producer, vocabulary};
 use document_engine::{FormulaInput, Moment};
@@ -2473,8 +2473,7 @@ fn every_word_a_document_holds_is_drawn_or_named() {
                 // missing, witnessed by `a_workbook_names_its_embedded_object_once_and_its_frames_on_their_page`.
                 assert_eq!(
                     document.name, "media.xlsx",
-                    "{}: `{mark}` is named on a page and in the document's report",
-                    document.name
+                    "`{mark}` is named on a page and in the document's report"
                 );
             }
         }
@@ -2920,8 +2919,8 @@ fn mark_matches(line: &str, key: &str) -> bool {
 
 /// Whether a label introduces a block that is not page text: a slide's speaker notes, a document's
 /// comments, a chart's cached numbers, a slide or sheet the document hides, a note the text does not
-/// reference, a deck's layouts. Each is something a reading describes and no page shows, and the
-/// reading says so in its own words.
+/// reference, a deck's layouts, the picture place block, an embedded object's line. Each is
+/// something a reading describes and no page shows, and the reading says so in its own words.
 fn describes(line: &str) -> bool {
     let starts = |prefix: &str| line.starts_with(prefix);
     let opens = |prefix: &str, ending: &str| starts(prefix) && line.ends_with(ending);
@@ -2939,6 +2938,8 @@ fn describes(line: &str) -> bool {
         || opens("Sheet \"", "(no values)")
         || starts("Chart:")
         || starts("Chart (")
+        || starts("Pictures:")
+        || starts("Embedded object (")
         || starts("Defined names:")
         || line == document_engine::vocabulary::diagram_marks().diagram_text
         || line == document_engine::vocabulary::diagram_marks().diagram_text_lost
@@ -3075,9 +3076,12 @@ fn line_words(
         if lower.contains("link:") || lower.contains("in merged range") {
             continue;
         }
-        // A parenthesised span is the reading's own remark — a merge's range, a formula's text, a
-        // cell's state — and a quoted one is a name it states.
-        let part = unquoted(part.trim());
+        // A number-first value states the stored number beside its display; the page draws the
+        // display, so the stored number is not page text. A parenthesised span is otherwise the
+        // reading's own remark — a merge's range, a formula's text, a cell's state — and a quoted
+        // one is a name it states.
+        let part = number_first_display(part.trim());
+        let part = unquoted(part.as_str());
         let mut part = part.as_str();
         // A cell's address and a table's coordinates stand before the value they name, each ending
         // with a colon: `A1:`, `R2: C3:`.
@@ -3188,6 +3192,72 @@ fn unquoted(line: &str) -> String {
         }
     }
     out
+}
+
+/// Replace each `number (display)` a reading states for a stored value with `display`.
+fn number_first_display(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find(" (") {
+        let before = &rest[..open];
+        let start = before
+            .rfind(|character: char| {
+                character.is_whitespace() || character == ':' || character == ','
+            })
+            .map_or(0, |index| index + 1);
+        let token = &before[start..];
+        if !token.is_empty()
+            && token.parse::<f64>().is_ok()
+            && let Some(close) = close_parenthesis(&rest[open + 2..])
+        {
+            let display = &rest[open + 2..open + 2 + close];
+            // A display is a formatted number: digits with no letters, or a date/time whose
+            // letters are month or AM/PM tokens; a reading remark after a number is prose.
+            let formatted = display.chars().any(|character| character.is_ascii_digit())
+                && !display.starts_with('=')
+                && (!display
+                    .chars()
+                    .any(|character| character.is_ascii_alphabetic())
+                    || is_date_display(display));
+            if formatted {
+                out.push_str(&rest[..start]);
+                out.push_str(display);
+                rest = &rest[open + 2 + close + 1..];
+                continue;
+            }
+        }
+        out.push_str(&rest[..open + 2]);
+        rest = &rest[open + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn number_first_display_keeps_a_date_display_and_reading_prose() {
+    assert_eq!(number_first_display("A1: 45200 (Oct-23)"), "A1: Oct-23");
+    assert_eq!(
+        number_first_display("A1: 45000 (stored number, format not shown)"),
+        "A1: 45000 (stored number, format not shown)"
+    );
+    assert_eq!(
+        number_first_display("Comment 1 (Ivan Petrov, reply to Comment 1)"),
+        "Comment 1 (Ivan Petrov, reply to Comment 1)"
+    );
+}
+
+/// The index of the parenthesis closing the span `text` starts inside.
+fn close_parenthesis(text: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (index, character) in text.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(index),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Whether a line's head is a cell's address or a table's coordinates: letters and digits only.

@@ -1,7 +1,10 @@
 //! The one reader of `[Content_Types].xml`: its `Override` and `Default` declarations and the
 //! content type each part resolves to.
 
+use std::io::{Read, Seek};
+
 use crate::package::family::CONTENT_TYPES;
+use crate::package::{Entry, Package};
 use crate::support::{element_pattern, pattern};
 
 /// One `Override` or `Default` declaration, in document order.
@@ -13,6 +16,33 @@ pub(crate) struct ContentTypes {
 }
 
 impl ContentTypes {
+    /// Read the package's content-type part once. A missing or unreadable part yields no
+    /// declarations.
+    pub(crate) fn load<R: Read + Seek>(archive: &mut Package<R>) -> Self {
+        match archive.read(CONTENT_TYPES).unwrap_or(Entry::Unreadable) {
+            Entry::Bytes(bytes) => Self::parse(&bytes),
+            Entry::Missing | Entry::Unreadable => Self {
+                overrides: Vec::new(),
+                defaults: Vec::new(),
+            },
+        }
+    }
+
+    /// The content type one part resolves to: its override, else the first default its extension
+    /// matches.
+    pub(crate) fn of_part<'a>(&'a self, part: &str) -> Option<&'a str> {
+        if let Some((_, content_type)) = self.overrides.iter().find(|(name, _)| name == part) {
+            return Some(content_type.as_str());
+        }
+        let extension = std::path::Path::new(part)
+            .extension()
+            .and_then(|extension| extension.to_str())?;
+        self.defaults
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(extension))
+            .map(|(_, content_type)| content_type.as_str())
+    }
+
     /// Parse a content-type part. A part that is not XML yields no declarations.
     pub(crate) fn parse(bytes: &[u8]) -> Self {
         let text = String::from_utf8_lossy(bytes);

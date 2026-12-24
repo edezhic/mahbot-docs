@@ -158,6 +158,30 @@ pub fn oversize_png() -> Vec<u8> {
     rgb_png(WIDTH, HEIGHT, &samples)
 }
 
+/// A PNG whose stated dimensions exceed the reading's raster envelope, with no samples: enough for
+/// a dimension check to refuse it without decoding.
+#[must_use]
+pub fn oversized_png_header() -> Vec<u8> {
+    let side = crate::vocabulary::vocabulary()
+        .reading
+        .raster_decode_max_dimension_px
+        .saturating_add(1);
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&side.to_be_bytes());
+    header.extend_from_slice(&1_u32.to_be_bytes());
+    header.extend_from_slice(&[8, 2, 0, 0, 0]);
+    let mut bytes = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    for (kind, data) in [(b"IHDR", header), (b"IEND", Vec::new())] {
+        bytes.extend_from_slice(&u32::try_from(data.len()).unwrap_or(u32::MAX).to_be_bytes());
+        bytes.extend_from_slice(kind);
+        bytes.extend_from_slice(&data);
+        let mut checked = kind.to_vec();
+        checked.extend_from_slice(&data);
+        bytes.extend_from_slice(&png_crc(&checked).to_be_bytes());
+    }
+    bytes
+}
+
 /// Deterministic noise, from a 32-bit linear congruential generator: samples that do not compress,
 /// the same on every run.
 fn noise(len: usize) -> Vec<u8> {
@@ -2003,11 +2027,23 @@ pub fn docx_comment_thread() -> Vec<u8> {
 #[must_use]
 pub fn docx_with_all_media() -> Vec<u8> {
     let body = format!(
-        "{}{}",
-        r#"<w:p><w:r><w:t>Media beside the text</w:t></w:r></w:p>"#, DOCX_PICTURE_PARAGRAPH,
+        "{}{}{}",
+        r#"<w:p><w:r><w:t>Media beside the text</w:t></w:r></w:p>"#,
+        DOCX_PICTURE_PARAGRAPH,
+        r#"<w:p><w:r><w:altChunk r:id="rId7"/></w:r></w:p>"#,
     );
-    let rels = docx_rels(&[("rId6", "image", "media/image1.png")]);
-    let types = docx_content_types(&[("png", "image/png")], &[]);
+    let rels = docx_rels(&[
+        ("rId6", "image", "media/image1.png"),
+        (
+            "rId7",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk",
+            "embeddings/fragment.html",
+        ),
+    ]);
+    let types = docx_content_types(
+        &[("png", "image/png")],
+        &[("/word/embeddings/fragment.html", "text/html")],
+    );
     docx_package_around(
         &body,
         DOCX_NAMESPACES,
@@ -2036,6 +2072,7 @@ pub fn docx_with_all_media() -> Vec<u8> {
                 b"media of no kind this reading names",
             ),
             ("word/embeddings/oleObject1.bin", b"OLE bytes"),
+            ("word/embeddings/fragment.html", b"<html/>"),
             ("word/diagrams/data1.xml", b"<dgm:dataModel/>"),
         ],
     )
@@ -23599,7 +23636,7 @@ mod formula_tests {
                     "A1: =TODAY() (not computed: a volatile function with no instant stated)",
                     "C2: =CONVERT(1,2,3) (not computed: CONVERT is not implemented)",
                     "C3: #NAME? (=NOSUCHFUNC(1)) (computed)",
-                    "C4: 02-29-24 (=DATE(2024,2,29)) (computed)",
+                    "C4: 45351 (02-29-24) (=DATE(2024,2,29)) (computed)",
                     "C5: 2024-02-29 (=TEXT(C4,\"yyyy-mm-dd\")) (computed)",
                     "D1: 3 (=A1+A2) (the file states 99)",
                     "D2: =\"\" (computed: nothing)",
@@ -23628,9 +23665,9 @@ mod formula_tests {
                 "formulas-dates.xlsx",
                 xlsx_formulas_dates(),
                 printed(&[
-                    "A1: 01-01-24 (=DATE(2024,1,1)) (computed)",
+                    "A1: 43830 (01-01-24) (=DATE(2024,1,1)) (computed)",
                     "B1: 2024-1-1 (=YEAR(A1)&\"-\"&MONTH(A1)&\"-\"&DAY(A1)) (computed)",
-                    "C1: 01-01-04 (=DATE(1904,1,1)) (computed)",
+                    "C1: 0 (01-01-04) (=DATE(1904,1,1)) (computed)",
                 ]),
                 &[],
             ),
@@ -23886,4 +23923,984 @@ mod formula_tests {
             );
         }
     }
+}
+
+// ── reading: pictures, charts and embedded objects as what they are ──────────────────────────
+
+/// A Word document with a cropped, rotated and flipped picture placed twice, a VML-cropped picture
+/// and a media part no place references.
+#[must_use]
+pub fn docx_with_cropped_picture() -> Vec<u8> {
+    let namespaces = format!("{DOCX_NAMESPACES} xmlns:v=\"urn:schemas-microsoft-com:vml\"");
+    let picture = |src_rect: &str, transform: &str| {
+        format!(
+            concat!(
+                r#"<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">"#,
+                r#"<wp:extent cx="1524000" cy="762000"/><wp:docPr id="1" name="Picture"/>"#,
+                r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+                r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+                r#"<pic:blipFill><a:blip r:embed="rId6"/>{src_rect}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+                r#"<pic:spPr><a:xfrm {transform}><a:off x="0" y="0"/><a:ext cx="1524000" cy="762000"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"#,
+                r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+            ),
+            src_rect = src_rect,
+            transform = transform,
+        )
+    };
+    let body = format!(
+        concat!(
+            r#"<w:p><w:r><w:t>Cropped pictures</w:t></w:r></w:p>"#,
+            "{}",
+            "{}",
+            "{}",
+            "{}",
+            "{}",
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:36pt">"#,
+            r#"<v:imagedata r:id="rId6" cropleft="0.5"/></v:shape></w:pict></w:r></w:p>"#,
+        ),
+        picture(r#"<a:srcRect l="25000"/>"#, r#"rot="5400000" flipH="1""#),
+        picture(r#"<a:srcRect l="25000"/>"#, r#"rot="5400000" flipH="1""#),
+        picture(r#"<a:srcRect l="25000"/>"#, r#"flipV="1""#),
+        picture(r#"<a:srcRect l="25000"/>"#, r#"flipH="1" flipV="1""#),
+        picture(r#"<a:srcRect l="60000" r="50000"/>"#, ""),
+    );
+    let rels = docx_rels(&[("rId6", "image", "media/image1.png")]);
+    let types = docx_content_types(&[("png", "image/png")], &[]);
+    let image1 = png();
+    let image2 = pixel_png();
+    docx_package_around(
+        &body,
+        &namespaces,
+        &rels,
+        &types,
+        &[
+            ("word/media/image1.png", &image1),
+            ("word/media/image2.png", &image2),
+        ],
+    )
+}
+
+/// A Word document whose chart plots percentages: the number first and the display beside it, a
+/// per-point format over the cache's, and every reference the series plots.
+#[must_use]
+pub fn docx_with_percentage_chart() -> Vec<u8> {
+    let chart = format!(
+        concat!(
+            "{}",
+            r#"<c:title>{}</c:title>"#,
+            "<c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser>",
+            r#"<c:tx><c:strRef><c:f>Sheet1!$B$1</c:f><c:strCache><c:pt idx="0"><c:v>Share</c:v></c:pt></c:strCache></c:strRef></c:tx>"#,
+            r#"<c:cat><c:strRef><c:f>Sheet1!$A$2:$A$3</c:f><c:strCache><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strCache></c:strRef></c:cat>"#,
+            r#"<c:val><c:numRef><c:f>Sheet1!$B$2:$B$3</c:f><c:numCache><c:formatCode>0.00%</c:formatCode>"#,
+            r#"<c:pt idx="0" formatCode="0.0%"><c:v>0.25</c:v></c:pt><c:pt idx="1"><c:v>0.5</c:v></c:pt>"#,
+            "</c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea>",
+            "{}",
+        ),
+        CHART_OPEN,
+        chart_rich("Shares"),
+        CHART_CLOSE,
+    );
+    let scatter = format!(
+        "{}{}{}",
+        CHART_OPEN,
+        concat!(
+            r#"<c:plotArea><c:scatterChart><c:ser>"#,
+            r#"<c:tx><c:strRef><c:f>Sheet1!$B$1</c:f></c:strRef></c:tx>"#,
+            r#"<c:xVal><c:numRef><c:f>Sheet1!$C$2:$C$3</c:f><c:numCache><c:formatCode>General</c:formatCode>"#,
+            r#"<c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:xVal>"#,
+            r#"<c:yVal><c:numRef><c:f>Sheet1!$D$2:$D$3</c:f><c:numCache><c:formatCode>General</c:formatCode>"#,
+            r#"<c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:yVal>"#,
+            "</c:ser></c:scatterChart></c:plotArea>",
+        ),
+        CHART_CLOSE,
+    );
+    let bubble = format!(
+        "{}{}{}",
+        CHART_OPEN,
+        concat!(
+            r#"<c:plotArea><c:bubbleChart><c:ser>"#,
+            r#"<c:cat><c:strCache><c:pt idx="0"><c:v>North</c:v></c:pt></c:strCache></c:cat>"#,
+            r#"<c:val><c:numRef><c:f>Sheet1!$B$2:$B$3</c:f><c:numCache><c:pt idx="0"><c:v>10</c:v></c:pt></c:numCache></c:numRef></c:val>"#,
+            r#"<c:bubbleSize><c:numRef><c:f>Sheet1!$E$2:$E$3</c:f><c:numCache><c:pt idx="0"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:bubbleSize>"#,
+            "</c:ser></c:bubbleChart></c:plotArea>",
+        ),
+        CHART_CLOSE,
+    );
+    let body = format!(
+        "{}{}{}{}{}{}",
+        r#"<w:p><w:r><w:t>Before</w:t></w:r></w:p>"#,
+        docx_chart_paragraph("rId6"),
+        docx_chart_paragraph("rId7"),
+        docx_chart_paragraph("rId8"),
+        r#"<w:p><w:r><w:t>After</w:t></w:r></w:p>"#,
+        "",
+    );
+    let rels = docx_rels(&[
+        ("rId6", "chart", "charts/chart1.xml"),
+        ("rId7", "chart", "charts/chart2.xml"),
+        ("rId8", "chart", "charts/chart3.xml"),
+    ]);
+    let types = docx_content_types(
+        &[],
+        &[
+            ("/word/charts/chart1.xml", DOCX_CHART_TYPE),
+            ("/word/charts/chart2.xml", DOCX_CHART_TYPE),
+            ("/word/charts/chart3.xml", DOCX_CHART_TYPE),
+        ],
+    );
+    docx_package_around(
+        &body,
+        &docx_chart_namespaces(),
+        &rels,
+        &types,
+        &[
+            ("word/charts/chart1.xml", chart.as_bytes()),
+            ("word/charts/chart2.xml", scatter.as_bytes()),
+            ("word/charts/chart3.xml", bubble.as_bytes()),
+        ],
+    )
+}
+
+/// A Word document with one chart whose reference is in a workbook the reading does not read and
+/// one whose reference names the workbook the package carries.
+#[must_use]
+pub fn docx_with_external_chart() -> Vec<u8> {
+    let external = format!(
+        "{}{}{}",
+        CHART_OPEN,
+        concat!(
+            r#"<c:plotArea><c:barChart><c:barDir val="col"/><c:ser>"#,
+            r#"<c:tx><c:strRef><c:f>[Budget.xlsx]Sheet1!$B$1</c:f></c:strRef></c:tx>"#,
+            r#"<c:val><c:numRef><c:f>[Budget.xlsx]Sheet1!$B$2:$B$3</c:f></c:numRef></c:val>"#,
+            "</c:ser></c:barChart></c:plotArea>",
+        ),
+        CHART_CLOSE,
+    );
+    let carried_open = CHART_OPEN.replace("<c:chart>", r#"<c:externalData r:id="rId1"/><c:chart>"#);
+    let carried = format!(
+        "{}{}{}",
+        carried_open,
+        concat!(
+            r#"<c:plotArea><c:barChart><c:barDir val="col"/><c:ser>"#,
+            r#"<c:val><c:numRef><c:f>Sheet1!$C$2:$C$3</c:f></c:numRef></c:val>"#,
+            "</c:ser></c:barChart></c:plotArea>",
+        ),
+        CHART_CLOSE,
+    );
+    let chart_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Data.xlsx"/>"#,
+        "</Relationships>",
+    );
+    let body = format!(
+        "{}{}",
+        docx_chart_paragraph("rId6"),
+        docx_chart_paragraph("rId7"),
+    );
+    let rels = docx_rels(&[
+        ("rId6", "chart", "charts/chart1.xml"),
+        ("rId7", "chart", "charts/chart2.xml"),
+    ]);
+    let types = docx_content_types(
+        &[(
+            "xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )],
+        &[
+            ("/word/charts/chart1.xml", DOCX_CHART_TYPE),
+            ("/word/charts/chart2.xml", DOCX_CHART_TYPE),
+        ],
+    );
+    docx_package_around(
+        &body,
+        &docx_chart_namespaces(),
+        &rels,
+        &types,
+        &[
+            ("word/charts/chart1.xml", external.as_bytes()),
+            ("word/charts/chart2.xml", carried.as_bytes()),
+            ("word/charts/_rels/chart2.xml.rels", chart_rels.as_bytes()),
+            ("word/embeddings/Data.xlsx", b"workbook"),
+        ],
+    )
+}
+
+/// A workbook whose chart plots an indexed external workbook reference, resolved through the
+/// package's external link to a percent-encoded Windows `file:` target.
+#[must_use]
+pub fn xlsx_with_external_chart() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "externalLink", "externalLinks/externalLink1.xml"),
+        ("rId3", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/charts/chart1.xml", XLSX_CHART_TYPE),
+        (
+            "/xl/externalLinks/externalLink1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml",
+        ),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Month</t></is></c>"#,
+        r#"<c r="B1" t="inlineStr"><is><t>Budget</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>Jan</t></is></c><c r="B2"><v>10</v></c></row>"#,
+        r#"<row r="3"><c r="A3" t="inlineStr"><is><t>Feb</t></is></c><c r="B3"><v>20</v></c></row>"#,
+        r#"</sheetData><drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let drawing = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+            r#"<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>"#,
+            r#"<xdr:ext cx="3600000" cy="2400000"/>{frame}<xdr:clientData/></xdr:oneCellAnchor>"#,
+            r#"</xdr:wsDr>"#,
+        ),
+        frame = xlsx_chart_frame(2, "rId1"),
+    );
+    let drawing_rels = xlsx_rels(&[("rId1", "chart", "../charts/chart1.xml")]);
+    let chart = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser>"#,
+        r#"<c:tx><c:strRef><c:f>[1]Sheet1!$B$1</c:f></c:strRef></c:tx>"#,
+        r#"<c:cat><c:strCache><c:pt idx="0"><c:v>Jan</c:v></c:pt><c:pt idx="1"><c:v>Feb</c:v></c:pt></c:strCache></c:cat>"#,
+        r#"<c:val><c:numRef><c:f>[1]Sheet1!$B$2:$B$3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:val>"#,
+        r#"</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
+    );
+    let external = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<externalBook r:id="rId1"><sheetNames><sheetName val="Sheet1"/></sheetNames></externalBook>"#,
+        r#"</externalLink>"#,
+    );
+    let external_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" "#,
+        r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" "#,
+        r#"Target="file:///C:\Reports\Budget%20Plan.xlsx" TargetMode="External"/>"#,
+        r#"</Relationships>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing_rels.as_bytes(),
+            ),
+            ("xl/charts/chart1.xml", chart.as_bytes()),
+            ("xl/externalLinks/externalLink1.xml", external.as_bytes()),
+            (
+                "xl/externalLinks/_rels/externalLink1.xml.rels",
+                external_rels.as_bytes(),
+            ),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// One extended chart part: the recorded layout facts, a cached category and value dimension and a
+/// series referencing them. `series_ref` names the series through a reference instead of a literal.
+fn chart_ex_part(
+    title: &str,
+    layout: &str,
+    layout_pr: &str,
+    levels: usize,
+    series_ref: Option<&str>,
+) -> String {
+    let layout_attr = if layout.is_empty() {
+        String::new()
+    } else {
+        format!(r#" layoutId="{layout}""#)
+    };
+    let layout_pr = if layout_pr.is_empty() {
+        String::new()
+    } else {
+        format!("<cx:layoutPr>{layout_pr}</cx:layoutPr>")
+    };
+    let series_tx = match series_ref {
+        Some(reference) => {
+            format!(r#"<cx:tx><cx:txData><cx:f>{reference}</cx:f></cx:txData></cx:tx>"#)
+        }
+        None => r#"<cx:tx><cx:txData><cx:v>Series</cx:v></cx:txData></cx:tx>"#.to_owned(),
+    };
+    let mut category_levels = String::new();
+    for level in 0..levels {
+        category_levels.push_str(&format!(
+            r#"<cx:lvl ptCount="2"><cx:pt idx="0">A{level}</cx:pt><cx:pt idx="1">B{level}</cx:pt></cx:lvl>"#
+        ));
+    }
+    format!(
+        concat!(
+            r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">"#,
+            r#"<cx:chartData><cx:data id="0">"#,
+            r#"<cx:strDim type="cat"><cx:f>Data!$A$2:$A$3</cx:f>{category_levels}</cx:strDim>"#,
+            r#"<cx:numDim type="val"><cx:f>Data!$B$2:$B$3</cx:f><cx:lvl ptCount="2" formatCode="General">"#,
+            r#"<cx:pt idx="0">1</cx:pt><cx:pt idx="1">2</cx:pt></cx:lvl></cx:numDim>"#,
+            r#"</cx:data></cx:chartData>"#,
+            r#"<cx:chart><cx:title><cx:tx><cx:txData><cx:v>{title}</cx:v></cx:txData></cx:tx></cx:title>"#,
+            r#"<cx:plotArea><cx:plotAreaRegion><cx:series{layout_attr}>"#,
+            r#"{series_tx}"#,
+            r#"<cx:dataId val="0"/>{layout_pr}</cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart>"#,
+            r#"</cx:chartSpace>"#,
+        ),
+        title = title,
+        category_levels = category_levels,
+        layout_attr = layout_attr,
+        series_tx = series_tx,
+        layout_pr = layout_pr,
+    )
+}
+
+/// A Word document whose extended charts record every kind and layout fact the reading states:
+/// histogram binning with levels, waterfall subtotals, a box-and-whisker quartile method, a Pareto
+/// line, a funnel, a treemap, a sunburst, line, scatter, bubble, bar and stacked column layouts,
+/// and a part that records no layout at all.
+#[must_use]
+pub fn docx_with_extended_chart() -> Vec<u8> {
+    let histogram = chart_ex_part(
+        "Histogram",
+        "clusteredColumn",
+        r#"<cx:binning intervalClosed="l" underflow="auto" overflow="auto"><cx:binCount>5</cx:binCount></cx:binning>"#,
+        2,
+        None,
+    );
+    let waterfall = chart_ex_part(
+        "Waterfall",
+        "clusteredColumn",
+        r#"<cx:subtotals><cx:idx val="1"/><cx:idx val="3"/></cx:subtotals>"#,
+        1,
+        Some("Data!$B$1"),
+    );
+    let box_whisker = chart_ex_part(
+        "Box",
+        "boxWhisker",
+        r#"<cx:statistics quartileMethod="inclusive"/>"#,
+        1,
+        None,
+    );
+    let pareto = chart_ex_part("Pareto", "paretoLine", "", 1, None);
+    let funnel = chart_ex_part("Funnel", "funnel", "", 1, None);
+    let treemap = chart_ex_part("Treemap", "treemap", "", 1, None);
+    let sunburst = chart_ex_part("Sunburst", "sunburst", "", 1, None);
+    let line = chart_ex_part("Line", "line", "", 1, None);
+    let scatter = chart_ex_part("Scatter", "scatterMarker", "", 1, None);
+    let bubble = chart_ex_part("Bubble", "bubble", "", 1, None);
+    let clustered_bar = chart_ex_part("Bar", "clusteredBar", "", 1, None);
+    let stacked_column = chart_ex_part("Stacked", "stackedColumn", "", 1, None);
+    let none = chart_ex_part("No layout", "", "", 1, None);
+    let sized = chart_ex_part(
+        "Sized",
+        "clusteredColumn",
+        r#"<cx:binning intervalClosed="r" underflow="0" overflow="100"><cx:binSize val="10"/></cx:binning>"#,
+        1,
+        None,
+    );
+    let charts = [
+        histogram,
+        waterfall,
+        box_whisker,
+        pareto,
+        funnel,
+        treemap,
+        sunburst,
+        line,
+        scatter,
+        bubble,
+        clustered_bar,
+        stacked_column,
+        none,
+        sized,
+    ];
+    let body: String = (1..=charts.len())
+        .map(|index| docx_chart_paragraph(&format!("rId{}", index + 5)))
+        .collect();
+    let rels: Vec<(String, &str, String)> = charts
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            (
+                format!("rId{}", index + 6),
+                "http://schemas.microsoft.com/office/2014/relationships/chartEx",
+                format!("charts/chartEx{}.xml", index + 1),
+            )
+        })
+        .collect();
+    let rel_entries: Vec<(&str, &str, &str)> = rels
+        .iter()
+        .map(|(id, kind, target)| (id.as_str(), *kind, target.as_str()))
+        .collect();
+    let rels_xml = docx_rels(&rel_entries);
+    let overrides: Vec<(String, &str)> = charts
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            (
+                format!("/word/charts/chartEx{}.xml", index + 1),
+                "application/vnd.ms-office.chartex+xml",
+            )
+        })
+        .collect();
+    let override_entries: Vec<(&str, &str)> = overrides
+        .iter()
+        .map(|(part, kind)| (part.as_str(), *kind))
+        .collect();
+    let types = docx_content_types(&[], &override_entries);
+    let part_names: Vec<String> = (1..=charts.len())
+        .map(|index| format!("word/charts/chartEx{index}.xml"))
+        .collect();
+    let parts: Vec<(&str, &[u8])> = part_names
+        .iter()
+        .zip(charts.iter())
+        .map(|(name, xml)| (name.as_str(), xml.as_bytes()))
+        .collect();
+    docx_package_around(&body, DOCX_GRAPHIC_NAMESPACES, &rels_xml, &types, &parts)
+}
+
+/// A Word document with placed embedded objects (a program identifier, generic containers resolved
+/// to the part's own type, preview pictures) and an ActiveX control.
+#[must_use]
+pub fn docx_with_placed_object() -> Vec<u8> {
+    let namespaces = format!(
+        "{DOCX_NAMESPACES} xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\""
+    );
+    let body = concat!(
+        r#"<w:p><w:r><w:t>Objects</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:object><v:shape style="width:72pt;height:36pt">"#,
+        r#"<v:imagedata r:id="rId7" cropleft="0.25"/></v:shape>"#,
+        r#"<o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" r:id="rId8"/></w:object></w:r></w:p>"#,
+        r#"<w:p><w:r><w:object>"#,
+        r#"<o:OLEObject Type="Embed" ProgID="Package" r:id="rId9"/></w:object></w:r></w:p>"#,
+        r#"<w:p><w:r><w:object>"#,
+        r#"<o:OLEObject Type="Embed" ProgID="Package" r:id="rId12"/></w:object></w:r></w:p>"#,
+        r#"<w:p><w:r><w:control r:id="rId10" w:name="Control1"/></w:r></w:p>"#,
+    );
+    let rels = docx_rels(&[
+        ("rId7", "image", "media/image1.png"),
+        (
+            "rId8",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject",
+            "embeddings/oleObject1.bin",
+        ),
+        ("rId9", "package", "embeddings/Book.xlsx"),
+        ("rId12", "package", "embeddings/object"),
+        (
+            "rId10",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/control",
+            "activeX/activeX1.xml",
+        ),
+    ]);
+    let types = docx_content_types(
+        &[("png", "image/png")],
+        &[
+            (
+                "/word/embeddings/Book.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+            (
+                "/word/activeX/activeX1.xml",
+                "application/vnd.ms-office.activeX+xml",
+            ),
+        ],
+    );
+    let image = png();
+    docx_package_around(
+        body,
+        &namespaces,
+        &rels,
+        &types,
+        &[
+            ("word/media/image1.png", &image),
+            ("word/embeddings/oleObject1.bin", b"OLE bytes"),
+            ("word/embeddings/Book.xlsx", b"PK workbook"),
+            ("word/embeddings/object", b"untyped object"),
+            ("word/activeX/activeX1.xml", b"<ax/>"),
+        ],
+    )
+}
+
+/// One A4 PDF page whose text is readable, whose image is painted only in part inside the visible
+/// area, and whose resources name a second image that is never painted.
+#[must_use]
+pub fn pdf_with_image_edges() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let font = pdf.push(PDF_FONT);
+    let samples = picture_samples();
+    let image = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {PICTURE_WIDTH} /Height {PICTURE_HEIGHT} \
+             /ColorSpace /DeviceRGB /BitsPerComponent 8"
+        ),
+        &samples,
+    );
+    let unpainted = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {PICTURE_WIDTH} /Height {PICTURE_HEIGHT} \
+             /ColorSpace /DeviceRGB /BitsPerComponent 8"
+        ),
+        &samples,
+    );
+    let outside = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {PICTURE_WIDTH} /Height {PICTURE_HEIGHT} \
+             /ColorSpace /DeviceRGB /BitsPerComponent 8"
+        ),
+        &samples,
+    );
+    let content = pdf.stream(
+        "",
+        b"BT /F1 18 Tf 72 780 Td (Page one text beside a clipped picture) Tj ET \
+          q 200 0 0 40 -50 700 cm /Im1 Do Q \
+          q 200 0 0 40 5000 5000 cm /Im3 Do Q",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> /XObject << /Im1 {image} /Im2 {unpainted} /Im3 {outside} >> >> \
+             /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One A4 PDF page whose painted forms reach the reading's form-visit cap, leaving a painted
+/// form with an image and an unpainted form with an image resource and an inline image past it.
+#[must_use]
+pub fn pdf_with_form_visits_cap() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let font = pdf.push(PDF_FONT);
+    let max = crate::vocabulary::vocabulary().reading.form_visits_max;
+    let samples = picture_samples();
+    let image = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {PICTURE_WIDTH} /Height {PICTURE_HEIGHT} \
+             /ColorSpace /DeviceRGB /BitsPerComponent 8"
+        ),
+        &samples,
+    );
+    let unpainted_image = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {PICTURE_WIDTH} /Height {PICTURE_HEIGHT} \
+             /ColorSpace /DeviceRGB /BitsPerComponent 8"
+        ),
+        &samples,
+    );
+    let last = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox {PDF_PAGE} \
+             /Resources << /XObject << /Im0 {image} >> >>"
+        ),
+        b"/Im0 Do",
+    );
+    let mut forms = Vec::new();
+    for _ in 0..max {
+        forms.push(pdf.stream(
+            &format!("/Type /XObject /Subtype /Form /BBox {PDF_PAGE}"),
+            b"",
+        ));
+    }
+    forms.push(last);
+    let hex: String = samples.iter().map(|byte| format!("{byte:02X}")).collect();
+    let inline = format!("BI /W 4 /H 2 /CS /RGB /BPC 8 /F /AHx ID {hex}> EI");
+    let unpainted = pdf.stream(
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox {PDF_PAGE} \
+             /Resources << /XObject << /Im0 {unpainted_image} >> >>"
+        ),
+        inline.as_bytes(),
+    );
+    let mut page_xobjects = String::new();
+    let mut content =
+        String::from("BT /F1 18 Tf 72 780 Td (Page one text beside the form visit cap) Tj ET ");
+    for (index, form) in forms.iter().enumerate() {
+        page_xobjects.push_str(&format!(" /Fm{index} {form}"));
+        content.push_str(&format!("/Fm{index} Do "));
+    }
+    page_xobjects.push_str(&format!(" /FmU {unpainted}"));
+    let content = pdf.stream("", content.as_bytes());
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> /XObject <<{page_xobjects} >> >> \
+             /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PowerPoint deck whose first slide places one cropped, rotated and flipped picture twice and
+/// whose second slide places it with another crop, beside a media part no place references and a
+/// notes slide that places it again.
+#[must_use]
+pub fn pptx_with_placed_picture() -> Vec<u8> {
+    let pic = |src_rect: &str| {
+        format!(
+            concat!(
+                r#"<p:pic><p:nvPicPr><p:cNvPr id="2" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>"#,
+                r#"<p:blipFill><a:blip r:embed="rId2"/>{src_rect}<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+                r#"<p:spPr><a:xfrm rot="5400000" flipH="1"><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+            ),
+            src_rect = src_rect,
+        )
+    };
+    let slide_one = pptx_slide(&format!(
+        "{}{}",
+        pic(r#"<a:srcRect l="25000"/>"#),
+        pic(r#"<a:srcRect l="25000"/>"#),
+    ));
+    let slide_two = pptx_slide(&pic(r#"<a:srcRect l="50000"/>"#));
+    let slide_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>"#,
+        "</Relationships>",
+    );
+    let slide_one_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>"#,
+        r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>"#,
+        "</Relationships>",
+    );
+    let notes = format!(
+        concat!(
+            "{}<p:notes {}><p:cSld><p:spTree>{}",
+            "{}",
+            "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>",
+        ),
+        DECLARATION,
+        PPTX_NAMESPACES,
+        PPTX_EMPTY_TREE,
+        pic(r#"<a:srcRect l="25000"/>"#),
+    );
+    let notes_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide1.xml"/>"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>"#,
+        r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="../notesMasters/notesMaster1.xml"/>"#,
+        "</Relationships>",
+    );
+    let ids = r#"<p:sldId id="256" r:id="rId3"/><p:sldId id="257" r:id="rId4"/>"#;
+    let presentation = pptx_presentation(ids);
+    let presentation_rels = pptx_presentation_rels(2);
+    let root_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>"#,
+        "</Relationships>",
+    );
+    let master_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>"#,
+        "</Relationships>",
+    );
+    let layout_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>"#,
+        "</Relationships>",
+    );
+    let notes_master_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>"#,
+        "</Relationships>",
+    );
+    let content_types = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+        r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+        r#"<Default Extension="png" ContentType="image/png"/>"#,
+        r#"<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>"#,
+        r#"<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>"#,
+        r#"<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>"#,
+        r#"<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>"#,
+        r#"<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#,
+        r#"<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>"#,
+        r#"<Override PartName="/ppt/slides/slide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>"#,
+        r#"<Override PartName="/ppt/notesSlides/notesSlide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>"#,
+        "</Types>",
+    );
+    let image1 = png();
+    let image2 = pixel_png();
+    package(&[
+        ("[Content_Types].xml", content_types.as_bytes()),
+        ("_rels/.rels", root_rels.as_bytes()),
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            presentation_rels.as_bytes(),
+        ),
+        ("ppt/slideLayouts/slideLayout1.xml", PPTX_LAYOUT.as_bytes()),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            layout_rels.as_bytes(),
+        ),
+        ("ppt/slideMasters/slideMaster1.xml", PPTX_MASTER.as_bytes()),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+            master_rels.as_bytes(),
+        ),
+        (
+            "ppt/notesMasters/notesMaster1.xml",
+            PPTX_NOTES_MASTER.as_bytes(),
+        ),
+        (
+            "ppt/notesMasters/_rels/notesMaster1.xml.rels",
+            notes_master_rels.as_bytes(),
+        ),
+        ("ppt/theme/theme1.xml", PPTX_THEME.as_bytes()),
+        ("ppt/slides/slide1.xml", slide_one.as_bytes()),
+        (
+            "ppt/slides/_rels/slide1.xml.rels",
+            slide_one_rels.as_bytes(),
+        ),
+        ("ppt/slides/slide2.xml", slide_two.as_bytes()),
+        ("ppt/slides/_rels/slide2.xml.rels", slide_rels.as_bytes()),
+        ("ppt/notesSlides/notesSlide1.xml", notes.as_bytes()),
+        (
+            "ppt/notesSlides/_rels/notesSlide1.xml.rels",
+            notes_rels.as_bytes(),
+        ),
+        ("ppt/media/image1.png", &image1),
+        ("ppt/media/image2.png", &image2),
+    ])
+}
+
+/// One drawing part's picture markup for a sheet: `anchor` is the `xdr:` anchor element name and
+/// `anchor_body` its position markup.
+fn xlsx_picture_anchor(anchor: &str, anchor_body: &str, src_rect: &str) -> String {
+    format!(
+        concat!(
+            r#"<xdr:{anchor}>{anchor_body}<xdr:pic>"#,
+            r#"<xdr:nvPicPr><xdr:cNvPr id="2" name="Picture"/><xdr:cNvPicPr/></xdr:nvPicPr>"#,
+            r#"<xdr:blipFill><a:blip r:embed="rId1"/>{src_rect}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>"#,
+            r#"<xdr:spPr><a:xfrm rot="5400000" flipH="1"><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic></xdr:{anchor}>"#,
+        ),
+        anchor = anchor,
+        anchor_body = anchor_body,
+        src_rect = src_rect,
+    )
+}
+
+/// A workbook whose one sheet anchors pictures by a two-cell range, a one-cell anchor and an
+/// absolute position, beside a media part no place references.
+#[must_use]
+pub fn xlsx_with_placed_picture() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Sheet text</t></is></c></row></sheetData>"#,
+        r#"<drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let two_cell = xlsx_picture_anchor(
+        "twoCellAnchor",
+        r#"<xdr:from><xdr:col>0</xdr:col><xdr:row>0</xdr:row></xdr:from><xdr:to><xdr:col>2</xdr:col><xdr:row>3</xdr:row></xdr:to>"#,
+        r#"<a:srcRect l="25000"/>"#,
+    );
+    let one_cell = xlsx_picture_anchor(
+        "oneCellAnchor",
+        r#"<xdr:from><xdr:col>3</xdr:col><xdr:row>0</xdr:row></xdr:from><xdr:ext cx="914400" cy="457200"/>"#,
+        "",
+    );
+    let absolute = xlsx_picture_anchor(
+        "absoluteAnchor",
+        r#"<xdr:pos x="0" y="0"/><xdr:ext cx="457200" cy="228600"/>"#,
+        "",
+    );
+    let ole = concat!(
+        r#"<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:row>0</xdr:row></xdr:from>"#,
+        r#"<xdr:to><xdr:col>1</xdr:col><xdr:row>1</xdr:row></xdr:to>"#,
+        r#"<xdr:oleObj progId="Word.Document.12" r:id="rId2"></xdr:oleObj></xdr:twoCellAnchor>"#,
+    );
+    let self_closing = concat!(
+        r#"<xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="457200" cy="228600"/>"#,
+        r#"<xdr:oleObj progId="Excel.Sheet.12" r:id="rId3"/></xdr:absoluteAnchor>"#,
+    );
+    let drawing = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+            "{}{}{}{}{}</xdr:wsDr>",
+        ),
+        two_cell, one_cell, absolute, ole, self_closing,
+    );
+    let drawing_rels = xlsx_rels(&[
+        ("rId1", "image", "../media/image1.png"),
+        ("rId2", "oleObject", "../embeddings/obj.bin"),
+        ("rId3", "oleObject", "../embeddings/obj2.bin"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        (
+            "/xl/worksheets/sheet1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        ),
+        (
+            "/xl/drawings/drawing1.xml",
+            "application/vnd.openxmlformats-officedocument.drawing+xml",
+        ),
+    ]);
+    let image1 = png();
+    let image2 = pixel_png();
+    let content_types = content_types.replace(
+        "</Types>",
+        r#"<Default Extension="png" ContentType="image/png"/></Types>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing_rels.as_bytes(),
+            ),
+            ("xl/media/image1.png", &image1),
+            ("xl/media/image2.png", &image2),
+            ("xl/embeddings/obj.bin", b"object"),
+            ("xl/embeddings/obj2.bin", b"object 2"),
+        ],
+    )
+}
+
+/// A workbook whose one percentage-formatted cell states the number first and its display beside
+/// it, the same rule the chart reading uses.
+#[must_use]
+pub fn xlsx_with_percentage_cell() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1" s="1"><v>0.25</v></c></row></sheetData></worksheet>"#,
+    );
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00%"/></numFmts>"#,
+        r#"<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs>"#,
+        r#"</styleSheet>"#,
+    );
+    let content_types = xlsx_content_types(&[
+        (
+            "/xl/worksheets/sheet1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        ),
+        (
+            "/xl/styles.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml",
+        ),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/styles.xml", styles.as_bytes()),
+        ],
+    )
+}
+
+/// A Word document with more distinct cropped placements than the reading's crop-decode cap, so
+/// the cap is reached and its skip reason named.
+#[must_use]
+pub fn docx_with_crop_cap() -> Vec<u8> {
+    let picture = |left: usize| {
+        format!(
+            concat!(
+                r#"<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">"#,
+                r#"<wp:extent cx="1524000" cy="762000"/><wp:docPr id="1" name="Picture"/>"#,
+                r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+                r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+                r#"<pic:blipFill><a:blip r:embed="rId6"/><a:srcRect l="{left}"/>"#,
+                r#"<a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+                r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1524000" cy="762000"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"#,
+                r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+            ),
+            left = left,
+        )
+    };
+    let body: String = (1..=33).map(|index| picture(index * 1000)).collect();
+    let rels = docx_rels(&[("rId6", "image", "media/image1.png")]);
+    let types = docx_content_types(&[("png", "image/png")], &[]);
+    let image = png();
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &rels,
+        &types,
+        &[("word/media/image1.png", &image)],
+    )
 }

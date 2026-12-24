@@ -1,9 +1,9 @@
 {
   "note": "Recorded from the engine's own writer and reader by the gate's `record_baseline` mode. The harness never rewrites this file: recording is a deliberate act, and a behaviour change is accepted by re-recording and reviewing the difference. The gate compares the engine with what was recorded last time, not with another implementation. The digest of the face set the run drew with is recorded so the file says which faces its transcripts were recorded under; a case that declares itself machine-dependent, and a reading whose page picture was rasterised, are reported as not compared when the set differs.",
-  "recorded_at_unix": 1798088795,
+  "recorded_at_unix": 1798133331,
   "writer": {
     "engine": "document-engine",
-    "build": "2f4e89aa96e81d0ccf95dba5bb4b69b3fe134198cc5d9455d8a87713e1a2b477",
+    "build": "7d725dbd314647748bd2f780b6d7febb7a424015a6033596fc24d207c45c35c2",
     "components": {
       "assets:NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "canonical:mod.rs": "6f8210841b0e62933b68d17b29abb7366e623e7d7a3cf9a363ad1e6a3fb79689",
@@ -59,26 +59,27 @@
       "document-engine/src/names.rs": "5643e7a09be06dd51a275cd441b25a6265f8f859288552fce65d03fee68f9e41",
       "document-engine/src/number.rs": "1915c54610dd520b4f4dc0969ebfaa9aebfdbcaa50b604337be061d0898e940a",
       "document-engine/src/numbering.rs": "ad1b61ff9f353ff556f14df4643c32f72c4b5bcf86cffbd991aad277cc9e6d6e",
-      "document-engine/src/numfmt.rs": "70e4219a0ee22d9a2bc5ac475e07f6f2c6da830d4cf5aba67201f8b1e7589020",
+      "document-engine/src/numfmt.rs": "b9d97df4716af3de6373dfe36cb8ca9d5da7c1c5f5575702f474af060748b957",
       "document-engine/src/operation.rs": "d194b01ad7404be9777eda8f6b1d7ca5009bc89fc03e1287211fbcc6270f49cb",
       "document-engine/src/package/address.rs": "7b8829dc71ecb316aeb0463e6803fdf51973d25e7a1f1a1ab081b637762a57fd",
-      "document-engine/src/package/content_types.rs": "5f5f30563f84ef626bbe5e0c0059ca5bde9389977331e33160d85c8f1ef6f20b",
+      "document-engine/src/package/content_types.rs": "2be4bb665cf841763babd297e97d961c6f0efdb3ce52c624bd715d944b4892f3",
       "document-engine/src/package/family.rs": "0b52ec85fa73c8ef1c3d43e504ae0d42fcb841b176f20868bb37e5984d79ab31",
       "document-engine/src/package/mod.rs": "6a38759277ae04e44e51e0d941723c026648a3ffbbfae18d270acebe107f252c",
       "document-engine/src/package/rels.rs": "7573a51e7a47d872ffb116d81553f4354fa773537f0c4bf39a6abca7bdb1a985",
-      "document-engine/src/picture.rs": "04702ac6264616a7d5baf82c437d7568d94d5c657fe9404629d7dab7dd309ce0",
+      "document-engine/src/picture.rs": "e838dac26204dc34d121854f365457c4e9630ad607bf563f78c0139d0d43dd65",
       "document-engine/src/reading/legacy.rs": "2797a35b4569e9cfc6d7ab0f1c23508154623753563a27d1fc64deda11784902",
       "document-engine/src/reading/marks.rs": "7a5270b6fddc1462ac39c2a62d5138d6c7e23d453c9b25689cbfc6384bb7d64b",
-      "document-engine/src/reading/mod.rs": "4edf6a1d723f444ca9b68700bac5fbef21251ed688254aa7b910dc514253570b",
-      "document-engine/src/reading/ooxml.rs": "208ea8b6abda3a577bbb66a7d69d0f510591a8fdccb79371accf10b3bb0458b9",
-      "document-engine/src/reading/ooxml/chart.rs": "c4bc12a9bbc20d9d56ee5972cf2cd8d370c579f7e1d21ab543565ec1fec2f529",
-      "document-engine/src/reading/ooxml/docx.rs": "c391072ab9a3b296a439d959de8ea8962b83aa643a53621d02883742ea174d07",
+      "document-engine/src/reading/mod.rs": "cf80c2426d035411fa4e769583b41bd982ca8e624222533ed7b73b10a3f1b6f7",
+      "document-engine/src/reading/ooxml.rs": "62c5d183b745e7fb7b0d53b7148d8b5267213bd191157c060bef7305f075e40b",
+      "document-engine/src/reading/ooxml/chart.rs": "0ea25ee86201840af03bd4eb319d462b62bef57ce5e80be75805a64778db5a63",
+      "document-engine/src/reading/ooxml/docx.rs": "142370a69502504ddfb885988b41f5671922872415b146ff319d795b7e8af873",
       "document-engine/src/reading/ooxml/pptx_table.rs": "602088776e0831fbb8f254aa731cda7559b5eb5472c9132b1b39aaf7fa214b22",
-      "document-engine/src/reading/ooxml/xlsx.rs": "6ddd878e2526f6099dd7710afc268b0165efca15b26f61a61244b5f6ebe493c8",
-      "document-engine/src/reading/ooxml/xlsx_drawing.rs": "1ec08826a4b5c193597386994657571bbaa4f8579596f561550fecb5182d2a86",
-      "document-engine/src/reading/output.rs": "bc82c1301145d003cbf5928797ca0ef348784c597b2a60a6c60695a2837b0d42",
+      "document-engine/src/reading/ooxml/xlsx.rs": "14f51b196c42ef35779c081e81ba852032758252cb4964c9815287e81e90e77e",
+      "document-engine/src/reading/ooxml/xlsx_drawing.rs": "f1186804bf2393d854dbc507dcdc38c4e6d975855acefd32d897fdc381a891ac",
+      "document-engine/src/reading/output.rs": "a47a50773f27d3503fca195de67668ea65842617839326f0a9b77286ccb0141c",
       "document-engine/src/reading/page_order.rs": "29477dc2e46d90faef0d693af65b7298bb4ebeddb73b1f127440c3648d05d441",
       "document-engine/src/reading/page_tree.rs": "47c79548fa3d23d5bd210bbedcc418a7177ce1a8b6692061fcda5241ecf044c2",
+      "document-engine/src/reading/pictures.rs": "8b19919851c0f35aa080f7a1f9016e0c4dd2d4b160106e4a739c41978b1451a4",
       "document-engine/src/reading/vector.rs": "32c4d85dd155d6c547fed1b784c8f87ea0b894497dc3d8edf9e70f367c1ed8b0",
       "document-engine/src/render/chart/draw.rs": "dc4f18333d3e17377661ca9d967c3b21588a70d06ba330cdea2efe7be699ef78",
       "document-engine/src/render/chart/mod.rs": "021f8beceb82238c0ff6beb531c6888d20cbec6d98f577a354db78e3e23d9bfb",
@@ -116,9 +117,9 @@
       "document-engine/src/render/xml.rs": "52cf335d39c21a9d3cef3edbcdb5cac829600647861222b85c2b0bee08691f16",
       "document-engine/src/support.rs": "c70e1940c6d731ffac88766d2a245468a370ceb70f96fd1ba8b9e34e304f291c",
       "document-engine/src/symbols.rs": "3a436002d5eebddd8f840edbd394dd69970761d33b5adeabe551d1c3c428e97d",
-      "document-engine/src/test_support/build.rs": "c9d19c1f99568f0c58127a332cd3b429a07dd617b5e61c90e9c5fe2808d9c845",
-      "document-engine/src/test_support/coverage.rs": "0b0ddf8981e878de145e37a07b0522e072f50c523921106a6402ba0e1ccb04e7",
-      "document-engine/src/test_support/documents.rs": "bd106eeb814e62d2ac75228927fc6f1c6f45a3146637bc1ed9acd1804cb944ba",
+      "document-engine/src/test_support/build.rs": "cb8c473cc1c086be2bbbe75df8ee9854efeddc2fefd668858edc4f718150d091",
+      "document-engine/src/test_support/coverage.rs": "c9e8c1e4629600683e65a21ceeec84ea8e7de5e2f14f840bd55b801e5b01b52b",
+      "document-engine/src/test_support/documents.rs": "339d5dd17ef82f8e94a6bcc093ebdcea28ec76519436af44266aa3e617429b57",
       "document-engine/src/test_support/docx_fixture.rs": "a0be5d40f64e52b7da09a39b1664bf2f4655d13ec21898b1cc74538b5e1560b9",
       "document-engine/src/test_support/drawn.rs": "5c46ff92813c83ab9d73d0b89418bc2f7ee6939e7327835c20f5078e7e82d9cc",
       "document-engine/src/test_support/fields.rs": "fa1b2c2473210b80cb87824f8410876a81e8b39c6876de30d58ed4378897d4db",
@@ -130,10 +131,10 @@
       "document-engine/src/test_support/legacy_formats.rs": "5963ab59b092910c05ce8e1a96ee08290c969fa6bf209595340804135edb57cd",
       "document-engine/src/test_support/marks.rs": "ee1e9cc050311f478e930ff62b3faf88852fdefed3dda273dc9122feaed76d71",
       "document-engine/src/test_support/measure.rs": "e6962e6f40a50b15c497ef9f73a8984699944324c686905c5029b109d1e5a88a",
-      "document-engine/src/test_support/mod.rs": "53847fc631978489fefea151e0e825a889465d2315960a79c6a359ae210a00c2",
+      "document-engine/src/test_support/mod.rs": "59d9f78c567c593b22dbc4b36e1690a2ff3d9bfae89dda832b1e7e468617e14d",
       "document-engine/src/testing.rs": "803f5be551939589ccbc0001899cf5c8bdecde626c89e8ddbc22d9b5c8d12d53",
       "document-engine/src/unshown.rs": "c840b5101c5441299d2c08518161e8bd78d7a68d33870a8dfed0df7dd0dd9029",
-      "document-engine/src/vocabulary.rs": "2fdd5288b6c9465d9f55d853a61a3b474dc5e09eaa34d99abe2135d315ee34be",
+      "document-engine/src/vocabulary.rs": "c2e052c393f750d032b9ed42550d7c3202eba368208c5aa680c7a060d97cf48a",
       "document-engine/src/writing/create.rs": "cb1e52395a358f99184678a21ae62aac3eeb9a43627e19837b07e55787de7b88",
       "document-engine/src/writing/date.rs": "b898ad2b9f21032debe01d75940882abf9b63b3d3556eb0de999151efe028b09",
       "document-engine/src/writing/docx/blocks.rs": "47266d9e97b9fbac580c8b47e52c3edb3f68406c4bca21c940215a24ae2cebf2",
@@ -191,7 +192,7 @@
       "document-engine/src/writing/pptx/draw.rs": "fb3e1b1ff2f6849a526c867b69a9a383550ff3ba9fc8198fcace54da8a71bebf",
       "document-engine/src/writing/pptx/layout.rs": "2b3a50247689c40ada3e80fa7848cb37ee0a78319976be06b12943862fae2c33",
       "document-engine/src/writing/pptx/mod.rs": "7606e9256d490815c1603562e7bd7ce44d825246b5115f04a943073b9596d96e",
-      "document-engine/src/writing/pptx/text.rs": "7123eabfd40b2454225bdd9409d2ef0ced4894bb6f4fb7bdce4969ae7dd89807",
+      "document-engine/src/writing/pptx/text.rs": "78b7fd071cdc3dc4a265d533b2cbc5b6b0fa3d17cf10ece4ecca4654da5c49a7",
       "document-engine/src/writing/text.rs": "5af9406507eea9c44bfda6d71f3247b9e0786f7d795ae39da788bc2c0993fa67",
       "document-engine/src/writing/xlsx/create.rs": "b7369f6b1c9972350fc5d9d69d36a6a8e275bef8e2ad23ab6f6e4cf43607e2db",
       "document-engine/src/writing/xlsx/mod.rs": "27faf9a065c1956db5ea8e2d669b2390a93725135ba6508b357cd90280f41eb7",
@@ -200,7 +201,7 @@
       "document-engine/src/writing/xlsx/shift.rs": "c604f386fb9a52e6dfa6c2639cab8d6151c82804934cb80b5240b3b4182214b6",
       "document-engine/src/writing/xlsx/styles.rs": "30d4f50b7831867434c8955c63f01b2efc46e2aee64483fe95a3667f59ab9f01",
       "document-engine/src/writing/xml.rs": "7ffa9c13c8f58cf4657464998f32be49505c23c4cb5ba85c27550ffe40fdf160",
-      "document-engine/vocabulary.json": "d0ee4e8dd8ec1de21594b0fbfb6995a890557e2a1bf8ac7ab13a9faeadfcedac",
+      "document-engine/vocabulary.json": "b36cfd35aa2b2b040f25f7a9fdf1163545386e12dbe7d7fa0c70f8a725d94321",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "eaef74a727b9a256e7b421d60e462062a242279ffa26933da035207f9b3fb6e3",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -284,7 +285,7 @@
   },
   "reader": {
     "engine": "document-engine",
-    "build": "2f4e89aa96e81d0ccf95dba5bb4b69b3fe134198cc5d9455d8a87713e1a2b477",
+    "build": "7d725dbd314647748bd2f780b6d7febb7a424015a6033596fc24d207c45c35c2",
     "components": {
       "assets:NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "canonical:mod.rs": "6f8210841b0e62933b68d17b29abb7366e623e7d7a3cf9a363ad1e6a3fb79689",
@@ -340,26 +341,27 @@
       "document-engine/src/names.rs": "5643e7a09be06dd51a275cd441b25a6265f8f859288552fce65d03fee68f9e41",
       "document-engine/src/number.rs": "1915c54610dd520b4f4dc0969ebfaa9aebfdbcaa50b604337be061d0898e940a",
       "document-engine/src/numbering.rs": "ad1b61ff9f353ff556f14df4643c32f72c4b5bcf86cffbd991aad277cc9e6d6e",
-      "document-engine/src/numfmt.rs": "70e4219a0ee22d9a2bc5ac475e07f6f2c6da830d4cf5aba67201f8b1e7589020",
+      "document-engine/src/numfmt.rs": "b9d97df4716af3de6373dfe36cb8ca9d5da7c1c5f5575702f474af060748b957",
       "document-engine/src/operation.rs": "d194b01ad7404be9777eda8f6b1d7ca5009bc89fc03e1287211fbcc6270f49cb",
       "document-engine/src/package/address.rs": "7b8829dc71ecb316aeb0463e6803fdf51973d25e7a1f1a1ab081b637762a57fd",
-      "document-engine/src/package/content_types.rs": "5f5f30563f84ef626bbe5e0c0059ca5bde9389977331e33160d85c8f1ef6f20b",
+      "document-engine/src/package/content_types.rs": "2be4bb665cf841763babd297e97d961c6f0efdb3ce52c624bd715d944b4892f3",
       "document-engine/src/package/family.rs": "0b52ec85fa73c8ef1c3d43e504ae0d42fcb841b176f20868bb37e5984d79ab31",
       "document-engine/src/package/mod.rs": "6a38759277ae04e44e51e0d941723c026648a3ffbbfae18d270acebe107f252c",
       "document-engine/src/package/rels.rs": "7573a51e7a47d872ffb116d81553f4354fa773537f0c4bf39a6abca7bdb1a985",
-      "document-engine/src/picture.rs": "04702ac6264616a7d5baf82c437d7568d94d5c657fe9404629d7dab7dd309ce0",
+      "document-engine/src/picture.rs": "e838dac26204dc34d121854f365457c4e9630ad607bf563f78c0139d0d43dd65",
       "document-engine/src/reading/legacy.rs": "2797a35b4569e9cfc6d7ab0f1c23508154623753563a27d1fc64deda11784902",
       "document-engine/src/reading/marks.rs": "7a5270b6fddc1462ac39c2a62d5138d6c7e23d453c9b25689cbfc6384bb7d64b",
-      "document-engine/src/reading/mod.rs": "4edf6a1d723f444ca9b68700bac5fbef21251ed688254aa7b910dc514253570b",
-      "document-engine/src/reading/ooxml.rs": "208ea8b6abda3a577bbb66a7d69d0f510591a8fdccb79371accf10b3bb0458b9",
-      "document-engine/src/reading/ooxml/chart.rs": "c4bc12a9bbc20d9d56ee5972cf2cd8d370c579f7e1d21ab543565ec1fec2f529",
-      "document-engine/src/reading/ooxml/docx.rs": "c391072ab9a3b296a439d959de8ea8962b83aa643a53621d02883742ea174d07",
+      "document-engine/src/reading/mod.rs": "cf80c2426d035411fa4e769583b41bd982ca8e624222533ed7b73b10a3f1b6f7",
+      "document-engine/src/reading/ooxml.rs": "62c5d183b745e7fb7b0d53b7148d8b5267213bd191157c060bef7305f075e40b",
+      "document-engine/src/reading/ooxml/chart.rs": "0ea25ee86201840af03bd4eb319d462b62bef57ce5e80be75805a64778db5a63",
+      "document-engine/src/reading/ooxml/docx.rs": "142370a69502504ddfb885988b41f5671922872415b146ff319d795b7e8af873",
       "document-engine/src/reading/ooxml/pptx_table.rs": "602088776e0831fbb8f254aa731cda7559b5eb5472c9132b1b39aaf7fa214b22",
-      "document-engine/src/reading/ooxml/xlsx.rs": "6ddd878e2526f6099dd7710afc268b0165efca15b26f61a61244b5f6ebe493c8",
-      "document-engine/src/reading/ooxml/xlsx_drawing.rs": "1ec08826a4b5c193597386994657571bbaa4f8579596f561550fecb5182d2a86",
-      "document-engine/src/reading/output.rs": "bc82c1301145d003cbf5928797ca0ef348784c597b2a60a6c60695a2837b0d42",
+      "document-engine/src/reading/ooxml/xlsx.rs": "14f51b196c42ef35779c081e81ba852032758252cb4964c9815287e81e90e77e",
+      "document-engine/src/reading/ooxml/xlsx_drawing.rs": "f1186804bf2393d854dbc507dcdc38c4e6d975855acefd32d897fdc381a891ac",
+      "document-engine/src/reading/output.rs": "a47a50773f27d3503fca195de67668ea65842617839326f0a9b77286ccb0141c",
       "document-engine/src/reading/page_order.rs": "29477dc2e46d90faef0d693af65b7298bb4ebeddb73b1f127440c3648d05d441",
       "document-engine/src/reading/page_tree.rs": "47c79548fa3d23d5bd210bbedcc418a7177ce1a8b6692061fcda5241ecf044c2",
+      "document-engine/src/reading/pictures.rs": "8b19919851c0f35aa080f7a1f9016e0c4dd2d4b160106e4a739c41978b1451a4",
       "document-engine/src/reading/vector.rs": "32c4d85dd155d6c547fed1b784c8f87ea0b894497dc3d8edf9e70f367c1ed8b0",
       "document-engine/src/render/chart/draw.rs": "dc4f18333d3e17377661ca9d967c3b21588a70d06ba330cdea2efe7be699ef78",
       "document-engine/src/render/chart/mod.rs": "021f8beceb82238c0ff6beb531c6888d20cbec6d98f577a354db78e3e23d9bfb",
@@ -397,9 +399,9 @@
       "document-engine/src/render/xml.rs": "52cf335d39c21a9d3cef3edbcdb5cac829600647861222b85c2b0bee08691f16",
       "document-engine/src/support.rs": "c70e1940c6d731ffac88766d2a245468a370ceb70f96fd1ba8b9e34e304f291c",
       "document-engine/src/symbols.rs": "3a436002d5eebddd8f840edbd394dd69970761d33b5adeabe551d1c3c428e97d",
-      "document-engine/src/test_support/build.rs": "c9d19c1f99568f0c58127a332cd3b429a07dd617b5e61c90e9c5fe2808d9c845",
-      "document-engine/src/test_support/coverage.rs": "0b0ddf8981e878de145e37a07b0522e072f50c523921106a6402ba0e1ccb04e7",
-      "document-engine/src/test_support/documents.rs": "bd106eeb814e62d2ac75228927fc6f1c6f45a3146637bc1ed9acd1804cb944ba",
+      "document-engine/src/test_support/build.rs": "cb8c473cc1c086be2bbbe75df8ee9854efeddc2fefd668858edc4f718150d091",
+      "document-engine/src/test_support/coverage.rs": "c9e8c1e4629600683e65a21ceeec84ea8e7de5e2f14f840bd55b801e5b01b52b",
+      "document-engine/src/test_support/documents.rs": "339d5dd17ef82f8e94a6bcc093ebdcea28ec76519436af44266aa3e617429b57",
       "document-engine/src/test_support/docx_fixture.rs": "a0be5d40f64e52b7da09a39b1664bf2f4655d13ec21898b1cc74538b5e1560b9",
       "document-engine/src/test_support/drawn.rs": "5c46ff92813c83ab9d73d0b89418bc2f7ee6939e7327835c20f5078e7e82d9cc",
       "document-engine/src/test_support/fields.rs": "fa1b2c2473210b80cb87824f8410876a81e8b39c6876de30d58ed4378897d4db",
@@ -411,10 +413,10 @@
       "document-engine/src/test_support/legacy_formats.rs": "5963ab59b092910c05ce8e1a96ee08290c969fa6bf209595340804135edb57cd",
       "document-engine/src/test_support/marks.rs": "ee1e9cc050311f478e930ff62b3faf88852fdefed3dda273dc9122feaed76d71",
       "document-engine/src/test_support/measure.rs": "e6962e6f40a50b15c497ef9f73a8984699944324c686905c5029b109d1e5a88a",
-      "document-engine/src/test_support/mod.rs": "53847fc631978489fefea151e0e825a889465d2315960a79c6a359ae210a00c2",
+      "document-engine/src/test_support/mod.rs": "59d9f78c567c593b22dbc4b36e1690a2ff3d9bfae89dda832b1e7e468617e14d",
       "document-engine/src/testing.rs": "803f5be551939589ccbc0001899cf5c8bdecde626c89e8ddbc22d9b5c8d12d53",
       "document-engine/src/unshown.rs": "c840b5101c5441299d2c08518161e8bd78d7a68d33870a8dfed0df7dd0dd9029",
-      "document-engine/src/vocabulary.rs": "2fdd5288b6c9465d9f55d853a61a3b474dc5e09eaa34d99abe2135d315ee34be",
+      "document-engine/src/vocabulary.rs": "c2e052c393f750d032b9ed42550d7c3202eba368208c5aa680c7a060d97cf48a",
       "document-engine/src/writing/create.rs": "cb1e52395a358f99184678a21ae62aac3eeb9a43627e19837b07e55787de7b88",
       "document-engine/src/writing/date.rs": "b898ad2b9f21032debe01d75940882abf9b63b3d3556eb0de999151efe028b09",
       "document-engine/src/writing/docx/blocks.rs": "47266d9e97b9fbac580c8b47e52c3edb3f68406c4bca21c940215a24ae2cebf2",
@@ -472,7 +474,7 @@
       "document-engine/src/writing/pptx/draw.rs": "fb3e1b1ff2f6849a526c867b69a9a383550ff3ba9fc8198fcace54da8a71bebf",
       "document-engine/src/writing/pptx/layout.rs": "2b3a50247689c40ada3e80fa7848cb37ee0a78319976be06b12943862fae2c33",
       "document-engine/src/writing/pptx/mod.rs": "7606e9256d490815c1603562e7bd7ce44d825246b5115f04a943073b9596d96e",
-      "document-engine/src/writing/pptx/text.rs": "7123eabfd40b2454225bdd9409d2ef0ced4894bb6f4fb7bdce4969ae7dd89807",
+      "document-engine/src/writing/pptx/text.rs": "78b7fd071cdc3dc4a265d533b2cbc5b6b0fa3d17cf10ece4ecca4654da5c49a7",
       "document-engine/src/writing/text.rs": "5af9406507eea9c44bfda6d71f3247b9e0786f7d795ae39da788bc2c0993fa67",
       "document-engine/src/writing/xlsx/create.rs": "b7369f6b1c9972350fc5d9d69d36a6a8e275bef8e2ad23ab6f6e4cf43607e2db",
       "document-engine/src/writing/xlsx/mod.rs": "27faf9a065c1956db5ea8e2d669b2390a93725135ba6508b357cd90280f41eb7",
@@ -481,7 +483,7 @@
       "document-engine/src/writing/xlsx/shift.rs": "c604f386fb9a52e6dfa6c2639cab8d6151c82804934cb80b5240b3b4182214b6",
       "document-engine/src/writing/xlsx/styles.rs": "30d4f50b7831867434c8955c63f01b2efc46e2aee64483fe95a3667f59ab9f01",
       "document-engine/src/writing/xml.rs": "7ffa9c13c8f58cf4657464998f32be49505c23c4cb5ba85c27550ffe40fdf160",
-      "document-engine/vocabulary.json": "d0ee4e8dd8ec1de21594b0fbfb6995a890557e2a1bf8ac7ab13a9faeadfcedac",
+      "document-engine/vocabulary.json": "b36cfd35aa2b2b040f25f7a9fdf1163545386e12dbe7d7fa0c70f8a725d94321",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "eaef74a727b9a256e7b421d60e462062a242279ffa26933da035207f9b3fb6e3",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -937215,7 +937217,7 @@
       "document": "all-media.docx",
       "reading": {
         "outcome": "text",
-        "text": "Media beside the text",
+        "text": "Media beside the text\nEmbedded object (included fragment)\nPictures:\n  image1.png: body, position 1; extent 3 x 1.5 pt",
         "images": [
           {
             "name": "image1.png",
@@ -937371,7 +937373,9 @@
             "len": 55479
           }
         ],
-        "notes": [],
+        "notes": [
+          "pages 1, 2 were delivered as pictures"
+        ],
         "unshown": [],
         "all_page_text_lost": false,
         "page_text": true,
@@ -937460,7 +937464,7 @@
       "document": "broken-chart.docx",
       "reading": {
         "outcome": "text",
-        "text": "Chart: (the chart part could not be read)\nChart: (an extended chart kind, not read)\nChart (column chart):\n  Series 1: (no values in the chart part)\nChart (column chart):\n  Series 1: (values only in the attached table)\nChart (bubble chart):\n  Series \"Reach\": North: 10 (size 12)",
+        "text": "Chart: (the chart part could not be read)\nChart:\n  (no values in the chart part)\nChart (column chart):\n  Series 1: (no values in the chart part); values: Sheet1!$B$2:$B$3\nChart (column chart):\n  Series 1: (values only in the attached table); values: Sheet1!$B$2:$B$3\nChart (bubble chart):\n  Series \"Reach\": North: 10 (size 12)\n  the values shown are the last values the chart used",
         "images": [],
         "notes": [],
         "unshown": [
@@ -937545,7 +937549,7 @@
       "document": "chart.docx",
       "reading": {
         "outcome": "text",
-        "text": "Before the chart\nChart (column chart):\n  Title: Quarterly sales\n  Text: Month\n  Label: Q1 total\n  Series \"Revenue\": Jan: 10, Feb: 20\n  Series \"Cost\": Jan: 0, Feb: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 3 more value(s)\nAfter the chart",
+        "text": "Before the chart\nChart (column chart):\n  Title: Quarterly sales\n  Text: Month\n  Label: Q1 total\n  Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n  Series \"Cost\": Jan: 0, Feb: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 3 more value(s); name: Sheet1!$B$1\n  the values shown are the last values the chart used\nAfter the chart",
         "images": [],
         "notes": [],
         "unshown": [],
@@ -937653,6 +937657,233 @@
       },
       "detection": "xlsx"
     },
+    "crop-cap.docx": {
+      "document": "crop-cap.docx",
+      "reading": {
+        "outcome": "text",
+        "text": "Pictures:\n  image1.png: body, position 1; extent 120 x 60 pt; crop 1% left, 0% top, 0% right, 0% bottom\n  image1_2.png: body, position 2; extent 120 x 60 pt; crop 2% left, 0% top, 0% right, 0% bottom\n  image1_3.png: body, position 3; extent 120 x 60 pt; crop 3% left, 0% top, 0% right, 0% bottom\n  image1_4.png: body, position 4; extent 120 x 60 pt; crop 4% left, 0% top, 0% right, 0% bottom\n  image1_5.png: body, position 5; extent 120 x 60 pt; crop 5% left, 0% top, 0% right, 0% bottom\n  image1_6.png: body, position 6; extent 120 x 60 pt; crop 6% left, 0% top, 0% right, 0% bottom\n  image1_7.png: body, position 7; extent 120 x 60 pt; crop 7% left, 0% top, 0% right, 0% bottom\n  image1_8.png: body, position 8; extent 120 x 60 pt; crop 8% left, 0% top, 0% right, 0% bottom\n  image1_9.png: body, position 9; extent 120 x 60 pt; crop 9% left, 0% top, 0% right, 0% bottom\n  image1_10.png: body, position 10; extent 120 x 60 pt; crop 10% left, 0% top, 0% right, 0% bottom\n  image1_11.png: body, position 11; extent 120 x 60 pt; crop 11% left, 0% top, 0% right, 0% bottom\n  image1_12.png: body, position 12; extent 120 x 60 pt; crop 12% left, 0% top, 0% right, 0% bottom\n  image1_13.png: body, position 13; extent 120 x 60 pt; crop 13% left, 0% top, 0% right, 0% bottom\n  image1_14.png: body, position 14; extent 120 x 60 pt; crop 14% left, 0% top, 0% right, 0% bottom\n  image1_15.png: body, position 15; extent 120 x 60 pt; crop 15% left, 0% top, 0% right, 0% bottom\n  image1_16.png: body, position 16; extent 120 x 60 pt; crop 16% left, 0% top, 0% right, 0% bottom\n  image1_17.png: body, position 17; extent 120 x 60 pt; crop 17% left, 0% top, 0% right, 0% bottom\n  image1_18.png: body, position 18; extent 120 x 60 pt; crop 18% left, 0% top, 0% right, 0% bottom\n  image1_19.png: body, position 19; extent 120 x 60 pt; crop 19% left, 0% top, 0% right, 0% bottom\n  image1_20.png: body, position 20; extent 120 x 60 pt; crop 20% left, 0% top, 0% right, 0% bottom\n  image1_21.png: body, position 21; extent 120 x 60 pt; crop 21% left, 0% top, 0% right, 0% bottom\n  image1_22.png: body, position 22; extent 120 x 60 pt; crop 22% left, 0% top, 0% right, 0% bottom\n  image1_23.png: body, position 23; extent 120 x 60 pt; crop 23% left, 0% top, 0% right, 0% bottom\n  image1_24.png: body, position 24; extent 120 x 60 pt; crop 24% left, 0% top, 0% right, 0% bottom\n  image1_25.png: body, position 25; extent 120 x 60 pt; crop 25% left, 0% top, 0% right, 0% bottom\n  image1_26.png: body, position 26; extent 120 x 60 pt; crop 26% left, 0% top, 0% right, 0% bottom\n  image1_27.png: body, position 27; extent 120 x 60 pt; crop 27% left, 0% top, 0% right, 0% bottom\n  image1_28.png: body, position 28; extent 120 x 60 pt; crop 28% left, 0% top, 0% right, 0% bottom\n  image1_29.png: body, position 29; extent 120 x 60 pt; crop 29% left, 0% top, 0% right, 0% bottom\n  image1_30.png: body, position 30; extent 120 x 60 pt; crop 30% left, 0% top, 0% right, 0% bottom\n  image1_31.png: body, position 31; extent 120 x 60 pt; crop 31% left, 0% top, 0% right, 0% bottom\n  image1_32.png: body, position 32; extent 120 x 60 pt; crop 32% left, 0% top, 0% right, 0% bottom\n  image1_33.png: body, position 33; extent 120 x 60 pt",
+        "images": [
+          {
+            "name": "image1.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_2.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_3.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_4.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_5.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_6.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_7.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_8.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_9.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_10.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_11.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_12.png",
+            "sha256": "46c1e6a6cc5a5013343d36f48f2d63e45c8be43e3b610fd6978096fd52a9df43",
+            "len": 102
+          },
+          {
+            "name": "image1_13.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_14.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_15.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_16.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_17.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_18.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_19.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_20.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_21.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_22.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_23.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_24.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_25.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_26.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_27.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_28.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_29.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_30.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_31.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_32.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          },
+          {
+            "name": "image1_33.png",
+            "sha256": "0340719d29d21e0f0b8c7510e576b316b32b92b6d4aa58cd073b02ba6d5f5a41",
+            "len": 94
+          }
+        ],
+        "notes": [
+          "picture image1_33.png: its crop or orientation was not applied because the reading's picture transform decode limit (32) was reached, so it is delivered as the part holds it"
+        ],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "docx"
+    },
+    "cropped-picture.docx": {
+      "document": "cropped-picture.docx",
+      "reading": {
+        "outcome": "text",
+        "text": "Cropped pictures\nPictures:\n  image1.png: body, position 1; extent 120 x 60 pt; crop 25% left, 0% top, 0% right, 0% bottom; rotation 90 degrees; flip horizontal\n  image1.png: body, position 2; extent 120 x 60 pt; crop 25% left, 0% top, 0% right, 0% bottom; rotation 90 degrees; flip horizontal\n  image1_2.png: body, position 3; extent 120 x 60 pt; crop 25% left, 0% top, 0% right, 0% bottom; flip vertical\n  image1_3.png: body, position 4; extent 120 x 60 pt; crop 25% left, 0% top, 0% right, 0% bottom; flip horizontal and vertical\n  image1_4.png: body, position 5; extent 120 x 60 pt\n  image1_5.png: body, position 6; extent 72 x 36 pt; crop 50% left, 0% top, 0% right, 0% bottom\n  image2.png: no place",
+        "images": [
+          {
+            "name": "image1.png",
+            "sha256": "bf5826a2cca6522aab6fc8bc392f27dbc3dfe8bddc6b1e168a06043de44b6a6d",
+            "len": 95
+          },
+          {
+            "name": "image1_2.png",
+            "sha256": "5975972d1e6e79263b3a193e5d2daf33cea2b68bc2c4448d5a346a5202c90f7a",
+            "len": 94
+          },
+          {
+            "name": "image1_3.png",
+            "sha256": "18e688eaa008f5cfdc276c6ff5625348875da25964e687045284b17ce87bdf32",
+            "len": 94
+          },
+          {
+            "name": "image1_4.png",
+            "sha256": "0340719d29d21e0f0b8c7510e576b316b32b92b6d4aa58cd073b02ba6d5f5a41",
+            "len": 94
+          },
+          {
+            "name": "image1_5.png",
+            "sha256": "fe90ddb85f62b660c6567576b8bbef1b6b200d551034f9dc3bb66f30c45d58ef",
+            "len": 86
+          },
+          {
+            "name": "image2.png",
+            "sha256": "fe307f96dacb64a81ad39291dadff2066d8fa34ed431d7a3367d3d777dd9bf35",
+            "len": 72
+          }
+        ],
+        "notes": [
+          "picture image1_4.png: its crop could not be applied, so it is delivered as the part holds it"
+        ],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "docx"
+    },
     "cut-relationships.pptx": {
       "document": "cut-relationships.pptx",
       "reading": {
@@ -937755,7 +937986,9 @@
             "len": 50327
           }
         ],
-        "notes": [],
+        "notes": [
+          "page 1 was delivered as a picture"
+        ],
         "unshown": [],
         "all_page_text_lost": false,
         "page_text": true,
@@ -937782,7 +938015,7 @@
       "document": "diagram-media.pptx",
       "reading": {
         "outcome": "text",
-        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (title) Diagram\n  (diagram text)\n    North\n    South\n\nSlide 2:\n  (layout 1) Title Only\n  (title) Lost diagram\n  (diagram text could not be read)\n\nSlide 3:\n  (layout 1) Title Only\n  (no text)",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (title) Diagram\n  (diagram text)\n    North\n    South\n\nSlide 2:\n  (layout 1) Title Only\n  (title) Lost diagram\n  (diagram text could not be read)\n\nSlide 3:\n  (layout 1) Title Only\n  (no text)\n\nPictures:\n  photo.png: no place",
         "images": [
           {
             "name": "photo.png",
@@ -937889,7 +938122,7 @@
       "document": "every-chart-kind.docx",
       "reading": {
         "outcome": "text",
-        "text": "Chart (area chart + 3-D area chart + bar chart + 3-D bar chart + 3-D column chart + bubble chart + doughnut chart + line chart + 3-D line chart + bar-of-pie chart + pie-of-pie chart + pie chart + 3-D pie chart + radar chart + scatter chart + stock chart + surface chart + 3-D surface chart + stacked column chart + 100% stacked column chart):\n  (no values in the chart part)\nChart:\n  (no values in the chart part)\nChart (column chart):\n  Text: Axis 0\n  Text: Axis 1\n  Text: Axis 2\n  Text: Axis 3\n  Text: Axis 4\n  Text: Axis 5\n  1 more text(s)\n  Series \"Named but empty\": North, South (no values in the chart part)\n  Series \"Series 0\": Q1: 1\n  Series \"Series 1\": Q1: 1\n  Series \"Series 2\": Q1: 1\n  Series \"Series 3\": Q1: 1\n  Series \"Series 4\": Q1: 1\n  Series \"Series 5\": Q1: 1\n  Series \"Series 6\": Q1: 1\n  2 more series",
+        "text": "Chart (area chart + 3-D area chart + bar chart + 3-D bar chart + 3-D column chart + bubble chart + doughnut chart + line chart + 3-D line chart + bar-of-pie chart + pie-of-pie chart + pie chart + 3-D pie chart + radar chart + scatter chart + stock chart + surface chart + 3-D surface chart + stacked column chart + 100% stacked column chart):\n  (no values in the chart part)\nChart:\n  (no values in the chart part)\nChart (column chart):\n  Text: Axis 0\n  Text: Axis 1\n  Text: Axis 2\n  Text: Axis 3\n  Text: Axis 4\n  Text: Axis 5\n  1 more text(s)\n  Series \"Named but empty\": North, South (no values in the chart part); values: Sheet1!$B$2:$B$3\n  Series \"Series 0\": Q1: 1; name: Sheet1!$B$1\n  Series \"Series 1\": Q1: 1; name: Sheet1!$B$1\n  Series \"Series 2\": Q1: 1; name: Sheet1!$B$1\n  Series \"Series 3\": Q1: 1; name: Sheet1!$B$1\n  Series \"Series 4\": Q1: 1; name: Sheet1!$B$1\n  Series \"Series 5\": Q1: 1; name: Sheet1!$B$1\n  Series \"Series 6\": Q1: 1; name: Sheet1!$B$1\n  2 more series\n  the values shown are the last values the chart used",
         "images": [],
         "notes": [],
         "unshown": [
@@ -937899,6 +938132,47 @@
         "page_text": true
       },
       "detection": "docx"
+    },
+    "extended-chart.docx": {
+      "document": "extended-chart.docx",
+      "reading": {
+        "outcome": "text",
+        "text": "Chart (histogram chart):\n  Title: Histogram\n  Series \"Series\": A1 / A0: 1, B1 / B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 2; Binning: bin count 5, closed on the left, underflow automatic, overflow automatic\n  the values shown are the last values the chart used\nChart (waterfall chart):\n  Title: Waterfall\n  Series 1: A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; name: Data!$B$1; Levels: 1; Subtotals: 1, 3\n  the values shown are the last values the chart used\nChart (box-and-whisker chart):\n  Title: Box\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1; Quartile method: inclusive\n  the values shown are the last values the chart used\nChart (Pareto line chart):\n  Title: Pareto\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (funnel chart):\n  Title: Funnel\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (treemap chart):\n  Title: Treemap\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (sunburst chart):\n  Title: Sunburst\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (line chart):\n  Title: Line\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (scatter chart):\n  Title: Scatter\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (bubble chart):\n  Title: Bubble\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (bar chart):\n  Title: Bar\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (stacked column chart):\n  Title: Stacked\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart:\n  Title: No layout\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1\n  the values shown are the last values the chart used\nChart (histogram chart):\n  Title: Sized\n  Series \"Series\": A0: 1, B0: 2; values: Data!$B$2:$B$3; categories: Data!$A$2:$A$3; Levels: 1; Binning: bin size 10, closed on the right, underflow 0, overflow 100\n  the values shown are the last values the chart used",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "docx"
+    },
+    "external-chart.docx": {
+      "document": "external-chart.docx",
+      "reading": {
+        "outcome": "text",
+        "text": "Chart (column chart):\n  Series 1: (no values in the chart part); values: Budget.xlsx: Sheet1!$B$2:$B$3; name: Budget.xlsx: Sheet1!$B$1\n  the values live in Budget.xlsx, a workbook this reading does not read\nChart (column chart):\n  Series 1: (values only in the attached table); values: Data.xlsx: Sheet1!$C$2:$C$3",
+        "images": [],
+        "notes": [],
+        "unshown": [
+          "2 chart(s) not shown"
+        ],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "docx"
+    },
+    "external-chart.xlsx": {
+      "document": "external-chart.xlsx",
+      "reading": {
+        "outcome": "text",
+        "text": "Sheet \"Data\":\n  A1: Month\n  B1: Budget\n  A2: Jan\n  B2: 10\n  A3: Feb\n  B3: 20\n  Chart (column chart):\n    Series 1: Jan: 10, Feb: 20; values: Budget Plan.xlsx: Sheet1!$B$2:$B$3; name: Budget Plan.xlsx: Sheet1!$B$1\n    the values shown are the last values the chart used\n    the values live in Budget Plan.xlsx, a workbook this reading does not read",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "xlsx"
     },
     "failed-vector.docx": {
       "document": "failed-vector.docx",
@@ -937942,6 +938216,32 @@
         "page_text": true
       },
       "detection": "docx"
+    },
+    "form-cap.pdf": {
+      "document": "form-cap.pdf",
+      "reading": {
+        "outcome": "text",
+        "text": "Page 1:\nPage one text beside the form visit cap\n\nPictures:\n  page_1_img_0.jpg: page 1, position 1\n  page_1_img_1.jpg: page 1, position 2; not drawn on the page",
+        "images": [
+          {
+            "name": "page_1_img_0.jpg",
+            "sha256": "6853674c8d7c340c765526617f4bf5194f57f4d33817af261c165348a0d3fd8d",
+            "len": 745
+          },
+          {
+            "name": "page_1_img_1.jpg",
+            "sha256": "6853674c8d7c340c765526617f4bf5194f57f4d33817af261c165348a0d3fd8d",
+            "len": 745
+          }
+        ],
+        "notes": [
+          "page 1: the form walk stopped after 256 form visits, so forms past that limit were not walked"
+        ],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pdf"
     },
     "form-no-fields.pdf": {
       "document": "form-no-fields.pdf",
@@ -938001,7 +938301,7 @@
       "document": "formulas-dates.xlsx",
       "reading": {
         "outcome": "text",
-        "text": "Sheet \"Dates\":\n  A1: 01-01-24 (=DATE(2024,1,1)) (computed)\n  B1: 2024-1-1 (=YEAR(A1)&\"-\"&MONTH(A1)&\"-\"&DAY(A1)) (computed)\n  C1: 01-01-04 (=DATE(1904,1,1)) (computed)",
+        "text": "Sheet \"Dates\":\n  A1: 43830 (01-01-24) (=DATE(2024,1,1)) (computed)\n  B1: 2024-1-1 (=YEAR(A1)&\"-\"&MONTH(A1)&\"-\"&DAY(A1)) (computed)\n  C1: 0 (01-01-04) (=DATE(1904,1,1)) (computed)",
         "images": [],
         "notes": [],
         "unshown": [],
@@ -938040,7 +938340,7 @@
       "document": "formulas-families.xlsx",
       "reading": {
         "outcome": "text",
-        "text": "Sheet \"Families\":\n  A1: Family\n  B1: Formula\n  C1: More\n  D1: Array\n  H1: 1 (=SEQUENCE(3)) (computed) (spills H1:H3)\n  A2: Maths\n  B2: 1024 (=POWER(2,10)) (computed)\n  C2: 2 (=COUNT(Data!C1:C3)) (computed)\n  D2: 1 (=_xlfn.TAKE(Data!A1:A4,2)) (computed) (spills D2:D3)\n  A3: Trigonometry\n  B3: 1 (=SIN(PI()/2)) (computed)\n  C3: 0 (=COUNTBLANK(Data!C1:C3)) (computed)\n  A4: Statistics\n  B4: 1.11803398874989 (=_xlfn.STDEV.P(Data!A1:A4)) (computed)\n  C4: 7 (=SUM(IF(Data!A1:A4>2,Data!A1:A4,0))) (computed)\n  A5: Text\n  B5: 1,234.50 (=TEXT(1234.5,\"#,##0.00\")) (computed)\n  C5: 5 (=SUM(IFERROR(Data!C1:C3,1))) (computed)\n  D5: 3 (=_xlfn.DROP(Data!A1:A4,2)) (computed) (spills D5:D6)\n  A6: Dates\n  B6: 02-29-24 (=EDATE(DATE(2024,1,31),1)) (computed)\n  C6: 3 (=CELL(\"row\",Data!A3)) (computed)\n  A7: Logic\n  B7: small (=IF(Data!A1>2,\"big\",\"small\")) (computed)\n  C7: 2 (=INFO(\"numfile\")) (computed)\n  A8: Information\n  B8: TRUE (=ISNUMBER(Data!A1)) (computed)\n  C8: 2 (=ERROR.TYPE(Data!C2)) (computed)\n  D8: $A$1 (=ADDRESS({1;2},1)) (computed) (spills D8:D9)\n  A9: Lookup\n  B9: 20 (=VLOOKUP(2,Data!A1:B4,2,FALSE)) (computed)\n  C9: 4 (=SUM({1,\"2\",3})) (computed)\n  A10: Financial\n  B10: 188.71233644011 (=PMT(0.05/12,60,-10000)) (computed)\n  C10: 6 (=GCD(12,18,24)) (computed)\n  A11: Engineering\n  B11: FF (=DEC2HEX(255)) (computed)\n  C11: 12 (=LCM(4,6)) (computed)\n  D11: 1 (=IF(Data!A1>0,Data!A1:A4,0)) (computed) (spills D11:D14)\n  A12: Database\n  B12: 55 (=DSUM(Data!D1:E4,\"Amount\",Data!G1:G2)) (computed)\n  C12: 0 (=ROUND(5,-2)) (computed)\n  A13: Rounding\n  B13: 1.01 (=ROUND(1.005,2)) (computed)\n  C13: 0 (=ROUND(123,-16)) (computed)\n  A14: Rounding (multiple)\n  B14: 1.01 (=MROUND(1.005,0.01)) (computed)\n  C14: =CELL(\"width\") (not computed: the answer is the caller's environment — a file name, a directory or a column width — which the engine does not read)\n  A15: Array criteria\n  B15: 5 (=SUM(COUNTIF(Data!A1:A4,{\">1\",\">2\"}))) (computed)\n  C15: 6.5 (=SUM(AVERAGEIF(Data!A1:A4,{\">1\",\">2\"}))) (computed)\n  A16: Array rank\n  B16: 7 (=SUM(LARGE(Data!A1:A4,{1,2}))) (computed)\n  C16: 5 (=SUM(QUARTILE(Data!A1:A4,{1,3}))) (computed)\n  A17: Array index\n  B17: 3 (=SUM(INDEX(Data!A1:A4,{1,2}))) (computed)\n  C17: 3 (=SUM(MATCH({1,2},Data!A1:A4,0))) (computed)\n  A18: Array lookup\n  B18: 30 (=SUM(VLOOKUP({1,2},Data!A1:B4,2,FALSE))) (computed)\n  C18: 30 (=SUM(_xlfn.XLOOKUP({1,2},Data!A1:A4,Data!B1:B4))) (computed)\n  A19: Row of a range\n  B19: 10 (=SUM(ROW(Data!A1:A4))) (computed)\n  C19: 6 (=SUM(COLUMN(Data!A1:C1))) (computed)\n  A20: Stacked choice\n  B20: 110 (=SUM(CHOOSE({1;2},Data!A1:A4,Data!B1:B4))) (computed)\n  C20: 3 (=ROW(INDIRECT(\"Data!A3\"))) (computed)\n  A21: Array rows\n  B21: 33 (=SUM(INDEX(Data!A1:B4,{1;2}))) (computed)\n  C21: 110 (=SUM(INDEX(Data!A1:B4,0,{1,2}))) (computed)\n  A22: Array columns of a lookup\n  B22: 22 (=SUM(VLOOKUP(2,Data!A1:B4,{1,2},FALSE))) (computed)\n  C22: 30 (=SUM(HLOOKUP(10,Data!A1:B4,{1,2},FALSE))) (computed)\n  A23: Array return\n  B23: 22 (=SUM(_xlfn.XLOOKUP(2,Data!A1:A4,Data!A1:B4))) (computed)\n  C23: 33 (=SUM(_xlfn.XLOOKUP({1,2},Data!A1:A4,Data!A1:B4))) (computed)\n  A24: Let binding\n  B24: 10 (=LET(r,Data!A1:A4,SUM(r))) (computed)\n  C24: 2.5 (=LET(r,Data!A1:A4,AVERAGE(r))) (computed)\n  A25: Let array\n  B25: 10 (=SUM(LET(x,Data!A1:A4,x))) (computed)\n  C25: 20 (=LET(x,Data!A1:A4,SUM(x*2))) (computed)\n  D25: 1 (=LET(x,Data!A1:A3,x)) (computed) (spills D25:D27)\n  A26: Approximate lookup\n  B26: 30 (=_xlfn.XLOOKUP(2.5,Data!A1:A4,Data!B1:B4,,1)) (computed)\n  C26: 20 (=_xlfn.XLOOKUP(2.5,Data!A1:A4,Data!B1:B4,,-1)) (computed)\n  A27: Approximate match\n  B27: 3 (=_xlfn.XMATCH(2.5,Data!A1:A4,1)) (computed)\n  C27: 2 (=_xlfn.XMATCH(2.5,Data!A1:A4,-1)) (computed)\n  A28: Spill anchor\n  B28: 1 (=SUM(H1)) (computed)\n  C28: 2 (=H1+1) (computed)\n  A29: Ranges that do not line up\n  B29: #VALUE! (=SUMIFS(Data!B1:B4,Data!A1:A3,\">1\")) (computed)\n  C29: #VALUE! (=SORT(Data!A1:A4,-1)) (computed)\n  A30: Negative multiple\n  B30: -3 (=CEILING(-2.5,-1)) (computed)\n  C30: -3 (=CEILING(-2.1,-1)) (computed)\n  D30: -2 (=FLOOR(-2.5,-1)) (computed)\n\nSheet \"Data\":\n  A1: 1\n  B1: 10\n  C1: 1\n  D1: Item\n  E1: Amount\n  G1: Amount\n  A2: 2\n  B2: 20\n  C2: #DIV/0!\n  D2: alpha\n  E2: 10\n  G2: >20\n  A3: 3\n  B3: 30\n  C3: 3\n  D3: beta\n  E3: 25\n  A4: 4\n  B4: 40\n  D4: gamma\n  E4: 30",
+        "text": "Sheet \"Families\":\n  A1: Family\n  B1: Formula\n  C1: More\n  D1: Array\n  H1: 1 (=SEQUENCE(3)) (computed) (spills H1:H3)\n  A2: Maths\n  B2: 1024 (=POWER(2,10)) (computed)\n  C2: 2 (=COUNT(Data!C1:C3)) (computed)\n  D2: 1 (=_xlfn.TAKE(Data!A1:A4,2)) (computed) (spills D2:D3)\n  A3: Trigonometry\n  B3: 1 (=SIN(PI()/2)) (computed)\n  C3: 0 (=COUNTBLANK(Data!C1:C3)) (computed)\n  A4: Statistics\n  B4: 1.11803398874989 (=_xlfn.STDEV.P(Data!A1:A4)) (computed)\n  C4: 7 (=SUM(IF(Data!A1:A4>2,Data!A1:A4,0))) (computed)\n  A5: Text\n  B5: 1,234.50 (=TEXT(1234.5,\"#,##0.00\")) (computed)\n  C5: 5 (=SUM(IFERROR(Data!C1:C3,1))) (computed)\n  D5: 3 (=_xlfn.DROP(Data!A1:A4,2)) (computed) (spills D5:D6)\n  A6: Dates\n  B6: 45351 (02-29-24) (=EDATE(DATE(2024,1,31),1)) (computed)\n  C6: 3 (=CELL(\"row\",Data!A3)) (computed)\n  A7: Logic\n  B7: small (=IF(Data!A1>2,\"big\",\"small\")) (computed)\n  C7: 2 (=INFO(\"numfile\")) (computed)\n  A8: Information\n  B8: TRUE (=ISNUMBER(Data!A1)) (computed)\n  C8: 2 (=ERROR.TYPE(Data!C2)) (computed)\n  D8: $A$1 (=ADDRESS({1;2},1)) (computed) (spills D8:D9)\n  A9: Lookup\n  B9: 20 (=VLOOKUP(2,Data!A1:B4,2,FALSE)) (computed)\n  C9: 4 (=SUM({1,\"2\",3})) (computed)\n  A10: Financial\n  B10: 188.71233644011 (=PMT(0.05/12,60,-10000)) (computed)\n  C10: 6 (=GCD(12,18,24)) (computed)\n  A11: Engineering\n  B11: FF (=DEC2HEX(255)) (computed)\n  C11: 12 (=LCM(4,6)) (computed)\n  D11: 1 (=IF(Data!A1>0,Data!A1:A4,0)) (computed) (spills D11:D14)\n  A12: Database\n  B12: 55 (=DSUM(Data!D1:E4,\"Amount\",Data!G1:G2)) (computed)\n  C12: 0 (=ROUND(5,-2)) (computed)\n  A13: Rounding\n  B13: 1.01 (=ROUND(1.005,2)) (computed)\n  C13: 0 (=ROUND(123,-16)) (computed)\n  A14: Rounding (multiple)\n  B14: 1.01 (=MROUND(1.005,0.01)) (computed)\n  C14: =CELL(\"width\") (not computed: the answer is the caller's environment — a file name, a directory or a column width — which the engine does not read)\n  A15: Array criteria\n  B15: 5 (=SUM(COUNTIF(Data!A1:A4,{\">1\",\">2\"}))) (computed)\n  C15: 6.5 (=SUM(AVERAGEIF(Data!A1:A4,{\">1\",\">2\"}))) (computed)\n  A16: Array rank\n  B16: 7 (=SUM(LARGE(Data!A1:A4,{1,2}))) (computed)\n  C16: 5 (=SUM(QUARTILE(Data!A1:A4,{1,3}))) (computed)\n  A17: Array index\n  B17: 3 (=SUM(INDEX(Data!A1:A4,{1,2}))) (computed)\n  C17: 3 (=SUM(MATCH({1,2},Data!A1:A4,0))) (computed)\n  A18: Array lookup\n  B18: 30 (=SUM(VLOOKUP({1,2},Data!A1:B4,2,FALSE))) (computed)\n  C18: 30 (=SUM(_xlfn.XLOOKUP({1,2},Data!A1:A4,Data!B1:B4))) (computed)\n  A19: Row of a range\n  B19: 10 (=SUM(ROW(Data!A1:A4))) (computed)\n  C19: 6 (=SUM(COLUMN(Data!A1:C1))) (computed)\n  A20: Stacked choice\n  B20: 110 (=SUM(CHOOSE({1;2},Data!A1:A4,Data!B1:B4))) (computed)\n  C20: 3 (=ROW(INDIRECT(\"Data!A3\"))) (computed)\n  A21: Array rows\n  B21: 33 (=SUM(INDEX(Data!A1:B4,{1;2}))) (computed)\n  C21: 110 (=SUM(INDEX(Data!A1:B4,0,{1,2}))) (computed)\n  A22: Array columns of a lookup\n  B22: 22 (=SUM(VLOOKUP(2,Data!A1:B4,{1,2},FALSE))) (computed)\n  C22: 30 (=SUM(HLOOKUP(10,Data!A1:B4,{1,2},FALSE))) (computed)\n  A23: Array return\n  B23: 22 (=SUM(_xlfn.XLOOKUP(2,Data!A1:A4,Data!A1:B4))) (computed)\n  C23: 33 (=SUM(_xlfn.XLOOKUP({1,2},Data!A1:A4,Data!A1:B4))) (computed)\n  A24: Let binding\n  B24: 10 (=LET(r,Data!A1:A4,SUM(r))) (computed)\n  C24: 2.5 (=LET(r,Data!A1:A4,AVERAGE(r))) (computed)\n  A25: Let array\n  B25: 10 (=SUM(LET(x,Data!A1:A4,x))) (computed)\n  C25: 20 (=LET(x,Data!A1:A4,SUM(x*2))) (computed)\n  D25: 1 (=LET(x,Data!A1:A3,x)) (computed) (spills D25:D27)\n  A26: Approximate lookup\n  B26: 30 (=_xlfn.XLOOKUP(2.5,Data!A1:A4,Data!B1:B4,,1)) (computed)\n  C26: 20 (=_xlfn.XLOOKUP(2.5,Data!A1:A4,Data!B1:B4,,-1)) (computed)\n  A27: Approximate match\n  B27: 3 (=_xlfn.XMATCH(2.5,Data!A1:A4,1)) (computed)\n  C27: 2 (=_xlfn.XMATCH(2.5,Data!A1:A4,-1)) (computed)\n  A28: Spill anchor\n  B28: 1 (=SUM(H1)) (computed)\n  C28: 2 (=H1+1) (computed)\n  A29: Ranges that do not line up\n  B29: #VALUE! (=SUMIFS(Data!B1:B4,Data!A1:A3,\">1\")) (computed)\n  C29: #VALUE! (=SORT(Data!A1:A4,-1)) (computed)\n  A30: Negative multiple\n  B30: -3 (=CEILING(-2.5,-1)) (computed)\n  C30: -3 (=CEILING(-2.1,-1)) (computed)\n  D30: -2 (=FLOOR(-2.5,-1)) (computed)\n\nSheet \"Data\":\n  A1: 1\n  B1: 10\n  C1: 1\n  D1: Item\n  E1: Amount\n  G1: Amount\n  A2: 2\n  B2: 20\n  C2: #DIV/0!\n  D2: alpha\n  E2: 10\n  G2: >20\n  A3: 3\n  B3: 30\n  C3: 3\n  D3: beta\n  E3: 25\n  A4: 4\n  B4: 40\n  D4: gamma\n  E4: 30",
         "images": [],
         "notes": [],
         "unshown": [],
@@ -938107,7 +938407,7 @@
       "document": "formulas.xlsx",
       "reading": {
         "outcome": "text",
-        "text": "Sheet \"Calc\":\n  A1: 1\n  B1: 0.3 (=0.1+0.2) (computed)\n  C1: 2 (=A1+1) (computed)\n  D1: 3 (=A1+A2) (the file states 99)\n  E1: 2 (=A1*2) (computed)\n  G1: 1 (=SEQUENCE(3)) (computed) (spills G1:G3)\n  H1: 6 (=SUM(A1:A3)) (computed)\n  I1: 12 (=H1*2) (computed)\n  J1: 42 (=Lookup!A1+1) (computed)\n  K1: 9.9993896484375 (=(K1+10)/2) (computed)\n  L1: 2 (=Rate*2) (computed)\n  A2: 2\n  B2: #DIV/0! (=1/0) (computed)\n  C2: =CONVERT(1,2,3) (not computed: CONVERT is not implemented)\n  D2: =\"\" (computed: nothing)\n  E2: 4 (=A2*2) (computed)\n  A3: 3 (=SUM(A1:A2)) (computed)\n  B3: ab (=\"a\"&\"b\") (computed)\n  C3: #NAME? (=NOSUCHFUNC(1)) (computed)\n  E3: 6 (=A3*2) (computed)\n  B4: yes (=IF(A1=1,\"yes\",\"no\")) (computed)\n  C4: 02-29-24 (=DATE(2024,2,29)) (computed)\n  B5: 42 (=VLOOKUP(41,Lookup!A1:B1,2,FALSE)) (computed)\n  C5: 2024-02-29 (=TEXT(C4,\"yyyy-mm-dd\")) (computed)\n  A6: 100000000000000\n  B6: 100000000000000 (=A6*1) (computed)\n  A7: #N/A (=ROUND(VLOOKUP(99,Lookup!A1:B1,2,FALSE),2)) (computed)\n  A8: 2 (=_xlfn._xlws.FILTER(Calc!A1:A3,Calc!A1:A3>1)) (computed) (spills A8:A9)\n  B8: 1 (=_xlfn.SINGLE(Calc!A1)) (computed)\n  C8: 6 (=SUM(_xlfn.ANCHORARRAY(G1))) (computed)\n  D8: 1-2-3 (=_xlfn.TEXTJOIN(\"-\",TRUE,Calc!A1:A3)) (computed)\n\nSheet \"Lookup\":\n  A1: 41\n  B1: 42\n\nSheet \"Volatile\" (hidden):\n  A1: =TODAY() (not computed: a volatile function with no instant stated)\n\nDefined names:\n  Rate: Calc!$A$1\n  LocalRate (sheet \"Lookup\"): Lookup!$A$1",
+        "text": "Sheet \"Calc\":\n  A1: 1\n  B1: 0.3 (=0.1+0.2) (computed)\n  C1: 2 (=A1+1) (computed)\n  D1: 3 (=A1+A2) (the file states 99)\n  E1: 2 (=A1*2) (computed)\n  G1: 1 (=SEQUENCE(3)) (computed) (spills G1:G3)\n  H1: 6 (=SUM(A1:A3)) (computed)\n  I1: 12 (=H1*2) (computed)\n  J1: 42 (=Lookup!A1+1) (computed)\n  K1: 9.9993896484375 (=(K1+10)/2) (computed)\n  L1: 2 (=Rate*2) (computed)\n  A2: 2\n  B2: #DIV/0! (=1/0) (computed)\n  C2: =CONVERT(1,2,3) (not computed: CONVERT is not implemented)\n  D2: =\"\" (computed: nothing)\n  E2: 4 (=A2*2) (computed)\n  A3: 3 (=SUM(A1:A2)) (computed)\n  B3: ab (=\"a\"&\"b\") (computed)\n  C3: #NAME? (=NOSUCHFUNC(1)) (computed)\n  E3: 6 (=A3*2) (computed)\n  B4: yes (=IF(A1=1,\"yes\",\"no\")) (computed)\n  C4: 45351 (02-29-24) (=DATE(2024,2,29)) (computed)\n  B5: 42 (=VLOOKUP(41,Lookup!A1:B1,2,FALSE)) (computed)\n  C5: 2024-02-29 (=TEXT(C4,\"yyyy-mm-dd\")) (computed)\n  A6: 100000000000000\n  B6: 100000000000000 (=A6*1) (computed)\n  A7: #N/A (=ROUND(VLOOKUP(99,Lookup!A1:B1,2,FALSE),2)) (computed)\n  A8: 2 (=_xlfn._xlws.FILTER(Calc!A1:A3,Calc!A1:A3>1)) (computed) (spills A8:A9)\n  B8: 1 (=_xlfn.SINGLE(Calc!A1)) (computed)\n  C8: 6 (=SUM(_xlfn.ANCHORARRAY(G1))) (computed)\n  D8: 1-2-3 (=_xlfn.TEXTJOIN(\"-\",TRUE,Calc!A1:A3)) (computed)\n\nSheet \"Lookup\":\n  A1: 41\n  B1: 42\n\nSheet \"Volatile\" (hidden):\n  A1: =TODAY() (not computed: a volatile function with no instant stated)\n\nDefined names:\n  Rate: Calc!$A$1\n  LocalRate (sheet \"Lookup\"): Lookup!$A$1",
         "images": [],
         "notes": [],
         "unshown": [],
@@ -938142,11 +938442,40 @@
       },
       "detection": "docx"
     },
+    "image-edges.pdf": {
+      "document": "image-edges.pdf",
+      "reading": {
+        "outcome": "text",
+        "text": "Page 1:\nPage one text beside a clipped picture\n\nPictures:\n  page_1_img_0.jpg: page 1, position 1; clipped to the visible area\n  page_1_img_1.jpg: page 1, position 2; not drawn on the page\n  page_1_img_2.jpg: page 1, position 3; not drawn on the page",
+        "images": [
+          {
+            "name": "page_1_img_0.jpg",
+            "sha256": "02affe1353c7bd7228ca2e10c1c62cf600f9d9ba66bac2ad8260e821424203d1",
+            "len": 744
+          },
+          {
+            "name": "page_1_img_1.jpg",
+            "sha256": "6853674c8d7c340c765526617f4bf5194f57f4d33817af261c165348a0d3fd8d",
+            "len": 745
+          },
+          {
+            "name": "page_1_img_2.jpg",
+            "sha256": "6853674c8d7c340c765526617f4bf5194f57f4d33817af261c165348a0d3fd8d",
+            "len": 745
+          }
+        ],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pdf"
+    },
     "inherited-image.pdf": {
       "document": "inherited-image.pdf",
       "reading": {
         "outcome": "text",
-        "text": "Page 1:\nPage one text beside an inherited picture",
+        "text": "Page 1:\nPage one text beside an inherited picture\n\nPictures:\n  page_1_img_0.jpg: page 1, position 1; not drawn on the page",
         "images": [
           {
             "name": "page_1_img_0.jpg",
@@ -938165,7 +938494,7 @@
       "document": "large-image.pdf",
       "reading": {
         "outcome": "text",
-        "text": "Page 1:\nA page beside a large picture",
+        "text": "Page 1:\nA page beside a large picture\n\nPictures:\n  page_1_img_0.jpg: page 1, position 1",
         "images": [
           {
             "name": "page_1_img_0.jpg",
@@ -938452,7 +938781,8 @@
           }
         ],
         "notes": [
-          "the text of page 1 could not be read (1 of 1 pages)"
+          "the text of page 1 could not be read (1 of 1 pages)",
+          "page 1 was delivered as a picture"
         ],
         "unshown": [],
         "all_page_text_lost": true,
@@ -938467,7 +938797,7 @@
       "document": "many-images.pdf",
       "reading": {
         "outcome": "text",
-        "text": "Page 1:\nPage 1 with four pictures on it\n\nPage 2:\nPage 2 with four pictures on it",
+        "text": "Page 1:\nPage 1 with four pictures on it\n\nPage 2:\nPage 2 with four pictures on it\n\nPictures:\n  page_1_img_0.jpg: page 1, position 1\n  page_1_img_1.jpg: page 1, position 2\n  page_1_img_2.jpg: page 1, position 3\n  page_1_img_3.jpg: page 1, position 4\n  page_2_img_0.jpg: page 2, position 1\n  page_2_img_1.jpg: page 2, position 2\n  page_2_img_2.jpg: page 2, position 3\n  page_2_img_3.jpg: page 2, position 4",
         "images": [
           {
             "name": "page_1_img_0.jpg",
@@ -938525,7 +938855,7 @@
       "document": "many-pictures.docx",
       "reading": {
         "outcome": "text",
-        "text": "Eight pictures follow",
+        "text": "Eight pictures follow\nPictures:\n  image1.png: body, position 1; extent 3 x 1.5 pt\n  image2.png: body, position 2; extent 3 x 1.5 pt\n  image3.png: body, position 3; extent 3 x 1.5 pt\n  image4.png: body, position 4; extent 3 x 1.5 pt\n  image5.png: body, position 5; extent 3 x 1.5 pt\n  image6.png: body, position 6; extent 3 x 1.5 pt\n  image7.png: body, position 7; extent 3 x 1.5 pt\n  image8.png: body, position 8; extent 3 x 1.5 pt",
         "images": [
           {
             "name": "image1.png",
@@ -938579,7 +938909,7 @@
       "document": "many-pictures.pptx",
       "reading": {
         "outcome": "text",
-        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (title) Eight pictures",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (title) Eight pictures\n\nPictures:\n  image1.png: no place\n  image2.png: no place\n  image3.png: no place\n  image4.png: no place\n  image5.png: no place\n  image6.png: no place\n  image7.png: no place\n  image8.png: no place",
         "images": [
           {
             "name": "image1.png",
@@ -938724,6 +939054,38 @@
       },
       "detection": "xlsx"
     },
+    "object-preview.pptx": {
+      "document": "object-preview.pptx",
+      "reading": {
+        "outcome": "text",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  Embedded object (Excel.Sheet.12)\n\nPictures:\n  preview.png: slide 1, position 1; extent 200 x 150 pt",
+        "images": [
+          {
+            "name": "preview.png",
+            "sha256": "0340719d29d21e0f0b8c7510e576b316b32b92b6d4aa58cd073b02ba6d5f5a41",
+            "len": 94
+          }
+        ],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pptx"
+    },
+    "objects-named.pptx": {
+      "document": "objects-named.pptx",
+      "reading": {
+        "outcome": "text",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  Embedded object (Excel.Sheet.12)\n  Embedded object (embedded part)",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pptx"
+    },
     "over-fifty-megabytes.pdf": {
       "document": "over-fifty-megabytes.pdf",
       "reading": {
@@ -938768,7 +939130,8 @@
           }
         ],
         "notes": [
-          "the page tree and the text reader name different pages, so page text and page pictures may be numbered differently"
+          "the page tree and the text reader name different pages, so page text and page pictures may be numbered differently",
+          "pages 1, 2 were delivered as pictures"
         ],
         "unshown": [],
         "all_page_text_lost": false,
@@ -938792,7 +939155,8 @@
           }
         ],
         "notes": [
-          "the text of page 1 could not be read in full (1 of 1 pages)"
+          "the text of page 1 could not be read in full (1 of 1 pages)",
+          "page 1 was delivered as a picture"
         ],
         "unshown": [],
         "all_page_text_lost": false,
@@ -938803,11 +939167,37 @@
       },
       "detection": "pdf"
     },
+    "percentage-cell.xlsx": {
+      "document": "percentage-cell.xlsx",
+      "reading": {
+        "outcome": "text",
+        "text": "Sheet \"Data\":\n  A1: 0.25 (25.00%)",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "xlsx"
+    },
+    "percentage-chart.docx": {
+      "document": "percentage-chart.docx",
+      "reading": {
+        "outcome": "text",
+        "text": "Before\nChart (column chart):\n  Title: Shares\n  Series \"Share\": Q1: 0.25 (25.0%), Q2: 0.5 (50.00%); values: Sheet1!$B$2:$B$3; categories: Sheet1!$A$2:$A$3; name: Sheet1!$B$1\n  the values shown are the last values the chart used\nChart (scatter chart):\n  Series 1: 1: 10, 2: 20; values: Sheet1!$D$2:$D$3; x values: Sheet1!$C$2:$C$3; name: Sheet1!$B$1\n  the values shown are the last values the chart used\nChart (bubble chart):\n  Series 1: North: 10 (size 5); values: Sheet1!$B$2:$B$3; sizes: Sheet1!$E$2:$E$3\n  the values shown are the last values the chart used\nAfter",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "docx"
+    },
     "picture.docx": {
       "document": "picture.docx",
       "reading": {
         "outcome": "text",
-        "text": "[heading 1] Alpha paragraph one\nBeta paragraph two\nGamma paragraph three\nDelta paragraph four[footnote 1]\nHeader (default):\n  Header text\nFooter (default):\n  Footer text\nFootnote 1:\n  Footnote one text",
+        "text": "[heading 1] Alpha paragraph one\nBeta paragraph two\nGamma paragraph three\nDelta paragraph four[footnote 1]\nHeader (default):\n  Header text\nFooter (default):\n  Footer text\nFootnote 1:\n  Footnote one text\nPictures:\n  image1.png: body, position 1; extent 3 x 1.5 pt",
         "images": [
           {
             "name": "image1.png",
@@ -938826,7 +939216,7 @@
       "document": "picture.pdf",
       "reading": {
         "outcome": "text",
-        "text": "Page 1:\nPage one text beside a picture",
+        "text": "Page 1:\nPage one text beside a picture\n\nPictures:\n  page_1_img_0.jpg: page 1, position 1",
         "images": [
           {
             "name": "page_1_img_0.jpg",
@@ -938840,6 +939230,83 @@
         "page_text": true
       },
       "detection": "pdf"
+    },
+    "placed-object.docx": {
+      "document": "placed-object.docx",
+      "reading": {
+        "outcome": "text",
+        "text": "Objects\nEmbedded object (Excel.Sheet.12)\nEmbedded object (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet)\nEmbedded object (embedded part)\nEmbedded object (ActiveX control)\nPictures:\n  image1.png: body, position 1; extent 72 x 36 pt; crop 25% left, 0% top, 0% right, 0% bottom",
+        "images": [
+          {
+            "name": "image1.png",
+            "sha256": "8df68a49dc0fb52f09dab9ef77acb2fe388ef39fd7bc9b8c0c8564d1c569918a",
+            "len": 94
+          }
+        ],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "docx"
+    },
+    "placed-picture.pptx": {
+      "document": "placed-picture.pptx",
+      "reading": {
+        "outcome": "text",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (no text)\n\nSlide 2:\n  (layout 1) Title Only\n  (no text)\n\nPictures:\n  image1.png: slide 1, position 1; extent 72 x 36 pt; crop 25% left, 0% top, 0% right, 0% bottom; rotation 90 degrees; flip horizontal\n  image1.png: slide 1, position 2; extent 72 x 36 pt; crop 25% left, 0% top, 0% right, 0% bottom; rotation 90 degrees; flip horizontal\n  image1.png: slide 1 notes, position 1; extent 72 x 36 pt; crop 25% left, 0% top, 0% right, 0% bottom; rotation 90 degrees; flip horizontal\n  image1_2.png: slide 2, position 1; extent 72 x 36 pt; crop 50% left, 0% top, 0% right, 0% bottom; rotation 90 degrees; flip horizontal\n  image2.png: no place",
+        "images": [
+          {
+            "name": "image1.png",
+            "sha256": "bf5826a2cca6522aab6fc8bc392f27dbc3dfe8bddc6b1e168a06043de44b6a6d",
+            "len": 95
+          },
+          {
+            "name": "image1_2.png",
+            "sha256": "a8c8188b96873327b98b671529252ca8d298566167c33001955a7314f87c3139",
+            "len": 86
+          },
+          {
+            "name": "image2.png",
+            "sha256": "fe307f96dacb64a81ad39291dadff2066d8fa34ed431d7a3367d3d777dd9bf35",
+            "len": 72
+          }
+        ],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pptx"
+    },
+    "placed-picture.xlsx": {
+      "document": "placed-picture.xlsx",
+      "reading": {
+        "outcome": "text",
+        "text": "Sheet \"Data\":\n  A1: Sheet text\n  Embedded object (Word.Document.12) at A1\n  Embedded object (Excel.Sheet.12)\n\nPictures:\n  image1.png: sheet \"Data\", cells A1:C4; extent A1:C4; crop 25% left, 0% top, 0% right, 0% bottom; rotation 90 degrees; flip horizontal\n  image1_2.png: sheet \"Data\", cell D1; extent 72 x 36 pt; rotation 90 degrees; flip horizontal\n  image1_2.png: sheet \"Data\", absolute position; extent 36 x 18 pt; rotation 90 degrees; flip horizontal\n  image2.png: no place",
+        "images": [
+          {
+            "name": "image1.png",
+            "sha256": "bf5826a2cca6522aab6fc8bc392f27dbc3dfe8bddc6b1e168a06043de44b6a6d",
+            "len": 95
+          },
+          {
+            "name": "image1_2.png",
+            "sha256": "6f5823d525139586644aed9a6a494bf6b8bd98cb218774b00c222f2a338025f8",
+            "len": 104
+          },
+          {
+            "name": "image2.png",
+            "sha256": "fe307f96dacb64a81ad39291dadff2066d8fa34ed431d7a3367d3d777dd9bf35",
+            "len": 72
+          }
+        ],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "xlsx"
     },
     "plain.txt": {
       "document": "plain.txt",
@@ -938888,7 +939355,7 @@
       "document": "raster-formats.docx",
       "reading": {
         "outcome": "text",
-        "text": "Raster formats",
+        "text": "Raster formats\nPictures:\n  image1.png: body, position 1; extent 3 x 1.5 pt\n  anim.png: no place\n  pic.png: no place\n  scan.png: no place\n  icon.png: no place",
         "images": [
           {
             "name": "image1.png",
@@ -938974,7 +939441,7 @@
       "document": "rich.pptx",
       "reading": {
         "outcome": "text",
-        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (title) First slide\n  Alpha body\n  Table 1: 2 rows, 2 columns\n    R1: C1 (spans C1-C2): A1 | C2 (part of R1C1):\n    R2: C1: A2 | C2: B2\n  Chart (column chart):\n    Title: Quarterly sales\n    Text: Month\n    Label: Q1 total\n    Series \"Revenue\": Jan: 10, Feb: 20\n    Series \"Cost\": Jan: 0, Feb: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 3 more value(s)\n\nSlide 1 notes:\n  A speaker note\n\nSlide 2:\n  (layout 1) Title Only\n  (title) Second slide\n  Beta body\n\nSlide 2 comments:\n  Anna Petrova: needs a citation\n  agreed\n\nSlide 3: (hidden slide)\n  (layout 1) Title Only\n  (title) Third slide\n  Gamma body\n\nSlide 3 comments:\n  Ivan Petrov: Needs a citation",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (title) First slide\n  Alpha body\n  Table 1: 2 rows, 2 columns\n    R1: C1 (spans C1-C2): A1 | C2 (part of R1C1):\n    R2: C1: A2 | C2: B2\n  Chart (column chart):\n    Title: Quarterly sales\n    Text: Month\n    Label: Q1 total\n    Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n    Series \"Cost\": Jan: 0, Feb: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 3 more value(s); name: Sheet1!$B$1\n    the values shown are the last values the chart used\n\nSlide 1 notes:\n  A speaker note\n\nSlide 2:\n  (layout 1) Title Only\n  (title) Second slide\n  Beta body\n\nSlide 2 comments:\n  Anna Petrova: needs a citation\n  agreed\n\nSlide 3: (hidden slide)\n  (layout 1) Title Only\n  (title) Third slide\n  Gamma body\n\nSlide 3 comments:\n  Ivan Petrov: Needs a citation",
         "images": [],
         "notes": [],
         "unshown": [],
@@ -938987,7 +939454,7 @@
       "document": "rich.xlsx",
       "reading": {
         "outcome": "text",
-        "text": "Sheet \"Data\":\n  (hidden rows: 3)\n  (hidden columns: C:D)\n  A1: Title (merged A1:B1) (link: https://example.com/report)\n  B1: extra (in merged range A1:B1)\n  E1: Отчёт (link: Report -> Data!C3)\n  A2: 01-15-24\n  B2: 0 (=SUM(B5:B6)) (the file states 3)\n  C2: TRUE\n  D2: FALSE\n  F2: 1.5 (stored number, format not shown)\n  A3: 3\n  A4: 2 (=1+1) (computed)\n  A5: 1\n  A6: 2\n  G5: (link: Data!A1)\n  G6: Jump (link: Data!A2)\n  Chart (column chart):\n    Title: Sales\n    Series \"Revenue\": Jan: 10, Feb: 20\n\nSheet \"Chart1\":\n  (chart sheet)\n  Chart (column chart):\n    Series \"Cost\": Jan: 7\n\nSheet \"Empty\": (no values)\n\nSheet \"Hidden\" (hidden): (no values)\n\nSheet \"Secret\" (very hidden): (no values)\n\nDefined names:\n  Rate: Data!$B$1\n  Local (sheet \"Data\"): Data!$B$2",
+        "text": "Sheet \"Data\":\n  (hidden rows: 3)\n  (hidden columns: C:D)\n  A1: Title (merged A1:B1) (link: https://example.com/report)\n  B1: extra (in merged range A1:B1)\n  E1: Отчёт (link: Report -> Data!C3)\n  A2: 45306 (01-15-24)\n  B2: 0 (=SUM(B5:B6)) (the file states 3)\n  C2: TRUE\n  D2: FALSE\n  F2: 1.5 (stored number, format not shown)\n  A3: 3\n  A4: 2 (=1+1) (computed)\n  A5: 1\n  A6: 2\n  G5: (link: Data!A1)\n  G6: Jump (link: Data!A2)\n  Chart (column chart):\n    Title: Sales\n    Series \"Revenue\": Jan: 10, Feb: 20\n    the values shown are the last values the chart used\n\nSheet \"Chart1\":\n  (chart sheet)\n  Chart (column chart):\n    Series \"Cost\": Jan: 7\n    the values shown are the last values the chart used\n\nSheet \"Empty\": (no values)\n\nSheet \"Hidden\" (hidden): (no values)\n\nSheet \"Secret\" (very hidden): (no values)\n\nDefined names:\n  Rate: Data!$B$1\n  Local (sheet \"Data\"): Data!$B$2",
         "images": [],
         "notes": [
           "sheet \"Data\": 1 link(s) left out: the target or the cell range it names is not one this reader can resolve"
@@ -939250,7 +939717,8 @@
         "notes": [
           "the document names FixtureShared; its pages are drawn in Liberation Sans instead",
           "the page draws a missing-glyph box for 1 character no face draws",
-          "1 character no face holds where the document states them"
+          "1 character no face holds where the document states them",
+          "page 1 was delivered as a picture"
         ],
         "unshown": [],
         "all_page_text_lost": false,
@@ -939322,7 +939790,8 @@
           }
         ],
         "notes": [
-          "the text of pages 1, 2 could not be read (2 of 2 pages)"
+          "the text of pages 1, 2 could not be read (2 of 2 pages)",
+          "pages 1, 2 were delivered as pictures"
         ],
         "unshown": [],
         "all_page_text_lost": true,

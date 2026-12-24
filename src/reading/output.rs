@@ -142,3 +142,22 @@ pub(crate) fn chart_excess(count: usize, noun: &str) -> String {
         &[("count", &count.to_string()), ("noun", noun)],
     )
 }
+
+/// One stored number as the reading states it, the one rule the workbook cell and the chart share:
+/// the number itself, with the display beside it only when the display says something the number
+/// does not. `None` when the format cannot be reproduced, for the caller's stored-text fallback.
+pub(crate) fn stated_number(
+    value: f64,
+    id: u32,
+    code: Option<&str>,
+    date1904: bool,
+) -> Option<String> {
+    let stated = crate::numfmt::stated(value, id, code, date1904)?;
+    Some(match stated.display {
+        Some(display) => note(
+            "number_with_display",
+            &[("number", &stated.number), ("display", &display)],
+        ),
+        None => stated.number,
+    })
+}

@@ -432,10 +432,6 @@
         "example": "(the chart part could not be read)"
       },
       {
-        "pattern": "\\(an extended chart kind[^)]*\\)",
-        "example": "(an extended chart kind, not read)"
-      },
-      {
         "pattern": "\\(size [^)]*\\)",
         "example": "(size 12)"
       },
@@ -475,7 +471,10 @@
     "raster_decode_max_dimension_px": 16384,
     "picture_sniff_bytes": 1024,
     "picture_svg_prologue_max_bytes": 65536,
-    "picture_tiff_pages_max": 4096
+    "picture_tiff_pages_max": 4096,
+    "crop_decode_max": 32,
+    "form_depth_max": 32,
+    "form_visits_max": 256
   },
   "limits": {
     "zip_entry_max_bytes": 67108864,
@@ -1020,6 +1019,342 @@
     }
   ],
   "marks": {
+    "number_with_display": {
+      "text": "{number} ({display})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pictures_header": {
+      "text": "Pictures:",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_line": {
+      "text": "{name}: {place}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_place_slide": {
+      "text": "slide {slide}, position {position}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_place_notes_slide": {
+      "text": "slide {slide} notes, position {position}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_place_sheet_cell": {
+      "text": "sheet \"{sheet}\", cell {cell}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_place_sheet_range": {
+      "text": "sheet \"{sheet}\", cells {range}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_place_sheet_absolute": {
+      "text": "sheet \"{sheet}\", absolute position",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_place_story": {
+      "text": "{story}, position {position}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_place_page": {
+      "text": "page {n}, position {position}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_place_none": {
+      "text": "no place",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_extent_points": {
+      "text": "; extent {width} x {height} pt",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_extent_cells": {
+      "text": "; extent {range}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_crop": {
+      "text": "; crop {left}% left, {top}% top, {right}% right, {bottom}% bottom",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_rotation": {
+      "text": "; rotation {degrees} degrees",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_flip_horizontal": {
+      "text": "; flip horizontal",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_flip_vertical": {
+      "text": "; flip vertical",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_flip_both": {
+      "text": "; flip horizontal and vertical",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_clipped": {
+      "text": "; clipped to the visible area",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "picture_not_drawn": {
+      "text": "; not drawn on the page",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_picture_crop_failed": {
+      "text": "picture {name}: its crop could not be applied, so it is delivered as the part holds it",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_crop_decode_capped": {
+      "text": "picture {name}: its crop or orientation was not applied because the reading's picture transform decode limit ({max}) was reached, so it is delivered as the part holds it",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_page_picture": {
+      "text": "page {n} was delivered as a picture",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_pages_picture": {
+      "text": "{pages} were delivered as pictures",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "object_line": {
+      "text": "Embedded object ({kind})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "object_line_anchored": {
+      "text": "Embedded object ({kind}) at {cell}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "object_kind_control": {
+      "text": "ActiveX control",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "object_kind_fragment": {
+      "text": "included fragment",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "object_kind_embedded": {
+      "text": "embedded part",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_reference_values": {
+      "text": "; values: {reference}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_reference_categories": {
+      "text": "; categories: {reference}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_reference_x_values": {
+      "text": "; x values: {reference}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_reference_sizes": {
+      "text": "; sizes: {reference}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_reference_name": {
+      "text": "; name: {reference}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_kind_separator": {
+      "text": " + ",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_label_separator": {
+      "text": " / ",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_external_workbook": {
+      "text": "the values live in {workbook}, a workbook this reading does not read",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_cached_values": {
+      "text": "the values shown are the last values the chart used",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_levels_line": {
+      "text": "; Levels: {levels}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_subtotals_line": {
+      "text": "; Subtotals: {indices}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_binning_line": {
+      "text": "; Binning: {settings}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_bin_size": {
+      "text": "bin size {value}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_bin_count": {
+      "text": "bin count {value}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_bin_interval_left": {
+      "text": "closed on the left",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_bin_interval_right": {
+      "text": "closed on the right",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_bin_automatic": {
+      "text": "automatic",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_bin_underflow": {
+      "text": "underflow {value}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_bin_overflow": {
+      "text": "overflow {value}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_quartile_line": {
+      "text": "; Quartile method: {method}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_kind_histogram": {
+      "text": "histogram chart",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_kind_pareto_line": {
+      "text": "Pareto line chart",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_kind_waterfall": {
+      "text": "waterfall chart",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_kind_box_whisker": {
+      "text": "box-and-whisker chart",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_kind_funnel": {
+      "text": "funnel chart",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_kind_treemap": {
+      "text": "treemap chart",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_kind_sunburst": {
+      "text": "sunburst chart",
+      "printed_by": [
+        "reading"
+      ]
+    },
     "block_annotations": {
       "text": "Annotations:",
       "printed_by": [
@@ -1661,6 +1996,12 @@
     },
     "note_pdf_options_truncated": {
       "text": "only the first {max} options of a form field were listed",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_pdf_form_visits_capped": {
+      "text": "{pages}: the form walk stopped after {max} form visits, so forms past that limit were not walked",
       "printed_by": [
         "reading"
       ]
@@ -2350,6 +2691,12 @@
     },
     "word_footnotes": {
       "text": "Footnotes",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "word_body": {
+      "text": "body",
       "printed_by": [
         "reading"
       ]
@@ -6119,6 +6466,15 @@
     "picture_tiff_pages_max": [
       "reading",
       "rendering"
+    ],
+    "crop_decode_max": [
+      "reading"
+    ],
+    "form_depth_max": [
+      "reading"
+    ],
+    "form_visits_max": [
+      "reading"
     ],
     "zip_entry_max_bytes": [
       "reading",

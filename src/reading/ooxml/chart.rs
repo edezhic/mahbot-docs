@@ -2,19 +2,20 @@
 //!
 //! A chart part carries the values its last rendering drew beside the table it points at: a classic
 //! chart (`c:chartSpace`) caches each series' name, its category labels and its numbers in
-//! `c:strCache`/`c:numCache`/`c:numLit`, with the number format the value was shown under. This
-//! module reads that content — the chart's kind, its title and other text, and one line per series
-//! of category and value — so a reading tells a model what a chart says instead of only that one is
-//! there. Nothing is drawn, and nothing beside the chart part is opened.
+//! `c:strCache`/`c:numCache`/`c:numLit`, with the number format the value was shown under. An
+//! extended chart (`cx:chartSpace`) records its series' layout and the data dimensions it plots in
+//! `cx:chartData`, caching each dimension's levels in `cx:lvl`. This module reads that content —
+//! the chart's kind, its title and other text, one line per series of category and value, and the
+//! references each series plots — so a reading tells a model what a chart says instead of only that
+//! one is there. Nothing is drawn, and nothing beside the chart part is opened.
 //!
 //! # What is not described
 //!
 //! A chart part that carries only references to its attached table (no caches) says per series that
-//! its values are in that table, and a part that cannot be read says so: neither is passed off as a
-//! chart with no content, and both keep their place in the package's report
-//! ([`crate::unshown::Unshown`]). The modern extended parts (`chartEx`) have a schema of
-//! their own — `cx:` rather than `c:` — which this reading does not parse, so they are that same
-//! case.
+//! its values are in that table and names the cells it plots, and a part that cannot be read says
+//! so: neither is passed off as a chart with no content, and both keep their place in the package's
+//! report ([`crate::unshown::Unshown`]). An extended part is read with the layout facts it records
+//! and its cached values; a part that records no layout has no named kind.
 //!
 //! A chart whose values are printed is not a loss the report names; the readers exclude every part
 //! this module describes from their census. The parts read are the ones that census names —
@@ -23,11 +24,14 @@
 //!
 //! # Invariants
 //!
-//! - **A value is shown the way the reading shows a spreadsheet cell**: a cached
-//!   point keeps the format its cache states, through the same formatter
-//!   ([`numfmt`]), and a number under a format that cannot be reproduced is shown
-//!   as stored, under the same stored-value mark ([`mark`](crate::support::mark)
-//!   `number_stored_mark`), never invented.
+//! - **A value is shown the way the reading shows a spreadsheet cell**: the number the chart plots
+//!   first, with the display beside it where the display says something the number does not, through
+//!   the one rule [`crate::reading::output::stated_number`] shares with the workbook cell; a
+//!   per-point format the chart states is honoured over the series' or the cache's own, and a
+//!   number under a format that cannot be reproduced is shown as stored, under the same stored-value
+//!   mark ([`mark`](crate::support::mark) `number_stored_mark`), never invented. A category or
+//!   x-value the document states as a date or a label is shown as that date or label, never as a
+//!   serial number first.
 //! - **Bounded rather than document-decided**: the walk keeps at most
 //!   [`max_series`] series and [`max_points`] points of each list — the rest is
 //!   counted, not allocated or formatted — and prints at most [`max_texts`] of
@@ -47,15 +51,18 @@ use crate::names::Fault;
 use crate::numfmt;
 use crate::package::rels::Relationship;
 use crate::package::{Entry, Package};
-use crate::reading::output::{chart_excess, chart_header, chart_series, chart_size, note};
+use crate::reading::output::{
+    chart_excess, chart_header, chart_series, chart_size, note, stated_number,
+};
 use crate::support::{
     Step, attr, mark, one_line, printed_x_string, rel_id, step, unescaped_x_string,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::io::{Read, Seek};
+use std::rc::Rc;
 
 /// How many chart parts of one package are read. A package that holds more keeps the rest as a loss
 /// its census still names, so the number of parts a crafted package carries cannot decide the
@@ -99,10 +106,8 @@ pub(crate) enum ChartRead {
 /// Why a chart part's content is not described.
 #[derive(Debug)]
 pub(crate) enum ChartLoss {
-    /// The part is no classic chart: its root is another schema, or the package does not hold it.
+    /// The part is no chart space: its root is another schema, or the package does not hold it.
     Part,
-    /// The part is a modern extended chart, whose `cx:` schema this reading does not parse.
-    Extended,
     /// The part's walk stopped on a fault of its own — a declaration that cannot be unescaped, or
     /// nesting past the depth bound — with the part and the fault, which the reading names where the
     /// chart sits.
@@ -127,11 +132,168 @@ impl ChartLoss {
                 "chart_unreadable_line",
                 &[("mark", mark("chart_unreadable"))],
             ),
-            Self::Extended => note("chart_unreadable_line", &[("mark", mark("chart_extended"))]),
             Self::Fault { part, fault } => crate::support::part_note(part, fault),
             Self::Cut { part } => crate::support::part_cut_note(part),
         }
     }
+}
+
+/// Separate a captured run of text where the part starts a new paragraph or line break.
+fn separate_text(
+    capture: &mut Option<Capture>,
+    tx_depth: Option<usize>,
+    series: &mut Option<Series>,
+) {
+    if let Some(capture) = capture.as_mut() {
+        push_break(&mut capture.text);
+    } else if tx_depth.is_some()
+        && let Some(series) = series.as_mut()
+        && let Some(name) = series.name.as_mut()
+    {
+        push_break(name);
+    }
+}
+
+/// File one finished run of text: the title, an axis title or a data label. The last two are
+/// bounded together, so a label per point cannot crowd the axis titles out or grow the
+/// description without limit.
+fn read_text(
+    kind: CaptureKind,
+    text: String,
+    title: &mut Option<String>,
+    texts: &mut Vec<String>,
+    labels: &mut Vec<String>,
+    more_texts: &mut usize,
+) {
+    if kind == CaptureKind::Title {
+        *title = Some(text);
+        return;
+    }
+    if texts.len() + labels.len() >= max_texts() {
+        *more_texts += 1;
+        return;
+    }
+    if kind == CaptureKind::Axis {
+        texts.push(text);
+    } else {
+        labels.push(text);
+    }
+}
+
+/// One chart parser's streaming state: the open-element stack, the namespace scopes and the
+/// callbacks the shared XML walk drives.
+trait ChartVisitor {
+    fn scopes_mut(&mut self) -> &mut crate::names::Scopes;
+    fn stack_mut(&mut self) -> &mut Vec<(Option<&'static str>, String)>;
+    fn root(&self) -> bool;
+    fn start_event(
+        &mut self,
+        event: &BytesStart<'_>,
+        name: &str,
+        namespace: Option<&'static str>,
+    ) -> Result<(), ChartLoss>;
+    fn end_event(&mut self);
+    fn text_target(&mut self) -> Option<&mut String>;
+
+    fn text(&mut self, text: &str) {
+        if let Some(target) = self.text_target() {
+            target.push_str(text);
+        }
+    }
+
+    fn entity(&mut self, reference: &BytesRef<'_>) {
+        if let Some(target) = self.text_target() {
+            append_entity(target, reference);
+        }
+    }
+}
+
+/// Walk one chart part's XML through `visitor`, answering whether it stopped short and whether it
+/// held a chunk that is not valid UTF-8.
+fn run_xml<V: ChartVisitor>(
+    visitor: &mut V,
+    part: &str,
+    xml: &[u8],
+) -> Result<(bool, bool), ChartLoss> {
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut stopped = false;
+    let mut lost_chunk = false;
+    loop {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(event) => {
+                if let Err(fault) = visitor.scopes_mut().advance(&event) {
+                    return Err(ChartLoss::fault(part, fault));
+                }
+                match &event {
+                    Event::Start(start) => {
+                        let namespace = visitor.scopes_mut().namespace(start.name().as_ref());
+                        let name = start.local_name().as_ref().to_owned();
+                        visitor.stack_mut().push((namespace, name.clone()));
+                        visitor.start_event(start, &name, namespace)?;
+                    }
+                    Event::Empty(start) => {
+                        let namespace = visitor.scopes_mut().namespace(start.name().as_ref());
+                        let name = start.local_name().as_ref().to_owned();
+                        visitor.stack_mut().push((namespace, name.clone()));
+                        visitor.start_event(start, &name, namespace)?;
+                        visitor.stack_mut().pop();
+                        visitor.end_event();
+                    }
+                    Event::Text(text) => visitor.text(&text.xml10_content()),
+                    Event::CData(data) => visitor.text(&data.xml10_content()),
+                    Event::GeneralRef(reference) => visitor.entity(reference),
+                    Event::End(_) => {
+                        visitor.stack_mut().pop();
+                        visitor.end_event();
+                    }
+                    Event::Eof => break,
+                    _ => {}
+                }
+            }
+            Step::LostChunk => lost_chunk = true,
+            Step::Cut => {
+                stopped = true;
+                break;
+            }
+            Step::Malformed(reason) => {
+                return Err(ChartLoss::fault(part, Fault::Malformed(reason)));
+            }
+        }
+        buffer.clear();
+    }
+    let cut = crate::support::cut_short(stopped, visitor.scopes_mut(), lost_chunk);
+    if !visitor.root() {
+        return Err(if cut {
+            ChartLoss::Cut {
+                part: part.to_owned(),
+            }
+        } else {
+            ChartLoss::Part
+        });
+    }
+    Ok((lost_chunk, cut))
+}
+
+/// The ancestor `back` levels up the open-element stack.
+fn stack_ancestor<'a>(
+    stack: &'a [(Option<&'static str>, String)],
+    back: usize,
+) -> Option<(Option<&'static str>, &'a str)> {
+    let index = stack.len().checked_sub(back)?;
+    stack
+        .get(index)
+        .map(|(namespace, name)| (*namespace, name.as_str()))
+}
+
+/// Whether the ancestor `back` levels up is `namespace:local`.
+fn stack_ancestor_is(
+    stack: &[(Option<&'static str>, String)],
+    back: usize,
+    namespace: &str,
+    local: &str,
+) -> bool {
+    matches!(stack_ancestor(stack, back), Some((Some(found), name)) if found == namespace && name == local)
 }
 
 impl ChartRead {
@@ -161,22 +323,136 @@ pub(crate) fn read_charts<R: Read + Seek>(
     prefix: &str,
     date1904: bool,
 ) -> HashMap<String, ChartRead> {
-    let parts: Vec<String> = archive
-        .names()
-        .into_iter()
+    let names = archive.names();
+    let parts: Vec<String> = names
+        .iter()
         .filter(|name| is_chart_part(name, prefix))
         .take(max_charts())
+        .cloned()
         .collect();
+    let external = Rc::new(external_workbooks(archive, &names));
     parts
         .into_iter()
         .map(|part| {
+            let workbooks = Workbooks {
+                carried: carried_workbook(archive, &part, &names),
+                external: Rc::clone(&external),
+            };
             let read = match archive.read(&part).unwrap_or(Entry::Unreadable) {
-                Entry::Bytes(xml) => read_part(&part, &xml, date1904),
+                Entry::Bytes(xml) => read_part(&part, &xml, date1904, workbooks),
                 Entry::Missing | Entry::Unreadable => ChartRead::Unreadable(ChartLoss::Part),
             };
             (part, read)
         })
         .collect()
+}
+
+/// The workbooks a package's external links name, by the one-based external-link index a formula
+/// uses: `externalLink1.xml`'s relationship target gives `[1]`'s workbook name.
+fn external_workbooks<R: Read + Seek>(
+    archive: &mut Package<R>,
+    names: &[String],
+) -> HashMap<usize, String> {
+    let mut books = HashMap::new();
+    for part in names {
+        let Some(index) = external_link_index(part) else {
+            continue;
+        };
+        let rels_part = crate::support::rels_part_for(part);
+        let Some(entries) = super::read_relationships(archive, &rels_part)
+            .ok()
+            .and_then(|declared| declared.entries)
+        else {
+            continue;
+        };
+        let base = crate::support::part_directory(part);
+        let target = entries
+            .iter()
+            .find(|rel| rel.kind.ends_with("/externalLinkPath"))
+            .or_else(|| entries.first());
+        if let Some(target) = target {
+            let resolved = resolve_part(base, &target.target);
+            let name = external_workbook_name(&resolved);
+            if !name.is_empty() {
+                books.insert(index, name);
+            }
+        }
+    }
+    books
+}
+
+/// The one-based index of an `externalLinks/externalLink<N>.xml` part.
+fn external_link_index(part: &str) -> Option<usize> {
+    if !crate::support::part_directory(part).ends_with("externalLinks/") {
+        return None;
+    }
+    let file = crate::support::file_name_or_path(part);
+    let number = file.strip_prefix("externalLink")?.strip_suffix(".xml")?;
+    (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| number.parse().ok())
+        .flatten()
+}
+
+/// The base name of an external link's workbook target, with both path separators folded and URL
+/// escapes decoded.
+fn external_workbook_name(target: &str) -> String {
+    let Some(last) = target
+        .rsplit(['/', '\\'])
+        .find(|segment| !segment.is_empty())
+    else {
+        return String::new();
+    };
+    percent_decode(last)
+}
+
+/// Percent-decode a URL segment, leaving invalid escapes and non-UTF-8 bytes as written.
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+        {
+            out.push((high << 4) | low);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// The workbook a chart part keeps beside itself in the package, by its own base name: the target
+/// of the relationship its `externalData` names, when the package carries that target. A path is
+/// never kept: only the workbook's own name is stated.
+fn carried_workbook<R: Read + Seek>(
+    archive: &mut Package<R>,
+    part: &str,
+    names: &[String],
+) -> Option<String> {
+    let rels_part = crate::support::rels_part_for(part);
+    let declared = super::read_relationships(archive, &rels_part).ok()?;
+    let entries = declared.entries?;
+    let base = crate::support::part_directory(part);
+    entries
+        .iter()
+        .filter(|rel| rel.kind.ends_with("/package") || rel.kind.ends_with("/oleObject"))
+        .map(|rel| resolve_part(base, &rel.target))
+        .find(|target| names.iter().any(|name| name == target))
+        .map(|target| crate::support::file_name_or_path(&target).to_owned())
 }
 
 /// The chart parts `xml` names through `rels`, resolved against the part's own directory (`base`) —
@@ -230,23 +506,147 @@ pub(crate) fn lines(
     (lines, described)
 }
 
-/// Read one chart part's content. A part that is not a classic chart — an extended one, or one with
-/// no chart space at all — is [`ChartRead::Unreadable`], never a chart with no content.
-fn read_part(part: &str, xml: &[u8], date1904: bool) -> ChartRead {
-    let mut parser = Parser::new(date1904);
-    match parser.run(part, xml) {
-        Ok((lost_chunk, cut)) => parser.finish(part, lost_chunk, cut),
+/// Read one chart part's content. A part that is not a chart space is [`ChartRead::Unreadable`],
+/// never a chart with no content. The root's namespace decides which schema the part is written
+/// in; the prefix it binds the namespace to does not.
+fn read_part(part: &str, xml: &[u8], date1904: bool, workbooks: Workbooks) -> ChartRead {
+    match root_namespace(part, xml) {
+        Ok(Some("cx")) => {
+            let mut parser = ExParser::new(date1904, workbooks);
+            match parser.run(part, xml) {
+                Ok((lost_chunk, cut)) => parser.finish(part, lost_chunk, cut),
+                Err(loss) => ChartRead::Unreadable(loss),
+            }
+        }
+        Ok(_) => {
+            let mut parser = Parser::new(date1904, workbooks);
+            match parser.run(part, xml) {
+                Ok((lost_chunk, cut)) => parser.finish(part, lost_chunk, cut),
+                Err(loss) => ChartRead::Unreadable(loss),
+            }
+        }
         Err(loss) => ChartRead::Unreadable(loss),
     }
 }
 
-#[derive(Default)]
+/// The namespace the part's root element binds, or the fault the peek met: a part cut before its
+/// root is [`ChartLoss::Cut`], and one whose declaration cannot be unescaped is a fault.
+fn root_namespace(part: &str, xml: &[u8]) -> Result<Option<&'static str>, ChartLoss> {
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut scopes = crate::names::Scopes::new();
+    loop {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(event) => {
+                if let Err(fault) = scopes.advance(&event) {
+                    return Err(ChartLoss::fault(part, fault));
+                }
+                match event {
+                    Event::Start(start) | Event::Empty(start) => {
+                        return Ok(scopes.namespace(start.name().as_ref()));
+                    }
+                    Event::Eof => return Ok(None),
+                    _ => {}
+                }
+            }
+            Step::LostChunk => {}
+            Step::Cut => return Ok(None),
+            Step::Malformed(reason) => {
+                return Err(ChartLoss::Fault {
+                    part: part.to_owned(),
+                    fault: Fault::Malformed(reason),
+                });
+            }
+        }
+    }
+}
+
+#[derive(Default, Clone)]
 struct Cache {
     numeric: bool,
     format: Option<String>,
     points: BTreeMap<usize, String>,
+    /// Per-point number formats the cache states (`formatCode` on a point), overriding the cache's.
+    point_formats: BTreeMap<usize, String>,
     /// How many points the cache held past [`max_points`]: counted, never kept.
     more: usize,
+}
+
+impl Cache {
+    /// The format the point at `index` is shown under: its own when it states one, else the
+    /// series' or the cache's own.
+    fn format_at<'a>(&'a self, index: usize, series: Option<&'a str>) -> Option<&'a str> {
+        self.point_formats
+            .get(&index)
+            .map(String::as_str)
+            .or(series)
+            .or(self.format.as_deref())
+    }
+}
+
+/// A series' recorded references to the workbook cells it plots, one per slot.
+#[derive(Default)]
+struct SeriesRefs {
+    name: Option<String>,
+    categories: Option<String>,
+    values: Option<String>,
+    x_values: Option<String>,
+    sizes: Option<String>,
+}
+
+impl SeriesRefs {
+    fn slot(&mut self, slot: RefSlot) -> &mut Option<String> {
+        match slot {
+            RefSlot::Name => &mut self.name,
+            RefSlot::Categories => &mut self.categories,
+            RefSlot::Values => &mut self.values,
+            RefSlot::X => &mut self.x_values,
+            RefSlot::Sizes => &mut self.sizes,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefSlot {
+    Name,
+    Categories,
+    Values,
+    X,
+    Sizes,
+}
+
+impl RefSlot {
+    fn mark(self) -> &'static str {
+        match self {
+            Self::Name => "chart_reference_name",
+            Self::Categories => "chart_reference_categories",
+            Self::Values => "chart_reference_values",
+            Self::X => "chart_reference_x_values",
+            Self::Sizes => "chart_reference_sizes",
+        }
+    }
+}
+
+/// The layout facts a chart part records beside a series, never computed ones.
+#[derive(Default, Clone)]
+struct LayoutFacts {
+    /// How many levels the series' category dimension records.
+    levels: usize,
+    /// The recorded subtotal point indices.
+    subtotals: Vec<String>,
+    /// The recorded binning settings.
+    binning: Option<Binning>,
+    /// The recorded quartile method.
+    quartile: Option<String>,
+}
+
+#[derive(Default, Clone)]
+struct Binning {
+    size: Option<String>,
+    count: Option<String>,
+    interval_closed: Option<String>,
+    underflow: Option<String>,
+    overflow: Option<String>,
 }
 
 #[derive(Default)]
@@ -255,6 +655,14 @@ struct Series {
     categories: Vec<Cache>,
     values: Vec<Cache>,
     sizes: Vec<Cache>,
+    refs: SeriesRefs,
+    /// The series' own number format, where the part states one.
+    format: Option<String>,
+    /// The recorded layout identifier (an extended chart's `layoutId`).
+    layout_id: Option<String>,
+    layout: LayoutFacts,
+    /// The extended chart's data identifier this series plots.
+    data_id: Option<String>,
 }
 
 impl Series {
@@ -270,6 +678,9 @@ impl Series {
     /// point: a code spelling `_x20AC_` is the euro sign it stands for, exactly as a cell's own
     /// `numFmt` is read.
     fn decode_formats(&mut self) {
+        if let Some(format) = &mut self.format {
+            *format = unescaped_x_string(format).into_owned();
+        }
         let Self {
             categories,
             values,
@@ -278,6 +689,9 @@ impl Series {
         } = self;
         for cache in categories.iter_mut().chain(values).chain(sizes) {
             if let Some(format) = &mut cache.format {
+                *format = unescaped_x_string(format).into_owned();
+            }
+            for format in cache.point_formats.values_mut() {
                 *format = unescaped_x_string(format).into_owned();
             }
         }
@@ -399,6 +813,8 @@ fn kind_of(name: &str) -> Option<Kind> {
 struct Parser {
     /// The workbook's date system, for a part that does not state its own.
     date1904: bool,
+    /// The workbook names a reference can resolve to.
+    workbooks: Workbooks,
     part_date1904: Option<bool>,
     /// Whether the part's root was a chart space — a part that is no chart at all is not a chart
     /// with no values.
@@ -419,16 +835,23 @@ struct Parser {
     series_done: Vec<Series>,
     /// How many series the part held past [`max_series`]: counted, never kept.
     more_series: usize,
+    /// A date format the part's date axis states for numeric categories.
+    date_format: Option<String>,
     slot: Option<(Slot, usize)>,
+    /// The slot whose reference is being read, and the depth of its container element.
+    ref_slot: Option<(RefSlot, usize)>,
+    /// The reference text being read, with the depth of its `c:f` element.
+    ref_capture: Option<(RefSlot, usize, String)>,
     point: Option<(usize, usize)>,
     tx_depth: Option<usize>,
     attached: bool,
 }
 
 impl Parser {
-    fn new(date1904: bool) -> Self {
+    fn new(date1904: bool, workbooks: Workbooks) -> Self {
         Self {
             date1904,
+            workbooks,
             part_date1904: None,
             root: false,
             stack: Vec::new(),
@@ -444,7 +867,10 @@ impl Parser {
             series_depth: None,
             series_done: Vec::new(),
             more_series: 0,
+            date_format: None,
             slot: None,
+            ref_slot: None,
+            ref_capture: None,
             point: None,
             tx_depth: None,
             attached: false,
@@ -454,82 +880,16 @@ impl Parser {
     /// The part's content, and whether it stopped short or held a chunk that is not valid UTF-8:
     /// the chart around either loss is read, and the caller names the loss with the part.
     fn run(&mut self, part: &str, xml: &[u8]) -> Result<(bool, bool), ChartLoss> {
-        let mut reader = Reader::from_reader(xml);
-        let mut buffer = Vec::new();
-        let mut stopped = false;
-        let mut lost_chunk = false;
-        loop {
-            match step(&mut reader, &mut buffer) {
-                Step::Event(event) => {
-                    if let Err(fault) = self.scopes.advance(&event) {
-                        return Err(ChartLoss::fault(part, fault));
-                    }
-                    match &event {
-                        Event::Start(start) => {
-                            let namespace = self.scopes.namespace(start.name().as_ref());
-                            let name = start.local_name().as_ref().to_owned();
-                            self.stack.push((namespace, name.clone()));
-                            self.start(start, &name, namespace)?;
-                        }
-                        Event::Empty(start) => {
-                            let namespace = self.scopes.namespace(start.name().as_ref());
-                            let name = start.local_name().as_ref().to_owned();
-                            self.stack.push((namespace, name.clone()));
-                            self.start(start, &name, namespace)?;
-                            self.stack.pop();
-                            self.end();
-                        }
-                        Event::Text(text) => {
-                            self.text(&text.xml10_content());
-                        }
-                        Event::CData(data) => {
-                            self.text(&data.xml10_content());
-                        }
-                        Event::GeneralRef(reference) => self.entity(reference),
-                        Event::End(_) => {
-                            self.stack.pop();
-                            self.end();
-                        }
-                        Event::Eof => break,
-                        _ => {}
-                    }
-                }
-                Step::LostChunk => lost_chunk = true,
-                Step::Cut => {
-                    stopped = true;
-                    break;
-                }
-                Step::Malformed(reason) => {
-                    return Err(ChartLoss::fault(part, Fault::Malformed(reason)));
-                }
-            }
-            buffer.clear();
-        }
-        // A part that ended inside an element was cut short; what it states is delivered and the
-        // cut is named with the part. A part cut before its chart element has no content at all.
-        let cut = crate::support::cut_short(stopped, &self.scopes, lost_chunk);
-        if !self.root {
-            return Err(if cut {
-                ChartLoss::Cut {
-                    part: part.to_owned(),
-                }
-            } else {
-                ChartLoss::Part
-            });
-        }
-        Ok((lost_chunk, cut))
+        run_xml(self, part, xml)
     }
 
     fn ancestor(&self, back: usize) -> Option<(Option<&'static str>, &str)> {
-        let index = self.stack.len().checked_sub(back)?;
-        self.stack
-            .get(index)
-            .map(|(namespace, name)| (*namespace, name.as_str()))
+        stack_ancestor(&self.stack, back)
     }
 
     /// Whether the ancestor `back` levels up is `namespace:local`.
     fn ancestor_is(&self, back: usize, namespace: &str, local: &str) -> bool {
-        matches!(self.ancestor(back), Some((Some(found), name)) if found == namespace && name == local)
+        stack_ancestor_is(&self.stack, back, namespace, local)
     }
 
     /// One element opening, read in the namespace `namespace` it is in. A chart element is only the
@@ -555,7 +915,6 @@ impl Parser {
             // as a chart with none. The prefix the part binds it to does not decide.
             match namespace {
                 Some("c") if name == "chartSpace" => {}
-                Some("cx") => return Err(ChartLoss::Extended),
                 _ => return Err(ChartLoss::Part),
             }
             self.root = true;
@@ -570,7 +929,6 @@ impl Parser {
             return Ok(());
         }
         match name {
-            "chartData" => return Err(ChartLoss::Extended),
             "title" => {
                 let kind = if self.ancestor_is(2, "c", "chart") {
                     CaptureKind::Title
@@ -594,7 +952,10 @@ impl Parser {
                 }
             }
             "tx" => match self.ancestor(2) {
-                Some((Some("c"), "ser")) => self.tx_depth = Some(depth),
+                Some((Some("c"), "ser")) => {
+                    self.tx_depth = Some(depth);
+                    self.ref_slot = Some((RefSlot::Name, depth));
+                }
                 Some((Some("c"), "dLbl")) if self.capture.is_none() => {
                     self.capture = Some(Capture {
                         depth,
@@ -606,12 +967,22 @@ impl Parser {
             },
             "cat" | "val" | "xVal" | "yVal" | "bubbleSize" => {
                 if self.series.is_some() {
-                    let slot = match name {
-                        "cat" | "xVal" => Slot::Category,
-                        "val" | "yVal" => Slot::Value,
-                        _ => Slot::Size,
+                    let (slot, reference) = match name {
+                        "cat" => (Slot::Category, RefSlot::Categories),
+                        "xVal" => (Slot::Category, RefSlot::X),
+                        "val" | "yVal" => (Slot::Value, RefSlot::Values),
+                        _ => (Slot::Size, RefSlot::Sizes),
                     };
                     self.slot = Some((slot, depth));
+                    self.ref_slot = Some((reference, depth));
+                }
+            }
+            "f" => {
+                if let Some((reference, _)) = self.ref_slot
+                    && self.series.is_some()
+                    && self.ref_capture.is_none()
+                {
+                    self.ref_capture = Some((reference, depth, String::new()));
                 }
             }
             "numCache" | "strCache" | "numLit" | "strLit" => {
@@ -624,6 +995,20 @@ impl Parser {
                         attr(&self.scopes, event, "idx").and_then(|idx| idx.trim().parse().ok())
                 {
                     self.keep_point(index, depth);
+                    if let Some(format) = attr(&self.scopes, event, "formatCode") {
+                        self.keep_point_format(index, format);
+                    }
+                }
+            }
+            "numFmt" => {
+                if let Some(format) = attr(&self.scopes, event, "formatCode") {
+                    if self.ancestor_is(2, "c", "dateAx") {
+                        self.date_format = Some(format);
+                    } else if self.ancestor_is(2, "c", "ser")
+                        && let Some(series) = self.series.as_mut()
+                    {
+                        series.format = Some(format);
+                    }
                 }
             }
             "externalData" => self.attached = true,
@@ -669,7 +1054,12 @@ impl Parser {
         let Some(series) = self.series.as_mut() else {
             return;
         };
-        series.slot(slot).push(Cache {
+        let caches = series.slot(slot);
+        if caches.len() >= max_points() {
+            self.slot = None;
+            return;
+        }
+        caches.push(Cache {
             numeric,
             ..Cache::default()
         });
@@ -703,17 +1093,25 @@ impl Parser {
         }
     }
 
+    /// Keep a point's own number format, when the cache states one on the point.
+    fn keep_point_format(&mut self, index: usize, format: String) {
+        let Some((slot, _)) = self.slot else {
+            return;
+        };
+        if let Some(series) = self.series.as_mut()
+            && let Some(cache) = series.slot(slot).last_mut()
+            && cache.numeric
+            && (cache.point_formats.contains_key(&index)
+                || cache.point_formats.len() < max_points())
+        {
+            cache.point_formats.insert(index, format);
+        }
+    }
+
     /// Start a new line of a captured run of text: a rich-text paragraph and a line break both
     /// separate what came before from what follows.
     fn separate(&mut self) {
-        if let Some(capture) = self.capture.as_mut() {
-            push_break(&mut capture.text);
-        } else if self.tx_depth.is_some()
-            && let Some(series) = self.series.as_mut()
-            && let Some(name) = series.name.as_mut()
-        {
-            push_break(name);
-        }
+        separate_text(&mut self.capture, self.tx_depth, &mut self.series);
     }
 
     fn target(&mut self) -> Option<&mut String> {
@@ -724,6 +1122,12 @@ impl Parser {
         // The text a chart reads is a drawing run (`a:t`) or a chart value (`c:v`); anything else,
         // whatever it is called, is not a text this reading prints.
         let text_leaf = matches!((namespace, leaf), (Some("a"), "t") | (Some("c"), "v"));
+        // The reference a series plots: its `c:f` text, whatever leaf holds it.
+        if let Some((_, ref_depth, text)) = self.ref_capture.as_mut()
+            && *ref_depth <= depth
+        {
+            return Some(text);
+        }
         // A title, an axis title or a data label: its rich text runs and its cached string, never
         // the reference it points at.
         if let Some(capture) = self.capture.as_mut()
@@ -759,35 +1163,18 @@ impl Parser {
         }
     }
 
-    fn text(&mut self, text: &str) {
-        if let Some(target) = self.target() {
-            target.push_str(text);
-        }
-    }
-
     /// File one finished run of text: the title, an axis title or a data label. The last two are
     /// bounded together, so a label per point cannot crowd the axis titles out or grow the
     /// description without limit.
     fn text_read(&mut self, kind: CaptureKind, text: String) {
-        if kind == CaptureKind::Title {
-            self.title = Some(text);
-            return;
-        }
-        if self.texts.len() + self.labels.len() >= max_texts() {
-            self.more_texts += 1;
-            return;
-        }
-        if kind == CaptureKind::Axis {
-            self.texts.push(text);
-        } else {
-            self.labels.push(text);
-        }
-    }
-
-    fn entity(&mut self, reference: &BytesRef<'_>) {
-        if let Some(target) = self.target() {
-            append_entity(target, reference);
-        }
+        read_text(
+            kind,
+            text,
+            &mut self.title,
+            &mut self.texts,
+            &mut self.labels,
+            &mut self.more_texts,
+        );
     }
 
     fn end(&mut self) {
@@ -805,6 +1192,29 @@ impl Parser {
         }
         if self.tx_depth == Some(depth + 1) {
             self.tx_depth = None;
+        }
+        if self
+            .ref_slot
+            .as_ref()
+            .is_some_and(|(_, ref_depth)| *ref_depth == depth + 1)
+        {
+            self.ref_slot = None;
+        }
+        if self
+            .ref_capture
+            .as_ref()
+            .is_some_and(|(_, ref_depth, _)| *ref_depth == depth + 1)
+            && let Some((slot, _, text)) = self.ref_capture.take()
+        {
+            let text = text.trim().to_owned();
+            if !text.is_empty()
+                && let Some(series) = self.series.as_mut()
+            {
+                let target = series.refs.slot(slot);
+                if target.is_none() {
+                    *target = Some(text);
+                }
+            }
         }
         if self
             .slot
@@ -848,40 +1258,114 @@ impl Parser {
     /// one line per series, or the mark standing in for the values a series does not carry.
     fn finish(self, part: &str, lost_chunk: bool, cut: bool) -> ChartRead {
         let date1904 = self.part_date1904.unwrap_or(self.date1904);
-        let kind = (!self.kinds.is_empty()).then(|| self.kinds.join(" + "));
-        let mut body = Vec::new();
-        if let Some(title) = &self.title {
-            body.push(format!("{} {title}", mark("chart_title")));
+        let kind = (!self.kinds.is_empty()).then(|| self.kinds.join(mark("chart_kind_separator")));
+        let mut series_done = self.series_done;
+        if let Some(format) = self.date_format {
+            for series in &mut series_done {
+                for cache in &mut series.categories {
+                    if cache.numeric
+                        && cache
+                            .format
+                            .as_deref()
+                            .is_none_or(|format| !numfmt::is_date_format(0, Some(format)))
+                    {
+                        cache.format = Some(format.clone());
+                    }
+                }
+            }
         }
-        for text in &self.texts {
-            body.push(format!("{} {text}", mark("chart_text")));
-        }
-        for label in &self.labels {
-            body.push(format!("{} {label}", mark("chart_label")));
-        }
-        if self.more_texts > 0 {
-            body.push(chart_excess(self.more_texts, mark("chart_noun_text")));
-        }
-        let mut described = false;
-        for (index, series) in self.series_done.iter().enumerate() {
-            let (line, values) = series_line(index, series, date1904, self.attached);
-            described |= values;
-            body.push(line);
-        }
-        if self.more_series > 0 {
-            body.push(chart_excess(self.more_series, mark("chart_noun_series")));
-        }
-        if self.series_done.is_empty() {
-            // A part naming no series at all says what it does not carry the way a series without
-            // values does.
-            body.push(values_mark(self.attached).to_owned());
-        }
-        crate::support::note_ending(&mut body, part, cut, lost_chunk);
-        ChartRead::Content {
+        finish_chart(
+            part,
+            lost_chunk,
+            cut,
             kind,
-            body,
-            values: described,
-        }
+            ChartBody {
+                title: self.title.as_deref(),
+                texts: &self.texts,
+                labels: &self.labels,
+                more_texts: self.more_texts,
+                series: &series_done,
+                more_series: self.more_series,
+                attached: self.attached,
+                workbooks: &self.workbooks,
+                date1904,
+            },
+            |_, _| {},
+        )
+    }
+}
+
+/// The shared body of one chart part: its kind and the lines under it.
+#[derive(Clone, Copy)]
+struct ChartBody<'a> {
+    title: Option<&'a str>,
+    texts: &'a [String],
+    labels: &'a [String],
+    more_texts: usize,
+    series: &'a [Series],
+    more_series: usize,
+    attached: bool,
+    workbooks: &'a Workbooks,
+    date1904: bool,
+}
+
+/// Finish a chart part through the one body both chart parsers share; `decorate` adds the
+/// parser-specific facts to each series line.
+fn finish_chart(
+    part: &str,
+    lost_chunk: bool,
+    cut: bool,
+    kind: Option<String>,
+    summary: ChartBody<'_>,
+    decorate: impl Fn(&mut String, &Series),
+) -> ChartRead {
+    let mut body = Vec::new();
+    if let Some(title) = summary.title {
+        body.push(format!("{} {title}", mark("chart_title")));
+    }
+    for text in summary.texts {
+        body.push(format!("{} {text}", mark("chart_text")));
+    }
+    for label in summary.labels {
+        body.push(format!("{} {label}", mark("chart_label")));
+    }
+    if summary.more_texts > 0 {
+        body.push(chart_excess(summary.more_texts, mark("chart_noun_text")));
+    }
+    let mut described = false;
+    let mut external = BTreeSet::new();
+    for (index, series) in summary.series.iter().enumerate() {
+        let (mut line, values) = series_line(
+            index,
+            series,
+            summary.date1904,
+            summary.attached,
+            summary.workbooks,
+            &mut external,
+        );
+        described |= values;
+        decorate(&mut line, series);
+        body.push(line);
+    }
+    if summary.more_series > 0 {
+        body.push(chart_excess(summary.more_series, mark("chart_noun_series")));
+    }
+    if summary.series.is_empty() {
+        // A part naming no series at all says what it does not carry the way a series without
+        // values does.
+        body.push(values_mark(summary.attached).to_owned());
+    }
+    if described {
+        body.push(mark("chart_cached_values").to_owned());
+    }
+    for workbook in external {
+        body.push(note("chart_external_workbook", &[("workbook", &workbook)]));
+    }
+    crate::support::note_ending(&mut body, part, cut, lost_chunk);
+    ChartRead::Content {
+        kind,
+        body,
+        values: described,
     }
 }
 
@@ -901,14 +1385,31 @@ fn push_break(text: &mut String) {
     }
 }
 
+/// Whether a cached point is a plotted value or a category/x-value slot. A plotted value is stated
+/// number-first; a category or x-value the document states as a date or a label is stated as that
+/// date or label, never as a serial number first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Plotted,
+    Category,
+}
+
 /// One series' line: its label, then its categories and values — `Jan: 10` where the part carries a
 /// category label for the value, the value alone where it does not, and a bubble's size beside its
 /// value — or, when the part carries none of its values, the categories it does carry and the mark
-/// standing in for them. `index` numbers an unnamed series, and the second value says whether the
-/// part carried a value for it at all.
-fn series_line(index: usize, series: &Series, date1904: bool, attached: bool) -> (String, bool) {
+/// standing in for them, followed by every reference the series plots. `index` numbers an unnamed
+/// series, and the second value says whether the part carried a value for it at all.
+fn series_line(
+    index: usize,
+    series: &Series,
+    date1904: bool,
+    attached: bool,
+    workbooks: &Workbooks,
+    external: &mut BTreeSet<String>,
+) -> (String, bool) {
     let label = chart_series(series.name.as_deref(), index);
     let mut stored = false;
+    let series_format = series.format.as_deref();
     let Some(values) = series
         .values
         .first()
@@ -945,11 +1446,14 @@ fn series_line(index: usize, series: &Series, date1904: bool, attached: bool) ->
         if stored {
             line.push_str(mark("number_stored_mark"));
         }
+        append_references(&mut line, series, workbooks, external);
         return (line, false);
     };
     let mut points = Vec::new();
     for point_index in values.points.keys() {
-        let Some((value, value_stored)) = point_text(values, *point_index, date1904) else {
+        let Some((value, value_stored)) =
+            point_text(values, *point_index, date1904, Role::Plotted, series_format)
+        else {
             continue;
         };
         stored |= value_stored;
@@ -963,11 +1467,9 @@ fn series_line(index: usize, series: &Series, date1904: bool, attached: bool) ->
             ),
             None => value,
         };
-        if let Some((size, size_stored)) = series
-            .sizes
-            .first()
-            .and_then(|cache| point_text(cache, *point_index, date1904))
-        {
+        if let Some((size, size_stored)) = series.sizes.first().and_then(|cache| {
+            point_text(cache, *point_index, date1904, Role::Plotted, series_format)
+        }) {
             stored |= size_stored;
             let _ = write!(point, " {}", chart_size(&size));
         }
@@ -990,13 +1492,141 @@ fn series_line(index: usize, series: &Series, date1904: bool, attached: bool) ->
     if stored {
         line.push_str(mark("number_stored_mark"));
     }
+    append_references(&mut line, series, workbooks, external);
     (line, true)
 }
 
-/// One cached point as the reading shows it: a number through [`numfmt`] under the cache's own
-/// format — the stored text where that format cannot be reproduced, which the second value says —
-/// or the text the part wrote.
-fn point_text(cache: &Cache, index: usize, date1904: bool) -> Option<(String, bool)> {
+/// Append every reference the series plots, in the order the values, categories, x-values, sizes
+/// and name are stated, each reduced to the workbook's own name and never to a path. A reference
+/// into another workbook is named in `external`.
+fn append_references(
+    line: &mut String,
+    series: &Series,
+    workbooks: &Workbooks,
+    external: &mut BTreeSet<String>,
+) {
+    let slots = [
+        (RefSlot::Values, series.refs.values.as_deref()),
+        (RefSlot::Categories, series.refs.categories.as_deref()),
+        (RefSlot::X, series.refs.x_values.as_deref()),
+        (RefSlot::Sizes, series.refs.sizes.as_deref()),
+        (RefSlot::Name, series.refs.name.as_deref()),
+    ];
+    for (slot, raw) in slots {
+        let Some(raw) = raw else {
+            continue;
+        };
+        let (reference, workbook) = format_reference(raw, workbooks);
+        if let Some(workbook) = workbook {
+            external.insert(workbook);
+        }
+        let _ = write!(line, "{}", note(slot.mark(), &[("reference", &reference)]));
+    }
+}
+
+/// The workbook names a chart's references can resolve to: the workbook the package carries beside
+/// the chart, and the workbooks its external links name by one-based index.
+#[derive(Default)]
+struct Workbooks {
+    carried: Option<String>,
+    external: Rc<HashMap<usize, String>>,
+}
+
+/// One reference reduced to the workbook's own name and never to a path: `Book1.xlsx: Sheet1!$A$1`
+/// where it names a workbook, the sheet reference alone where it does not. A workbook the package
+/// carries is named as that workbook; any other named workbook is returned as external.
+fn format_reference(raw: &str, workbooks: &Workbooks) -> (String, Option<String>) {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return (String::new(), None);
+    }
+    if let Some((workbook, sheet)) = split_workbook(raw) {
+        let (name, external) = match workbook {
+            WorkbookRef::Named(name) => {
+                let external =
+                    (workbooks.carried.as_deref() != Some(name.as_str())).then(|| name.clone());
+                (name, external)
+            }
+            WorkbookRef::Indexed(raw) => {
+                let index = raw.parse::<usize>().ok();
+                let resolved = index.and_then(|index| workbooks.external.get(&index).cloned());
+                if let Some(name) = resolved {
+                    let external =
+                        (workbooks.carried.as_deref() != Some(name.as_str())).then(|| name.clone());
+                    (name, external)
+                } else if index.is_some()
+                    && let Some(carried) = workbooks.carried.as_deref()
+                {
+                    (carried.to_owned(), None)
+                } else {
+                    let index = format!("[{raw}]");
+                    (index.clone(), Some(index))
+                }
+            }
+        };
+        return (one_line(format!("{name}: {sheet}")), external.map(one_line));
+    }
+    match workbooks.carried.as_deref() {
+        Some(workbook) => (one_line(format!("{workbook}: {raw}")), None),
+        None => (one_line(raw.to_owned()), None),
+    }
+}
+
+/// A workbook named by a reference: its own base name, or an external-link index.
+enum WorkbookRef {
+    Named(String),
+    Indexed(String),
+}
+
+/// Split `[workbook]sheet!range` — with an optional path and quote around the sheet — into the
+/// workbook's own base name (or external-link index) and the sheet reference, never keeping a path.
+fn split_workbook(raw: &str) -> Option<(WorkbookRef, String)> {
+    let open = raw.find('[')?;
+    let close = raw[open + 1..].find(']')? + open + 1;
+    let inside = raw[open + 1..close].trim();
+    let name = inside
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(inside)
+        .trim()
+        .to_owned();
+    if name.is_empty() {
+        return None;
+    }
+    let workbook = if name.chars().all(|c| c.is_ascii_digit()) {
+        WorkbookRef::Indexed(name)
+    } else {
+        WorkbookRef::Named(name)
+    };
+    let rest = &raw[close + 1..];
+    let (sheet_raw, range) = match rest.find('!') {
+        Some(bang) => (&rest[..bang], Some(&rest[bang + 1..])),
+        None => (rest, None),
+    };
+    let sheet_name = sheet_raw.trim().trim_matches('\'').trim();
+    let sheet = if sheet_name.chars().any(|c| !c.is_alphanumeric() && c != '_') {
+        format!("'{sheet_name}'")
+    } else {
+        sheet_name.to_owned()
+    };
+    let sheet = match range {
+        Some(range) => format!("{sheet}!{range}"),
+        None => sheet,
+    };
+    Some((workbook, sheet))
+}
+
+/// One cached point as the reading shows it: a number through the shared number-first rule under the
+/// point's, the series' or the cache's format — the stored text where that format cannot be
+/// reproduced, which the second value says — or the text the part wrote. A category or x-value the
+/// document states as a date is shown as that date alone.
+fn point_text(
+    cache: &Cache,
+    index: usize,
+    date1904: bool,
+    role: Role,
+    series_format: Option<&str>,
+) -> Option<(String, bool)> {
     let stored = cache.points.get(&index)?;
     // The cache's own values are the same `ST_Xstring` a cell's are, so the escape is undone before
     // the text is shown, exactly as a cell's value is read.
@@ -1004,20 +1634,24 @@ fn point_text(cache: &Cache, index: usize, date1904: bool) -> Option<(String, bo
     if !cache.numeric {
         return Some((written(), false));
     }
-    let format = cache.format.as_deref();
-    if numfmt::is_general(0, format) {
-        // A General number is shown by the crate's one fifteen-digit rule, as a cell's is.
-        return Some(match stored.trim().parse::<f64>() {
-            Ok(value) => (crate::number::general(value), false),
-            Err(_) => (written(), false),
-        });
+    let format = cache.format_at(index, series_format);
+    if role == Role::Category
+        && format.is_some_and(|format| numfmt::is_date_format(0, Some(format)))
+    {
+        let display = stored
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .and_then(|value| numfmt::display(value, 0, format, date1904));
+        return Some(display.map_or_else(|| (written(), true), |text| (text, false)));
     }
-    let display = stored
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .and_then(|value| numfmt::display(value, 0, format, date1904));
-    Some(display.map_or_else(|| (written(), true), |text| (text, false)))
+    match stored.trim().parse::<f64>() {
+        Ok(value) => Some(match stated_number(value, 0, format, date1904) {
+            Some(text) => (text, false),
+            None => (written(), true),
+        }),
+        Err(_) => Some((written(), false)),
+    }
 }
 
 /// The label of the point at `index`: the innermost level's own entry for it, with each coarser
@@ -1032,14 +1666,15 @@ fn category_label(levels: &[Cache], index: usize, date1904: bool) -> (Option<Str
     let mut stored = false;
     for level in coarse.iter().rev() {
         if let Some((group, _)) = level.points.range(..=index).next_back()
-            && let Some((text, level_stored)) = point_text(level, *group, date1904)
+            && let Some((text, level_stored)) =
+                point_text(level, *group, date1904, Role::Category, None)
             && !text.is_empty()
         {
             stored |= level_stored;
             parts.push(text);
         }
     }
-    if let Some((text, level_stored)) = point_text(innermost, index, date1904)
+    if let Some((text, level_stored)) = point_text(innermost, index, date1904, Role::Category, None)
         && !text.is_empty()
     {
         stored |= level_stored;
@@ -1048,7 +1683,729 @@ fn category_label(levels: &[Cache], index: usize, date1904: bool) -> (Option<Str
     if parts.is_empty() {
         (None, stored)
     } else {
-        (Some(parts.join(" / ")), stored)
+        (Some(parts.join(mark("chart_label_separator"))), stored)
+    }
+}
+
+/// One dimension of an extended chart's data: its type, the cells it points at and the levels it
+/// caches.
+struct ExDim {
+    numeric: bool,
+    kind: String,
+    reference: Option<String>,
+    levels: Vec<Cache>,
+}
+
+/// The dimensions of one extended chart data entry.
+struct ExData {
+    dims: Vec<ExDim>,
+}
+
+/// Where a captured `cx:f` reference belongs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExRefTarget {
+    Dim,
+    SeriesName,
+}
+
+/// The extended chart reader: the `cx:` schema, whose layout facts and cached values are read
+/// without computing any of them.
+struct ExParser {
+    date1904: bool,
+    workbooks: Workbooks,
+    part_date1904: Option<bool>,
+    root: bool,
+    stack: Vec<(Option<&'static str>, String)>,
+    scopes: crate::names::Scopes,
+    title: Option<String>,
+    texts: Vec<String>,
+    labels: Vec<String>,
+    more_texts: usize,
+    capture: Option<Capture>,
+    tx_depth: Option<usize>,
+    series: Option<Series>,
+    series_depth: Option<usize>,
+    series_done: Vec<Series>,
+    more_series: usize,
+    data: BTreeMap<String, ExData>,
+    current_data: Option<(String, ExData)>,
+    current_dim: Option<(ExDim, usize)>,
+    lvl_depth: Option<usize>,
+    pt_capture: Option<(usize, String)>,
+    ref_capture: Option<(ExRefTarget, usize, String)>,
+    bin_capture: Option<(bool, usize, String)>,
+    attached: bool,
+}
+
+impl ExParser {
+    fn new(date1904: bool, workbooks: Workbooks) -> Self {
+        Self {
+            date1904,
+            workbooks,
+            part_date1904: None,
+            root: false,
+            stack: Vec::new(),
+            scopes: crate::names::Scopes::new(),
+            title: None,
+            texts: Vec::new(),
+            labels: Vec::new(),
+            more_texts: 0,
+            capture: None,
+            tx_depth: None,
+            series: None,
+            series_depth: None,
+            series_done: Vec::new(),
+            more_series: 0,
+            data: BTreeMap::new(),
+            current_data: None,
+            current_dim: None,
+            lvl_depth: None,
+            pt_capture: None,
+            ref_capture: None,
+            bin_capture: None,
+            attached: false,
+        }
+    }
+
+    fn ancestor_is(&self, back: usize, namespace: &str, local: &str) -> bool {
+        stack_ancestor_is(&self.stack, back, namespace, local)
+    }
+
+    fn run(&mut self, part: &str, xml: &[u8]) -> Result<(bool, bool), ChartLoss> {
+        run_xml(self, part, xml)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per extended chart element, in a single streaming pass"
+    )]
+    fn start(
+        &mut self,
+        event: &BytesStart<'_>,
+        name: &str,
+        namespace: Option<&'static str>,
+    ) -> Result<(), ChartLoss> {
+        let depth = self.stack.len();
+        if depth > max_depth() {
+            return Err(ChartLoss::Part);
+        }
+        if depth == 1 {
+            if namespace != Some("cx") || name != "chartSpace" {
+                return Err(ChartLoss::Part);
+            }
+            self.root = true;
+        }
+        if namespace == Some("a") && matches!(name, "p" | "br") {
+            self.separate();
+            return Ok(());
+        }
+        if namespace != Some("cx") {
+            return Ok(());
+        }
+        match name {
+            "title" => {
+                let kind = if self.ancestor_is(2, "cx", "chart") {
+                    CaptureKind::Title
+                } else {
+                    CaptureKind::Axis
+                };
+                if self.capture.is_none() {
+                    self.capture = Some(Capture {
+                        depth,
+                        kind,
+                        text: String::new(),
+                    });
+                }
+            }
+            "data" if self.ancestor_is(2, "cx", "chartData") => {
+                let id = attr(&self.scopes, event, "id").unwrap_or_default();
+                self.current_data = Some((id, ExData { dims: Vec::new() }));
+            }
+            "strDim" | "numDim" => {
+                if self
+                    .current_data
+                    .as_ref()
+                    .is_some_and(|(_, data)| data.dims.len() < max_points())
+                {
+                    let kind = attr(&self.scopes, event, "type").unwrap_or_default();
+                    self.current_dim = Some((
+                        ExDim {
+                            numeric: name == "numDim",
+                            kind,
+                            reference: None,
+                            levels: Vec::new(),
+                        },
+                        depth,
+                    ));
+                }
+            }
+            "lvl" => {
+                if let Some((dim, _)) = self.current_dim.as_mut()
+                    && dim.levels.len() < max_points()
+                {
+                    dim.levels.push(Cache {
+                        numeric: dim.numeric,
+                        format: attr(&self.scopes, event, "formatCode"),
+                        ..Cache::default()
+                    });
+                    self.lvl_depth = Some(depth);
+                } else {
+                    self.lvl_depth = None;
+                }
+            }
+            "pt" => {
+                if self.lvl_depth.is_some()
+                    && let Some(index) =
+                        attr(&self.scopes, event, "idx").and_then(|idx| idx.trim().parse().ok())
+                    && let Some((dim, _)) = self.current_dim.as_mut()
+                    && let Some(cache) = dim.levels.last_mut()
+                {
+                    if cache.points.contains_key(&index) || cache.points.len() < max_points() {
+                        self.pt_capture = Some((index, String::new()));
+                    } else {
+                        cache.more += 1;
+                    }
+                    if let Some(format) = attr(&self.scopes, event, "formatCode")
+                        && cache.numeric
+                        && (cache.point_formats.contains_key(&index)
+                            || cache.point_formats.len() < max_points())
+                    {
+                        cache.point_formats.insert(index, format);
+                    }
+                }
+            }
+            "series" if self.series.is_none() => {
+                if self.series_done.len() < max_series() {
+                    let layout_id = attr(&self.scopes, event, "layoutId");
+                    self.series = Some(Series {
+                        layout_id,
+                        ..Series::default()
+                    });
+                    self.series_depth = Some(depth);
+                } else {
+                    self.more_series += 1;
+                }
+            }
+            "tx" => {
+                if self.ancestor_is(2, "cx", "series") {
+                    self.tx_depth = Some(depth);
+                }
+            }
+            "dataId" => {
+                if let Some(series) = self.series.as_mut() {
+                    series.data_id = attr(&self.scopes, event, "val");
+                }
+            }
+            "numFmt" => {
+                if let Some(format) = attr(&self.scopes, event, "formatCode")
+                    && self.ancestor_is(2, "cx", "series")
+                    && let Some(series) = self.series.as_mut()
+                {
+                    series.format = Some(format);
+                }
+            }
+            "f" => {
+                if let Some((_, _)) = self.current_dim.as_ref() {
+                    if self.ref_capture.is_none() {
+                        self.ref_capture = Some((ExRefTarget::Dim, depth, String::new()));
+                    }
+                } else if self.tx_depth.is_some() && self.ref_capture.is_none() {
+                    self.ref_capture = Some((ExRefTarget::SeriesName, depth, String::new()));
+                }
+            }
+            "binning" => {
+                if self.ancestor_is(2, "cx", "layoutPr")
+                    && let Some(series) = self.series.as_mut()
+                {
+                    series.layout.binning = Some(Binning {
+                        interval_closed: attr(&self.scopes, event, "intervalClosed"),
+                        underflow: attr(&self.scopes, event, "underflow"),
+                        overflow: attr(&self.scopes, event, "overflow"),
+                        ..Binning::default()
+                    });
+                }
+            }
+            "binSize" | "binCount" => {
+                if self
+                    .series
+                    .as_ref()
+                    .is_some_and(|s| s.layout.binning.is_some())
+                {
+                    if let Some(value) = attr(&self.scopes, event, "val") {
+                        if let Some(series) = self.series.as_mut()
+                            && let Some(binning) = series.layout.binning.as_mut()
+                        {
+                            if name == "binSize" {
+                                binning.size = Some(value);
+                            } else {
+                                binning.count = Some(value);
+                            }
+                        }
+                    } else {
+                        self.bin_capture = Some((name == "binSize", depth, String::new()));
+                    }
+                }
+            }
+            "idx" => {
+                if self.ancestor_is(2, "cx", "subtotals")
+                    && let Some(series) = self.series.as_mut()
+                    && let Some(value) = attr(&self.scopes, event, "val")
+                    && series.layout.subtotals.len() < max_points()
+                {
+                    series.layout.subtotals.push(value);
+                }
+            }
+            "statistics" => {
+                if self.ancestor_is(2, "cx", "layoutPr")
+                    && let Some(series) = self.series.as_mut()
+                {
+                    series.layout.quartile = attr(&self.scopes, event, "quartileMethod");
+                }
+            }
+            "externalData" => self.attached = true,
+            "date1904" => {
+                self.part_date1904 = Some(matches!(
+                    attr(&self.scopes, event, "val").as_deref(),
+                    Some("1" | "true")
+                ));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn separate(&mut self) {
+        separate_text(&mut self.capture, self.tx_depth, &mut self.series);
+    }
+
+    fn target(&mut self) -> Option<&mut String> {
+        let depth = self.stack.len();
+        let (namespace, leaf) = self.stack.last()?;
+        let namespace = *namespace;
+        let leaf = leaf.as_str();
+        if let Some((_, ref_depth, text)) = self.ref_capture.as_mut()
+            && *ref_depth <= depth
+        {
+            return Some(text);
+        }
+        if let Some((_, bin_depth, text)) = self.bin_capture.as_mut()
+            && *bin_depth <= depth
+        {
+            return Some(text);
+        }
+        if let Some((_, text)) = self.pt_capture.as_mut()
+            && self.lvl_depth.is_some()
+        {
+            return Some(text);
+        }
+        let text_leaf = matches!((namespace, leaf), (Some("a"), "t") | (Some("cx"), "v"));
+        if let Some(capture) = self.capture.as_mut()
+            && capture.depth < depth
+        {
+            return text_leaf.then_some(&mut capture.text);
+        }
+        if let Some(tx) = self.tx_depth
+            && tx < depth
+        {
+            if !text_leaf {
+                return None;
+            }
+            let series = self.series.as_mut()?;
+            return Some(series.name.get_or_insert_with(String::new));
+        }
+        None
+    }
+
+    fn end(&mut self) {
+        let depth = self.stack.len();
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.depth == depth + 1)
+            && let Some(capture) = self.capture.take()
+        {
+            let text = one_line(capture.text.trim().to_owned());
+            if !text.is_empty() {
+                self.text_read(capture.kind, text);
+            }
+        }
+        if self.tx_depth == Some(depth + 1) {
+            self.tx_depth = None;
+        }
+        if self
+            .ref_capture
+            .as_ref()
+            .is_some_and(|(_, ref_depth, _)| *ref_depth == depth + 1)
+            && let Some((target, _, text)) = self.ref_capture.take()
+        {
+            let text = text.trim().to_owned();
+            if !text.is_empty() {
+                match target {
+                    ExRefTarget::Dim => {
+                        if let Some((dim, _)) = self.current_dim.as_mut()
+                            && dim.reference.is_none()
+                        {
+                            dim.reference = Some(text);
+                        }
+                    }
+                    ExRefTarget::SeriesName => {
+                        if let Some(series) = self.series.as_mut()
+                            && series.refs.name.is_none()
+                        {
+                            series.refs.name = Some(text);
+                        }
+                    }
+                }
+            }
+        }
+        if self
+            .bin_capture
+            .as_ref()
+            .is_some_and(|(_, bin_depth, _)| *bin_depth == depth + 1)
+            && let Some((is_size, _, text)) = self.bin_capture.take()
+            && let Some(series) = self.series.as_mut()
+            && let Some(binning) = series.layout.binning.as_mut()
+        {
+            let text = text.trim().to_owned();
+            if !text.is_empty() {
+                if is_size {
+                    binning.size = Some(text);
+                } else {
+                    binning.count = Some(text);
+                }
+            }
+        }
+        if self
+            .pt_capture
+            .as_ref()
+            .is_some_and(|_| self.lvl_depth == Some(depth))
+            && let Some((index, text)) = self.pt_capture.take()
+            && let Some((dim, _)) = self.current_dim.as_mut()
+            && let Some(cache) = dim.levels.last_mut()
+        {
+            cache.points.insert(index, text);
+        }
+        if self.lvl_depth == Some(depth + 1) {
+            self.lvl_depth = None;
+        }
+        self.close_dim_and_data(depth);
+        if self.series_depth == Some(depth + 1) {
+            self.series_depth = None;
+            if let Some(mut series) = self.series.take() {
+                series.name = series
+                    .name
+                    .map(|name| printed_x_string(&name))
+                    .filter(|name| !name.is_empty());
+                self.series_done.push(series);
+            }
+        }
+    }
+
+    /// Close the current data dimension and chart data entry when their elements end.
+    fn close_dim_and_data(&mut self, depth: usize) {
+        if self
+            .current_dim
+            .as_ref()
+            .is_some_and(|(_, dim_depth)| *dim_depth == depth + 1)
+            && let Some((dim, _)) = self.current_dim.take()
+            && let Some((_, data)) = self.current_data.as_mut()
+            && data.dims.len() < max_points()
+        {
+            data.dims.push(dim);
+        }
+        if self
+            .current_data
+            .as_ref()
+            .is_some_and(|(_, _)| self.ancestor_is(1, "cx", "chartData"))
+            && let Some((id, data)) = self.current_data.take()
+        {
+            if self.data.contains_key(&id) || self.data.len() < max_series() {
+                self.data.insert(id, data);
+            } else {
+                self.more_series += 1;
+            }
+        }
+    }
+
+    fn text_read(&mut self, kind: CaptureKind, text: String) {
+        read_text(
+            kind,
+            text,
+            &mut self.title,
+            &mut self.texts,
+            &mut self.labels,
+            &mut self.more_texts,
+        );
+    }
+
+    fn finish(mut self, part: &str, lost_chunk: bool, cut: bool) -> ChartRead {
+        let date1904 = self.part_date1904.unwrap_or(self.date1904);
+        if self.series_done.is_empty() {
+            for id in self.data.keys() {
+                self.series_done.push(Series {
+                    data_id: Some(id.clone()),
+                    ..Series::default()
+                });
+            }
+        }
+        for series in &mut self.series_done {
+            resolve_ex_data(series, &self.data);
+            series.decode_formats();
+        }
+        let mut kinds: Vec<String> = Vec::new();
+        for series in &self.series_done {
+            if let Some(kind) = ex_kind(series)
+                && !kinds.contains(&kind)
+            {
+                kinds.push(kind);
+            }
+        }
+        let kind = (!kinds.is_empty()).then(|| kinds.join(mark("chart_kind_separator")));
+        finish_chart(
+            part,
+            lost_chunk,
+            cut,
+            kind,
+            ChartBody {
+                title: self.title.as_deref(),
+                texts: &self.texts,
+                labels: &self.labels,
+                more_texts: self.more_texts,
+                series: &self.series_done,
+                more_series: self.more_series,
+                attached: self.attached,
+                workbooks: &self.workbooks,
+                date1904,
+            },
+            append_layout_facts,
+        )
+    }
+}
+
+/// Resolve an extended series' data identifier against the chart's data dimensions.
+fn resolve_ex_data(series: &mut Series, data: &BTreeMap<String, ExData>) {
+    let Some(id) = series.data_id.as_deref() else {
+        return;
+    };
+    let Some(entry) = data.get(id) else {
+        return;
+    };
+    for dim in &entry.dims {
+        let levels = dim.levels.len();
+        if levels > series.layout.levels {
+            series.layout.levels = levels;
+        }
+        match dim.kind.as_str() {
+            "cat" => {
+                series.categories.extend(dim.levels.iter().cloned());
+                if series.refs.categories.is_none() {
+                    series.refs.categories.clone_from(&dim.reference);
+                }
+            }
+            "val" | "y" => {
+                series.values.extend(dim.levels.iter().cloned());
+                if series.refs.values.is_none() {
+                    series.refs.values.clone_from(&dim.reference);
+                }
+            }
+            "x" => {
+                series.categories.extend(dim.levels.iter().cloned());
+                if series.refs.x_values.is_none() {
+                    series.refs.x_values.clone_from(&dim.reference);
+                }
+            }
+            "size" => {
+                series.sizes.extend(dim.levels.iter().cloned());
+                if series.refs.sizes.is_none() {
+                    series.refs.sizes.clone_from(&dim.reference);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+macro_rules! chart_visitor {
+    ($parser:ident) => {
+        impl ChartVisitor for $parser {
+            fn scopes_mut(&mut self) -> &mut crate::names::Scopes {
+                &mut self.scopes
+            }
+
+            fn stack_mut(&mut self) -> &mut Vec<(Option<&'static str>, String)> {
+                &mut self.stack
+            }
+
+            fn root(&self) -> bool {
+                self.root
+            }
+
+            fn start_event(
+                &mut self,
+                event: &BytesStart<'_>,
+                name: &str,
+                namespace: Option<&'static str>,
+            ) -> Result<(), ChartLoss> {
+                self.start(event, name, namespace)
+            }
+
+            fn end_event(&mut self) {
+                self.end();
+            }
+
+            fn text_target(&mut self) -> Option<&mut String> {
+                self.target()
+            }
+        }
+    };
+}
+
+chart_visitor!(Parser);
+chart_visitor!(ExParser);
+
+/// The kind one extended series' recorded layout facts state: its layout, refined by binning, a
+/// Pareto line, subtotals or a quartile method. A series that records no layout has no named kind.
+fn ex_kind(series: &Series) -> Option<String> {
+    let layout = series.layout_id.as_deref().filter(|id| !id.is_empty())?;
+    if series.layout.binning.is_some() {
+        return Some(mark("chart_kind_histogram").to_owned());
+    }
+    if layout == "paretoLine" {
+        return Some(mark("chart_kind_pareto_line").to_owned());
+    }
+    if !series.layout.subtotals.is_empty() {
+        return Some(mark("chart_kind_waterfall").to_owned());
+    }
+    if series.layout.quartile.is_some() {
+        return Some(mark("chart_kind_box_whisker").to_owned());
+    }
+    let (grouping, kind) = match layout {
+        "clusteredColumn" | "column" => ("", mark("chart_kind_column")),
+        "stackedColumn" => (
+            mark("chart_kind_grouping_stacked"),
+            mark("chart_kind_column"),
+        ),
+        "percentStackedColumn" => (
+            mark("chart_kind_grouping_percent"),
+            mark("chart_kind_column"),
+        ),
+        "clusteredBar" | "bar" => ("", mark("chart_kind_bar")),
+        "stackedBar" => (mark("chart_kind_grouping_stacked"), mark("chart_kind_bar")),
+        "percentStackedBar" => (mark("chart_kind_grouping_percent"), mark("chart_kind_bar")),
+        "clusteredColumn3D" => ("", mark("chart_kind_column_3d")),
+        "stackedColumn3D" => (
+            mark("chart_kind_grouping_stacked"),
+            mark("chart_kind_column_3d"),
+        ),
+        "percentStackedColumn3D" => (
+            mark("chart_kind_grouping_percent"),
+            mark("chart_kind_column_3d"),
+        ),
+        "clusteredBar3D" => ("", mark("chart_kind_bar_3d")),
+        "stackedBar3D" => (
+            mark("chart_kind_grouping_stacked"),
+            mark("chart_kind_bar_3d"),
+        ),
+        "percentStackedBar3D" => (
+            mark("chart_kind_grouping_percent"),
+            mark("chart_kind_bar_3d"),
+        ),
+        "line" | "lineMarker" | "clusteredLine" => ("", mark("chart_kind_line")),
+        "stackedLine" | "stackedLineMarker" => {
+            (mark("chart_kind_grouping_stacked"), mark("chart_kind_line"))
+        }
+        "percentStackedLine" | "percentStackedLineMarker" => {
+            (mark("chart_kind_grouping_percent"), mark("chart_kind_line"))
+        }
+        "line3D" => ("", mark("chart_kind_line_3d")),
+        "scatter" | "scatterMarker" | "scatterSmooth" | "scatterSmoothMarker" => {
+            ("", mark("chart_kind_scatter"))
+        }
+        "bubble" | "bubble3D" => ("", mark("chart_kind_bubble")),
+        "pie" => ("", mark("chart_kind_pie")),
+        "pie3D" => ("", mark("chart_kind_pie_3d")),
+        "doughnut" => ("", mark("chart_kind_doughnut")),
+        "radar" => ("", mark("chart_kind_radar")),
+        "stock" => ("", mark("chart_kind_stock")),
+        "surface" => ("", mark("chart_kind_surface")),
+        "surface3D" => ("", mark("chart_kind_surface_3d")),
+        "area" => ("", mark("chart_kind_area")),
+        "area3D" => ("", mark("chart_kind_area_3d")),
+        "boxWhisker" => ("", mark("chart_kind_box_whisker")),
+        "funnel" => ("", mark("chart_kind_funnel")),
+        "sunburst" => ("", mark("chart_kind_sunburst")),
+        "treemap" => ("", mark("chart_kind_treemap")),
+        "waterfall" => ("", mark("chart_kind_waterfall")),
+        "histogram" => ("", mark("chart_kind_histogram")),
+        _ => return None,
+    };
+    Some(format!("{grouping}{kind}"))
+}
+
+/// Append the recorded layout facts a series states, never computed ones.
+fn append_layout_facts(line: &mut String, series: &Series) {
+    if series.layout.levels > 0 {
+        let _ = write!(
+            line,
+            "{}",
+            note(
+                "chart_levels_line",
+                &[("levels", &series.layout.levels.to_string())],
+            )
+        );
+    }
+    if let Some(binning) = &series.layout.binning {
+        let mut settings = Vec::new();
+        if let Some(size) = &binning.size {
+            settings.push(note("chart_bin_size", &[("value", size)]));
+        }
+        if let Some(count) = &binning.count {
+            settings.push(note("chart_bin_count", &[("value", count)]));
+        }
+        if let Some(side) = &binning.interval_closed {
+            match side.as_str() {
+                "l" => settings.push(mark("chart_bin_interval_left").to_owned()),
+                "r" => settings.push(mark("chart_bin_interval_right").to_owned()),
+                _ => {}
+            }
+        }
+        for (value, key) in [
+            (&binning.underflow, "chart_bin_underflow"),
+            (&binning.overflow, "chart_bin_overflow"),
+        ] {
+            if let Some(value) = value {
+                let value = if value == "auto" {
+                    mark("chart_bin_automatic")
+                } else {
+                    value
+                };
+                settings.push(note(key, &[("value", value)]));
+            }
+        }
+        if !settings.is_empty() {
+            let _ = write!(
+                line,
+                "{}",
+                note("chart_binning_line", &[("settings", &settings.join(", "))])
+            );
+        }
+    }
+    if !series.layout.subtotals.is_empty() {
+        let _ = write!(
+            line,
+            "{}",
+            note(
+                "chart_subtotals_line",
+                &[("indices", &series.layout.subtotals.join(", "))],
+            )
+        );
+    }
+    if let Some(method) = &series.layout.quartile {
+        let _ = write!(
+            line,
+            "{}",
+            note("chart_quartile_line", &[("method", method)])
+        );
     }
 }
 
@@ -1085,7 +2442,7 @@ mod tests {
     const PART: &str = "word/charts/chart1.xml";
 
     fn lines_of(xml: &str) -> Vec<String> {
-        read_part(PART, xml.as_bytes(), false).lines()
+        read_part(PART, xml.as_bytes(), false, Workbooks::default()).lines()
     }
 
     /// A chart's content is printed as its kind, its title, its other text and one line per series
@@ -1113,8 +2470,9 @@ mod tests {
                     "Chart (column chart):",
                     "  Title: Sales by region",
                     "  Text: Month",
-                    "  Series \"Revenue\": Jan: 10, Feb: 20",
-                    "  Series \"Cost\": Jan: 4, Feb: 8",
+                    "  Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1",
+                    "  Series \"Cost\": Jan: 4, Feb: 8; name: Sheet1!$B$1",
+                    "  the values shown are the last values the chart used",
                 ][..],
             ),
             (
@@ -1125,6 +2483,7 @@ mod tests {
                     "  Title: Sales by region",
                     "  Label: Peak",
                     "  Series 1: 10",
+                    "  the values shown are the last values the chart used",
                 ][..],
             ),
         ] {
@@ -1152,7 +2511,8 @@ mod tests {
                 chart_space(&formatted, "", ""),
                 &[
                     "Chart (line chart):",
-                    "  Series \"Sales\": Oct-23: 25.00%, Nov-23: 50.00%",
+                    "  Series \"Sales\": Oct-23: 0.25 (25.00%), Nov-23: 0.5 (50.00%)",
+                    "  the values shown are the last values the chart used",
                 ][..],
             ),
             (
@@ -1161,10 +2521,62 @@ mod tests {
                 &[
                     "Chart (pie chart):",
                     "  Series \"Share\": 1.5 (stored number, format not shown)",
+                    "  the values shown are the last values the chart used",
                 ][..],
             ),
         ] {
             assert_eq!(lines_of(&xml), shown, "{label}");
+        }
+    }
+
+    /// A data label's number format never overrides a value or date category format.
+    #[test]
+    fn a_data_label_format_does_not_override_a_value_or_date_format() {
+        let dates = cache("numCache", Some("mmm-yy"), &["45200"]);
+        let values = cache("numCache", None, &["1"]);
+        let plot = format!(
+            r#"<c:lineChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Sales</c:v></c:pt></c:strCache></c:strRef></c:tx><c:dLbls><c:numFmt formatCode="0.00%"/></c:dLbls><c:cat>{dates}</c:cat><c:val>{values}</c:val></c:ser></c:lineChart>"#
+        );
+        assert_eq!(
+            lines_of(&chart_space(&plot, "", "")),
+            [
+                "Chart (line chart):",
+                "  Series \"Sales\": Oct-23: 1",
+                "  the values shown are the last values the chart used",
+            ]
+        );
+        let values = cache("numCache", Some("0.00%"), &["0.25"]);
+        let plot = format!(
+            r#"<c:lineChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Share</c:v></c:pt></c:strCache></c:strRef></c:tx><c:dLbls><c:numFmt formatCode="0.0%"/></c:dLbls><c:val>{values}</c:val></c:ser></c:lineChart>"#
+        );
+        assert_eq!(
+            lines_of(&chart_space(&plot, "", "")),
+            [
+                "Chart (line chart):",
+                "  Series \"Share\": 0.25 (25.00%)",
+                "  the values shown are the last values the chart used",
+            ]
+        );
+    }
+
+    /// A numeric category cache without a date format takes the date format its date axis states.
+    #[test]
+    fn a_date_axis_format_reaches_a_numeric_category_cache() {
+        for format in [None, Some("General")] {
+            let dates = cache("numCache", format, &["45200"]);
+            let values = cache("numCache", None, &["1"]);
+            let plot = format!(
+                r#"<c:lineChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Sales</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat>{dates}</c:cat><c:val>{values}</c:val></c:ser></c:lineChart><c:dateAx><c:numFmt formatCode="mmm-yy"/></c:dateAx>"#
+            );
+            assert_eq!(
+                lines_of(&chart_space(&plot, "", "")),
+                [
+                    "Chart (line chart):",
+                    "  Series \"Sales\": Oct-23: 1",
+                    "  the values shown are the last values the chart used",
+                ],
+                "{format:?}"
+            );
         }
     }
 
@@ -1178,7 +2590,11 @@ mod tests {
         );
         assert_eq!(
             lines_of(&chart_space(&plot, "", "")),
-            ["Chart (line chart):", "  Series \"Sales\": \u{20ac}1,234",]
+            [
+                "Chart (line chart):",
+                "  Series \"Sales\": 1234 (\u{20ac}1,234)",
+                "  the values shown are the last values the chart used",
+            ]
         );
     }
 
@@ -1193,7 +2609,11 @@ mod tests {
         );
         assert_eq!(
             lines_of(&chart_space(&plot, "", "")),
-            ["Chart (line chart):", "  Series \"A sales\": B: 1",]
+            [
+                "Chart (line chart):",
+                "  Series \"A sales\": B: 1",
+                "  the values shown are the last values the chart used",
+            ]
         );
     }
 
@@ -1236,6 +2656,7 @@ mod tests {
                     "Chart (stacked bar chart + scatter chart):",
                     "  Series 1: A: 1",
                     "  Series \"Points\": 1: 10, 2: 20",
+                    "  the values shown are the last values the chart used",
                 ][..],
             ),
             (
@@ -1249,6 +2670,7 @@ mod tests {
                 &[
                     "Chart (bubble chart):",
                     "  Series 1: East / Q1: 10 (size 5), West / Q2: 20 (size 7)",
+                    "  the values shown are the last values the chart used",
                 ][..],
             ),
             (
@@ -1257,6 +2679,7 @@ mod tests {
                 &[
                     "Chart (bubble chart):",
                     "  Series 1: East / Q1: 10 (size 5), East / Q2: 20 (size 7)",
+                    "  the values shown are the last values the chart used",
                 ][..],
             ),
         ] {
@@ -1276,7 +2699,7 @@ mod tests {
             "</c:x>".repeat(max_depth()),
         );
         assert_eq!(
-            read_part(PART, cut.as_bytes(), false).lines(),
+            read_part(PART, cut.as_bytes(), false, Workbooks::default()).lines(),
             [
                 "Chart:",
                 "  (no values in the chart part)",
@@ -1285,7 +2708,7 @@ mod tests {
             "a part cut short delivers what it states and names the cut"
         );
         assert_eq!(
-            read_part(PART, deep.as_bytes(), false).lines(),
+            read_part(PART, deep.as_bytes(), false, Workbooks::default()).lines(),
             [crate::support::too_deep_note(PART)],
             "a part nested past the bound"
         );
@@ -1314,7 +2737,7 @@ mod tests {
                 chart_space(plot, "", ""),
                 &[
                     "Chart (column chart):",
-                    "  Series 1: (no values in the chart part)",
+                    "  Series 1: (no values in the chart part); values: Sheet1!$B$2:$B$3; name: Sheet1!$B$1",
                 ][..],
             ),
             (
@@ -1322,7 +2745,7 @@ mod tests {
                 chart_space(plot, "", external),
                 &[
                     "Chart (column chart):",
-                    "  Series 1: (values only in the attached table)",
+                    "  Series 1: (values only in the attached table); values: Sheet1!$B$2:$B$3; name: Sheet1!$B$1",
                 ][..],
             ),
             (
@@ -1331,7 +2754,7 @@ mod tests {
                 &[
                     "Chart (column chart):",
                     "  Title: Sales",
-                    "  Series \"Revenue\": (values only in the attached table)",
+                    "  Series \"Revenue\": (values only in the attached table); values: Sheet1!$B$2:$B$3; name: Sheet1!$B$1",
                 ][..],
             ),
             (
@@ -1339,7 +2762,7 @@ mod tests {
                 chart_space(&labelled, "", ""),
                 &[
                     "Chart (column chart):",
-                    "  Series 1: Jan, Feb (no values in the chart part)",
+                    "  Series 1: Jan, Feb (no values in the chart part); values: Sheet1!$B$2:$B$3",
                 ][..],
             ),
             (
@@ -1348,7 +2771,8 @@ mod tests {
                 &[
                     "Chart (column chart):",
                     "  Series \"Revenue\": 10",
-                    "  Series 2: (no values in the chart part)",
+                    "  Series 2: (no values in the chart part); values: Sheet1!$C$2:$C$3; name: Sheet1!$C$1",
+                    "  the values shown are the last values the chart used",
                 ][..],
             ),
         ] {
@@ -1356,9 +2780,33 @@ mod tests {
         }
         // A chart whose every series is uncached keeps its place in the report.
         assert!(
-            !read_part(PART, chart_space(plot, "", "").as_bytes(), false).described(),
+            !read_part(
+                PART,
+                chart_space(plot, "", "").as_bytes(),
+                false,
+                Workbooks::default()
+            )
+            .described(),
             "a chart with no cached values is still described"
         );
+    }
+
+    #[test]
+    fn per_point_formats_are_bounded_without_values() {
+        let mut points = String::new();
+        for index in 0..(max_points() + 5) {
+            let _ = write!(points, r#"<c:pt idx="{index}" formatCode="0.00%"/>"#);
+        }
+        let plot = format!(
+            r"<c:lineChart><c:ser><c:val><c:numRef><c:numCache>{points}</c:numCache></c:numRef></c:val></c:ser></c:lineChart>"
+        );
+        let xml = chart_space(&plot, "", "");
+        let mut parser = Parser::new(false, Workbooks::default());
+        assert!(parser.run(PART, xml.as_bytes()).is_ok());
+        let series = parser.series_done.first().expect("one series");
+        let values = &series.values[0];
+        assert!(values.points.is_empty());
+        assert_eq!(values.point_formats.len(), max_points());
     }
 
     /// The description is bounded: the series, the points and the other texts past their caps are
@@ -1382,8 +2830,8 @@ mod tests {
         assert_eq!(lines[0], "Chart (line chart):", "the kind line");
         assert_eq!(
             lines.len(),
-            1 + max_texts() + 1 + max_series() + 1,
-            "one line per kept text and series, and one per excess"
+            1 + max_texts() + 1 + max_series() + 1 + 1,
+            "one line per kept text and series, one per excess and the cached-values line"
         );
         assert_eq!(
             lines[max_texts() + 1],
@@ -1391,12 +2839,12 @@ mod tests {
             "the texts past the cap are counted"
         );
         assert_eq!(
-            lines.last().map(String::as_str),
-            Some("  2 more series"),
+            lines[lines.len() - 2].as_str(),
+            "  2 more series",
             "the series past the cap are counted"
         );
         assert!(
-            lines[max_texts() + 2].ends_with(", 3 more value(s)"),
+            lines[max_texts() + 2].contains(", 3 more value(s)"),
             "{:?}",
             lines[max_texts() + 2]
         );
@@ -1422,7 +2870,6 @@ mod tests {
             mark("chart_no_values").to_owned(),
             mark("chart_values_attached").to_owned(),
             mark("chart_unreadable").to_owned(),
-            mark("chart_extended").to_owned(),
         ] {
             assert!(
                 patterns.iter().any(|pattern| pattern.is_match(&mark)),
@@ -1435,6 +2882,216 @@ mod tests {
                 .iter()
                 .any(|pattern| pattern.is_match(&chart_header(None))),
             "a bare `Chart:` is a document's own word, never a refusal"
+        );
+    }
+
+    /// An extended chart is read with its recorded layout facts and cached values: binning makes a
+    /// histogram, a Pareto line a Pareto line, subtotals a waterfall and a quartile method a
+    /// box-and-whisker, and a part that records no layout has no named kind.
+    #[test]
+    fn an_extended_chart_reads_its_layout_facts_and_values() {
+        let space = |series: &str, layout: &str| {
+            format!(
+                concat!(
+                    r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">"#,
+                    r#"<cx:chartData><cx:data id="0">"#,
+                    r#"<cx:strDim type="cat"><cx:f>Data!$A$2:$A$3</cx:f>"#,
+                    r#"<cx:lvl ptCount="2"><cx:pt idx="0">A</cx:pt><cx:pt idx="1">B</cx:pt></cx:lvl>"#,
+                    r#"<cx:lvl ptCount="2"><cx:pt idx="0">East</cx:pt><cx:pt idx="1">West</cx:pt></cx:lvl>"#,
+                    r#"</cx:strDim><cx:numDim type="val"><cx:f>Data!$B$2:$B$3</cx:f>"#,
+                    r#"<cx:lvl ptCount="2" formatCode="0.00%"><cx:pt idx="0">0.25</cx:pt><cx:pt idx="1">0.5</cx:pt></cx:lvl>"#,
+                    r#"</cx:numDim></cx:data></cx:chartData>"#,
+                    r#"<cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series{layout}>"#,
+                    r#"<cx:tx><cx:txData><cx:v>Share</cx:v></cx:txData></cx:tx>"#,
+                    r#"<cx:dataId val="0"/>{series}</cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart>"#,
+                    r#"</cx:chartSpace>"#,
+                ),
+                layout = layout,
+                series = series,
+            )
+        };
+        let histogram = space(
+            r#"<cx:layoutPr><cx:binning intervalClosed="l" underflow="auto"><cx:binCount>5</cx:binCount></cx:binning></cx:layoutPr>"#,
+            r#" layoutId="clusteredColumn""#,
+        );
+        let waterfall = space(
+            r#"<cx:layoutPr><cx:subtotals><cx:idx val="1"/><cx:idx val="3"/></cx:subtotals></cx:layoutPr>"#,
+            r#" layoutId="clusteredColumn""#,
+        );
+        let box_whisker = space(
+            r#"<cx:layoutPr><cx:statistics quartileMethod="inclusive"/></cx:layoutPr>"#,
+            r#" layoutId="boxWhisker""#,
+        );
+        let pareto = space("", r#" layoutId="paretoLine""#);
+        let line = space("", r#" layoutId="line""#);
+        let scatter = space("", r#" layoutId="scatterMarker""#);
+        let bubble = space("", r#" layoutId="bubble""#);
+        let clustered_bar = space("", r#" layoutId="clusteredBar""#);
+        let stacked_column = space("", r#" layoutId="stackedColumn""#);
+        let none = space("", "");
+        for (label, xml, header) in [
+            ("histogram", histogram.clone(), "Chart (histogram chart):"),
+            ("waterfall", waterfall.clone(), "Chart (waterfall chart):"),
+            (
+                "box-and-whisker",
+                box_whisker.clone(),
+                "Chart (box-and-whisker chart):",
+            ),
+            ("Pareto line", pareto.clone(), "Chart (Pareto line chart):"),
+            ("line", line, "Chart (line chart):"),
+            ("scatter", scatter, "Chart (scatter chart):"),
+            ("bubble", bubble, "Chart (bubble chart):"),
+            ("clustered bar", clustered_bar, "Chart (bar chart):"),
+            (
+                "stacked column",
+                stacked_column,
+                "Chart (stacked column chart):",
+            ),
+            ("no layout", none, "Chart:"),
+        ] {
+            let lines = lines_of(&xml);
+            assert_eq!(lines[0], header, "{label}");
+        }
+        let lines = lines_of(&histogram);
+        assert!(
+            lines[1].contains("0.25 (25.00%)"),
+            "number first: {:?}",
+            lines[1]
+        );
+        assert!(
+            lines[1].contains("values: Data!$B$2:$B$3"),
+            "{:?}",
+            lines[1]
+        );
+        assert!(
+            lines[1].contains("categories: Data!$A$2:$A$3"),
+            "{:?}",
+            lines[1]
+        );
+        assert!(lines[1].contains("Levels: 2"), "{:?}", lines[1]);
+        assert!(
+            lines[1].contains("Binning: bin count 5, closed on the left, underflow automatic"),
+            "{:?}",
+            lines[1]
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("the values shown are the last values the chart used"))
+        );
+        assert!(
+            lines_of(&waterfall)[1].contains("Subtotals: 1, 3"),
+            "{:?}",
+            lines_of(&waterfall)
+        );
+        assert!(
+            lines_of(&box_whisker)[1].contains("Quartile method: inclusive"),
+            "{:?}",
+            lines_of(&box_whisker)
+        );
+    }
+
+    /// A per-point number format the chart states overrides the cache's own.
+    #[test]
+    fn a_per_point_format_overrides_the_caches_own() {
+        let values = concat!(
+            r#"<c:numCache><c:formatCode>0.00%</c:formatCode>"#,
+            r#"<c:pt idx="0" formatCode="0.0%"><c:v>0.25</c:v></c:pt>"#,
+            r#"<c:pt idx="1"><c:v>0.5</c:v></c:pt></c:numCache>"#,
+        );
+        let plot = format!(
+            r#"<c:barChart><c:barDir val="col"/><c:ser><c:val>{values}</c:val></c:ser></c:barChart>"#
+        );
+        assert_eq!(
+            lines_of(&chart_space(&plot, "", "")),
+            [
+                "Chart (column chart):",
+                "  Series 1: 0.25 (25.0%), 0.5 (50.00%)",
+                "  the values shown are the last values the chart used",
+            ]
+        );
+    }
+
+    /// A numeric external-book index is named by the workbook the package's external link or its
+    /// carried workbook names, not left as the bare index.
+    #[test]
+    fn an_indexed_external_reference_uses_the_workbook_name() {
+        let carried = Workbooks {
+            carried: Some("Data.xlsx".to_owned()),
+            ..Workbooks::default()
+        };
+        assert_eq!(
+            format_reference("[1]Sheet1!$B$2:$B$3", &carried),
+            ("Data.xlsx: Sheet1!$B$2:$B$3".to_owned(), None)
+        );
+        let external = Workbooks {
+            external: Rc::new(HashMap::from([(1, "Budget.xlsx".to_owned())])),
+            ..Workbooks::default()
+        };
+        assert_eq!(
+            format_reference("[1]Sheet1!$B$2:$B$3", &external),
+            (
+                "Budget.xlsx: Sheet1!$B$2:$B$3".to_owned(),
+                Some("Budget.xlsx".to_owned())
+            )
+        );
+        assert_eq!(
+            format_reference("[1]Sheet1!$B$2:$B$3", &Workbooks::default()),
+            ("[1]: Sheet1!$B$2:$B$3".to_owned(), Some("[1]".to_owned()))
+        );
+        assert_eq!(
+            format_reference(
+                "[999999999999999999999]Sheet1!$A$1",
+                &Workbooks {
+                    carried: Some("Data.xlsx".to_owned()),
+                    ..Workbooks::default()
+                }
+            ),
+            (
+                "[999999999999999999999]: Sheet1!$A$1".to_owned(),
+                Some("[999999999999999999999]".to_owned())
+            )
+        );
+    }
+
+    /// The package's external links map their one-based index to the target workbook's base name,
+    /// including Windows path separators and URL escapes in a `file:` target.
+    #[test]
+    fn external_links_map_the_index_to_the_workbook_name() {
+        let bytes = crate::test_support::build::xlsx_formulas_external();
+        let mut archive = Package::open(&bytes).expect("a package");
+        let names = archive.names();
+        assert_eq!(
+            external_workbooks(&mut archive, &names)
+                .get(&1)
+                .map(String::as_str),
+            Some("Book1.xlsx")
+        );
+        assert_eq!(
+            external_workbook_name(r"file:///C:\Reports\Budget%20Plan.xlsx"),
+            "Budget Plan.xlsx"
+        );
+    }
+
+    /// Percent escapes decode only two hex digits, and a decoded workbook name cannot inject a
+    /// line into a formatted reference.
+    #[test]
+    fn percent_decoding_keeps_escapes_sound_and_references_on_one_line() {
+        assert_eq!(percent_decode("%2B1%20x"), "+1 x");
+        assert_eq!(percent_decode("%+1%20x"), "%+1 x");
+        let newline = Workbooks {
+            external: Rc::new(HashMap::from([(
+                1,
+                external_workbook_name("Budget%0APlan.xlsx"),
+            )])),
+            ..Workbooks::default()
+        };
+        assert_eq!(
+            format_reference("[1]Sheet1!$A$1", &newline),
+            (
+                "Budget\\nPlan.xlsx: Sheet1!$A$1".to_owned(),
+                Some("Budget\\nPlan.xlsx".to_owned())
+            )
         );
     }
 

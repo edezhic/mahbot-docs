@@ -36,15 +36,17 @@
 
 use super::chart;
 use super::{
-    DocOutcome, SkippedImages, append_entity, bound_unreadable, cell_annotation, cell_token,
-    discard_artifacts, ensure_out_dir, field_mark_value, malformed, part_malformed_note,
-    relationships_noted, resolve_part, scan_names_in, unopened_parts, unreadable,
-    write_media_parts,
+    DocOutcome, OleAttrs, PictureCapture, SkippedImages, append_entity, bound_unreadable,
+    cell_annotation, cell_token, deliver_pictures, discard_artifacts, ensure_out_dir,
+    field_mark_value, malformed, named_object_line, part_malformed_note, relationships_noted,
+    resolve_part, scan_names_in, unopened_parts, unreadable,
 };
 use crate::names::Scopes;
+use crate::package::content_types::ContentTypes;
 use crate::package::rels::{Relationship, related_part, targets};
 use crate::package::{Entry, Package};
 use crate::reading::output::{labeled_block, lines_of, note, text_lines};
+use crate::reading::pictures::{self, Place, Placement};
 use crate::support::{
     Ending, Step, attr, counted, mark, one_line, part_directory, rels_part_for, step, truncate,
 };
@@ -279,6 +281,97 @@ enum RunSymbol {
     Known(Option<CachedSymbol>),
 }
 
+/// A VML shape's stated extent in points from its `style` attribute (`width:72pt;height:36pt`).
+fn vml_extent(style: &str) -> Option<(f64, f64)> {
+    let mut width = None;
+    let mut height = None;
+    for part in style.split(';') {
+        let Some((name, value)) = part.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        let points = |text: &str| -> Option<f64> {
+            let text = text.trim();
+            let parse = |number: &str| number.trim().parse::<f64>().ok();
+            let value = if let Some(number) = text.strip_suffix("pt") {
+                parse(number)
+            } else if let Some(number) = text.strip_suffix("in") {
+                parse(number).map(|value| value * 72.0)
+            } else if let Some(number) = text.strip_suffix("cm") {
+                parse(number).map(|value| value * 72.0 / 2.54)
+            } else if let Some(number) = text.strip_suffix("mm") {
+                parse(number).map(|value| value * 72.0 / 25.4)
+            } else if let Some(number) = text.strip_suffix("pc") {
+                parse(number).map(|value| value * 12.0)
+            } else if let Some(number) = text.strip_suffix("emu") {
+                parse(number).map(|value| value / 12_700.0)
+            } else if let Some(number) = text.strip_suffix("px") {
+                parse(number).map(|value| value * 0.75)
+            } else {
+                parse(text)
+            };
+            value.filter(|value| value.is_finite() && *value >= 0.0)
+        };
+        match name.trim() {
+            "width" => width = points(value),
+            "height" => height = points(value),
+            _ => {}
+        }
+    }
+    Some((width?, height?))
+}
+
+/// A VML shape's stated rotation and flips from its `style` attribute (`rotation:90;flip:x`).
+fn vml_transform(style: &str) -> Option<(f64, bool, bool)> {
+    let mut rotation = None;
+    let mut flip_h = false;
+    let mut flip_v = false;
+    for part in style.split(';') {
+        let Some((name, value)) = part.split_once(':') else {
+            continue;
+        };
+        match name.trim() {
+            "rotation" => {
+                rotation = value
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite());
+            }
+            "flip" => match value.trim() {
+                "x" => flip_h = true,
+                "y" => flip_v = true,
+                "xy" | "yx" => {
+                    flip_h = true;
+                    flip_v = true;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    (rotation.is_some() || flip_h || flip_v).then_some((rotation.unwrap_or(0.0), flip_h, flip_v))
+}
+
+/// Whether an element inside an embedded object starts a preview picture of its own.
+fn object_picture_container(elem: &Elem) -> bool {
+    matches!(
+        (elem.namespace, elem.name.as_str()),
+        (Some("w"), "drawing" | "pict") | (Some("v"), "shape")
+    )
+}
+
+/// Record the program, control flag and relationship identifier an OLE object element states.
+fn read_ole_attrs(elem: &Elem, attrs: &mut OleAttrs) {
+    if elem.name == "OLEObject" || elem.name == "oleObj" {
+        attrs.read_attrs(
+            elem.attr("ProgID").or_else(|| elem.attr("progId")),
+            elem.attr("Type"),
+            elem.attr("r:id"),
+        );
+    }
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag states one independent fact about the walk"
@@ -382,12 +475,28 @@ struct Word {
     /// One set per open drawing anchor, so a drawing's two references to one media part print its
     /// text once.
     anchors: Vec<HashSet<String>>,
+    /// The picture placements the walk met, in reader order.
+    pictures: Vec<Placement>,
+    /// The open drawing anchors' picture captures, innermost last.
+    picture_captures: Vec<PictureCapture>,
+    /// The story being walked: the body, a header, a footer, a note or a comment.
+    story: String,
+    /// How many pictures the current story has met, for a picture's order inside it.
+    story_position: usize,
+    /// The embedded object parts named where they sit, so the census leaves them out.
+    named_objects: HashSet<String>,
+    /// The package's content-type declarations, for an embedded object that names no program.
+    content_types: ContentTypes,
 }
 
 impl Word {
     /// A walker over the parts `rels` names, with those parts and the chart parts already read.
     /// `notes` carries what the caller could not read before the walk began — the package's own
     /// relationship list — so every part a reading could not read is named in one list.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one construction of the walker's loaded parts and state"
+    )]
     fn new<R: Read + Seek>(
         rels: &[Relationship],
         archive: &mut Package<R>,
@@ -495,6 +604,12 @@ impl Word {
             vector,
             diagrams,
             anchors: Vec::new(),
+            pictures: Vec::new(),
+            picture_captures: Vec::new(),
+            story: mark("word_body").to_owned(),
+            story_position: 0,
+            named_objects: HashSet::new(),
+            content_types: ContentTypes::load(archive),
         }
     }
 
@@ -545,20 +660,247 @@ impl Word {
         }
     }
 
-    /// Walk a drawing anchor, deduplicating the media parts its references name.
+    /// Walk a drawing anchor, deduplicating the media parts its references name and recording the
+    /// picture it places.
     fn anchor(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
         if empty {
             return Ok(());
         }
         self.anchors.push(HashSet::new());
+        self.picture_captures.push(PictureCapture::default());
         let result = self.flow(reader, level, false);
         self.anchors.pop();
+        if let Some(capture) = self.picture_captures.pop() {
+            self.finish_word_picture(capture);
+        }
         result
     }
 
-    /// Walk an embedded object: its preview is not read as document text.
-    fn object(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
-        self.discarded(reader, level, empty)
+    /// Record the picture a drawing anchor stated, when it names one.
+    fn finish_word_picture(&mut self, capture: PictureCapture) {
+        if capture.part.is_none() {
+            return;
+        }
+        self.story_position += 1;
+        let position = self.story_position;
+        let extent = capture.extent.clone();
+        if let Some(placement) = capture.placement(
+            Place::Story {
+                story: self.story.clone(),
+                position,
+            },
+            extent,
+        ) {
+            self.pictures.push(placement);
+        }
+    }
+
+    /// Finish the current capture and open another, so one anchor can hold several pictures.
+    fn reset_word_picture(&mut self) {
+        if self
+            .picture_captures
+            .last()
+            .is_some_and(|capture| capture.part.is_some())
+        {
+            let previous = self.picture_captures.pop().unwrap_or_default();
+            self.finish_word_picture(previous);
+            self.picture_captures.push(PictureCapture::default());
+        }
+    }
+
+    /// Read one picture-related element of a drawing anchor.
+    fn capture_picture(&mut self, elem: &Elem) {
+        if matches!(
+            (elem.namespace, elem.name.as_str()),
+            (Some("a"), "blip") | (Some("v"), "imagedata" | "shape")
+        ) {
+            self.reset_word_picture();
+        }
+        let part = match (elem.namespace, elem.name.as_str()) {
+            (Some("a"), "blip") => elem
+                .attr("r:embed")
+                .and_then(|id| self.rel(id))
+                .map(|target| resolve_part(&self.base, target)),
+            (Some("v"), "imagedata") => elem
+                .attr("r:id")
+                .or_else(|| elem.attr("o:relid"))
+                .and_then(|id| self.rel(id))
+                .map(|target| resolve_part(&self.base, target)),
+            _ => None,
+        };
+        let crop = match (elem.namespace, elem.name.as_str()) {
+            (Some("a"), "srcRect") => Some(pictures::crop_from_src_rect(
+                elem.attr("l"),
+                elem.attr("t"),
+                elem.attr("r"),
+                elem.attr("b"),
+            )),
+            (Some("v"), "imagedata") => Some(pictures::crop_from_vml(
+                elem.attr("cropleft"),
+                elem.attr("croptop"),
+                elem.attr("cropright"),
+                elem.attr("cropbottom"),
+            )),
+            _ => None,
+        };
+        let transform = match (elem.namespace, elem.name.as_str()) {
+            (Some("a"), "xfrm") => Some((
+                pictures::rotation_from_attr(elem.attr("rot")),
+                pictures::flip_from_attr(elem.attr("flipH")),
+                pictures::flip_from_attr(elem.attr("flipV")),
+            )),
+            (Some("v"), "shape") => elem.attr("style").and_then(vml_transform),
+            _ => None,
+        };
+        let extent = match (elem.namespace, elem.name.as_str()) {
+            (Some("wp"), "extent") | (Some("a"), "ext") => {
+                pictures::extent_points(elem.attr("cx"), elem.attr("cy"))
+            }
+            (Some("v"), "shape") => elem.attr("style").and_then(vml_extent),
+            _ => None,
+        };
+        let Some(capture) = self.picture_captures.last_mut() else {
+            return;
+        };
+        if let Some(part) = part {
+            capture.part = Some(part);
+        }
+        if let Some(crop) = crop {
+            capture.crop = crop;
+        }
+        if let Some((rotation_deg, flip_h, flip_v)) = transform {
+            capture.transform.rotation_deg = rotation_deg;
+            capture.transform.flip_h = flip_h;
+            capture.transform.flip_v = flip_v;
+        }
+        if let Some(points) = extent {
+            capture.extent.points = Some(points);
+        }
+    }
+
+    /// Walk an embedded object: its kind is named where it sits, its embedded part is marked as
+    /// named, and its preview picture is delivered as an ordinary picture without its text entering
+    /// the document.
+    fn object(
+        &mut self,
+        reader: &mut Xml<'_>,
+        _level: usize,
+        empty: bool,
+        elem: &Elem,
+    ) -> Result<(), Fault> {
+        let mut attrs = OleAttrs::default();
+        read_ole_attrs(elem, &mut attrs);
+        if empty {
+            self.name_word_object(&attrs);
+            return Ok(());
+        }
+        let counting = self.counting;
+        self.counting = false;
+        self.picture_captures.push(PictureCapture::default());
+        let mut buffer = Vec::new();
+        let mut nested = 0_usize;
+        let mut fault = None;
+        loop {
+            match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
+                Ev::Start(elem) => {
+                    if object_picture_container(&elem) {
+                        self.reset_word_picture();
+                    }
+                    read_ole_attrs(&elem, &mut attrs);
+                    self.capture_picture(&elem);
+                    nested += 1;
+                }
+                Ev::Empty(elem) => {
+                    if object_picture_container(&elem) {
+                        self.reset_word_picture();
+                    }
+                    read_ole_attrs(&elem, &mut attrs);
+                    self.capture_picture(&elem);
+                }
+                Ev::End => {
+                    if nested == 0 {
+                        break;
+                    }
+                    nested -= 1;
+                }
+                Ev::Eof => break,
+                Ev::Fault(reason) => {
+                    fault = Some(reason);
+                    break;
+                }
+                Ev::Text(_) | Ev::Skip => {}
+            }
+            buffer.clear();
+        }
+        self.counting = counting;
+        let capture = self.picture_captures.pop().unwrap_or_default();
+        if let Some(reason) = fault {
+            return Err(self.faulted(reason));
+        }
+        self.name_word_object(&attrs);
+        if capture.part.is_some() {
+            self.finish_word_picture(capture);
+        }
+        Ok(())
+    }
+
+    /// Name one embedded object where it sits and mark its embedded part as named.
+    fn name_word_object(&mut self, attrs: &OleAttrs) {
+        self.push_object_line(attrs, false);
+    }
+
+    /// The part one relationship id names in the part being walked.
+    fn object_part(&self, rel_id: Option<&str>) -> Option<String> {
+        rel_id
+            .and_then(|id| self.rel(id))
+            .map(|target| resolve_part(&self.base, target))
+    }
+
+    /// Print one embedded object's line where it sits and mark its part as named.
+    fn push_object_line(&mut self, attrs: &OleAttrs, fragment: bool) {
+        let part = self.object_part(attrs.rel_id.as_deref());
+        let line = named_object_line(
+            attrs,
+            fragment,
+            part.as_deref(),
+            &self.content_types,
+            &mut self.named_objects,
+            None,
+        );
+        self.block(&line, Vec::new());
+    }
+
+    /// Name an ActiveX control where it sits.
+    fn control_object(
+        &mut self,
+        reader: &mut Xml<'_>,
+        level: usize,
+        empty: bool,
+        elem: &Elem,
+    ) -> Result<(), Fault> {
+        let attrs = OleAttrs {
+            prog_id: None,
+            control: true,
+            rel_id: elem.attr("r:id").map(str::to_owned),
+        };
+        self.push_object_line(&attrs, false);
+        self.ignored(reader, level, empty)
+    }
+
+    /// Name a document fragment included by reference where it sits.
+    fn fragment_object(
+        &mut self,
+        reader: &mut Xml<'_>,
+        level: usize,
+        empty: bool,
+        elem: &Elem,
+    ) -> Result<(), Fault> {
+        let attrs = OleAttrs {
+            rel_id: elem.attr("r:id").map(str::to_owned),
+            ..OleAttrs::default()
+        };
+        self.push_object_line(&attrs, true);
+        self.ignored(reader, level, empty)
     }
 
     /// Print the text a vector drawing reference carries where the drawing sits.
@@ -625,6 +967,8 @@ impl Word {
     fn body(&mut self, xml: &[u8]) -> Option<String> {
         self.section_props = section_note_props(xml);
         self.section_index = 0;
+        mark("word_body").clone_into(&mut self.story);
+        self.story_position = 0;
         self.apply_section_numbering();
         let footnote = self.footnote_numbering.clone();
         self.footnotes.reset(&footnote);
@@ -1079,6 +1423,10 @@ impl Word {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch over body elements and the containers that hold them"
+    )]
     fn body_element(
         &mut self,
         reader: &mut Xml<'_>,
@@ -1176,16 +1524,33 @@ impl Word {
             }
             (Some("w"), "drawing" | "pict") => self.anchor(reader, level, empty),
             (Some("w"), "object") | (Some("o"), "OLEObject") | (Some("p"), "oleObj") => {
-                self.object(reader, level, empty)
+                self.object(reader, level, empty, elem)
+            }
+            (Some("w"), "control") => self.control_object(reader, level, empty, elem),
+            (Some("w"), "altChunk") => self.fragment_object(reader, level, empty, elem),
+            (Some("wp"), "extent") | (Some("a"), "srcRect" | "ext") => {
+                self.capture_picture(elem);
+                self.ignored(reader, level, empty)
+            }
+            (Some("a"), "xfrm") | (Some("v"), "shape") => {
+                self.capture_picture(elem);
+                self.flow(reader, level, empty)
             }
             (Some("a"), "blip") => {
+                self.capture_picture(elem);
                 self.vector_reference(elem);
                 self.flow(reader, level, empty)
             }
-            (Some("asvg"), "svgBlip") | (Some("v"), "imagedata") => {
+            (Some("asvg"), "svgBlip") => {
                 self.vector_reference(elem);
                 self.ignored(reader, level, empty)
             }
+            (Some("v"), "imagedata") => {
+                self.capture_picture(elem);
+                self.vector_reference(elem);
+                self.ignored(reader, level, empty)
+            }
+
             (Some("dgm"), "relIds") => {
                 self.diagram(elem);
                 self.ignored(reader, level, empty)
@@ -2221,14 +2586,16 @@ impl Word {
 
     /// The blocks of the parts `refs` names, in first-encounter order. A part
     /// that is missing, unreadable or empty costs only itself; the ordinal
-    /// appears only when more than one block is emitted.
+    /// appears only when more than one story is emitted.
     fn part_blocks<R: Read + Seek>(
         &mut self,
         archive: &mut Package<R>,
         refs: &[PartRef],
         header: bool,
     ) -> Vec<String> {
-        let mut rendered: Vec<(&[&'static str], String)> = Vec::new();
+        let mut rendered: Vec<(&[&'static str], String, usize)> = Vec::new();
+        let mut ranges: Vec<(usize, usize, usize)> = Vec::new();
+        let mut stories = 0_usize;
         for entry in refs {
             let Some(xml) = archive
                 .read(&entry.part)
@@ -2238,16 +2605,33 @@ impl Word {
                 continue;
             };
             self.enter_story_part(archive, &entry.part);
+            self.story = if header {
+                mark("word_header").to_owned()
+            } else {
+                mark("word_footer").to_owned()
+            };
+            self.story_position = 0;
+            let picture_start = self.pictures.len();
             // A part that shows nothing shows nothing of its revisions either.
             let mark = self.revisions.mark();
             if let Ok(sink) = self.read_part(&xml, false) {
                 self.note_depth(&entry.part);
                 self.note_ending(&entry.part);
-                if sink.text.trim().is_empty() {
-                    self.revisions.rollback(mark);
-                } else {
+                let has_text = !sink.text.trim().is_empty();
+                if has_text {
                     self.described.extend(sink.described);
-                    rendered.push((&entry.labels, sink.text));
+                } else {
+                    self.revisions.rollback(mark);
+                }
+                let has_pictures = self.pictures.len() > picture_start;
+                if has_text || has_pictures {
+                    stories += 1;
+                    if has_text {
+                        rendered.push((&entry.labels, sink.text, stories));
+                    }
+                    if has_pictures {
+                        ranges.push((picture_start, self.pictures.len(), stories));
+                    }
                 }
             } else {
                 // A part that is present but not readable XML is named with its own name and the
@@ -2256,6 +2640,10 @@ impl Word {
                     self.notes.push(part_malformed_note(&entry.part, &reason));
                 }
                 self.revisions.rollback(mark);
+                if self.pictures.len() > picture_start {
+                    stories += 1;
+                    ranges.push((picture_start, self.pictures.len(), stories));
+                }
             }
         }
         let name = if header {
@@ -2263,29 +2651,38 @@ impl Word {
         } else {
             mark("word_footer")
         };
-        let numbered = rendered.len() > 1;
+        let numbered = stories > 1;
+        let story_label = |ordinal: usize| {
+            if numbered {
+                note(
+                    "docx_story_numbered",
+                    &[("story", name), ("n", &ordinal.to_string())],
+                )
+            } else {
+                name.to_owned()
+            }
+        };
+        for (start, end, ordinal) in ranges {
+            let story = story_label(ordinal);
+            for placement in &mut self.pictures[start..end] {
+                if let Place::Story { story: current, .. } = &mut placement.place {
+                    current.clone_from(&story);
+                }
+            }
+        }
         rendered
             .into_iter()
-            .enumerate()
-            .map(|(index, (labels, text))| {
+            .map(|(labels, text, ordinal)| {
                 let variants = labels.join(", ");
                 if variants.is_empty() {
-                    let label = if numbered {
-                        note(
-                            "docx_story_numbered",
-                            &[("story", name), ("n", &(index + 1).to_string())],
-                        )
-                    } else {
-                        name.to_owned()
-                    };
-                    return labeled_block(&label, &text);
+                    return labeled_block(&story_label(ordinal), &text);
                 }
                 let header = if numbered {
                     note(
                         "docx_story_numbered_variants",
                         &[
                             ("story", name),
-                            ("n", &(index + 1).to_string()),
+                            ("n", &ordinal.to_string()),
                             ("variants", &variants),
                         ],
                     )
@@ -2319,6 +2716,8 @@ impl Word {
         // relationships, against the part's own directory.
         self.enter_story_part(archive, &part);
         self.reset_part();
+        kind.label().clone_into(&mut self.story);
+        self.story_position = 0;
         let mut reader = Reader::from_reader(xml.as_slice());
         if self.definitions(&mut reader, 0, kind).is_err()
             && let Some(reason) = self.fault.take()
@@ -2358,6 +2757,32 @@ impl Word {
         }
     }
 
+    /// Number one note definition's story and rewrite the pictures captured in it to that story.
+    fn number_story_pictures(
+        &mut self,
+        kind: NoteKind,
+        id: &str,
+        picture_start: usize,
+    ) -> (String, usize) {
+        let numbering = self.numbering(kind);
+        let (number, order) = self.notes_mut(kind).number(id, &numbering);
+        let story = note(
+            "docx_story_numbered",
+            &[("story", kind.label()), ("n", &number)],
+        );
+        self.label_story_pictures(&story, picture_start);
+        (number, order)
+    }
+
+    /// Rewrite the pictures captured since `picture_start` to the story `story` names.
+    fn label_story_pictures(&mut self, story: &str, picture_start: usize) {
+        for placement in &mut self.pictures[picture_start..] {
+            if let Place::Story { story: current, .. } = &mut placement.place {
+                story.clone_into(current);
+            }
+        }
+    }
+
     /// One `w:footnote`/`w:endnote`/`w:comment`. A notes part's separator and
     /// continuationSeparator entries are not shown, and neither is a definition
     /// that renders nothing and that the flow never references.
@@ -2377,6 +2802,8 @@ impl Word {
         let mark = self.revisions.mark();
         self.move_ranges.clear();
         self.current_para_id = None;
+        self.story_position = 0;
+        let picture_start = self.pictures.len();
         let rendered = if empty {
             Sink::default()
         } else {
@@ -2399,14 +2826,21 @@ impl Word {
         // an empty one would be a label with nothing under it, while a referenced
         // one must appear or its anchor would name a note with no block.
         if text.trim().is_empty() && !self.notes(kind).referenced.contains(&id) {
-            // One that is not shown contributes no revision either.
+            // One that is not shown contributes no revision either, and its pictures get a story
+            // named by the definition id without taking a displayed note number.
             self.revisions.rollback(mark);
+            if self.pictures.len() > picture_start {
+                let story = note(
+                    "docx_story_numbered",
+                    &[("story", kind.label()), ("n", &format!("#{id}"))],
+                );
+                self.label_story_pictures(&story, picture_start);
+            }
             return Ok(());
         }
         self.described.extend(rendered.described);
-        let numbering = self.numbering(kind);
+        let (number, order) = self.number_story_pictures(kind, &id, picture_start);
         let notes = self.notes_mut(kind);
-        let (number, order) = notes.number(&id, &numbering);
         notes.defs.push(Definition {
             id,
             author,
@@ -4288,8 +4722,6 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         sections.push(body.to_owned());
     }
     sections.extend(blocks);
-    let text = sections.join("\n").trim().to_owned();
-
     ensure_out_dir(out_dir);
 
     let mut notes = word.part_notes().to_vec();
@@ -4300,17 +4732,23 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         DOCX_EMBEDDINGS_PREFIX,
         None, // a Word package has no chart sheets
         &word.described,
+        &word.named_objects,
         &mut notes,
     );
     let mut skipped = SkippedImages::default();
-    let images = write_media_parts(
+    let (images, statements) = deliver_pictures(
         archive,
         &word.vector,
+        &word.pictures,
         out_dir,
         &mut skipped,
         &mut unshown,
         &mut notes,
     );
+    if let Some(block) = pictures::block(&statements) {
+        sections.push(block);
+    }
+    let text = sections.join("\n").trim().to_owned();
     notes.extend(skipped.notes());
     DocOutcome::text(text, images, notes, unshown)
 }
@@ -4484,7 +4922,10 @@ mod tests {
         else {
             panic!("expected Text outcome for a well-formed docx");
         };
-        assert_eq!(text, "First paragraph\nSecond paragraph");
+        assert_eq!(
+            text,
+            "First paragraph\nSecond paragraph\nPictures:\n  pic.png: no place"
+        );
         assert_eq!(images, vec![dir.path().join("pic.png")]);
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(
@@ -4610,7 +5051,8 @@ mod tests {
                 "Before\n\
                  Chart (column chart):\n  \
                  Title: Sales\n  \
-                 Series \"Revenue\": Jan: 10, Feb: 20\n\
+                 Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n  \
+                 the values shown are the last values the chart used\n\
                  After",
                 &[],
             ),
@@ -4621,7 +5063,8 @@ mod tests {
                  Header (default):\n  \
                  Chart (column chart):\n    \
                  Title: Sales\n    \
-                 Series \"Revenue\": Jan: 10, Feb: 20",
+                 Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n    \
+                 the values shown are the last values the chart used",
                 &[],
             ),
             (
@@ -4991,6 +5434,94 @@ mod tests {
         for (label, bytes, expected) in cases {
             assert_eq!(text_of(&bytes), expected, "{label}");
         }
+    }
+
+    #[test]
+    fn docx_numbers_picture_only_header_stories() {
+        let body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="first" r:id="rId2"/><w:headerReference w:type="even" r:id="rId3"/></w:sectPr>"#;
+        let header = |rel_id: &str| {
+            format!(
+                r#"<w:hdr><w:p><w:r><w:pict><v:shape style="width:72pt;height:36pt"><v:imagedata r:id="{rel_id}"/></v:shape></w:pict></w:r></w:p></w:hdr>"#
+            )
+        };
+        let broken = r#"<w:hdr><w:p><w:r><w:pict><v:shape><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r></w:p><w:p></w:r></w:hdr>"#;
+        let document_rels = rels(&format!(
+            "{}{}{}",
+            rel("rId1", "header", "header1.xml"),
+            rel("rId2", "header", "header2.xml"),
+            rel("rId3", "header", "header3.xml"),
+        ));
+        let header_rels = rels(&rel("rId1", "image", "media/pic.png"));
+        let first = declared(&header("rId1"));
+        let second = declared(&header("rId1"));
+        let third = declared(broken);
+        let png = crate::test_support::build::png();
+        let bytes = zip_fixture(&[
+            ("word/document.xml", document(body).as_bytes()),
+            ("word/_rels/document.xml.rels", document_rels.as_bytes()),
+            ("word/header1.xml", first.as_bytes()),
+            ("word/header2.xml", second.as_bytes()),
+            ("word/header3.xml", third.as_bytes()),
+            ("word/_rels/header1.xml.rels", header_rels.as_bytes()),
+            ("word/_rels/header2.xml.rels", header_rels.as_bytes()),
+            ("word/_rels/header3.xml.rels", header_rels.as_bytes()),
+            ("word/media/pic.png", png.as_slice()),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } = convert_docx(&bytes, dir.path()) else {
+            panic!("expected a Text outcome");
+        };
+        assert!(text.contains("Header 1, position 1"), "{text}");
+        assert!(text.contains("Header 2, position 1"), "{text}");
+        assert!(text.contains("Header 3, position 1"), "{text}");
+        assert!(
+            notes.iter().any(|note| note.contains("not readable XML")),
+            "the faulted header is named: {notes:?}"
+        );
+    }
+
+    /// An unreferenced picture-only note definition gets a distinct story without taking a
+    /// displayed note number from a later unreferenced definition.
+    #[test]
+    fn docx_unreferenced_picture_only_note_does_not_shift_note_numbers() {
+        let body = r"<w:p><w:r><w:t>Body</w:t></w:r></w:p>";
+        let footnotes = r#"<w:footnotes>\
+<w:footnote w:id="20"><w:p><w:r><w:pict><v:shape style="width:72pt;height:36pt"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r></w:p></w:footnote>\
+<w:footnote w:id="21"><w:p><w:r><w:t>Visible unreferenced note.</w:t></w:r></w:p></w:footnote>\
+</w:footnotes>"#;
+        let document_rels = rels(&format!(
+            "{}{}",
+            rel("rId1", "image", "media/pic.png"),
+            rel("rId2", "footnotes", "footnotes.xml"),
+        ));
+        let footnote_rels = rels(&rel("rId1", "image", "media/pic.png"));
+        let bytes = zip_fixture(&[
+            ("word/document.xml", document(body).as_bytes()),
+            ("word/_rels/document.xml.rels", document_rels.as_bytes()),
+            ("word/footnotes.xml", declared(footnotes).as_bytes()),
+            ("word/_rels/footnotes.xml.rels", footnote_rels.as_bytes()),
+            (
+                "word/media/pic.png",
+                crate::test_support::build::png().as_slice(),
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, .. } = convert_docx(&bytes, dir.path()) else {
+            panic!("expected a Text outcome");
+        };
+        assert!(
+            text.contains("Footnote 1 (not referenced in the text):\n  Visible unreferenced note."),
+            "the visible note is numbered first: {text}"
+        );
+        assert!(text.contains("Footnote #20, position 1"), "{text}");
+    }
+
+    /// A VML shape's extent is stated only when both sides are non-negative finite lengths.
+    #[test]
+    fn vml_extent_rejects_negative_dimensions() {
+        assert_eq!(vml_extent("width:-72pt;height:36pt"), None);
+        assert_eq!(vml_extent("width:72pt;height:-36pt"), None);
+        assert_eq!(vml_extent("width:72pt;height:36pt"), Some((72.0, 36.0)));
     }
 
     /// `Table N:` labels count the whole package, so a header's table takes the
@@ -6104,7 +6635,22 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
 <w:p><w:r><w:t>preview</w:t></w:r></w:p>\
 </w:txbxContent></v:textbox></v:shape></w:object></w:r>\
 <w:r><w:t>after</w:t></w:r></w:p>"#;
-        assert_eq!(text_of(&package(body, &[])), "before after");
+        assert_eq!(
+            text_of(&package(body, &[])),
+            "before \nEmbedded object (embedded part)\nafter"
+        );
+    }
+
+    #[test]
+    fn a_self_closing_word_object_is_named_where_it_sits() {
+        let body = r#"<w:p>\
+<w:r><w:t xml:space="preserve">before </w:t></w:r>\
+<w:r><w:object/></w:r>\
+<w:r><w:t>after</w:t></w:r></w:p>"#;
+        assert_eq!(
+            text_of(&package(body, &[])),
+            "before \nEmbedded object (embedded part)\nafter"
+        );
     }
 
     /// A complex field's instruction is reported at its `separate` — the cached

@@ -623,9 +623,15 @@ fn a_page_picture_names_the_face_a_simple_font_asked_for() {
     else {
         panic!("the file renders");
     };
+    let mut expected = rendered;
+    expected.push(
+        vocabulary()
+            .marks
+            .format("note_page_picture", &[("n", "1")]),
+    );
     assert_eq!(
-        notes, rendered,
-        "the reading carries the sentences the renderer's page carries"
+        notes, expected,
+        "the reading carries the sentences the renderer's page carries, then says the page was delivered as a picture"
     );
 }
 
@@ -1819,4 +1825,316 @@ fn a_chart_relationship_list_that_cannot_be_read_is_named_by_the_census() {
         }),
         "the census names the relationship list and its fault: {notes:?}"
     );
+}
+
+#[test]
+fn a_delivered_picture_is_what_a_reader_sees() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::CROPPED_PICTURE_DOCX);
+    let Reading::Text {
+        text,
+        images,
+        notes,
+        ..
+    } = read(&path, "cropped-picture.docx", dir.path())
+    else {
+        panic!("the cropped-picture document reads");
+    };
+    let names: Vec<&str> = images.iter().map(|image| image.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "image1.png",
+            "image1_2.png",
+            "image1_3.png",
+            "image1_4.png",
+            "image1_5.png",
+            "image2.png",
+        ],
+        "one picture per distinct visible result, then the unreferenced media part"
+    );
+    assert!(text.contains("Pictures:"), "{text}");
+    assert!(
+        text.contains(
+            "image1.png: body, position 1; extent 120 x 60 pt; crop 25% left, 0% top, 0% right, 0% bottom; rotation 90 degrees; flip horizontal"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("image1.png: body, position 2;"),
+        "the same visible result shares one picture: {text}"
+    );
+    assert!(
+        text.contains("image1_5.png: body, position 6; extent 72 x 36 pt; crop 50% left"),
+        "the VML crop is applied: {text}"
+    );
+    assert!(
+        text.contains("image2.png: no place"),
+        "an unreferenced part belongs to no place: {text}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("its crop could not be applied")),
+        "a crop that cannot be applied is named: {notes:?}"
+    );
+    let sizes: Vec<(u32, u32)> = images
+        .iter()
+        .map(|image| {
+            let picture = image::open(dir.path().join(&image.name)).expect("decode");
+            (picture.width(), picture.height())
+        })
+        .collect();
+    assert_eq!(sizes[0], (2, 3), "cropped and rotated");
+    assert_eq!(sizes[1], (3, 2), "flipped vertically only");
+    assert_eq!(sizes[2], (3, 2), "flipped both ways");
+    assert_eq!(sizes[3], (4, 2), "the impossible crop is delivered as held");
+    assert_eq!(sizes[4], (2, 2), "the VML crop");
+}
+
+#[test]
+fn a_chart_states_numbers_first_and_names_its_references() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::PERCENTAGE_CHART_DOCX);
+    let Reading::Text { text, .. } = read(&path, "percentage-chart.docx", dir.path()) else {
+        panic!("the percentage-chart document reads");
+    };
+    assert!(
+        text.contains("Series \"Share\": Q1: 0.25 (25.0%), Q2: 0.5 (50.00%); values: Sheet1!$B$2:$B$3; categories: Sheet1!$A$2:$A$3; name: Sheet1!$B$1"),
+        "{text}"
+    );
+    assert!(text.contains("x values: Sheet1!$C$2:$C$3"), "{text}");
+    assert!(text.contains("sizes: Sheet1!$E$2:$E$3"), "{text}");
+    assert!(
+        text.contains("the values shown are the last values the chart used"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_extended_chart_reads_recorded_layout_facts_and_values() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::EXTENDED_CHART_DOCX);
+    let Reading::Text { text, .. } = read(&path, "extended-chart.docx", dir.path()) else {
+        panic!("the extended-chart document reads");
+    };
+    for expected in [
+        "Chart (histogram chart):",
+        "Chart (waterfall chart):",
+        "Chart (box-and-whisker chart):",
+        "Chart (Pareto line chart):",
+        "Chart (funnel chart):",
+        "Chart (treemap chart):",
+        "Chart (sunburst chart):",
+        "Chart (line chart):",
+        "Chart (scatter chart):",
+        "Chart (bubble chart):",
+        "Chart (bar chart):",
+        "Chart (stacked column chart):",
+        "Levels: 2",
+        "Binning: bin count 5, closed on the left, underflow automatic, overflow automatic",
+        "Subtotals: 1, 3",
+        "Quartile method: inclusive",
+        "Binning: bin size 10, closed on the right, underflow 0, overflow 100",
+        "Series \"Series\":",
+        "name: Data!$B$1",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
+    assert!(
+        text.contains("\nChart:\n"),
+        "a part recording no layout has no kind:\n{text}"
+    );
+}
+
+#[test]
+fn a_reference_into_another_workbook_names_it_and_says_it_is_not_read() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::EXTERNAL_CHART_DOCX);
+    let Reading::Text { text, unshown, .. } = read(&path, "external-chart.docx", dir.path()) else {
+        panic!("the external-chart document reads");
+    };
+    assert!(
+        text.contains("values: Budget.xlsx: Sheet1!$B$2:$B$3"),
+        "{text}"
+    );
+    assert!(
+        text.contains("the values live in Budget.xlsx, a workbook this reading does not read"),
+        "{text}"
+    );
+    assert!(
+        text.contains("values: Data.xlsx: Sheet1!$C$2:$C$3"),
+        "a workbook the package carries is named as that workbook: {text}"
+    );
+    assert!(
+        unshown.contains(&"2 chart(s) not shown".to_string()),
+        "an uncached chart stays in the not-shown report: {unshown:?}"
+    );
+}
+
+#[test]
+fn an_indexed_external_reference_names_the_linked_workbook() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::EXTERNAL_CHART_XLSX);
+    let Reading::Text { text, .. } = read(&path, "external-chart.xlsx", dir.path()) else {
+        panic!("the external-chart workbook reads");
+    };
+    assert!(
+        text.contains("values: Budget Plan.xlsx: Sheet1!$B$2:$B$3"),
+        "{text}"
+    );
+    assert!(
+        text.contains("name: Budget Plan.xlsx: Sheet1!$B$1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("the values live in Budget Plan.xlsx, a workbook this reading does not read"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_pdf_picture_is_the_visible_part_and_an_unpainted_image_is_still_delivered() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::IMAGE_EDGES_PDF);
+    let Reading::Text {
+        text,
+        images,
+        notes,
+        ..
+    } = read(&path, "image-edges.pdf", dir.path())
+    else {
+        panic!("the image-edges PDF reads");
+    };
+    assert!(
+        text.contains("page_1_img_0.jpg: page 1, position 1; clipped to the visible area"),
+        "{text}"
+    );
+    assert!(
+        text.contains("page_1_img_1.jpg: page 1, position 2; not drawn on the page"),
+        "an image painted wholly outside the page is not drawn: {text}"
+    );
+    assert!(
+        text.contains("page_1_img_2.jpg: page 1, position 3; not drawn on the page"),
+        "{text}"
+    );
+    let clipped = image::open(dir.path().join("page_1_img_0.jpg")).expect("decode");
+    assert_eq!((clipped.width(), clipped.height()), (3, 2));
+    for name in ["page_1_img_1.jpg", "page_1_img_2.jpg"] {
+        let whole = image::open(dir.path().join(name)).expect("decode");
+        assert_eq!((whole.width(), whole.height()), (4, 2));
+    }
+    assert_eq!(images.len(), 3);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_placed_picture_states_its_family_place_extent_and_order() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::PLACED_PICTURE_PPTX);
+    let Reading::Text { text, .. } = read(&path, "placed-picture.pptx", dir.path()) else {
+        panic!("the placed-picture deck reads");
+    };
+    assert!(
+        text.contains("image1.png: slide 1, position 1; extent 72 x 36 pt"),
+        "{text}"
+    );
+    assert!(text.contains("image1.png: slide 1, position 2;"), "{text}");
+    assert!(
+        text.contains("image1.png: slide 1 notes, position 1;"),
+        "a notes-slide picture names its own slide and position: {text}"
+    );
+    assert!(
+        text.contains("image1_2.png: slide 2, position 1; extent 72 x 36 pt; crop 50% left"),
+        "{text}"
+    );
+    assert!(text.contains("image2.png: no place"), "{text}");
+
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::PLACED_PICTURE_XLSX);
+    let Reading::Text { text, .. } = read(&path, "placed-picture.xlsx", dir.path()) else {
+        panic!("the placed-picture workbook reads");
+    };
+    assert!(
+        text.contains("image1.png: sheet \"Data\", cells A1:C4; extent A1:C4; crop 25% left"),
+        "{text}"
+    );
+    assert!(
+        text.contains("image1_2.png: sheet \"Data\", cell D1; extent 72 x 36 pt"),
+        "{text}"
+    );
+    assert!(
+        text.contains("image1_2.png: sheet \"Data\", absolute position; extent 36 x 18 pt"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Embedded object (Word.Document.12) at A1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Embedded object (Excel.Sheet.12)"),
+        "a self-closing object is named where it sits: {text}"
+    );
+}
+
+#[test]
+fn an_embedded_object_is_named_where_it_sits() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::PLACED_OBJECT_DOCX);
+    let Reading::Text {
+        text,
+        images,
+        unshown,
+        ..
+    } = read(&path, "placed-object.docx", dir.path())
+    else {
+        panic!("the placed-object document reads");
+    };
+    for expected in [
+        "Embedded object (Excel.Sheet.12)",
+        "Embedded object (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet)",
+        "Embedded object (ActiveX control)",
+        "Embedded object (embedded part)",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
+    assert_eq!(
+        images.len(),
+        1,
+        "the preview is delivered as an ordinary picture"
+    );
+    assert!(
+        text.contains("image1.png: body, position 1; extent 72 x 36 pt; crop 25% left"),
+        "{text}"
+    );
+    assert!(
+        unshown.is_empty(),
+        "every embedded object is named where it sits: {unshown:?}"
+    );
+}
+
+#[test]
+fn a_workbook_cell_states_its_number_first_like_a_chart() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::PERCENTAGE_CELL_XLSX);
+    let Reading::Text { text, .. } = read(&path, "percentage-cell.xlsx", dir.path()) else {
+        panic!("the percentage-cell workbook reads");
+    };
+    assert!(text.contains("A1: 0.25 (25.00%)"), "{text}");
+}
+
+#[test]
+fn the_crop_decode_cap_names_its_skip_reason() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::CROP_CAP_DOCX);
+    let Reading::Text { notes, images, .. } = read(&path, "crop-cap.docx", dir.path()) else {
+        panic!("the crop-cap document reads");
+    };
+    let max = vocabulary().reading.crop_decode_max;
+    let name = &images.last().expect("the capped picture is delivered").name;
+    let expected = vocabulary().marks.format(
+        "note_crop_decode_capped",
+        &[("name", name), ("max", &max.to_string())],
+    );
+    assert!(notes.iter().any(|note| note == &expected), "{notes:?}");
 }
