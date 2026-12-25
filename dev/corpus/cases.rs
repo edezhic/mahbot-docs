@@ -7148,9 +7148,9 @@ fn sheets(value: Value) -> Value {
 }
 
 /// `create`'s workbook family. The shapes here are the ones a port can get wrong while every other
-/// case still passes: the two prefixes a sheet is named by, the five orderings two faults can be
-/// paired in, the five number spellings, the empty-cell and empty-row omissions, and every malformed
-/// shape the engine faults on rather than refusing.
+/// case still passes: the two prefixes a sheet is named by, the orderings two faults can be paired
+/// in, the five number spellings, the empty-cell and empty-row omissions, and every malformed shape
+/// the engine faults on rather than refusing.
 fn xlsx_create_cases() -> Vec<Case> {
     // A row padded out to the column bound the vocabulary states, so the cell past it is the only
     // one written: the padding is empty strings, which a created sheet leaves out of its row.
@@ -8029,7 +8029,7 @@ fn xlsx_create_cases() -> Vec<Case> {
             sheets(json!([{ "name": "F", "rows": [[{ "formula": "SUM(A1)", "extra": 1 }]] }])),
             "cell A1: an object value must be {\"formula\": \"SUM(A1:A2)\"}",
         ),
-        // ── the five orderings two faults can be paired in ──────────────────────────────────────
+        // ── the orderings two faults can be paired in ──────────────────────────────────────────
         // The content side runs before any sheet is read.
         xlsx_refused(
             "order_content_before_name",
@@ -8054,11 +8054,99 @@ fn xlsx_create_cases() -> Vec<Case> {
             sheets(json!([{ "name": "D", "merges": ["A0:B2"], "rows": [[null]] }])),
             "sheet \"D\": range A0: the row must be between 1 and 1048576",
         ),
+        // A range fault loses to a defined-name check.
+        xlsx_refused(
+            "order_range_before_defined_name",
+            json!({
+                "sheets": [{ "name": "D", "merges": ["A0:B2"] }],
+                "names": [{ "name": "A1", "reference": "D!$A$1" }]
+            }),
+            "sheet \"D\": range A0: the row must be between 1 and 1048576",
+        ),
+        // A defined-name fault wins over a cell fault.
+        xlsx_refused(
+            "order_defined_name_before_cell",
+            json!({
+                "sheets": [{ "name": "D", "rows": [[null]] }],
+                "names": [{ "name": "A1", "reference": "D!$A$1" }]
+            }),
+            "a defined name must start",
+        ),
         // Both are read in one loop, sheet by sheet, so an earlier sheet's `merges` wins.
         xlsx_refused(
             "order_merges_before_sheet_object",
             sheets(json!([{ "name": "A", "merges": "x" }, 5])),
             "sheet 1: merges must be a list of A1:B2 ranges",
+        ),
+        // A created workbook can be given defined names in the same call.
+        xlsx_created(
+            "names",
+            json!({
+                "sheets": [
+                    { "name": "Data", "rows": [["Value"], [2]] },
+                    { "name": "Other", "rows": [["Name"]] }
+                ],
+                "names": [
+                    { "name": "Total", "reference": "Data!$A$2" },
+                    { "name": "Local", "reference": "Other!$A$1", "sheet": "Other" }
+                ]
+            }),
+            vec![
+                Effect::DefinedName {
+                    output: None,
+                    name: "Total",
+                    sheet: None,
+                    text: "Data!$A$2",
+                },
+                Effect::DefinedName {
+                    output: None,
+                    name: "Local",
+                    sheet: Some("Other"),
+                    text: "Other!$A$1",
+                },
+            ],
+        ),
+        xlsx_refused(
+            "names_not_list",
+            json!({ "sheets": [{ "name": "Data" }], "names": "Rate" }),
+            "names must be a list",
+        ),
+        xlsx_refused(
+            "name_not_object",
+            json!({ "sheets": [{ "name": "Data" }], "names": ["Rate"] }),
+            "name 1 must be an object",
+        ),
+        xlsx_refused(
+            "name_bad_shape",
+            json!({
+                "sheets": [{ "name": "Data" }],
+                "names": [{ "name": "A1", "reference": "Data!$A$1" }]
+            }),
+            "a defined name must start",
+        ),
+        xlsx_refused(
+            "name_bad_reference",
+            json!({
+                "sheets": [{ "name": "Data" }],
+                "names": [{ "name": "Rate", "reference": "SUM(" }]
+            }),
+            "reference must be formula text",
+        ),
+        xlsx_refused(
+            "name_collides_with_sheet",
+            json!({
+                "sheets": [{ "name": "Data" }],
+                "names": [{ "name": "Data", "reference": "Data!$A$1" }]
+            }),
+            "a defined name cannot be named \"Data\": it would collide with a sheet name",
+        ),
+        xlsx_refused(
+            "name_missing_scope",
+            json!({
+                "sheets": [{ "name": "Data" }],
+                "names": [{ "name": "Rate", "reference": "Data!$A$1", "sheet": "Nope" }]
+            }),
+            "there is no sheet named",
         ),
         // ── faults: the engine's own, never a refusal ──────────────────────────
         xlsx_faulted("absent_sheets", json!({})),
@@ -13726,7 +13814,7 @@ fn xlsx_edit_cases() -> Vec<Case> {
         ),
         workbook_edit(
             "insert_row",
-            "formula_left",
+            "formula_refreshed",
             XLSX_EDIT,
             json!([{ "op": "insert_row", "sheet": "First", "row": 3 }]),
             vec![
@@ -13740,7 +13828,13 @@ fn xlsx_edit_cases() -> Vec<Case> {
                     output: None,
                     sheet: "First",
                     cell: "B5",
-                    value: Scalar::Formula("SUM(B2:B3)"),
+                    value: Scalar::Formula("SUM(B2:B4)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "B5",
+                    value: Scalar::Computed(3.0),
                 },
                 Effect::CellAbsent {
                     output: None,
@@ -13771,7 +13865,108 @@ fn xlsx_edit_cases() -> Vec<Case> {
         ),
         workbook_edit(
             "insert_row",
-            "stale_references",
+            "hyperlink_relationship_rewritten",
+            XLSX_EDIT,
+            json!([{ "op": "insert_row", "sheet": "First", "row": 2 }]),
+            vec![
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/_rels/sheet1.xml.rels",
+                    element: "Relationship",
+                    index: 3,
+                    attribute: "Target",
+                    value: "xl/worksheets/#First!A3",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "hyperlink",
+                    index: 2,
+                    attribute: "ref",
+                    value: "B11",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "sortState",
+                    index: 0,
+                    attribute: "ref",
+                    value: "A3:B4",
+                },
+                Effect::PartElementText {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "sqref",
+                    index: 0,
+                    text: "A3:A4",
+                },
+                Effect::PartElementText {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "sqref",
+                    index: 1,
+                    text: "C3:C4",
+                },
+                Effect::PartElementText {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "sqref",
+                    index: 2,
+                    text: "F3",
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some("xl/worksheets/sheet1.xml"),
+                    text: "First!B3:B4",
+                    present: true,
+                },
+            ],
+        ),
+        workbook_edit(
+            "insert_row",
+            "shared_drawing_shifted_once",
+            XLSX_EDIT,
+            json!([{ "op": "insert_row", "sheet": "Second", "row": 2 }]),
+            vec![
+                Effect::PartElementText {
+                    output: None,
+                    part: "xl/drawings/drawing1.xml",
+                    element: "row",
+                    index: 0,
+                    text: "10",
+                },
+                Effect::PartElementText {
+                    output: None,
+                    part: "xl/drawings/drawing1.xml",
+                    element: "row",
+                    index: 1,
+                    text: "12",
+                },
+            ],
+        ),
+        workbook_edit(
+            "insert_row",
+            "shared_text_kept",
+            XLSX_EDIT,
+            json!([{ "op": "insert_row", "sheet": "First", "row": 3 }]),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "D21",
+                    value: Scalar::Formula("B2+B3"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "D23",
+                    value: Scalar::Computed(5.0),
+                },
+            ],
+        ),
+        workbook_edit(
+            "insert_row",
+            "references_rewritten",
             XLSX_EDIT,
             json!([{ "op": "insert_row", "sheet": "First", "row": 3 }]),
             vec![
@@ -13779,7 +13974,7 @@ fn xlsx_edit_cases() -> Vec<Case> {
                     output: None,
                     sheet: "First",
                     cell: "B5",
-                    value: Scalar::Formula("SUM(B2:B3)"),
+                    value: Scalar::Formula("SUM(B2:B4)"),
                 },
                 Effect::Merged {
                     output: None,
@@ -13787,11 +13982,32 @@ fn xlsx_edit_cases() -> Vec<Case> {
                     range: "A6:B6",
                     present: true,
                 },
+                Effect::Text {
+                    output: None,
+                    part: Some("xl/charts/chart1.xml"),
+                    text: "First!$B$2:$B$4",
+                    present: true,
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "table",
+                    index: 0,
+                    attribute: "ref",
+                    value: "A2:B4",
+                },
+                Effect::PartElementText {
+                    output: None,
+                    part: "xl/drawings/drawing1.xml",
+                    element: "row",
+                    index: 0,
+                    text: "10",
+                },
             ],
         ),
         workbook_edit(
             "delete_row",
-            "formula_left",
+            "formula_refreshed",
             XLSX_EDIT,
             json!([{ "op": "delete_row", "sheet": "First", "row": 2 }]),
             vec![
@@ -13805,7 +14021,19 @@ fn xlsx_edit_cases() -> Vec<Case> {
                     output: None,
                     sheet: "First",
                     cell: "B3",
-                    value: Scalar::Formula("SUM(B2:B3)"),
+                    value: Scalar::Formula("SUM(B2)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "B3",
+                    value: Scalar::Computed(2.0),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "C5",
+                    value: Scalar::Formula("#REF!*2"),
                 },
             ],
         ),
@@ -13831,7 +14059,7 @@ fn xlsx_edit_cases() -> Vec<Case> {
         ),
         workbook_edit(
             "delete_column",
-            "formula_left",
+            "formula_refreshed",
             XLSX_EDIT,
             json!([{ "op": "delete_column", "sheet": "First", "column": "A" }]),
             vec![
@@ -13845,7 +14073,58 @@ fn xlsx_edit_cases() -> Vec<Case> {
                     output: None,
                     sheet: "First",
                     cell: "A4",
-                    value: Scalar::Formula("SUM(B2:B3)"),
+                    value: Scalar::Formula("SUM(A2:A3)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "A4",
+                    value: Scalar::Computed(3.0),
+                },
+                Effect::DefinedName {
+                    output: None,
+                    name: "Rate",
+                    sheet: None,
+                    text: "First!$A$1",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "table",
+                    index: 0,
+                    attribute: "ref",
+                    value: "A2:A3",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "tableColumns",
+                    index: 0,
+                    attribute: "count",
+                    value: "1",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "tableColumn",
+                    index: 0,
+                    attribute: "name",
+                    value: "Value",
+                },
+                Effect::PartElementText {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "calculatedColumnFormula",
+                    index: 0,
+                    text: "A2*2",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "hyperlink",
+                    index: 0,
+                    attribute: "location",
+                    value: "#REF!",
                 },
             ],
         ),
@@ -13929,7 +14208,7 @@ fn xlsx_edit_cases() -> Vec<Case> {
         ),
         workbook_edit(
             "rename_sheet",
-            "dangling_references",
+            "references_renamed",
             XLSX_EDIT,
             json!([{ "op": "rename_sheet", "sheet": "First", "name": "Start" }]),
             vec![
@@ -13937,19 +14216,31 @@ fn xlsx_edit_cases() -> Vec<Case> {
                     output: None,
                     names: &["Start", "Second", "Third"],
                 },
-                // The rename rewrites no reference: the cell formula, the chart's series and the
-                // links still spell the name the sheet no longer has, and the answer names them.
                 Effect::Cell {
                     output: None,
                     sheet: "Start",
                     cell: "C6",
-                    value: Scalar::Formula("First!B2*2"),
+                    value: Scalar::Formula("Start!B2*2"),
                 },
                 Effect::Text {
                     output: None,
                     part: Some("xl/charts/chart1.xml"),
-                    text: "First!$B$2:$B$3",
+                    text: "Start!$B$2:$B$3",
                     present: true,
+                },
+                Effect::DefinedName {
+                    output: None,
+                    name: "Rate",
+                    sheet: None,
+                    text: "Start!$B$1",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "hyperlink",
+                    index: 0,
+                    attribute: "location",
+                    value: "Start!A1",
                 },
             ],
         ),
@@ -13989,6 +14280,49 @@ fn xlsx_edit_cases() -> Vec<Case> {
                         "ThirdName (sheet \"Third\")",
                     ],
                 },
+                Effect::DefinedName {
+                    output: None,
+                    name: "Rate",
+                    sheet: None,
+                    text: "#REF!",
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some("xl/charts/chart1.xml"),
+                    text: "#REF!",
+                    present: true,
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/pivotCache/pivotCacheDefinition1.xml",
+                    element: "worksheetSource",
+                    index: 0,
+                    attribute: "ref",
+                    value: "#REF!",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/pivotTables/pivotTable1.xml",
+                    element: "location",
+                    index: 0,
+                    attribute: "ref",
+                    value: "#REF!",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "table",
+                    index: 0,
+                    attribute: "ref",
+                    value: "#REF!",
+                },
+                Effect::PartElementText {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "calculatedColumnFormula",
+                    index: 0,
+                    text: "#REF!*2",
+                },
             ],
         ),
         workbook_refusal(
@@ -14012,7 +14346,11 @@ fn xlsx_edit_cases() -> Vec<Case> {
                 },
                 Effect::DefinedNames {
                     output: None,
-                    names: &["Rate", "ThirdName (sheet \"Third\")"],
+                    names: &[
+                        "Rate",
+                        "ThirdName (sheet \"Third\")",
+                        "_xlnm.Print_Area (sheet \"First\")",
+                    ],
                 },
                 Effect::PartPresent {
                     output: None,
@@ -14064,6 +14402,7 @@ fn xlsx_edit_cases() -> Vec<Case> {
                         "Rate",
                         "Local (sheet \"Second\")",
                         "ThirdName (sheet \"Third\")",
+                        "_xlnm.Print_Area (sheet \"First\")",
                     ],
                 },
                 // A move rewrites the sheet list, never a part name: the moved sheet keeps the
@@ -14404,6 +14743,470 @@ fn xlsx_edit_cases() -> Vec<Case> {
                 "number_format": "0.00",
             }]),
             Reason::contains("cannot edit no-types.xlsx: it has no [Content_Types].xml part"),
+        ),
+        // ── the reference carriers and defined names ───────────────────────────
+        workbook_refusal(
+            "delete_row",
+            "cut_shared",
+            XLSX_EDIT,
+            json!([{ "op": "delete_row", "sheet": "First", "row": 21 }]),
+            Reason::contains("would cut the shared or array formula"),
+        ),
+        workbook_edit(
+            "delete_row",
+            "table_gone",
+            XLSX_EDIT,
+            json!([
+                { "op": "delete_row", "sheet": "First", "row": 3 },
+                { "op": "delete_row", "sheet": "First", "row": 2 },
+            ]),
+            vec![Effect::PartAttribute {
+                output: None,
+                part: "xl/tables/table1.xml",
+                element: "table",
+                index: 0,
+                attribute: "ref",
+                value: "#REF!",
+            }],
+        ),
+        workbook_edit(
+            "delete_column",
+            "rule_error",
+            XLSX_EDIT,
+            json!([{ "op": "delete_column", "sheet": "First", "column": "C" }]),
+            vec![Effect::Text {
+                output: None,
+                part: Some("xl/worksheets/sheet1.xml"),
+                text: "#REF!",
+                present: true,
+            }],
+        ),
+        workbook_edit(
+            "delete_column",
+            "table_column_removed",
+            XLSX_EDIT,
+            json!([{ "op": "delete_column", "sheet": "First", "column": "B" }]),
+            vec![
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "table",
+                    index: 0,
+                    attribute: "ref",
+                    value: "A2:A3",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "tableColumns",
+                    index: 0,
+                    attribute: "count",
+                    value: "1",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/tables/table1.xml",
+                    element: "tableColumn",
+                    index: 0,
+                    attribute: "name",
+                    value: "Alpha",
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some("xl/charts/chart1.xml"),
+                    text: "#REF!",
+                    present: true,
+                },
+            ],
+        ),
+        workbook_edit(
+            "delete_sheet",
+            "name_scope_error",
+            XLSX_EDIT,
+            json!([
+                {
+                    "op": "define_name",
+                    "name": "LocalFirst",
+                    "sheet": "Second",
+                    "reference": "First!$A$1",
+                },
+                { "op": "delete_sheet", "sheet": "First" },
+            ]),
+            vec![Effect::DefinedName {
+                output: None,
+                name: "LocalFirst",
+                sheet: Some("Second"),
+                text: "#REF!",
+            }],
+        ),
+        workbook_edit(
+            "insert_row",
+            "three_dimensional_and_external",
+            XLSX_EDIT,
+            json!([
+                { "op": "define_name", "name": "Span", "reference": "First:Third!$A$1" },
+                {
+                    "op": "define_name",
+                    "name": "Ext",
+                    "reference": "[Book.xlsx]First!$A$1",
+                },
+                { "op": "insert_row", "sheet": "First", "row": 2 },
+            ]),
+            vec![
+                Effect::DefinedName {
+                    output: None,
+                    name: "Span",
+                    sheet: None,
+                    text: "First:Third!$A$1",
+                },
+                Effect::DefinedName {
+                    output: None,
+                    name: "Ext",
+                    sheet: None,
+                    text: "[Book.xlsx]First!$A$1",
+                },
+            ],
+        ),
+        workbook_edit(
+            "delete_sheet",
+            "other_sheet_formula",
+            XLSX_EDIT,
+            json!([
+                {
+                    "op": "set_cell",
+                    "sheet": "Second",
+                    "cell": "B2",
+                    "value": { "formula": "=First!B2*2" },
+                },
+                { "op": "delete_sheet", "sheet": "First" },
+            ]),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "Second",
+                    cell: "B2",
+                    value: Scalar::Formula("#REF!*2"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Second",
+                    cell: "B2",
+                    value: Scalar::ComputedError("#REF!"),
+                },
+            ],
+        ),
+        workbook_edit(
+            "delete_sheet",
+            "other_sheet_scoped_name",
+            XLSX_EDIT,
+            json!([
+                {
+                    "op": "define_name",
+                    "name": "LocalFirst",
+                    "sheet": "First",
+                    "reference": "First!$A$1",
+                },
+                {
+                    "op": "set_cell",
+                    "sheet": "Second",
+                    "cell": "B2",
+                    "value": { "formula": "=First!LocalFirst*2" },
+                },
+                { "op": "delete_sheet", "sheet": "First" },
+            ]),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "Second",
+                    cell: "B2",
+                    value: Scalar::Formula("#REF!*2"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Second",
+                    cell: "B2",
+                    value: Scalar::ComputedError("#REF!"),
+                },
+            ],
+        ),
+        workbook_edit(
+            "define_name",
+            "create",
+            XLSX_EDIT,
+            json!([
+                { "op": "define_name", "name": "Tax", "reference": "First!$B$2" },
+                {
+                    "op": "define_name",
+                    "name": "LocalRate",
+                    "sheet": "Second",
+                    "reference": "Second!$A$1",
+                },
+            ]),
+            vec![
+                Effect::DefinedName {
+                    output: None,
+                    name: "Tax",
+                    sheet: None,
+                    text: "First!$B$2",
+                },
+                Effect::DefinedName {
+                    output: None,
+                    name: "LocalRate",
+                    sheet: Some("Second"),
+                    text: "Second!$A$1",
+                },
+            ],
+        ),
+        workbook_edit(
+            "define_name",
+            "shadow",
+            XLSX_EDIT,
+            json!([
+                { "op": "define_name", "name": "Same", "reference": "First!$B$1" },
+                {
+                    "op": "define_name",
+                    "name": "Same",
+                    "sheet": "Second",
+                    "reference": "Second!$A$1",
+                },
+            ]),
+            vec![Effect::DefinedNames {
+                output: None,
+                names: &[
+                    "Rate",
+                    "Local (sheet \"Second\")",
+                    "ThirdName (sheet \"Third\")",
+                    "_xlnm.Print_Area (sheet \"First\")",
+                    "Same",
+                    "Same (sheet \"Second\")",
+                ],
+            }],
+        ),
+        workbook_refusal(
+            "define_name",
+            "bad_name",
+            XLSX_EDIT,
+            json!([{ "op": "define_name", "name": "A1", "reference": "First!$B$1" }]),
+            Reason::contains("a defined name must start"),
+        ),
+        workbook_refusal(
+            "define_name",
+            "bad_reference",
+            XLSX_EDIT,
+            json!([{ "op": "define_name", "name": "Tax", "reference": "SUM(" }]),
+            Reason::contains("reference must be formula text"),
+        ),
+        workbook_refusal(
+            "define_name",
+            "collision",
+            XLSX_EDIT,
+            json!([{ "op": "define_name", "name": "First", "reference": "First!$B$1" }]),
+            Reason::contains("a defined name cannot be named \"First\""),
+        ),
+        workbook_refusal(
+            "define_name",
+            "missing_scope",
+            XLSX_EDIT,
+            json!([{
+                "op": "define_name",
+                "name": "Tax",
+                "sheet": "Nope",
+                "reference": "First!$B$1",
+            }]),
+            Reason::contains("there is no sheet named"),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "missing",
+            XLSX_EDIT,
+            json!([{ "op": "rename_name", "name": "Missing", "to": "Other" }]),
+            Reason::contains("there is no defined name"),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "missing_scoped",
+            XLSX_EDIT,
+            json!([{
+                "op": "rename_name",
+                "name": "Missing",
+                "sheet": "Second",
+                "to": "Other",
+            }]),
+            Reason::contains("on sheet \"Second\""),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "missing_none",
+            XLSX_ONLY_SHEET,
+            json!([{ "op": "rename_name", "name": "Missing", "to": "Other" }]),
+            Reason::contains("this workbook has none"),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "function_collision",
+            XLSX_EDIT,
+            json!([{ "op": "rename_name", "name": "Rate", "to": "SUM" }]),
+            Reason::contains("function name"),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "sheet_collision",
+            XLSX_EDIT,
+            json!([{ "op": "rename_name", "name": "Rate", "to": "First" }]),
+            Reason::contains("sheet name"),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "column_collision",
+            XLSX_EDIT,
+            json!([{ "op": "rename_name", "name": "Rate", "to": "Alpha" }]),
+            Reason::contains("structured-reference column"),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "table_collision",
+            XLSX_EDIT,
+            json!([{ "op": "rename_name", "name": "Rate", "to": "Table1" }]),
+            Reason::contains("table name"),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "scope_collision",
+            XLSX_EDIT,
+            json!([{ "op": "rename_name", "name": "Rate", "to": "Local" }]),
+            Reason::contains("another scope's name"),
+        ),
+        workbook_refusal(
+            "rename_name",
+            "same_scope_collision",
+            XLSX_EDIT,
+            json!([
+                { "op": "define_name", "name": "Other", "reference": "First!$A$1" },
+                { "op": "rename_name", "name": "Rate", "to": "Other" },
+            ]),
+            Reason::contains("same scope"),
+        ),
+        workbook_edit(
+            "rename_name",
+            "case_only",
+            XLSX_EDIT,
+            json!([{ "op": "rename_name", "name": "Rate", "to": "RATE" }]),
+            vec![Effect::DefinedName {
+                output: None,
+                name: "RATE",
+                sheet: None,
+                text: "First!$B$1",
+            }],
+        ),
+        workbook_refusal(
+            "delete_name",
+            "force_not_boolean",
+            XLSX_EDIT,
+            json!([{ "op": "delete_name", "name": "Rate", "force": "yes" }]),
+            Reason::contains("force must be true or false"),
+        ),
+        workbook_edit(
+            "rename_name",
+            "propagates",
+            XLSX_EDIT,
+            json!([
+                {
+                    "op": "set_cell",
+                    "sheet": "First",
+                    "cell": "C7",
+                    "value": { "formula": "=LEN(Rate)" },
+                },
+                { "op": "rename_name", "name": "Rate", "to": "Tax" },
+            ]),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "C7",
+                    value: Scalar::Formula("LEN(Tax)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "C7",
+                    value: Scalar::Computed(5.0),
+                },
+            ],
+        ),
+        workbook_edit(
+            "rename_name",
+            "propagates_three_dimensional",
+            XLSX_EDIT,
+            json!([
+                {
+                    "op": "set_cell",
+                    "sheet": "First",
+                    "cell": "C7",
+                    "value": { "formula": "=SUM(First:Third!Rate)" },
+                },
+                { "op": "rename_name", "name": "Rate", "to": "Tax" },
+            ]),
+            vec![Effect::Cell {
+                output: None,
+                sheet: "First",
+                cell: "C7",
+                value: Scalar::Formula("SUM(First:Third!Tax)"),
+            }],
+        ),
+        workbook_refusal(
+            "delete_name",
+            "in_use",
+            XLSX_EDIT,
+            json!([
+                {
+                    "op": "set_cell",
+                    "sheet": "First",
+                    "cell": "C7",
+                    "value": { "formula": "=Rate" },
+                },
+                { "op": "delete_name", "name": "Rate" },
+            ]),
+            Reason::contains("used by"),
+        ),
+        workbook_refusal(
+            "delete_name",
+            "in_use_defined_name",
+            XLSX_EDIT,
+            json!([
+                { "op": "define_name", "name": "Derived", "reference": "=Rate*2" },
+                { "op": "delete_name", "name": "Rate" },
+            ]),
+            Reason::contains("the workbook's defined names"),
+        ),
+        workbook_edit(
+            "delete_name",
+            "forced",
+            XLSX_EDIT,
+            json!([
+                {
+                    "op": "set_cell",
+                    "sheet": "First",
+                    "cell": "C7",
+                    "value": { "formula": "=Rate" },
+                },
+                { "op": "delete_name", "name": "Rate", "force": true },
+            ]),
+            vec![
+                Effect::DefinedNames {
+                    output: None,
+                    names: &[
+                        "Local (sheet \"Second\")",
+                        "ThirdName (sheet \"Third\")",
+                        "_xlnm.Print_Area (sheet \"First\")",
+                    ],
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "C7",
+                    value: Scalar::ComputedError("#NAME?"),
+                },
+            ],
         ),
     ]
 }

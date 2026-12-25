@@ -380,13 +380,20 @@ impl Parser {
     /// A reference that names its sheet first.
     fn qualified(&mut self, sheet: SheetScope) -> Result<Expr, ParseError> {
         let mut area = match self.bump() {
-            Token::Ident(word) => match refs::parse_end(&word) {
-                Some(end) => Area {
-                    first: end,
-                    last: end,
-                },
-                None => return Err(ParseError::syntax()),
-            },
+            Token::Ident(word) => {
+                if let Some(cell) = refs::parse_cell_ref(&word) {
+                    Area::single(cell)
+                } else if self.peek() == &Token::Colon {
+                    let Some(first) = refs::parse_end(&word) else {
+                        return Err(ParseError::syntax());
+                    };
+                    Area { first, last: first }
+                } else {
+                    // A bare column-like word after `Sheet!` is not a whole-column reference; only
+                    // `A:A` is, so the formula is uncomputable rather than misread as a column.
+                    return Err(ParseError::syntax());
+                }
+            }
             // A whole-row reference's first end is a number.
             Token::Number(value) => match whole_row(value) {
                 Some(row) => {
@@ -742,6 +749,13 @@ mod tests {
             ),
             other => panic!("a sheet span parsed as {other:?}"),
         }
+        match parsed("'Sheet 1:Sheet 3'!A1") {
+            Expr::Ref(Reference { sheet, .. }) => assert_eq!(
+                sheet,
+                SheetScope::Span("Sheet 1".to_owned(), "Sheet 3".to_owned())
+            ),
+            other => panic!("a quoted sheet span parsed as {other:?}"),
+        }
     }
 
     #[test]
@@ -801,6 +815,7 @@ mod tests {
             other => panic!("a structured reference parsed as {other:?}"),
         }
         assert_eq!(parsed("[Book1.xlsx]Sheet1!A1"), Expr::External);
+        assert_eq!(refused("Sheet1!Tax"), Uncomputed::Syntax);
     }
 
     #[test]

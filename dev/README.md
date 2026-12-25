@@ -405,8 +405,11 @@ value the formula cell caches (`Scalar::Computed` and its siblings read the `<v>
 the cell or of its `<f>` child (`<c cm="1">`, `<f t="array" ref="A1:A3">`, which is how a dynamic
 array's marker and a legacy array's rectangle are asserted), its number format
 (resolved through the styles part), a column's width, a row's height, the presence or absence of a
-part, and the workbook's defined names in order; a formula cell is never mistaken for an empty one,
-so `CellAbsent` cannot pass over a formula a call failed to remove. The Word effects
+part, the workbook's defined names in order and a defined name's own text, an attribute or the text
+of a named element in any part (a chart series formula, a table's range or sort state, a pivot
+cache's source, a hyperlink's target or a drawing anchor's coordinates); a formula cell is never
+mistaken for an empty one, so `CellAbsent` cannot pass over a formula a call failed to remove. The
+Word effects
 also read a paragraph property's own attribute (`<w:ind w:left="400"/>`, `<w:spacing w:line="280"/>`,
 the `lineRule` beside it) and an attribute of its child (`<w:numPr><w:ilvl w:val="1"/>`), so an
 indent, a spacing and a list level are asserted as the value written rather than as a count; the

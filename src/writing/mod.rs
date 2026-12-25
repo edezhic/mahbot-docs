@@ -9,26 +9,23 @@
 //! caller's; the engine's own refusals, notes and losses are the engine's, and every one of them is
 //! read from the vocabulary.
 //!
-//! An edit changes a package part by part instead of rewriting it through a writer library: every
-//! part an edit does not name is carried into the output with the exact content it had, which keeps
-//! a chart, a comment, a macro or a media file the caller never mentioned intact. The raw archive
-//! bytes are not identical — a fresh DEFLATE stream re-compresses every part — but the content of
-//! every part no edit touched is.
+//! An edit changes a package part by part instead of rewriting it through a writer library: a part
+//! the call does not change is carried into the output with the exact content it had, which keeps a
+//! chart, a comment, a macro or a media file the caller never mentioned intact. A call that moves
+//! or renames references also rewrites the parts that carry them, as [`xlsx::refs`] states. The raw
+//! archive bytes are not identical — a fresh DEFLATE stream re-compresses every part — but the
+//! content of every part no pass rewrote is.
 //!
 //! The [`Editor`] writes a part only when its text really changed, every walk over a part's text is
 //! charged against one call's work budget, and a part a family guards is checked by that family's
 //! own invariant before it is written. A note is kept once, in the order it was first raised. A
 //! loss is an entry the answer carries in its loss field, never inferred from a note's wording.
 //!
-//! A workbook's formulas are the one thing an edit's byte-for-byte rule gives way to. Once the
-//! edits have run, one computation of the whole workbook refreshes every formula cell's cached
-//! value, fills the cells an array's result reaches — a legacy array's whole rectangle, `#N/A` in a
-//! surplus included — drops the stale calculation chain and states the recalculation
-//! [`xlsx::refresh`]'s module doc names, the pass reached through [`Editor::refresh_formulas`]. The
-//! moment and the seed that computation uses enter here, from the request's own `formula` value
-//! through [`formula_input`]: an absent value states neither, so a date or time function is left
-//! uncomputed and a random one uses a seed derived from the shape of the workbook's formulas; a
-//! value that is present but not a formula input is refused.
+//! A workbook's formula caches are refreshed from one computation of the whole workbook, as
+//! [`xlsx::refresh`] states. The moment and the seed that computation uses enter here, from the
+//! request's own `formula` value through [`formula_input`]: an absent value states neither, so a
+//! date or time function is left uncomputed and a random one uses a seed derived from the shape of
+//! the workbook's formulas; a value that is present but not a formula input is refused.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -939,10 +936,9 @@ impl Editor {
     }
 
     /// Refresh the workbook's formula caches from one computation of the whole package, state the
-    /// recalculation `xlsx::refresh`'s module doc names, and drop a stale calculation chain — the one
-    /// pass that writes a part no edit named. The answer's count and the seed the random functions
-    /// used are the caller's to report; the notes they raise are kept here, once each, as notes and
-    /// not as losses.
+    /// recalculation `xlsx::refresh`'s module doc names, and drop a stale calculation chain. The
+    /// answer's count and the seed the random functions used are the caller's to report; the notes
+    /// they raise are kept here, once each, as notes and not as losses.
     ///
     /// The pass is handed the budget the call has left and charges what it walks as it goes, so a
     /// pass that would run past the budget stops there rather than after the whole package had been

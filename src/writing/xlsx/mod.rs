@@ -6,20 +6,17 @@
 //! and the OPC plumbing every arm shares lives in [`super::opc`].
 //!
 //! [`styles`] carries the whole styles-part engine and `format_cells`; [`shift`] the row and
-//! column operations with every reference shift, formula note and stale-reference scan; [`sheets`]
-//! merges, the sheet add/rename/delete/move and a picture; [`refresh`] the formula caches every
-//! produced workbook carries, computed once over the whole package.
+//! column operations; [`sheets`] merges, the sheet add/rename/delete/move and a picture; [`refs`]
+//! the reference rewriting every shift, rename and delete does across the workbook's parts;
+//! [`names`] defined-name creation, change, removal and rename; [`refresh`] the formula caches
+//! every produced workbook carries, computed once over the whole package.
 //!
 //! # Invariants
 //!
-//! - A part an edit does not name keeps its exact content; a part it names is rewritten with string
-//!   surgery, so the elements, their order and their identifiers are the ones the edit writes.
-//! - The one stated exception to that rule is a workbook's formula caches: after the edits run,
-//!   [`refresh`] computes the whole workbook once and writes each formula cell's value — an array's
-//!   rectangle with `#N/A` in a surplus included — drops the stale calculation chain with its
-//!   override and relationship, and states the recalculation [`refresh`]'s module doc names. A cell
-//!   formula's own text is never rewritten: what the refresh writes is its value and, for an array,
-//!   the range stated beside it.
+//! - A part a call does not change keeps its exact content; a part it changes is rewritten with
+//!   string surgery, so the elements, their order and their identifiers are the ones the edit
+//!   writes. [`refs`] states which carriers a shift, rename or delete rewrites; [`refresh`] states
+//!   the formula-cache pass that follows.
 //! - Every walk over a part's text is charged against the call's budget, through
 //!   [`Editor::read`], [`Editor::part_edit`] and [`Editor::part_edit_guarded`]; a helper here never
 //!   reads a part on its own. The refresh is the exception and not an edit: what it reads, what it
@@ -30,7 +27,9 @@
 //!   cannot be read is refused with the vocabulary's own sentence.
 //!
 mod create;
+mod names;
 mod refresh;
+mod refs;
 mod sheets;
 mod shift;
 mod styles;
@@ -51,7 +50,7 @@ use super::{
 };
 use crate::operation::Failure;
 use crate::package::address::{Accept, column_value, parse_cell};
-use crate::support::{column_letters, escaped_x_string, resolve_part};
+use crate::support::{column_letters, escaped_x_string, escaped_x_string_attribute, resolve_part};
 use crate::vocabulary::vocabulary;
 
 use crate::package::family::{
@@ -62,8 +61,8 @@ use crate::package::family::{
     XLSX_PIVOT_CACHE_PREFIX, XLSX_PIVOT_TABLES_PREFIX,
     XLSX_SHEET_CONTENT_TYPE as WORKSHEET_CONTENT_TYPE,
     XLSX_STYLES_CONTENT_TYPE as STYLES_CONTENT_TYPE, XLSX_STYLES_PART as STYLES,
-    XLSX_STYLES_REL_TYPE as STYLES_REL_TYPE, XLSX_WORKSHEET_REL_TYPE as WORKSHEET_REL_TYPE,
-    XLSX_WORKSHEETS_PREFIX,
+    XLSX_STYLES_REL_TYPE as STYLES_REL_TYPE, XLSX_TABLES_PREFIX,
+    XLSX_WORKSHEET_REL_TYPE as WORKSHEET_REL_TYPE, XLSX_WORKSHEETS_PREFIX,
 };
 
 /// The spreadsheet drawing's own namespace, from the vocabulary, and the directories a workbook
@@ -80,6 +79,12 @@ static CHART_PART: LazyLock<Regex> = LazyLock::new(|| {
         .expect("the chart part's own name must be a pattern")
 });
 
+/// A table part, whose range, filter and sort state move with the sheet.
+static TABLE_PART: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^{XLSX_TABLES_PREFIX}[^/]*\.xml$"))
+        .expect("a table part's own name must be a pattern")
+});
+
 /// The pivot table and pivot cache parts a workbook may carry: a pivot's cached values are as
 /// stale as a chart's after a value or an address moves.
 static PIVOT_TABLE_PART: LazyLock<Regex> = LazyLock::new(|| {
@@ -94,15 +99,13 @@ static PIVOT_CACHE_PART: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .expect("a pivot cache's own part name must be a pattern")
 });
-
-/// An element's own `r` attribute on its open tag, matched without reading the tag's body.
-static ADDRESS_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\sr\s*=").expect("an element's address attribute must be a pattern")
+/// The pivot cache definition, the only cache part a reference edit reads.
+static PIVOT_CACHE_DEFINITION_PART: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"^{XLSX_PIVOT_CACHE_PREFIX}pivotCacheDefinition[^/]*\.xml$"
+    ))
+    .expect("a pivot cache definition's own part name must be a pattern")
 });
-
-/// A container's `count` attribute, which an edit rewrites to the number of children it kept.
-pub(super) static COUNT_ATTRIBUTE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\bcount="\d*""#).expect("a count attribute must be a pattern"));
 
 /// The sheet element's own name.
 const ROW: &str = "row";
@@ -159,17 +162,16 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
     // workbook does not name yet (best effort here, while a styles-writing edit refuses a workbook
     // whose relationships cannot name one — see [`styles::styles_text`]).
     let mut styles_name: Option<String> = None;
-    let mut stale = shift::Stale::default();
     for edit in edits {
         let operation = edit.get("op").and_then(Value::as_str).unwrap_or_default();
         match operation {
             "set_cell" => set_cell(editor, edit, &mut styles_name)?,
             "clear_cell" => clear_cell(editor, edit)?,
             "format_cells" => styles::format_cells_edit(editor, edit, &mut styles_name)?,
-            "insert_row" => shift::insert_row(editor, edit, &mut stale)?,
-            "delete_row" => shift::delete_row(editor, edit, &mut stale)?,
-            "insert_column" => shift::insert_column(editor, edit, &mut stale)?,
-            "delete_column" => shift::delete_column(editor, edit, &mut stale)?,
+            "insert_row" => shift::insert_row(editor, edit)?,
+            "delete_row" => shift::delete_row(editor, edit)?,
+            "insert_column" => shift::insert_column(editor, edit)?,
+            "delete_column" => shift::delete_column(editor, edit)?,
             "merge_cells" => sheets::merge_cells(editor, edit)?,
             "unmerge_cells" => sheets::unmerge_cells(editor, edit)?,
             "add_sheet" => sheets::add_sheet(editor, edit)?,
@@ -177,6 +179,9 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
             "delete_sheet" => sheets::delete_sheet(editor, edit)?,
             "move_sheet" => sheets::move_sheet(editor, edit)?,
             "add_image" => sheets::add_image(editor, edit)?,
+            "define_name" => names::define_name(editor, edit)?,
+            "rename_name" => names::rename_name(editor, edit)?,
+            "delete_name" => names::delete_name(editor, edit)?,
             _ => {
                 // The operation surface refuses an unknown edit name before dispatch, so reaching
                 // this is an engine defect.
@@ -184,8 +189,8 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
             }
         }
     }
-    // A chart or a pivot that reads the edited cells keeps the values it was written with: the
-    // parts are copied through and nothing recomputes them. Informational rather than a loss — the
+    // A chart or a pivot that reads the edited cells keeps the cached values it was written with:
+    // its references move, but nothing recomputes its cache. Informational rather than a loss — the
     // condition only knows the sheet's content changed, not that a chart reads those cells.
     let content = editor.content();
     let marks = &vocabulary().marks;
@@ -239,7 +244,8 @@ fn sheet_rows(xml_text: &str) -> Result<Vec<SheetRow>, Failure> {
     let mut number = 0u64;
     for found in rows.find_iter(xml_text) {
         let text = found.as_str();
-        let stated = xml::attribute_value(text, "r").filter(|value| is_digits(value));
+        let open = xml::open_tag_of(text, ROW);
+        let stated = xml::attribute_value_any_quote(open, "r").filter(|value| is_digits(value));
         number = stated
             .and_then(|value| value.parse().ok())
             .unwrap_or_else(|| number.saturating_add(1));
@@ -271,8 +277,9 @@ fn row_cells(row_xml: &str) -> Result<Vec<SheetCell>, Failure> {
     let mut column = 0usize;
     for found in cells.find_iter(row_xml) {
         let text = found.as_str();
-        let address =
-            xml::attribute_value(text, "r").and_then(|value| parse_cell(value, Accept::EDIT));
+        let open = xml::open_tag_of(text, CELL);
+        let address = xml::attribute_value_any_quote(open, "r")
+            .and_then(|value| parse_cell(value, Accept::EDIT));
         let index = address
             .as_ref()
             .and_then(|address| column_value(address.column.as_ref()?.text))
@@ -373,7 +380,7 @@ fn address_counts(sheet: &str) -> Option<AddressCounts> {
         counts.bump(format!("#{}", row.number));
         for cell in row_cells(&row.xml).ok()? {
             counts.bump(
-                xml::attribute_value(&cell.xml, "r")
+                xml::attribute_value_any_quote(xml::open_tag_of(&cell.xml, CELL), "r")
                     .filter(|value| parse_cell(value, Accept::EDIT).is_some())
                     .map_or_else(
                         || format!("{}{}", column_letters(cell.column), row.number),
@@ -429,15 +436,16 @@ fn col_entries(sheet: &str) -> Vec<ColEntry> {
         .find_iter(&block.text)
         .map(|found| {
             let text = found.as_str();
+            let open = xml::open_tag_of(text, "col");
             ColEntry {
                 text: text.to_string(),
-                min: xml::attribute_value(text, "min")
+                min: xml::attribute_value_any_quote(open, "min")
                     .filter(|value| is_digits(value))
                     .and_then(|value| value.parse().ok()),
-                max: xml::attribute_value(text, "max")
+                max: xml::attribute_value_any_quote(open, "max")
                     .filter(|value| is_digits(value))
                     .and_then(|value| value.parse().ok()),
-                style: xml::attribute_value(text, "style")
+                style: xml::attribute_value_any_quote(open, "style")
                     .filter(|value| is_digits(value))
                     .map(str::to_string),
             }
@@ -447,13 +455,14 @@ fn col_entries(sheet: &str) -> Vec<ColEntry> {
 
 /// A `<c>`'s own `s=` index, or `None` when it states none.
 pub(super) fn style_of(cell: &str) -> Option<String> {
-    static STYLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\bs="(\d+)""#).expect("a cell's style attribute must be a pattern")
-    });
-    STYLE
-        .captures(cell)
-        .and_then(|captures| captures.get(1))
-        .map(|found| found.as_str().to_string())
+    style_in_open(xml::open_tag_of(cell, CELL))
+}
+
+/// The `s=` index an open tag states, or `None` when it states none.
+fn style_in_open(open: &str) -> Option<String> {
+    xml::attribute_value_any_quote(open, "s")
+        .filter(|value| is_digits(value))
+        .map(str::to_string)
 }
 
 // ── the workbook's sheet list ────────────────────────────────────────────────────────────────
@@ -503,13 +512,14 @@ fn workbook_sheet_list(editor: &mut Editor) -> Result<SheetList, Failure> {
         .enumerate()
         .map(|(index, found)| {
             let text = found.as_str();
-            let id = xml::attribute_value(text, "r:id");
+            let open = xml::open_tag_of(text, "sheet");
+            let id = xml::attribute_value_any_quote(open, "r:id");
             let relation = id.and_then(|id| relations.iter().find(|entry| entry.id == id));
             let target = relation.map(|entry| entry.target.as_str());
             WorkbookSheet {
-                name: xml::x_string_attribute(text, "name").unwrap_or_default(),
-                state: xml::attribute_value(text, "state").map(str::to_string),
-                sheet_id: xml::attribute_value(text, "sheetId")
+                name: xml::x_string_attribute(open, "name").unwrap_or_default(),
+                state: xml::attribute_value_any_quote(open, "state").map(str::to_string),
+                sheet_id: xml::attribute_value_any_quote(open, "sheetId")
                     .filter(|value| is_digits(value))
                     .and_then(|value| value.parse().ok()),
                 id: id.map(str::to_string),
@@ -546,6 +556,18 @@ struct SheetRef {
     workbook: String,
 }
 
+/// The sheet names listed the way a missing-sheet refusal names them.
+fn listed_sheet_names<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let marks = &vocabulary().marks;
+    let names: Vec<&str> = names.into_iter().collect();
+    let listed = xml::listed(&names, "or");
+    if listed.is_empty() {
+        marks.get("edit_sheet_none").to_string()
+    } else {
+        listed
+    }
+}
+
 /// The part a sheet name addresses. The name is matched the way Excel matches one — ignoring case,
 /// in the workbook's own order — while a refusal keeps the file's spelling. A chart sheet is a
 /// `<sheet>` in the same list and not a worksheet, so naming one is refused with that reason.
@@ -564,13 +586,7 @@ fn sheet_part(editor: &mut Editor, name: Option<&str>) -> Result<SheetRef, Failu
             .position(|sheet| sheet.name.to_lowercase() == wanted)
     });
     let Some(index) = index else {
-        let names: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).collect();
-        let listed = xml::listed(&names, "or");
-        let has = if listed.is_empty() {
-            marks.get("edit_sheet_none").to_string()
-        } else {
-            listed
-        };
+        let has = listed_sheet_names(sheets.iter().map(|sheet| sheet.name.as_str()));
         let quoted_name = name.map_or_else(|| marks.get("edit_absent_value").to_string(), quoted);
         return Err(Failure::usage(marks.format(
             "edit_sheet_missing",
@@ -1173,12 +1189,10 @@ fn clear_cell(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     })
 }
 
-/// The `<c>` element an emptied cell leaves: its address and its style index, in the file's own
-/// spelling — the two attributes a cell keeps when its content is taken out.
+/// The `<c>` element an emptied cell leaves: its address and its style index, in that order and
+/// with double quotes — the two attributes a cell keeps when its content is taken out.
 fn emptied_cell(cell: &str) -> String {
-    let open = cell
-        .find('>')
-        .map_or(cell, |close| &cell[..close.saturating_add(1)]);
+    let open = xml::open_tag_of(cell, CELL);
     let mut kept = String::new();
     for name in ["r", "s"] {
         if let Some(held) = attribute_spelling(open, name) {
@@ -1191,9 +1205,10 @@ fn emptied_cell(cell: &str) -> String {
 /// The `name="value"` spelling of one attribute of a tag, with the whitespace before it, or
 /// `None` when the tag states none.
 fn attribute_spelling(tag: &str, name: &str) -> Option<String> {
-    xml::pattern(format!(r#"\s{}="[^"]*""#, regex::escape(name)))
-        .find(tag)
-        .map(|found| found.as_str().to_string())
+    xml::attribute_value_any_quote(tag, name).map(|value| {
+        let value = xml::decoded_x_string(value);
+        format!(" {name}=\"{}\"", escaped_x_string_attribute(&value))
+    })
 }
 
 // ── the worksheet's own structure ────────────────────────────────────────────────────────────
@@ -1236,17 +1251,6 @@ const WORKSHEET_ORDER: [&str; 34] = [
     "tableParts",
     "extLst",
 ];
-
-/// A `<row>`'s own address, which a row shift moves and a cell shift leaves where it is.
-static ROW_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(<row\b[^>]*\br=")(\d+)(")"#).expect("a row's own address must be a pattern")
-});
-
-/// A `<dimension>`'s own reference, which a write widens to cover the cell it wrote.
-static DIMENSION_REF: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(<dimension\b[^>]*\bref=")([^"]*)(")"#)
-        .expect("a dimension's own reference must be a pattern")
-});
 
 /// The worksheet root's own two tags, in the shared spellings, for the places that need a position
 /// in the root rather than in the elements it holds.
@@ -1513,11 +1517,8 @@ fn remove_column(sheet: &str, column: u64) -> Result<String, Failure> {
 /// Whether an element's own open tag states an `r` at all: an address this crate's reader can place
 /// (`A1`) and one it cannot (`$A$1`) are both addresses the element names, and writing a second `r`
 /// beside either would state the attribute twice.
-fn states_address(element: &str) -> bool {
-    let open = element
-        .find('>')
-        .map_or(element, |close| &element[..close.saturating_add(1)]);
-    ADDRESS_ATTRIBUTE.is_match(open)
+fn states_address(element: &str, name: &str) -> bool {
+    xml::attribute_value_any_quote(xml::open_tag_of(element, name), "r").is_some()
 }
 
 /// The sheet part with the addresses its writer left implicit made explicit: each `<row>` gets the
@@ -1534,11 +1535,12 @@ fn materialize_addresses(sheet: &str) -> Result<String, Failure> {
     let mut number = 0u64;
     for found in rows.find_iter(sheet) {
         let row_xml = found.as_str();
-        let stated = xml::attribute_value(row_xml, "r").filter(|value| is_digits(value));
+        let open = xml::open_tag_of(row_xml, ROW);
+        let stated = xml::attribute_value_any_quote(open, "r").filter(|value| is_digits(value));
         number = stated
             .and_then(|value| value.parse().ok())
             .unwrap_or_else(|| number.saturating_add(1));
-        let row = if states_address(row_xml) {
+        let row = if states_address(row_xml, ROW) {
             row_xml.to_string()
         } else {
             match row_xml.strip_prefix("<row") {
@@ -1550,7 +1552,7 @@ fn materialize_addresses(sheet: &str) -> Result<String, Failure> {
         // into the text the row is written from.
         let mut written = row.clone();
         for cell in row_cells(&row)?.iter().rev() {
-            if states_address(&cell.xml) {
+            if states_address(&cell.xml, CELL) {
                 continue;
             }
             let Some(rest) = cell.xml.strip_prefix("<c") else {
@@ -1579,33 +1581,31 @@ fn shift_sheet_data(sheet: &str, kind: &str, at: u64, delta: i64) -> String {
     let cells = xml::element_pattern(CELL);
     rows.replace_all(sheet, |row: &regex::Captures<'_>| {
         let row_xml = row.get(0).map_or("", |found| found.as_str());
-        let shifted = cells.replace_all(row_xml, |cell: &regex::Captures<'_>| {
-            let cell_xml = cell.get(0).map_or("", |found| found.as_str());
-            let Some(reference) = xml::attribute_value(cell_xml, "r")
-                .filter(|value| parse_cell(value, Accept::EDIT).is_some())
-            else {
-                return cell_xml.to_string();
-            };
-            let moved = shift::shift_token(reference, kind, at, delta);
-            cell_xml.replacen(&format!("r=\"{reference}\""), &format!("r=\"{moved}\""), 1)
-        });
-        if kind != ROW {
-            return shifted.into_owned();
-        }
-        ROW_ADDRESS
-            .replace(&shifted, |row: &regex::Captures<'_>| {
-                let value = row
-                    .get(2)
-                    .and_then(|found| found.as_str().parse::<u64>().ok())
-                    .unwrap_or_default();
-                format!(
-                    "{}{}{}",
-                    row.get(1).map_or("", |found| found.as_str()),
-                    shift::shift_number(value, at, delta, sheet_row_max()),
-                    row.get(3).map_or("", |found| found.as_str())
-                )
+        let shifted = cells
+            .replace_all(row_xml, |cell: &regex::Captures<'_>| {
+                let cell_xml = cell.get(0).map_or("", |found| found.as_str());
+                let cell_open = xml::open_tag_of(cell_xml, CELL);
+                let Some(reference) = xml::attribute_value_any_quote(cell_open, "r")
+                    .filter(|value| parse_cell(value, Accept::EDIT).is_some())
+                else {
+                    return cell_xml.to_string();
+                };
+                let moved = shift::shift_token(reference, kind, at, delta);
+                xml::set_xml_attribute(cell_xml, "r", Some(&moved))
             })
-            .into_owned()
+            .into_owned();
+        if kind != ROW {
+            return shifted;
+        }
+        let open = xml::open_tag_of(&shifted, ROW);
+        let Some(value) = xml::attribute_value_any_quote(open, "r")
+            .filter(|value| is_digits(value))
+            .and_then(|value| value.parse::<u64>().ok())
+        else {
+            return shifted;
+        };
+        let moved = shift::shift_number(value, at, delta, sheet_row_max());
+        xml::set_xml_attribute(&shifted, "r", Some(&moved.to_string()))
     })
     .into_owned()
 }
@@ -1668,7 +1668,8 @@ fn widen_dimension(sheet: &str, row: u64, column: usize) -> Result<String, Failu
         let reference = dimension_ref(sheet, row, column)?;
         return Ok(insert_dimension(sheet, &reference));
     };
-    if !dimension.text.contains("ref=") {
+    let open = xml::open_tag_of(&dimension.text, "dimension");
+    let Some(raw) = xml::attribute_value_any_quote(open, "ref") else {
         // `set_xml_attribute` keeps a self-closing tag self-closing, so `<dimension/>` becomes
         // `<dimension ref="A1:B2"/>` rather than gaining a second element.
         let reference = dimension_ref(sheet, row, column)?;
@@ -1678,11 +1679,8 @@ fn widen_dimension(sheet: &str, row: u64, column: usize) -> Result<String, Failu
             &sheet[..dimension.start],
             &sheet[dimension.end..]
         ));
-    }
-    let Some(captures) = DIMENSION_REF.captures(sheet) else {
-        return Ok(sheet.to_string());
     };
-    let value = captures.get(2).map_or("", |found| found.as_str());
+    let value = xml::decoded_x_string(raw);
     let cells: Vec<Option<(&str, &str)>> = value.split(':').map(split_address).collect();
     if cells.len() > 2 || cells.iter().any(Option::is_none) {
         return Ok(sheet.to_string());
@@ -1722,16 +1720,11 @@ fn widen_dimension(sheet: &str, row: u64, column: usize) -> Result<String, Failu
     } else {
         format!("{low}:{high}")
     };
-    let whole = captures.get(0).expect("the whole match");
-    let tail = captures
-        .get(3)
-        .map_or(whole.end(), |found| found.start())
-        .min(sheet.len());
-    let prefix = captures.get(1).map_or("", |found| found.as_str());
+    let covering = xml::set_xml_attribute(&dimension.text, "ref", Some(&covered));
     Ok(format!(
-        "{}{prefix}{covered}{}",
-        &sheet[..whole.start()],
-        &sheet[tail..]
+        "{}{covering}{}",
+        &sheet[..dimension.start],
+        &sheet[dimension.end..]
     ))
 }
 
@@ -1895,7 +1888,8 @@ pub(super) fn sheet_merges(sheet: &str) -> SheetMerges {
     if let Some(block) = &block {
         for found in xml::element_pattern("mergeCell").find_iter(&block.text) {
             let text = found.as_str();
-            let reference = xml::attribute_value(text, "ref").map(str::to_string);
+            let open = xml::open_tag_of(text, "mergeCell");
+            let reference = xml::attribute_value_any_quote(open, "ref").map(str::to_string);
             let rect = reference
                 .as_deref()
                 .and_then(|reference| grid_rect(Some(&Value::String(reference.to_string()))).ok());
@@ -1922,8 +1916,8 @@ pub(super) fn sheet_merges(sheet: &str) -> SheetMerges {
 /// wins over a covering `<col>`.
 fn row_style_of(row_xml: Option<&str>) -> Option<String> {
     let open = xml::element_parts(row_xml?, ROW)?.open;
-    if open.contains("customFormat=\"1\"") {
-        Some(style_of(&open).unwrap_or_else(|| "0".to_string()))
+    if xml::attribute_value_any_quote(&open, "customFormat") == Some("1") {
+        Some(style_in_open(&open).unwrap_or_else(|| "0".to_string()))
     } else {
         None
     }
@@ -2261,6 +2255,10 @@ mod tests {
             "<c r=\"B2\" s=\"3\"/>"
         );
         assert_eq!(emptied_cell("<c r=\"B2\"/>"), "<c r=\"B2\"/>");
+        assert_eq!(
+            emptied_cell("<c r='B2' s='1\" y=\"z'><v>2</v></c>"),
+            "<c r=\"B2\" s=\"1&quot; y=&quot;z\"/>"
+        );
     }
 
     #[test]
@@ -2408,27 +2406,16 @@ mod tests {
     }
 
     #[test]
-    fn delete_column_leaves_the_text_of_a_formula_it_moves_alone() {
+    fn delete_column_rewrites_the_text_of_a_formula_it_moves() {
         let (outcome, directory) = produced(
             crate::test_support::build::xlsx_rich(),
             json!([{ "op": "delete_column", "sheet": "Data", "column": "A" }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let sheet = part(&directory, "xl/worksheets/sheet1.xml");
-        // The text is the file's own — `B5:B6`, which the shift did not rewrite — so the value the
-        // refresh writes is what that text computes over the sheet as it now stands, which is the
-        // empty sum. The cache is refreshed from the text the file holds; the text itself is not.
         assert!(
-            sheet.contains("<c r=\"A2\"><f>SUM(B5:B6)</f><v>0</v></c>"),
-            "the formula moved with its cell and kept its own text: {sheet}"
-        );
-        assert!(
-            outcome
-                .losses
-                .iter()
-                .any(|loss| loss.contains("formula was left as it is")),
-            "the reply says the formula was left behind: {:?}",
-            outcome.losses
+            sheet.contains("<c r=\"A2\"><f>SUM(A5:A6)</f><v>0</v></c>"),
+            "the formula moved with its cell and its reference moved too: {sheet}"
         );
     }
 
@@ -2727,5 +2714,28 @@ mod tests {
         let row = cell_address(Some(&json!("A1048577")), "cell").expect_err("past the grid");
         assert!(row.reason.contains("1048576"), "{}", row.reason);
         assert!(cell_address(Some(&json!("a1")), "cell").is_ok());
+    }
+
+    #[test]
+    fn single_quoted_addresses_move_without_duplicating_them() {
+        let sheet = r"<sheetData><row r='2'><c r='B2'><v>1</v></c></row></sheetData>";
+        assert_eq!(sheet_rows(sheet).expect("rows")[0].number, 2);
+        assert_eq!(
+            row_cells(&sheet_rows(sheet).expect("rows")[0].xml).expect("cells")[0].column,
+            1
+        );
+        let materialized = materialize_addresses(sheet).expect("materialized");
+        assert_eq!(materialized, sheet);
+        let shifted = shift_sheet_data(sheet, ROW, 2, 1);
+        assert!(shifted.contains(r#"r="3""#), "{shifted}");
+        assert!(shifted.contains(r#"r="B3""#), "{shifted}");
+        assert_eq!(style_of("<c r='A1' s='4'/>").as_deref(), Some("4"));
+        let widened = widen_dimension(
+            "<worksheet><dimension ref='A1'/><sheetData/></worksheet>",
+            2,
+            1,
+        )
+        .expect("widened");
+        assert!(widened.contains(r#"ref="A1:B2""#), "{widened}");
     }
 }

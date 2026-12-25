@@ -2476,6 +2476,7 @@ const XLSX_EDIT_WORKBOOK: &str = concat!(
     r#"<definedName name="Rate">First!$B$1</definedName>"#,
     r#"<definedName name="Local" localSheetId="1">Second!$A$1</definedName>"#,
     r#"<definedName name="ThirdName" localSheetId="2">Third!$A$1</definedName>"#,
+    r#"<definedName name="_xlnm.Print_Area" localSheetId="0">First!$A$1:$C$12</definedName>"#,
     r#"</definedNames>"#,
     r#"</workbook>"#,
 );
@@ -2485,8 +2486,10 @@ const XLSX_EDIT_WORKBOOK: &str = concat!(
 const XLSX_EDIT_SHEET_ONE: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
     r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
-    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
-    r#"<dimension ref="A1:C12"/>"#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" "#,
+    r#"xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#,
+    r#"<dimension ref="A1:D22"/>"#,
     r#"<cols><col min="1" max="1" width="12" customWidth="1"/>"#,
     r#"<col min="3" max="3" width="8" customWidth="1"/></cols>"#,
     r#"<sheetData>"#,
@@ -2497,27 +2500,47 @@ const XLSX_EDIT_SHEET_ONE: &str = concat!(
     r#"<row r="5"><c r="A5" t="s"><v>4</v></c><c r="B5" t="s"><v>5</v></c></row>"#,
     r#"<row r="6"><c r="C6"><f>First!B2*2</f><v>2</v></c></row>"#,
     r#"<row r="10"><c r="C10" t="s"><v>6</v></c></row>"#,
+    r#"<row r="20"><c r="D20"><f t="shared" ref="D20:D22" si="0">B2+B3</f><v>3</v></c></row>"#,
+    r#"<row r="21"><c r="D21"><f t="shared" si="0"/><v>0</v></c></row>"#,
+    r#"<row r="22"><c r="D22"><f t="shared" si="0"/><v>0</v></c></row>"#,
     r#"</sheetData>"#,
+    r#"<sortState ref="A2:B3"><sortCondition ref="A2:B3"/></sortState>"#,
     r#"<mergeCells count="2"><mergeCell ref="A1:B1"/><mergeCell ref="A5:B5"/></mergeCells>"#,
     r#"<conditionalFormatting sqref="B2:B3">"#,
     r#"<cfRule type="cellIs" operator="greaterThan" priority="1" dxfId="0">"#,
     r#"<formula>B2&gt;0</formula></cfRule></conditionalFormatting>"#,
+    r#"<conditionalFormatting sqref="A2:A3">"#,
+    r#"<cfRule type="cellIs" operator="greaterThan" priority="2" dxfId="0">"#,
+    r#"<formula>C2&gt;0</formula></cfRule></conditionalFormatting>"#,
     r#"<dataValidations count="1">"#,
     r#"<dataValidation type="whole" sqref="A2:A3"><formula1>1</formula1></dataValidation>"#,
     r#"</dataValidations>"#,
-    r#"<hyperlinks><hyperlink ref="A2" location="First!A1" display="Jump"/></hyperlinks>"#,
+    r#"<hyperlinks><hyperlink ref="A2" location="First!A1" display="Jump"/>"#,
+    r#"<hyperlink ref="C10" location="First!A1" display="Ref"/>"#,
+    r#"<hyperlink ref="B10" r:id="rId4"/></hyperlinks>"#,
     r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#,
     r#"<rowBreaks count="1" manualBreakCount="1"><brk id="4" max="16383" man="1"/></rowBreaks>"#,
     r#"<drawing r:id="rId1"/>"#,
     r#"<tableParts count="1"><tablePart r:id="rId2"/></tableParts>"#,
+    r#"<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}">"#,
+    r#"<x14:conditionalFormattings><x14:conditionalFormatting sqref="A2">"#,
+    r#"<x14:cfRule type="expression" id="{00000000-0000-0000-0000-000000000001}">"#,
+    r#"<xm:f>B2&gt;0</xm:f></x14:cfRule><xm:sqref>A2:A3</xm:sqref>"#,
+    r#"</x14:conditionalFormatting></x14:conditionalFormattings>"#,
+    r#"<x14:dataValidations count="1"><x14:dataValidation type="whole">"#,
+    r#"<xm:sqref>C2:C3</xm:sqref><xm:f>1</xm:f></x14:dataValidation></x14:dataValidations>"#,
+    r#"<x14:sparklineGroups><x14:sparkline><xm:f>First!B2:B3</xm:f><xm:sqref>F2</xm:sqref></x14:sparkline></x14:sparklineGroups>"#,
+    r#"</ext></extLst>"#,
     r#"</worksheet>"#,
 );
 
 /// The second worksheet: one cell, so a case can tell the sheets apart by name.
 const XLSX_EDIT_SHEET_TWO: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
     r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Other</t></is></c></row></sheetData>"#,
+    r#"<drawing r:id="rId1"/>"#,
     r#"</worksheet>"#,
 );
 
@@ -2565,6 +2588,7 @@ const XLSX_EDIT_DRAWING: &str = concat!(
     r#"</xdr:pic>"#,
     r#"<xdr:clientData/>"#,
     r#"</xdr:twoCellAnchor>"#,
+    r#"<xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="914400" cy="457200"/><xdr:clientData/></xdr:absoluteAnchor>"#,
     r#"</xdr:wsDr>"#,
 );
 
@@ -2590,8 +2614,10 @@ const XLSX_EDIT_TABLE: &str = concat!(
     r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
     r#"id="1" name="Table1" displayName="Table1" ref="A2:B3">"#,
     r#"<autoFilter ref="A2:B3"/>"#,
+    r#"<sortState ref="A2:B3"><sortCondition ref="A2:B3"/></sortState>"#,
     r#"<tableColumns count="2">"#,
-    r#"<tableColumn id="1" name="Alpha"/><tableColumn id="2" name="Value"/>"#,
+    r#"<tableColumn id="1" name="Alpha"/><tableColumn id="2" name="Value">"#,
+    r#"<calculatedColumnFormula>B2*2</calculatedColumnFormula></tableColumn>"#,
     r#"</tableColumns></table>"#,
 );
 
@@ -2599,14 +2625,18 @@ const XLSX_EDIT_TABLE: &str = concat!(
 const XLSX_EDIT_PIVOT_TABLE: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
     r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
-    r#"name="PivotTable1" cacheId="1"/>"#,
+    r#"name="PivotTable1" cacheId="1">"#,
+    r#"<location ref="A2:B3" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>"#,
+    r#"</pivotTableDefinition>"#,
 );
 
 /// The pivot cache definition the pivot names.
 const XLSX_EDIT_PIVOT_CACHE: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
     r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
-    r#"recordCount="0"/>"#,
+    r#"recordCount="0">"#,
+    r#"<cacheSource type="worksheet"><worksheetSource ref="A2:B3" sheet="First"/></cacheSource>"#,
+    r#"</pivotCacheDefinition>"#,
 );
 
 /// The pivot cache records: empty, so the package states the part and no value.
@@ -2670,17 +2700,24 @@ fn xlsx_edit_package(content_types: &str, extra: &[(&'static str, &[u8])]) -> Ve
     let sheet_rels = xlsx_rels(&[
         ("rId1", "drawing", "../drawings/drawing1.xml"),
         ("rId2", "table", "../tables/table1.xml"),
+        ("rId3", "pivotTable", "../pivotTables/pivotTable1.xml"),
+        ("rId4", "hyperlink", "#First%21A2"),
     ]);
     let drawing_rels = xlsx_rels(&[
         ("rId1", "image", "../media/image1.png"),
         ("rId2", "chart", "../charts/chart1.xml"),
     ]);
+    let sheet_two_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
     let image = png();
     let mut parts: Vec<(&str, &[u8])> = vec![
         ("xl/worksheets/sheet1.xml", XLSX_EDIT_SHEET_ONE.as_bytes()),
         ("xl/worksheets/sheet2.xml", XLSX_EDIT_SHEET_TWO.as_bytes()),
         ("xl/worksheets/sheet3.xml", XLSX_EDIT_SHEET_THREE.as_bytes()),
         ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+        (
+            "xl/worksheets/_rels/sheet2.xml.rels",
+            sheet_two_rels.as_bytes(),
+        ),
         ("xl/drawings/drawing1.xml", XLSX_EDIT_DRAWING.as_bytes()),
         (
             "xl/drawings/_rels/drawing1.xml.rels",

@@ -3142,7 +3142,7 @@
       ]
     },
     "edit_element_unclosed": {
-      "text": "{what} holds <{name}> opened and never closed, so a second <{name}> cannot be written beside it",
+      "text": "{what} holds <{name}> opened and never closed, so it cannot be edited safely",
       "printed_by": [
         "writing"
       ]
@@ -3166,13 +3166,13 @@
       ]
     },
     "edit_chart_note": {
-      "text": "[the workbook's charts were copied unchanged — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
+      "text": "[the workbook's charts kept their cached values — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
       "printed_by": [
         "writing"
       ]
     },
     "edit_pivot_note": {
-      "text": "[the workbook's pivot tables were copied unchanged — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
+      "text": "[the workbook's pivot tables kept their cached values — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
       "printed_by": [
         "writing"
       ]
@@ -3405,8 +3405,32 @@
         "writing"
       ]
     },
-    "edit_stale_note": {
-      "text": "[the shift left {kinds} pointing at the old cells — they were not rewritten]",
+    "edit_left_note": {
+      "text": "[the {what} left {kinds} as the document states]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_ref_error_note": {
+      "text": "[the {what} turned {kinds} into #REF!]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_ref_error": {
+      "text": "[the defined name{s} {names} became #REF!]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_scoped": {
+      "text": "{name} (sheet \"{sheet}\")",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_shift_cut": {
+      "text": "the {kind} shift at {at} would cut the shared or array formula over {range} — hint: shift outside the formula's range or clear it first",
       "printed_by": [
         "writing"
       ]
@@ -3460,13 +3484,25 @@
       ]
     },
     "edit_kind_formulas": {
-      "text": "the workbook's {count} {phrase}",
+      "text": "the workbook's {count} formula{s}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_kind_unreadable_formulas": {
+      "text": "the formulas it cannot read",
       "printed_by": [
         "writing"
       ]
     },
     "edit_kind_rule_formulas": {
       "text": "the sheets' conditional-format and data-validation formulas",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_kind_sparklines": {
+      "text": "the sheets' sparklines",
       "printed_by": [
         "writing"
       ]
@@ -3495,6 +3531,42 @@
         "writing"
       ]
     },
+    "edit_kind_table_formulas": {
+      "text": "the sheets' table formulas",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_kind_pivot_cache": {
+      "text": "the pivot caches",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_kind_pivot_tables": {
+      "text": "the pivot tables' locations",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_kind_three_dimensional": {
+      "text": "the three-dimensional references",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_kind_external": {
+      "text": "the external-workbook references",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_kind_absolute_anchors": {
+      "text": "the absolutely anchored objects",
+      "printed_by": [
+        "writing"
+      ]
+    },
     "edit_kind_comments": {
       "text": "the sheet's comments",
       "printed_by": [
@@ -3503,12 +3575,6 @@
     },
     "edit_kind_comment_shapes": {
       "text": "the sheet's comment shapes",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_kind_drawing_anchors": {
-      "text": "the sheet's drawing anchors",
       "printed_by": [
         "writing"
       ]
@@ -3747,14 +3813,98 @@
         "writing"
       ]
     },
-    "edit_sheet_gone": {
-      "text": "[the sheet {sheet} is gone, but {kinds} still name it — those references were not rewritten]",
+    "edit_name_none": {
+      "text": "none",
       "printed_by": [
         "writing"
       ]
     },
-    "edit_sheet_renamed": {
-      "text": "[the sheet {sheet} is now {next}, but {kinds} still name {sheet} — those references were not rewritten]",
+    "edit_name_in_scope": {
+      "text": " on sheet {sheet}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_shape": {
+      "text": "a defined name must start with a letter, an underscore or a backslash, hold only letters, digits, periods and underscores beyond that, and not be a cell reference or a reserved name, got: {name}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_reference": {
+      "text": "a defined name's reference must be formula text, got: {reference}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_missing": {
+      "text": "there is no defined name {name}{scope}: this workbook has {names}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_collision": {
+      "text": "a defined name cannot be named {name}: it would collide with {what}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_function": {
+      "text": "a function name",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_sheet": {
+      "text": "a sheet name",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_column": {
+      "text": "a structured-reference column",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_table": {
+      "text": "a table name",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_scope": {
+      "text": "another scope's name",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_same_scope": {
+      "text": "a defined name in the same scope",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_in_use": {
+      "text": "the defined name {name} is used by {kinds} — hint: pass force: true to remove it anyway",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_name_dangling": {
+      "text": "[the defined name {name} was removed, leaving {kinds} naming it]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "create_names_list": {
+      "text": "names must be a list, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "create_name_object": {
+      "text": "name {index} must be an object, got: {value}",
       "printed_by": [
         "writing"
       ]
@@ -4043,36 +4193,6 @@
     },
     "edit_formula_malformed": {
       "text": "the formula input is not a moment and a seed: {reason}",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_formula_note": {
-      "text": "[the sheet's {count} {phrase} while {moved} moved — check the references]",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_formula_phrase_one": {
-      "text": "formula was left as it is",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_formula_phrase_many": {
-      "text": "formulas were left as they are",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_formula_subject_one": {
-      "text": "a cell it names",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_formula_subject_many": {
-      "text": "cells they name",
       "printed_by": [
         "writing"
       ]

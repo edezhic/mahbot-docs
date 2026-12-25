@@ -50,16 +50,16 @@ mod criteria;
 mod dates;
 mod eval;
 mod functions;
-mod lexer;
+pub(crate) mod lexer;
 mod manifest;
-mod parser;
-mod refs;
+pub(crate) mod parser;
+pub(crate) mod refs;
 
 pub(crate) use eval::compute;
 pub(crate) use lexer::{is_word_character, verbatim};
 #[cfg(test)]
 pub(crate) use manifest::{IMPLEMENTED, LIFTS};
-pub(crate) use manifest::{base_name, stored_prefix};
+pub(crate) use manifest::{base_name, is_defined, stored_prefix};
 
 use std::collections::HashMap;
 

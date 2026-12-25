@@ -213,6 +213,30 @@ pub enum Effect {
         output: Option<&'static str>,
         names: &'static [&'static str],
     },
+    /// One defined name's own text, selected by name and optional sheet scope.
+    DefinedName {
+        output: Option<&'static str>,
+        name: &'static str,
+        sheet: Option<&'static str>,
+        text: &'static str,
+    },
+    /// An attribute of the `index`-th element with this local name in a part.
+    PartAttribute {
+        output: Option<&'static str>,
+        part: &'static str,
+        element: &'static str,
+        index: usize,
+        attribute: &'static str,
+        value: &'static str,
+    },
+    /// The text of the `index`-th element with this local name in a part.
+    PartElementText {
+        output: Option<&'static str>,
+        part: &'static str,
+        element: &'static str,
+        index: usize,
+        text: &'static str,
+    },
     /// The presentation's slide count.
     SlideCount {
         output: Option<&'static str>,
@@ -690,6 +714,65 @@ impl Effect {
                     format!("defined names are {found:?}, expected {names:?}")
                 })
             }
+            Self::DefinedName {
+                name, sheet, text, ..
+            } => {
+                let found = defined_name_text(value, name, sheet)?;
+                expect(found.as_deref() == Some(text), || match found {
+                    Some(found) => {
+                        format!("defined name {name:?} states {found:?}, expected {text:?}")
+                    }
+                    None => match sheet {
+                        Some(sheet) => {
+                            format!("the workbook has no defined name {name:?} on sheet {sheet:?}")
+                        }
+                        None => format!("the workbook has no defined name {name:?}"),
+                    },
+                })
+            }
+            Self::PartAttribute {
+                part,
+                element,
+                index,
+                attribute,
+                value: expected,
+                ..
+            } => {
+                let tree = part_tree(value, part)?;
+                let nodes = elements_local(tree, element);
+                let node = nodes.get(index).ok_or_else(|| {
+                    format!(
+                        "{part} holds {} {element} element(s), no index {index}",
+                        nodes.len()
+                    )
+                })?;
+                let found = attribute_local(node, attribute);
+                expect(found == Some(expected), || {
+                    format!(
+                        "{part} {element}[{index}] {attribute} is {found:?}, expected {expected:?}"
+                    )
+                })
+            }
+            Self::PartElementText {
+                part,
+                element,
+                index,
+                text,
+                ..
+            } => {
+                let tree = part_tree(value, part)?;
+                let nodes = elements_local(tree, element);
+                let node = nodes.get(index).ok_or_else(|| {
+                    format!(
+                        "{part} holds {} {element} element(s), no index {index}",
+                        nodes.len()
+                    )
+                })?;
+                let found = all_text(node);
+                expect(found == *text, || {
+                    format!("{part} {element}[{index}] is {found:?}, expected {text:?}")
+                })
+            }
             Self::SlideCount { count, .. } => {
                 let found = slide_parts(value)?.len();
                 expect(found == count, || {
@@ -1017,6 +1100,9 @@ impl Effect {
             | Self::RowHeight { output, .. }
             | Self::PartPresent { output, .. }
             | Self::DefinedNames { output, .. }
+            | Self::DefinedName { output, .. }
+            | Self::PartAttribute { output, .. }
+            | Self::PartElementText { output, .. }
             | Self::SlideCount { output, .. }
             | Self::SlideText { output, .. }
             | Self::NotesText { output, .. }
@@ -1148,6 +1234,27 @@ impl Effect {
                 format!("part {part} {}", if present { "present" } else { "absent" })
             }
             Self::DefinedNames { names, .. } => format!("defined names {names:?}"),
+            Self::DefinedName {
+                name, sheet, text, ..
+            } => match sheet {
+                Some(sheet) => format!("defined name {name:?} on sheet {sheet:?} is {text:?}"),
+                None => format!("defined name {name:?} is {text:?}"),
+            },
+            Self::PartAttribute {
+                part,
+                element,
+                index,
+                attribute,
+                value,
+                ..
+            } => format!("{part} {element}[{index}] {attribute}={value}"),
+            Self::PartElementText {
+                part,
+                element,
+                index,
+                text,
+                ..
+            } => format!("{part} {element}[{index}] text {text:?}"),
             Self::SlideCount { count, .. } => format!("{count} slide(s)"),
             Self::SlideText {
                 slide,
@@ -2048,6 +2155,30 @@ fn defined_names(value: &Value) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// One defined name's own text, selected by name and optional sheet scope.
+fn defined_name_text(
+    value: &Value,
+    name: &str,
+    sheet: Option<&str>,
+) -> Result<Option<String>, String> {
+    let workbook = part_tree(value, "xl/workbook.xml")?;
+    let sheets = sheet_parts(value)?;
+    for entry in elements_local(workbook, "definedName") {
+        if attribute_local(entry, "name") != Some(name) {
+            continue;
+        }
+        let local = attribute_local(entry, "localSheetId")
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| sheets.get(index))
+            .map(|(name, _)| name.as_str());
+        if local != sheet {
+            continue;
+        }
+        return Ok(Some(all_text(entry)));
+    }
+    Ok(None)
+}
+
 /// The package's media parts, by canonical name.
 fn media_parts(value: &Value) -> Vec<String> {
     value
@@ -2357,6 +2488,7 @@ mod tests {
                 "Rate",
                 "Local (sheet \"Second\")",
                 "ThirdName (sheet \"Third\")",
+                "_xlnm.Print_Area (sheet \"First\")",
             ],
         };
         assert!(check(&held, &value).passed, "{:?}", check(&held, &value));

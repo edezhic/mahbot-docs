@@ -57,6 +57,9 @@ const XLSX_EDITS: &[&str] = &[
     "delete_sheet",
     "move_sheet",
     "add_image",
+    "define_name",
+    "rename_name",
+    "delete_name",
 ];
 const PPTX_EDITS: &[&str] = &[
     "replace_text",

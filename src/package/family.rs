@@ -46,6 +46,7 @@ pub(crate) const XLSX_MACROSHEETS_PREFIX: &str = "xl/macrosheets/";
 pub(crate) const XLSX_CHARTSHEETS_PREFIX: &str = "xl/chartsheets/";
 pub(crate) const XLSX_MEDIA_PREFIX: &str = "xl/media/";
 pub(crate) const XLSX_CHARTS_PREFIX: &str = "xl/charts/";
+pub(crate) const XLSX_TABLES_PREFIX: &str = "xl/tables/";
 pub(crate) const XLSX_DIAGRAMS_PREFIX: &str = "xl/diagrams/";
 pub(crate) const XLSX_EMBEDDINGS_PREFIX: &str = "xl/embeddings/";
 pub(crate) const XLSX_DRAWINGS_DIRECTORY: &str = "xl/drawings/";

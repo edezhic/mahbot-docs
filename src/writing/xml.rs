@@ -15,6 +15,7 @@
 //! built from it are the caller's own and not a document's bytes.
 
 use crate::operation::Failure;
+use crate::support::attribute_any_quote;
 pub(super) use crate::support::pattern;
 use crate::vocabulary::vocabulary;
 use regex::Regex;
@@ -130,6 +131,67 @@ pub(super) struct ElementEdges<'a> {
     pub(super) close: Option<usize>,
 }
 
+/// The open tag of the element `element` named `name`, or the whole text when it is not one.
+#[must_use]
+pub(super) fn open_tag_of<'a>(element: &'a str, name: &str) -> &'a str {
+    element_edges(element, name).map_or(element, |edges| edges.open)
+}
+
+/// The byte just past the first open tag in `text`, ignoring `>` inside a quoted attribute value,
+/// or `None` when it has no closing `>` or runs into another tag.
+pub(super) fn open_tag_end(text: &str) -> Option<usize> {
+    let mut quote = None;
+    for (index, byte) in text.bytes().enumerate() {
+        match quote {
+            Some(open) if byte == open => quote = None,
+            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            None if byte == b'>' => return Some(index.saturating_add(1)),
+            None if byte == b'<' && index > 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A container of counted children (`<mergeCells>`, `<hyperlinks>`, `<cols>`, `<dataValidations>`,
+/// `<protectedRanges>`, `<ignoredErrors>`, `<definedNames>`): each child's own text is passed
+/// through `change`, which answers the child's new text or `None` to drop it. An emptied container
+/// is dropped whole, and a `count` the file stated follows the survivors — a count is never
+/// invented, since several of these elements declare no attributes at all.
+pub(super) fn counted_container(
+    block: &str,
+    child: &Regex,
+    mut change: impl FnMut(&str) -> Option<String>,
+) -> String {
+    let mut held = 0usize;
+    let mut kept = 0usize;
+    let body = child.replace_all(block, |captures: &regex::Captures<'_>| {
+        held = held.saturating_add(1);
+        let entry = captures.get(0).map_or("", |found| found.as_str());
+        match change(entry) {
+            None => String::new(),
+            Some(next) => {
+                kept = kept.saturating_add(1);
+                next
+            }
+        }
+    });
+    if held == 0 {
+        return block.to_string();
+    }
+    if kept == 0 {
+        return String::new();
+    }
+    let open_end = open_tag_end(block).unwrap_or(block.len());
+    let open = &block[..open_end];
+    let rewritten = if attribute_value_any_quote(open, "count").is_some() {
+        set_xml_attribute(open, "count", Some(&kept.to_string()))
+    } else {
+        open.to_string()
+    };
+    format!("{rewritten}{}", &body[open_end.min(body.len())..])
+}
+
 /// The edges of the element `element` (which starts at the element) named `name`, or `None` when it
 /// does not start with such a tag.
 #[must_use]
@@ -196,31 +258,28 @@ pub(super) fn element_parts(element: &str, name: &str) -> Option<ElementParts> {
 /// not a substitution pattern.
 #[must_use]
 pub(super) fn set_xml_attribute(element: &str, name: &str, value: Option<&str>) -> String {
-    let Some(close) = element.find('>') else {
+    let Some(open_end) = open_tag_end(element) else {
         return element.to_string();
     };
-    let (open, rest) = element.split_at(close + 1);
-    let attribute = pattern(format!(r#"\s{}="[^"]*""#, regex::escape(name)));
-    let written = match value {
-        None => attribute.replace(open, "").into_owned(),
-        Some(value) => {
-            if attribute.is_match(open) {
-                attribute
-                    .replace(open, |_: &regex::Captures<'_>| {
-                        format!(" {name}=\"{value}\"")
-                    })
-                    .into_owned()
-            } else {
-                CLOSE_TAG
-                    .replace(open, |captures: &regex::Captures<'_>| {
-                        format!(
-                            " {name}=\"{value}\"{}",
-                            captures.get(1).map_or("", |found| found.as_str())
-                        )
-                    })
-                    .into_owned()
-            }
+    let (open, rest) = element.split_at(open_end);
+    let written = match (attribute_any_quote(open, name), value) {
+        (Some(attribute), Some(value)) => format!(
+            "{} {name}=\"{value}\"{}",
+            &open[..attribute.start],
+            &open[attribute.end..]
+        ),
+        (Some(attribute), None) => {
+            format!("{}{}", &open[..attribute.start], &open[attribute.end..])
         }
+        (None, Some(value)) => CLOSE_TAG
+            .replace(open, |captures: &regex::Captures<'_>| {
+                format!(
+                    " {name}=\"{value}\"{}",
+                    captures.get(1).map_or("", |found| found.as_str())
+                )
+            })
+            .into_owned(),
+        (None, None) => open.to_string(),
     };
     written + rest
 }
@@ -280,9 +339,10 @@ fn any_element_spans(body: &str) -> Vec<(usize, usize, String)> {
             continue;
         }
         let name = &body[name_start..name_end];
-        let Some(tag_end) = body[name_end..].find('>').map(|found| name_end + found) else {
+        let Some(open_end) = open_tag_end(&body[at..]) else {
             break;
         };
+        let tag_end = at.saturating_add(open_end).saturating_sub(1);
         if body[name_end..tag_end].ends_with('/') {
             spans.push((at, tag_end + 1, name.to_string()));
             at = tag_end + 1;
@@ -361,7 +421,7 @@ pub(super) fn opened_not_closed(xml: &str, name: &str) -> bool {
 ///
 /// # Errors
 ///
-/// The part holds the element opened and never closed, so a second one cannot be written beside it.
+/// The part holds the element opened and never closed, so it cannot be edited safely.
 pub(super) fn writable_element(
     xml: &str,
     name: &str,
@@ -452,7 +512,7 @@ pub(super) fn element_text(body: &str) -> Cow<'_, str> {
 /// An attribute of a spreadsheet part as the text it states ([`decoded_x_string`]).
 #[must_use]
 pub(super) fn x_string_attribute(text: &str, name: &str) -> Option<String> {
-    attribute_value(text, name).map(|value| decoded_x_string(value).into_owned())
+    attribute_value_any_quote(text, name).map(|value| decoded_x_string(value).into_owned())
 }
 
 /// `text` with its entity references resolved, so a value is matched against the text a reader
@@ -510,9 +570,6 @@ pub(super) fn attribute_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     value_of(tag, format!(r#"\b{}="([^"]*)""#, regex::escape(name)))
 }
 
-/// [`attribute_value`] spelled the way an XML parser reads it: both quote styles and whitespace
-/// around the `=` are read, and each style keeps its own quote as the terminator, so a value holding
-/// the other quote is read whole.
 pub(super) use crate::support::attribute_value_any_quote;
 
 /// The first capture group of `text`'s match of `expression`: whichever quote style the attribute
@@ -559,6 +616,11 @@ mod tests {
         );
         // An attribute the tag does not state is `None`, whatever quotes it uses.
         assert_eq!(attribute_value_any_quote(tag, "ContentType"), None);
+        // Attribute-like text inside another value is not an attribute of the tag.
+        let tag = r#"<definedName note=' name="Other"' name="Rate"/>"#;
+        assert_eq!(attribute_value_any_quote(tag, "name"), Some("Rate"));
+        let tag = r#"<table note='x ref="Z9"' ref='A1:B2'/>"#;
+        assert_eq!(attribute_value_any_quote(tag, "ref"), Some("A1:B2"));
     }
 
     #[test]
@@ -639,6 +701,20 @@ mod tests {
     }
 
     #[test]
+    fn a_greater_than_inside_a_value_does_not_end_the_open_tag() {
+        let element = r#"<x note="a > b" ref="A1"><y/></x>"#;
+        let edges = element_edges(element, "x").expect("an element");
+        assert_eq!(edges.open, r#"<x note="a > b" ref="A1">"#);
+        assert_eq!(open_tag_of(element, "x"), edges.open);
+        let parts = element_parts(element, "x").expect("an element");
+        assert_eq!(parts.body, "<y/>");
+        let self_closing = r#"<x note="a > b"/>"#;
+        let edges = element_edges(self_closing, "x").expect("an element");
+        assert!(edges.self_closing);
+        assert_eq!(edges.open, self_closing);
+    }
+
+    #[test]
     fn set_xml_attribute_replaces_adds_and_removes_without_expanding_dollars() {
         assert_eq!(
             set_xml_attribute("<c r=\"A1\" s=\"2\">", "r", Some("B2")),
@@ -652,8 +728,28 @@ mod tests {
             set_xml_attribute("<c r=\"A1\" s=\"2\">", "s", None),
             "<c r=\"A1\">"
         );
+        assert_eq!(
+            set_xml_attribute("<c r='A1'>", "r", Some("B2")),
+            "<c r=\"B2\">"
+        );
         assert_eq!(set_xml_attribute("<x/>", "a", Some("$&")), "<x a=\"$&\"/>");
         assert_eq!(set_xml_attribute("no tag", "a", Some("1")), "no tag");
+        assert_eq!(
+            set_xml_attribute(
+                r#"<table note=" ref='Z9'" ref="A1:B2">"#,
+                "ref",
+                Some("#REF!")
+            ),
+            r##"<table note=" ref='Z9'" ref="#REF!">"##
+        );
+        assert_eq!(
+            set_xml_attribute(r#"<table note=' ref="Z9"' ref="A1:B2">"#, "ref", None),
+            r#"<table note=' ref="Z9"'>"#
+        );
+        assert_eq!(
+            set_xml_attribute(r#"<table note="a > b" ref="A1">"#, "ref", Some("B2")),
+            r#"<table note="a > b" ref="B2">"#
+        );
     }
 
     #[test]

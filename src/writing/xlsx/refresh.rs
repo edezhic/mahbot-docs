@@ -1,18 +1,15 @@
 //! A workbook's formula caches, refreshed from one computation of the whole package.
 //!
-//! A workbook the writer produces is carried part by part with the bytes each part had — for an
-//! edit, the package the caller edited; for a create, the package the request builds — with one
-//! stated exception, here: a workbook's formula caches are the one thing the writer computes
-//! rather than carries. [`refresh`] computes the whole workbook once, through
-//! [`formula::compute`], and then writes what that computation decided.
+//! This pass owns a workbook's formula caches. [`refresh`] computes the whole workbook once,
+//! through [`formula::compute`], and then writes what that computation decided; every other part
+//! is carried or rewritten by the pass that owns it.
 //!
-//! - **A formula's value is written from the computation; its text is never rewritten.** A `<c>`
+//! - **A formula's value is written from the computation; its text is not this pass's.** A `<c>`
 //!   with an `<f>` child gets the value the engine computed as its `<v>`, with the `t` attribute
 //!   the value's kind states, without the `vm` value metadata that named the old value and with the
 //!   `cm` cell metadata kept: that record is what marks a dynamic array, and it is not the pass's to
-//!   drop. The formula text the file holds is left exactly as it is, so a reference a shift left
-//!   stale stays stale in the text and fresh in the value — which is what a spreadsheet shows when
-//!   it opens such a file.
+//!   drop. The refresh computes the value the reference text evaluates to and leaves a value it
+//!   cannot compute as the file cached it.
 //! - **A cell the model computed without a formula is refreshed only when its cache is stale.** A
 //!   spill target and a data-table body cell hold no `<f>` of their own, so the value the engine
 //!   computed for them is written only when it differs from the value the file states; a cell that
@@ -96,7 +93,7 @@ use crate::vocabulary::vocabulary;
 /// The `CT_Workbook` order a `<calcPr>` is written in, so an element the pass adds lands where the
 /// schema puts it: after `definedNames` and before `oleSize`, `customWorkbookViews`, `pivotCaches`
 /// and `extLst`.
-const WORKBOOK_ORDER: &[&str] = &[
+pub(super) const WORKBOOK_ORDER: &[&str] = &[
     "fileVersion",
     "fileSharing",
     "workbookPr",
@@ -418,7 +415,7 @@ fn anchored(cell: &str, spill: Option<&Spill>) -> String {
     let Some(formula) = xml::first_element(cell, "f") else {
         return cell.to_string();
     };
-    let stated = xml::attribute_value(open_tag(&formula.text), "ref");
+    let stated = xml::attribute_value_any_quote(xml::open_tag_of(&formula.text, "f"), "ref");
     if names(stated, &range) {
         return cell.to_string();
     }
@@ -533,20 +530,12 @@ fn without_value(cell: &str) -> String {
 
 /// The `t` attribute the cell's own open tag states, if it states one.
 fn cell_kind(cell: &str) -> Option<&str> {
-    xml::attribute_value(open_tag(cell), "t")
+    xml::attribute_value_any_quote(xml::open_tag_of(cell, "c"), "t")
 }
 
 /// Whether an `<f>` element already states that its formula is an array.
 fn states_array(formula: &str) -> bool {
-    xml::attribute_value(open_tag(formula), "t") == Some("array")
-}
-
-/// The open tag of an element, without its body: an attribute read here is the element's own, never
-/// one the formula's text happens to spell.
-fn open_tag(element: &str) -> &str {
-    element
-        .find('>')
-        .map_or(element, |close| &element[..close.saturating_add(1)])
+    xml::attribute_value_any_quote(xml::open_tag_of(formula, "f"), "t") == Some("array")
 }
 
 /// A value as a cell's `<v>` states it: the `t` attribute its kind needs, and the text itself.
@@ -673,7 +662,8 @@ fn insert_spills(
             );
             stated.insert(address);
             if computed.spill(address.0, address.1).is_some()
-                && let Some(style) = xml::attribute_value(open_tag(&cell.xml), "s")
+                && let Some(style) =
+                    xml::attribute_value_any_quote(xml::open_tag_of(&cell.xml, "c"), "s")
             {
                 styles.insert(address, style.to_string());
             }
@@ -800,7 +790,9 @@ fn with_recalculation(workbook: &str) -> Option<String> {
     };
     let mut element = xml::set_xml_attribute(&found.text, "fullCalcOnLoad", Some("1"));
     // A manual mode suppresses the flag, so the mode changes with it.
-    if xml::attribute_value(open_tag(&found.text), "calcMode") == Some("manual") {
+    if xml::attribute_value_any_quote(xml::open_tag_of(&found.text, "calcPr"), "calcMode")
+        == Some("manual")
+    {
         element = xml::set_xml_attribute(&element, "calcMode", Some("auto"));
     }
     (element != found.text).then(|| {
@@ -1102,6 +1094,24 @@ mod tests {
         assert!(workbook.contains("fullCalcOnLoad=\"1\""), "{workbook}");
         assert!(workbook.contains("calcMode=\"auto\""), "{workbook}");
         assert!(!workbook.contains("calcMode=\"manual\""), "{workbook}");
+    }
+
+    #[test]
+    fn single_quoted_attributes_are_read_like_double_quoted_ones() {
+        let mut parts = book("<row r='1'><c r='A1'><f>CONVERT(1,2,3)</f></c></row>");
+        edit(&mut parts, WORKBOOK, |text| {
+            text.replace(
+                "</sheets>",
+                "</sheets><calcPr calcId='191029' calcMode='manual'/>",
+            )
+        });
+        refreshed(&mut parts);
+        let workbook = part(&parts, WORKBOOK);
+        assert!(workbook.contains("fullCalcOnLoad=\"1\""), "{workbook}");
+        assert!(workbook.contains("calcMode=\"auto\""), "{workbook}");
+        assert!(!workbook.contains("calcMode='manual'"), "{workbook}");
+        assert_eq!(cell_kind("<c r='A1' t='str'>"), Some("str"));
+        assert!(states_array("<f t='array'>"));
     }
 
     #[test]

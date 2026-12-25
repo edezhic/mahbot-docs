@@ -752,6 +752,26 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         )],
     ),
     (
+        "src/writing/xlsx/refs.rs",
+        &[(
+            "comment",
+            "the SpreadsheetML `<comment>` element's own name a shift checks, format knowledge rather than a printed word",
+        )],
+    ),
+    (
+        "src/writing/xlsx/names.rs",
+        &[
+            (
+                "TRUE",
+                "the logical literal a defined name cannot be, format knowledge rather than a printed word",
+            ),
+            (
+                "FALSE",
+                "the logical literal a defined name cannot be, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
         "src/render/shape/definitions.rs",
         &[(
             "none",

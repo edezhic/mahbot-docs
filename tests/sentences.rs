@@ -40,6 +40,11 @@ const SENTENCES: &[(&str, &str)] = &[
         "sheet {index}: merges must be a list of A1:B2 ranges",
     ),
     (
+        "create_name_object",
+        "name {index} must be an object, got: {value}",
+    ),
+    ("create_names_list", "names must be a list, got: {value}"),
+    (
         "create_one_contents",
         "a document holds one table of contents",
     ),
@@ -135,7 +140,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_chart_note",
-        "[the workbook's charts were copied unchanged — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
+        "[the workbook's charts kept their cached values — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
     ),
     (
         "edit_color_digits",
@@ -307,7 +312,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_element_unclosed",
-        "{what} holds <{name}> opened and never closed, so a second <{name}> cannot be written beside it",
+        "{what} holds <{name}> opened and never closed, so it cannot be edited safely",
     ),
     ("edit_find_field", "a field's cached result"),
     ("edit_find_layout", "layout or master text"),
@@ -354,17 +359,9 @@ const SENTENCES: &[(&str, &str)] = &[
         "the formula input is not a moment and a seed: {reason}",
     ),
     (
-        "edit_formula_note",
-        "[the sheet's {count} {phrase} while {moved} moved — check the references]",
-    ),
-    ("edit_formula_phrase_many", "formulas were left as they are"),
-    ("edit_formula_phrase_one", "formula was left as it is"),
-    (
         "edit_formula_shape",
         "cell {reference}: an object value must be {\"formula\": \"SUM(A1:A2)\"}",
     ),
-    ("edit_formula_subject_many", "cells they name"),
-    ("edit_formula_subject_one", "a cell it names"),
     (
         "edit_formula_uncomputed",
         "{count} formula value{s} could not be computed; the workbook asks for a recalculation",
@@ -408,22 +405,42 @@ const SENTENCES: &[(&str, &str)] = &[
         "edit_input_missing",
         "the {operation} operation needs an \"input\"",
     ),
+    (
+        "edit_kind_absolute_anchors",
+        "the absolutely anchored objects",
+    ),
     ("edit_kind_chart_series", "the charts' series"),
     ("edit_kind_comment_shapes", "the sheet's comment shapes"),
     ("edit_kind_comments", "the sheet's comments"),
     ("edit_kind_defined_names", "the workbook's defined names"),
-    ("edit_kind_drawing_anchors", "the sheet's drawing anchors"),
-    ("edit_kind_formulas", "the workbook's {count} {phrase}"),
+    ("edit_kind_external", "the external-workbook references"),
+    ("edit_kind_formulas", "the workbook's {count} formula{s}"),
+    (
+        "edit_kind_unreadable_formulas",
+        "the formulas it cannot read",
+    ),
     ("edit_kind_links", "the sheets' links"),
     (
         "edit_kind_other_sheets",
         "the other sheets' formulas naming this sheet",
     ),
+    ("edit_kind_pivot_cache", "the pivot caches"),
+    ("edit_kind_pivot_tables", "the pivot tables' locations"),
     (
         "edit_kind_rule_formulas",
         "the sheets' conditional-format and data-validation formulas",
     ),
+    ("edit_kind_sparklines", "the sheets' sparklines"),
+    ("edit_kind_table_formulas", "the sheets' table formulas"),
     ("edit_kind_table_ranges", "the sheet's table ranges"),
+    (
+        "edit_kind_three_dimensional",
+        "the three-dimensional references",
+    ),
+    (
+        "edit_left_note",
+        "[the {what} left {kinds} as the document states]",
+    ),
     (
         "edit_list_too_many",
         "a call may carry at most {max} edits, got: {count}",
@@ -457,6 +474,43 @@ const SENTENCES: &[(&str, &str)] = &[
         "edit_move_same_position",
         "sheet {sheet} is already at position {to} — moving it there would change nothing",
     ),
+    (
+        "edit_name_collision",
+        "a defined name cannot be named {name}: it would collide with {what}",
+    ),
+    ("edit_name_column", "a structured-reference column"),
+    (
+        "edit_name_dangling",
+        "[the defined name {name} was removed, leaving {kinds} naming it]",
+    ),
+    ("edit_name_function", "a function name"),
+    ("edit_name_in_scope", " on sheet {sheet}"),
+    (
+        "edit_name_in_use",
+        "the defined name {name} is used by {kinds} — hint: pass force: true to remove it anyway",
+    ),
+    (
+        "edit_name_missing",
+        "there is no defined name {name}{scope}: this workbook has {names}",
+    ),
+    ("edit_name_none", "none"),
+    (
+        "edit_name_reference",
+        "a defined name's reference must be formula text, got: {reference}",
+    ),
+    (
+        "edit_name_ref_error",
+        "[the defined name{s} {names} became #REF!]",
+    ),
+    ("edit_name_same_scope", "a defined name in the same scope"),
+    ("edit_name_scope", "another scope's name"),
+    ("edit_name_scoped", "{name} (sheet \"{sheet}\")"),
+    (
+        "edit_name_shape",
+        "a defined name must start with a letter, an underscore or a backslash, hold only letters, digits, periods and underscores beyond that, and not be a cell reference or a reserved name, got: {name}",
+    ),
+    ("edit_name_sheet", "a sheet name"),
+    ("edit_name_table", "a table name"),
     (
         "edit_no_content_types",
         "cannot edit {name}: it has no [Content_Types].xml part",
@@ -492,7 +546,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_pivot_note",
-        "[the workbook's pivot tables were copied unchanged — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
+        "[the workbook's pivot tables kept their cached values — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
     ),
     (
         "edit_pptx_add_after_unlisted",
@@ -743,6 +797,10 @@ const SENTENCES: &[(&str, &str)] = &[
     ("edit_reached_revision", "an unaccepted tracked change"),
     ("edit_reached_section_break", "a section break"),
     (
+        "edit_ref_error_note",
+        "[the {what} turned {kinds} into #REF!]",
+    ),
+    (
         "edit_relationships_unreadable",
         "the relationships of {part} are not readable",
     ),
@@ -774,10 +832,6 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_sheet_exists",
         "a sheet named {name} already exists — hint: pick a name no sheet uses, ignoring case",
-    ),
-    (
-        "edit_sheet_gone",
-        "[the sheet {sheet} is gone, but {kinds} still name it — those references were not rewritten]",
     ),
     (
         "edit_sheet_is_chart",
@@ -835,16 +889,16 @@ const SENTENCES: &[(&str, &str)] = &[
         "the sheet {name} names the part {part}, which the package does not have",
     ),
     (
-        "edit_sheet_renamed",
-        "[the sheet {sheet} is now {next}, but {kinds} still name {sheet} — those references were not rewritten]",
-    ),
-    (
         "edit_sheet_repeat_address",
         "{address} would be stated twice in the sheet part — two elements claiming one address is a part a reader offers to repair, so this edit was refused rather than written",
     ),
     (
         "edit_sheet_rows_outside",
         "the sheet part states a <row> outside its <sheetData>, or a second <sheetData>: a worksheet holds its rows in one body, which this tool does not edit around",
+    ),
+    (
+        "edit_shift_cut",
+        "the {kind} shift at {at} would cut the shared or array formula over {range} — hint: shift outside the formula's range or clear it first",
     ),
     (
         "edit_shift_range_gone",
@@ -860,10 +914,6 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("edit_span_above", "greater than {min} and at most {max}"),
     ("edit_span_between", "between {min} and {max}"),
-    (
-        "edit_stale_note",
-        "[the shift left {kinds} pointing at the old cells — they were not rewritten]",
-    ),
     (
         "edit_styles_no_entry_element",
         "STYLE_BLOCKS states no entry element for the {block} block",
@@ -1406,12 +1456,19 @@ const SENTENCES: &[(&str, &str)] = &[
 /// (`edit_align_value`, `edit_size_span`), so a repeated sentence is a finding unless it is
 /// reviewed here. Both keys must still state the same words: the test checks the pair in both
 /// directions, so an entry whose halves drift apart fails rather than rots into silence.
-const SHARED: &[(&str, &str, &str)] = &[(
-    "edit_image_unreadable",
-    "pdf_page_unreadable_file",
-    "two surfaces refuse the same condition — a picture an edit cannot read and a file a PDF page \
-     action cannot read — and the sentence names only the file, so it reads the same for both",
-)];
+const SHARED: &[(&str, &str, &str)] = &[
+    (
+        "edit_image_unreadable",
+        "pdf_page_unreadable_file",
+        "two surfaces refuse the same condition — a picture an edit cannot read and a file a PDF page \
+         action cannot read — and the sentence names only the file, so it reads the same for both",
+    ),
+    (
+        "edit_merge_none",
+        "edit_name_none",
+        "both list an empty set as `none` — a sheet with no merges and a workbook with no defined names",
+    ),
+];
 
 /// Whether `key` is a mark the `rules` section states: the vocabulary's `marks` section does not
 /// carry it, and `derived_marks` says which half prints the section it comes from.

@@ -64,31 +64,134 @@ pub(crate) fn first_capture<'a>(text: &'a str, expression: &Regex) -> Option<&'a
         .map(|group| group.as_str())
 }
 
-/// The value of the attribute `name` on a tag, read the way an XML parser reads it: both quote
-/// styles and whitespace around the `=` are read, and each style keeps its own quote as the
-/// terminator, so a value holding the other quote is read whole.
+/// Percent-decode a URL segment, leaving invalid escapes and non-UTF-8 bytes as written.
+#[must_use]
+pub(crate) fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+        {
+            out.push((high << 4) | low);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// One attribute of a tag: where it sits, whitespace before its name included, and its raw value.
+pub(crate) struct TagAttribute<'a> {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) value: &'a str,
+}
+
+/// The attribute `name` on a tag, read the way an XML parser reads it: both quote styles and
+/// whitespace around the `=` are read, each style keeps its own quote as the terminator, and
+/// attribute-like text inside another attribute's quoted value is not read.
+#[must_use]
+pub(crate) fn attribute_any_quote<'a>(tag: &'a str, name: &str) -> Option<TagAttribute<'a>> {
+    let bytes = tag.as_bytes();
+    let mut index = if let Some(open) = tag.find('<') {
+        let mut index = open + 1;
+        while index < bytes.len()
+            && !matches!(bytes[index], b' ' | b'\t' | b'\n' | b'\r' | b'/' | b'>')
+        {
+            index += 1;
+        }
+        index
+    } else {
+        0
+    };
+    loop {
+        let attribute_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= bytes.len() || matches!(bytes[index], b'/' | b'>') {
+            return None;
+        }
+        let name_start = index;
+        while index < bytes.len()
+            && !matches!(
+                bytes[index],
+                b' ' | b'\t' | b'\n' | b'\r' | b'=' | b'/' | b'>'
+            )
+        {
+            index += 1;
+        }
+        let attribute = &tag[name_start..index];
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= bytes.len() || bytes[index] != b'=' {
+            continue;
+        }
+        index += 1;
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            return None;
+        }
+        let quote = bytes[index];
+        if quote != b'"' && quote != b'\'' {
+            while index < bytes.len()
+                && !bytes[index].is_ascii_whitespace()
+                && !matches!(bytes[index], b'/' | b'>')
+            {
+                index += 1;
+            }
+            continue;
+        }
+        let value_start = index + 1;
+        let value_end = value_start + tag[value_start..].find(quote as char)?;
+        if attribute == name {
+            return Some(TagAttribute {
+                start: attribute_start,
+                end: value_end + 1,
+                value: &tag[value_start..value_end],
+            });
+        }
+        index = value_end + 1;
+    }
+}
+
+/// The value of the attribute `name` on a tag, read by [`attribute_any_quote`].
 #[must_use]
 pub(crate) fn attribute_value_any_quote<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    first_capture(
-        tag,
-        &pattern(format!(
-            r#"(?:^|\s){}\s*=\s*(?:"([^"]*)"|'([^']*)')"#,
-            regex::escape(name)
-        )),
-    )
+    attribute_any_quote(tag, name).map(|attribute| attribute.value)
 }
 
 /// The attributes and whitespace between an element's name and its tag's close, stopping at the
-/// first `>` so a read never runs past the tag it is on. An element may state no attributes at all.
-pub(crate) const TAG_MIDDLE: &str = r"(?:\s[^>]*)?";
-/// [`TAG_MIDDLE`] for a tag that does not close itself: the middle may not end in `/`, so a
-/// self-closing tag never matches it.
+/// first `>` outside a quoted value so a read never runs past the tag it is on. An element may state
+/// no attributes at all.
+pub(crate) const TAG_MIDDLE: &str = r#"(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?"#;
+/// [`TAG_MIDDLE`] for a tag that does not close itself: the middle may not end in `/` outside a
+/// quoted value, so a self-closing tag never matches it.
 ///
-/// A backtracking engine backs out of the greedy `[^>]*` until `/>` fits, so the self-closing
-/// shape wins whenever a tag is written that way. Rust's `regex` does not: the greedy run swallows
-/// the `/`, the paired shape wins the alternation, and one match covers a self-closing element and
-/// the next one. Keeping the two shapes disjoint makes the alternation's order irrelevant.
-pub(crate) const PAIRED_MIDDLE: &str = r"(?:\s[^>]*[^>/]|\s)?";
+/// A backtracking engine backs out of the greedy middle until `/>` fits, so the self-closing shape
+/// wins whenever a tag is written that way. Rust's `regex` does not: a greedy middle swallows the
+/// `/`, the paired shape wins the alternation, and one match covers a self-closing element and the
+/// next one. Keeping the two shapes disjoint makes the alternation's order irrelevant.
+pub(crate) const PAIRED_MIDDLE: &str =
+    r#"(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*(?:[^/"'<>]|"[^"]*"|'[^']*')|\s)?"#;
 /// The open spelling of a tag of `name`.
 #[must_use]
 pub(crate) fn open_tag(name: &str) -> String {

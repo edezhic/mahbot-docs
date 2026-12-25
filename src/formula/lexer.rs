@@ -290,6 +290,17 @@ impl Lexer<'_> {
     /// A quoted sheet name followed by `!`, or a quoted name standing for nothing readable.
     fn quoted_name(&mut self) -> Option<Token> {
         let name = self.quoted_text()?;
+        let drive_path = name.as_bytes().get(1) == Some(&b':')
+            && matches!(name.as_bytes().get(2), Some(b'\\' | b'/'));
+        if !drive_path && let Some((first, second)) = name.split_once(':') {
+            let saved = self.index;
+            self.skip_space();
+            if self.peek() == Some('!') {
+                self.bump();
+                return Some(Token::SheetSpan(first.to_string(), second.to_string()));
+            }
+            self.index = saved;
+        }
         Some(self.qualified(name))
     }
 

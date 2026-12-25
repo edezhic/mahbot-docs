@@ -211,7 +211,7 @@ fn every_corpus_operation_and_edit_is_in_the_engines_closed_set() {
     assert_eq!(operations.len(), 13, "the corpus covers every operation");
     assert_eq!(
         edits.len(),
-        37,
+        40,
         "the corpus covers every edit sub-operation"
     );
 }

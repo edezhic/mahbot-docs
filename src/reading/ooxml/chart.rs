@@ -55,7 +55,7 @@ use crate::reading::output::{
     chart_excess, chart_header, chart_series, chart_size, note, stated_number,
 };
 use crate::support::{
-    Step, attr, mark, one_line, printed_x_string, rel_id, step, unescaped_x_string,
+    Step, attr, mark, one_line, percent_decode, printed_x_string, rel_id, step, unescaped_x_string,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -403,36 +403,6 @@ fn external_workbook_name(target: &str) -> String {
         return String::new();
     };
     percent_decode(last)
-}
-
-/// Percent-decode a URL segment, leaving invalid escapes and non-UTF-8 bytes as written.
-fn percent_decode(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let (Some(high), Some(low)) =
-                (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
-        {
-            out.push((high << 4) | low);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// The workbook a chart part keeps beside itself in the package, by its own base name: the target

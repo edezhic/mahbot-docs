@@ -9,8 +9,7 @@
 //! - A sheet delete removes the worksheet part, its relationships and its content-type override, and
 //!   leaves drawings, media and charts in the package: a part nothing points at is a valid OPC
 //!   part, and removing one another part still names is not this edit's to do.
-//! - A rename or a delete does not rewrite formulas, defined names, chart series or links; the note
-//!   names the kinds left naming the old name, because a wrong rewrite is worse than a stale one.
+//! - A rename or a delete rewrites references through [`refs`].
 //! - A sheet move remaps the workbook's own indices and nothing else: parts and `sheetId`s keep
 //!   their numbers.
 
@@ -28,10 +27,11 @@ use super::super::opc::{
 };
 use super::super::package::CONTENT_TYPES;
 use super::Editor;
+use super::refs::{self, Edit};
 use super::xml;
 use super::{
-    CHART_PART, DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, DRAWINGS_DIRECTORY, MEDIA_DIRECTORY, RANGE,
-    SheetList, WORKBOOK, WORKBOOK_RELS, WORKSHEET_CONTENT_TYPE, WORKSHEET_REL_TYPE, WorkbookSheet,
+    DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, DRAWINGS_DIRECTORY, MEDIA_DIRECTORY, RANGE, SheetList,
+    WORKBOOK, WORKBOOK_RELS, WORKSHEET_CONTENT_TYPE, WORKSHEET_REL_TYPE, WorkbookSheet,
     check_sheet_name, grid_rect, insert_worksheet_child, js_number, merge_rect, quoted, rect_label,
     rects_overlap, same_rect, sheet_edit, sheet_merges, sheet_part, stringified, xdr_ns,
 };
@@ -120,18 +120,17 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
         let parts = xml::element_parts(&block.text, "mergeCells").ok_or_else(|| {
             Failure::internal(marks.format("edit_worksheet_no_close", &[("name", "mergeCells")]))
         })?;
-        let count = xml::attribute_value(&parts.open, "count")
+        let count = xml::attribute_value_any_quote(&parts.open, "count")
             .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|value| value.parse::<u64>().ok());
         let next_open = count.map_or_else(
             || parts.open.clone(),
             |count| {
-                let raised = count.saturating_add(1);
-                super::COUNT_ATTRIBUTE
-                    .replace(&parts.open, |_: &regex::Captures<'_>| {
-                        format!("count=\"{raised}\"")
-                    })
-                    .into_owned()
+                xml::set_xml_attribute(
+                    &parts.open,
+                    "count",
+                    Some(&count.saturating_add(1).to_string()),
+                )
             },
         );
         Ok(format!(
@@ -182,17 +181,14 @@ pub(super) fn unmerge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Fai
         };
         let target_text = target.text.clone();
         let mut gone = false;
-        let rewritten = super::shift::counted_container(
-            &block.text,
-            &xml::element_pattern("mergeCell"),
-            |entry| {
+        let rewritten =
+            xml::counted_container(&block.text, &xml::element_pattern("mergeCell"), |entry| {
                 if !gone && entry == target_text {
                     gone = true;
                     return None;
                 }
                 Some(entry.to_string())
-            },
-        );
+            });
         Ok(format!(
             "{}{rewritten}{}",
             &sheet_text[..block.start],
@@ -267,8 +263,8 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
     Ok(())
 }
 
-/// `rename_sheet`: the `<sheet>` element's own `name` attribute, and every other part left
-/// byte-identical.
+/// `rename_sheet`: the `<sheet>` element's own `name` attribute, then every reference carrier
+/// rewritten to the new name.
 ///
 /// # Errors
 ///
@@ -300,26 +296,15 @@ pub(super) fn rename_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
         &sheet.workbook[target.end..]
     );
     editor.rewrite(WORKBOOK, &sheet.workbook, &renamed);
-    // A rename that only changes the spelling's case orphans nothing: a formula's qualifier is
-    // matched ignoring case, so `Data!A1` still names the sheet.
-    let kinds = if sheet.name.to_lowercase() == next.to_lowercase() {
-        Vec::new()
-    } else {
-        sheet_reference_kinds(editor, &sheet.name, &sheet.sheets, &renamed)?
-    };
-    if !kinds.is_empty() {
-        editor.note(
-            marks.format(
-                "edit_sheet_renamed",
-                &[
-                    ("sheet", &quoted(&sheet.name)),
-                    ("next", &quoted(&next)),
-                    ("kinds", &xml::listed(&kinds, "and")),
-                ],
-            ),
-            true,
-        );
-    }
+    let outcome = refs::rewrite_workbook(
+        editor,
+        &Edit::Rename {
+            from: &sheet.name,
+            to: &next,
+        },
+        None,
+    )?;
+    outcome.emit(editor, "sheet rename");
     Ok(())
 }
 
@@ -343,33 +328,19 @@ fn remap_workbook_indices(
     sheet_index: &dyn Fn(u64) -> u64,
     name_index: &dyn Fn(u64) -> Option<u64>,
 ) -> Remapped {
-    static VIEW: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"<workbookView\b[^>]*>").expect("a workbook view must be a pattern")
-    });
     let attribute = |tag: &str, name: &str, remap: &dyn Fn(u64) -> Option<u64>| -> String {
-        let pattern = xml::pattern(format!(r#"(\b{}=")([^"]*)(")"#, regex::escape(name)));
-        pattern
-            .replace(tag, |captures: &regex::Captures<'_>| {
-                let value = captures.get(2).map_or("", |found| found.as_str());
-                if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return captures
-                        .get(0)
-                        .map_or(String::new(), |f| f.as_str().to_string());
-                }
-                let Some(moved) = value.parse::<u64>().ok().and_then(remap) else {
-                    return captures
-                        .get(0)
-                        .map_or(String::new(), |f| f.as_str().to_string());
-                };
-                format!(
-                    "{}{moved}{}",
-                    captures.get(1).map_or("", |found| found.as_str()),
-                    captures.get(3).map_or("", |found| found.as_str())
-                )
-            })
-            .into_owned()
+        let Some(value) = xml::attribute_value_any_quote(tag, name) else {
+            return tag.to_string();
+        };
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return tag.to_string();
+        }
+        let Some(moved) = value.parse::<u64>().ok().and_then(remap) else {
+            return tag.to_string();
+        };
+        xml::set_xml_attribute(tag, name, Some(&moved.to_string()))
     };
-    let views = VIEW
+    let views = xml::element_pattern("workbookView")
         .replace_all(xml_text, |captures: &regex::Captures<'_>| {
             let tag = captures.get(0).map_or("", |found| found.as_str());
             let active = attribute(tag, "activeTab", &|index| Some(sheet_index(index)));
@@ -380,29 +351,23 @@ fn remap_workbook_indices(
     let remapped = xml::element_pattern("definedNames")
         .replace_all(&views, |captures: &regex::Captures<'_>| {
             let block = captures.get(0).map_or("", |found| found.as_str());
-            super::shift::counted_container(
-                block,
-                &xml::element_pattern("definedName"),
-                |element| {
-                    let Some(value) = xml::attribute_value(element, "localSheetId") else {
-                        return Some(element.to_string());
-                    };
-                    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                        return Some(element.to_string());
+            xml::counted_container(block, &xml::element_pattern("definedName"), |element| {
+                let open = xml::open_tag_of(element, "definedName");
+                let Some(scope) = super::names::defined_name_scope(open) else {
+                    return Some(element.to_string());
+                };
+                match u64::try_from(scope).ok().and_then(name_index) {
+                    None => {
+                        dropped = true;
+                        None
                     }
-                    match value.parse::<u64>().ok().and_then(name_index) {
-                        None => {
-                            dropped = true;
-                            None
-                        }
-                        Some(moved) => Some(xml::set_xml_attribute(
-                            element,
-                            "localSheetId",
-                            Some(&moved.to_string()),
-                        )),
-                    }
-                },
-            )
+                    Some(moved) => Some(xml::set_xml_attribute(
+                        element,
+                        "localSheetId",
+                        Some(&moved.to_string()),
+                    )),
+                }
+            })
         })
         .into_owned();
     Remapped {
@@ -423,6 +388,7 @@ pub(super) fn delete_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let at = sheet.index;
     let entries = sheet.sheets;
+    let order: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
     let part = sheet.part;
     let name = sheet.name;
     if entries.len() <= 1 {
@@ -499,19 +465,9 @@ pub(super) fn delete_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
     }
     // Values left the workbook, so a chart or a pivot reading them keeps what it had.
     editor.mark_content();
-    let kinds = sheet_reference_kinds(editor, &name, &entries, &remapped.xml)?;
-    if !kinds.is_empty() {
-        editor.note(
-            marks.format(
-                "edit_sheet_gone",
-                &[
-                    ("sheet", &quoted(&name)),
-                    ("kinds", &xml::listed(&kinds, "and")),
-                ],
-            ),
-            true,
-        );
-    }
+    let outcome =
+        refs::rewrite_workbook(editor, &Edit::DeleteSheet { sheet: &name }, Some(&order))?;
+    outcome.emit(editor, "sheet deletion");
     Ok(())
 }
 
@@ -607,103 +563,6 @@ pub(super) fn move_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failur
     let remapped = remap_workbook_indices(&inserted, &remap, &|index| Some(remap(index)));
     editor.rewrite(WORKBOOK, &sheet.workbook, &remapped.xml);
     Ok(())
-}
-
-// ── the references a rename or a delete leaves behind ───────────────────────────────────────
-
-/// The formulas a chart part's series carry: the body of each `<c:f>`, as a reader sees it — the
-/// part's entities and the format's escape both undone, like a cell's own formula.
-fn chart_formulas(chart: &str) -> Vec<String> {
-    xml::element_pattern("c:f")
-        .find_iter(chart)
-        .filter_map(|found| xml::element_parts(found.as_str(), "c:f"))
-        .map(|parts| xml::element_text(&parts.body).into_owned())
-        .collect()
-}
-
-/// The target each `<hyperlink>` element names through its `location` attribute, as a reader sees
-/// it — the apostrophes and ampersands a quoted sheet name spells read as themselves.
-fn hyperlink_locations(sheet: &str) -> Vec<String> {
-    xml::element_pattern("hyperlink")
-        .find_iter(sheet)
-        .filter_map(|found| xml::x_string_attribute(found.as_str(), "location"))
-        .collect()
-}
-
-/// The kinds of reference that still name the sheet `name`, in the words the answer uses: the
-/// workbook's cell formulas, the sheet parts' own rule formulas, its defined names, every chart's
-/// series and the sheets' hyperlink targets.
-///
-/// # Errors
-///
-/// A walk over a part takes the call past its work budget.
-fn sheet_reference_kinds(
-    editor: &mut Editor,
-    name: &str,
-    sheets: &[WorkbookSheet],
-    workbook: &str,
-) -> Result<Vec<String>, Failure> {
-    let marks = &vocabulary().marks;
-    let names = |text: &str| !super::shift::qualified_refs(text, name).is_empty();
-    let mut parts = Vec::new();
-    for entry in sheets {
-        if let Some(text) = editor.read(&entry.part)? {
-            parts.push(text);
-        }
-    }
-    let mut kinds: Vec<String> = Vec::new();
-    // How many formulas still name the sheet, which is the number the answer states: the kinds say
-    // what was left behind and the count says how much.
-    let formulas = parts
-        .iter()
-        .map(|xml| {
-            super::shift::cell_formulas(xml)
-                .iter()
-                .filter(|formula| names(&formula.text))
-                .count()
-        })
-        .sum::<usize>();
-    if formulas > 0 {
-        let count = u64::try_from(formulas).unwrap_or(u64::MAX);
-        let phrase = if formulas == 1 { "formula" } else { "formulas" };
-        kinds.push(marks.format(
-            "edit_kind_formulas",
-            &[("count", &count.to_string()), ("phrase", phrase)],
-        ));
-    }
-    if parts.iter().any(|xml| {
-        super::shift::rule_formulas(xml)
-            .iter()
-            .any(|text| names(text))
-    }) {
-        kinds.push(marks.get("edit_kind_rule_formulas").to_owned());
-    }
-    if super::shift::defined_name_texts(workbook)
-        .iter()
-        .any(|text| names(text))
-    {
-        kinds.push(marks.get("edit_kind_defined_names").to_owned());
-    }
-    let charts: Vec<String> = editor
-        .part_names()
-        .into_iter()
-        .filter(|part| CHART_PART.is_match(part))
-        .collect();
-    for chart in charts {
-        if let Some(text) = editor.read(&chart)?
-            && chart_formulas(&text).iter().any(|formula| names(formula))
-        {
-            kinds.push(marks.get("edit_kind_chart_series").to_owned());
-            break;
-        }
-    }
-    if parts
-        .iter()
-        .any(|xml| hyperlink_locations(xml).iter().any(|target| names(target)))
-    {
-        kinds.push(marks.get("edit_kind_links").to_owned());
-    }
-    Ok(kinds)
 }
 
 /// `add_image`: the picture becomes a media part, declared in the content types, and is anchored at
@@ -844,57 +703,6 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
 mod tests {
     use super::*;
     use crate::operation::Failure;
-    use crate::testing::scratch;
-
-    /// A workbook opened for a reading, with the directory that holds it kept alive.
-    fn opened(book: Vec<u8>) -> (Editor, tempfile::TempDir) {
-        let directory = scratch();
-        let path = directory.path().join("book.xlsx");
-        std::fs::write(&path, book).expect("a workbook");
-        let editor =
-            Editor::open(&path, crate::vocabulary::Family::Xlsx).expect("an opened workbook");
-        (editor, directory)
-    }
-
-    #[test]
-    fn a_sheet_a_defined_name_still_spells_is_named_as_a_dangling_reference() {
-        let (mut editor, _directory) = opened(crate::test_support::build::xlsx_rich());
-        let list = super::super::workbook_sheet_list(&mut editor).expect("the sheet list");
-        let workbook = list.workbook.clone().unwrap_or_default();
-        let kinds =
-            sheet_reference_kinds(&mut editor, "Data", &list.sheets, &workbook).expect("the kinds");
-        assert!(
-            kinds.contains(&vocabulary().marks.get("edit_kind_defined_names").to_owned()),
-            "the workbook's own defined names spell the sheet: {kinds:?}"
-        );
-    }
-
-    /// A hyperlink's location and a chart's series formula are taken as a reader sees them — the
-    /// part's entities and the format's escape both undone — so a sheet whose name spells either is
-    /// found in both.
-    #[test]
-    fn a_link_and_a_chart_formula_are_taken_as_a_reader_sees_them() {
-        let sheet =
-            r#"<hyperlinks><hyperlink ref="A1" location="&apos;a&amp;b&apos;!B2"/></hyperlinks>"#;
-        assert_eq!(hyperlink_locations(sheet), ["'a&b'!B2"]);
-        let sheet =
-            r#"<hyperlinks><hyperlink ref="A1" location="a_x005F_x0001_b!B2"/></hyperlinks>"#;
-        assert_eq!(hyperlink_locations(sheet), ["a_x0001_b!B2"]);
-        let chart = r"<c:ser><c:f>&apos;D&amp;ta&apos;!$B$1</c:f></c:ser>";
-        assert_eq!(chart_formulas(chart), ["'D&ta'!$B$1"]);
-        let chart = r"<c:ser><c:f>a_x005F_x0001_b!$B$1</c:f></c:ser>";
-        assert_eq!(chart_formulas(chart), ["a_x0001_b!$B$1"]);
-    }
-
-    #[test]
-    fn a_sheet_no_part_spells_names_nothing() {
-        let (mut editor, _directory) = opened(crate::test_support::build::xlsx_basic());
-        let list = super::super::workbook_sheet_list(&mut editor).expect("the sheet list");
-        let workbook = list.workbook.clone().unwrap_or_default();
-        let kinds = sheet_reference_kinds(&mut editor, "Second", &list.sheets, &workbook)
-            .expect("the kinds");
-        assert!(kinds.is_empty(), "{kinds:?}");
-    }
 
     #[test]
     fn a_hidden_sheet_is_recognised_by_both_spellings_of_its_state() {

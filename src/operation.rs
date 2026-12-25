@@ -22,7 +22,7 @@
 //!
 //! | Operation | Values |
 //! |---|---|
-//! | `create` | `format`, `content` or `sheets`, `size` (`PowerPoint`), `header`/`footer` (Word), `metadata` (PDF) |
+//! | `create` | `format`, `content` or `sheets`, `names` (Excel), `size` (`PowerPoint`), `header`/`footer` (Word), `metadata` (PDF) |
 //! | `fill_template` | `template`, `format`, `values` |
 //! | `docx_edit`, `xlsx_edit`, `pptx_edit` | `input`, `edits` |
 //! | `pdf_merge` | `inputs`, `metadata` |
@@ -554,6 +554,9 @@ const XLSX_EDITS: &[&str] = &[
     "delete_sheet",
     "move_sheet",
     "add_image",
+    "define_name",
+    "rename_name",
+    "delete_name",
 ];
 
 /// Every `pptx_edit` sub-operation.
@@ -899,7 +902,7 @@ mod tests {
         let dir = scratch();
         for (family, names, count) in [
             (Family::Docx, DOCX_EDITS, 9),
-            (Family::Xlsx, XLSX_EDITS, 14),
+            (Family::Xlsx, XLSX_EDITS, 17),
             (Family::Pptx, PPTX_EDITS, 14),
         ] {
             assert_eq!(names.len(), count, "{} edits", family.as_str());

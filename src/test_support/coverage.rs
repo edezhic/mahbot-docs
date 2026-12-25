@@ -2208,7 +2208,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_chart_note",
         case: "xlsx/xlsx_edit/clear_cell@formula",
-        witness: "[the workbook's charts were copied unchanged — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
+        witness: "[the workbook's charts kept their cached values — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
     },
     WritingWitness {
         mark: "edit_format_no_height",
@@ -2239,31 +2239,6 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         mark: "edit_formula_unwritten",
         case: "xlsx/create@computed_blocked_spill_read",
         witness: "a computed value could not be written, so the workbook asks for a recalculation",
-    },
-    WritingWitness {
-        mark: "edit_formula_note",
-        case: "xlsx/xlsx_edit/delete_row",
-        witness: "[the sheet's 1 formula was left as it is while a cell it names moved — check the references]",
-    },
-    WritingWitness {
-        mark: "edit_formula_phrase_one",
-        case: "xlsx/xlsx_edit/delete_row",
-        witness: "formula was left as it is",
-    },
-    WritingWitness {
-        mark: "edit_formula_subject_one",
-        case: "xlsx/xlsx_edit/delete_row",
-        witness: "a cell it names moved",
-    },
-    WritingWitness {
-        mark: "edit_formula_phrase_many",
-        case: "xlsx/xlsx_edit/delete_column@formula_left",
-        witness: "formulas were left as they are",
-    },
-    WritingWitness {
-        mark: "edit_formula_subject_many",
-        case: "xlsx/xlsx_edit/delete_column@formula_left",
-        witness: "cells they name moved",
     },
     WritingWitness {
         mark: "edit_wrong_family",
@@ -2351,34 +2326,184 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "cannot embed broken.png as a PNG image: the file's bytes are not a whole PNG image",
     },
     WritingWitness {
+        mark: "edit_kind_absolute_anchors",
+        case: "xlsx/xlsx_edit/insert_row@formula_refreshed",
+        witness: "the absolutely anchored objects",
+    },
+    WritingWitness {
         mark: "edit_kind_chart_series",
         case: "xlsx/xlsx_edit/delete_sheet@parts_and_names",
         witness: "the charts' series",
     },
     WritingWitness {
         mark: "edit_kind_defined_names",
-        case: "xlsx/xlsx_edit/delete_column@formula_left",
+        case: "xlsx/xlsx_edit/delete_name@in_use_defined_name",
         witness: "the workbook's defined names",
     },
     WritingWitness {
-        mark: "edit_kind_drawing_anchors",
-        case: "xlsx/xlsx_edit/delete_column@formula_left",
-        witness: "the sheet's drawing anchors",
+        mark: "edit_kind_external",
+        case: "xlsx/xlsx_edit/insert_row@three_dimensional_and_external",
+        witness: "the external-workbook references",
     },
     WritingWitness {
         mark: "edit_kind_formulas",
-        case: "xlsx/xlsx_edit/rename_sheet@dangling_references",
+        case: "xlsx/xlsx_edit/delete_row@formula_refreshed",
         witness: "the workbook's 1 formula",
     },
     WritingWitness {
         mark: "edit_kind_links",
-        case: "xlsx/xlsx_edit/rename_sheet@dangling_references",
+        case: "xlsx/xlsx_edit/delete_column@formula_refreshed",
         witness: "the sheets' links",
     },
     WritingWitness {
+        mark: "edit_kind_other_sheets",
+        case: "xlsx/xlsx_edit/delete_sheet@other_sheet_formula",
+        witness: "the other sheets' formulas naming this sheet",
+    },
+    WritingWitness {
+        mark: "edit_kind_pivot_cache",
+        case: "xlsx/xlsx_edit/delete_sheet@parts_and_names",
+        witness: "the pivot caches",
+    },
+    WritingWitness {
+        mark: "edit_kind_pivot_tables",
+        case: "xlsx/xlsx_edit/delete_row@table_gone",
+        witness: "the pivot tables' locations",
+    },
+    WritingWitness {
+        mark: "edit_kind_rule_formulas",
+        case: "xlsx/xlsx_edit/delete_column@rule_error",
+        witness: "the sheets' conditional-format and data-validation formulas",
+    },
+    WritingWitness {
+        mark: "edit_kind_sparklines",
+        case: "xlsx/xlsx_edit/delete_row@formula_refreshed",
+        witness: "the sheets' sparklines",
+    },
+    WritingWitness {
+        mark: "edit_kind_table_formulas",
+        case: "xlsx/xlsx_edit/delete_column@table_column_removed",
+        witness: "the sheets' table formulas",
+    },
+    WritingWitness {
         mark: "edit_kind_table_ranges",
-        case: "xlsx/xlsx_edit/delete_column@formula_left",
+        case: "xlsx/xlsx_edit/delete_row@table_gone",
         witness: "the sheet's table ranges",
+    },
+    WritingWitness {
+        mark: "edit_kind_three_dimensional",
+        case: "xlsx/xlsx_edit/insert_row@three_dimensional_and_external",
+        witness: "the three-dimensional references",
+    },
+    WritingWitness {
+        mark: "edit_left_note",
+        case: "xlsx/xlsx_edit/insert_row@formula_refreshed",
+        witness: "[the shift left the absolutely anchored objects as the document states]",
+    },
+    WritingWitness {
+        mark: "edit_ref_error_note",
+        case: "xlsx/xlsx_edit/delete_row@formula_refreshed",
+        witness: "[the shift turned the workbook's 1 formula",
+    },
+    WritingWitness {
+        mark: "edit_name_ref_error",
+        case: "xlsx/xlsx_edit/delete_sheet@parts_and_names",
+        witness: "[the defined name Rate became #REF!]",
+    },
+    WritingWitness {
+        mark: "edit_name_scoped",
+        case: "xlsx/xlsx_edit/delete_sheet@name_scope_error",
+        witness: "LocalFirst (sheet \"Second\")",
+    },
+    WritingWitness {
+        mark: "edit_shift_cut",
+        case: "xlsx/xlsx_edit/delete_row@cut_shared",
+        witness: "would cut the shared or array formula",
+    },
+    WritingWitness {
+        mark: "edit_name_collision",
+        case: "xlsx/xlsx_edit/rename_name@function_collision",
+        witness: "cannot be named \"SUM\"",
+    },
+    WritingWitness {
+        mark: "edit_name_column",
+        case: "xlsx/xlsx_edit/rename_name@column_collision",
+        witness: "a structured-reference column",
+    },
+    WritingWitness {
+        mark: "edit_name_dangling",
+        case: "xlsx/xlsx_edit/delete_name@forced",
+        witness: "[the defined name \"Rate\" was removed, leaving",
+    },
+    WritingWitness {
+        mark: "edit_name_function",
+        case: "xlsx/xlsx_edit/rename_name@function_collision",
+        witness: "a function name",
+    },
+    WritingWitness {
+        mark: "edit_name_in_scope",
+        case: "xlsx/xlsx_edit/rename_name@missing_scoped",
+        witness: " on sheet \"Second\"",
+    },
+    WritingWitness {
+        mark: "edit_name_in_use",
+        case: "xlsx/xlsx_edit/delete_name@in_use",
+        witness: "is used by",
+    },
+    WritingWitness {
+        mark: "edit_name_missing",
+        case: "xlsx/xlsx_edit/rename_name@missing",
+        witness: "there is no defined name",
+    },
+    WritingWitness {
+        mark: "edit_name_none",
+        case: "xlsx/xlsx_edit/rename_name@missing_none",
+        witness: "this workbook has none",
+    },
+    WritingWitness {
+        mark: "edit_name_reference",
+        case: "xlsx/xlsx_edit/define_name@bad_reference",
+        witness: "reference must be formula text",
+    },
+    WritingWitness {
+        mark: "edit_name_same_scope",
+        case: "xlsx/xlsx_edit/rename_name@same_scope_collision",
+        witness: "a defined name in the same scope",
+    },
+    WritingWitness {
+        mark: "edit_name_scope",
+        case: "xlsx/xlsx_edit/rename_name@scope_collision",
+        witness: "another scope's name",
+    },
+    WritingWitness {
+        mark: "edit_name_shape",
+        case: "xlsx/xlsx_edit/define_name@bad_name",
+        witness: "a defined name must start",
+    },
+    WritingWitness {
+        mark: "edit_name_sheet",
+        case: "xlsx/xlsx_edit/rename_name@sheet_collision",
+        witness: "a sheet name",
+    },
+    WritingWitness {
+        mark: "edit_name_table",
+        case: "xlsx/xlsx_edit/rename_name@table_collision",
+        witness: "a table name",
+    },
+    WritingWitness {
+        mark: "edit_toggle_boolean",
+        case: "xlsx/xlsx_edit/delete_name@force_not_boolean",
+        witness: "force must be true or false",
+    },
+    WritingWitness {
+        mark: "create_name_object",
+        case: "xlsx/create@name_not_object",
+        witness: "name 1 must be an object",
+    },
+    WritingWitness {
+        mark: "create_names_list",
+        case: "xlsx/create@names_not_list",
+        witness: "names must be a list",
     },
     WritingWitness {
         mark: "edit_list_too_many",
@@ -2438,7 +2563,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_pivot_note",
         case: "xlsx/xlsx_edit/clear_cell@formula",
-        witness: "[the workbook's pivot tables were copied unchanged — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
+        witness: "[the workbook's pivot tables kept their cached values — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
     },
     WritingWitness {
         mark: "edit_range_cap",
@@ -2447,13 +2572,13 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     },
     WritingWitness {
         mark: "edit_range_data_validation",
-        case: "xlsx/xlsx_edit/delete_column@formula_left",
+        case: "xlsx/xlsx_edit/delete_column@formula_refreshed",
         witness: "data validation's range",
     },
     WritingWitness {
         mark: "edit_row_past_range",
         case: "xlsx/xlsx_edit/insert_row@past_range",
-        witness: "row 500 is past the sheet's used range (1-10)",
+        witness: "row 500 is past the sheet's used range (1-22)",
     },
     WritingWitness {
         mark: "edit_scoped_names_gone",
@@ -2471,23 +2596,13 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "a sheet named \"First\" already exists — hint: pick a name no sheet uses, ignoring case",
     },
     WritingWitness {
-        mark: "edit_sheet_gone",
-        case: "xlsx/xlsx_edit/delete_sheet@parts_and_names",
-        witness: "[the sheet \"First\" is gone, but the workbook's defined names and the charts' series still name it — those references were not rewritten]",
-    },
-    WritingWitness {
         mark: "edit_sheet_missing",
         case: "xlsx/xlsx_edit/set_cell@missing_sheet",
         witness: "there is no sheet named \"Nope\": this workbook has First, Second or Third",
     },
     WritingWitness {
-        mark: "edit_sheet_renamed",
-        case: "xlsx/xlsx_edit/rename_sheet@dangling_references",
-        witness: "[the sheet \"First\" is now \"Start\", but the workbook's 1 formula, the workbook's defined names, the charts' series and the sheets' links still name \"First\" — those references were not rewritten]",
-    },
-    WritingWitness {
         mark: "edit_shift_range_gone",
-        case: "xlsx/xlsx_edit/delete_column@formula_left",
+        case: "xlsx/xlsx_edit/delete_column@formula_refreshed",
         witness: "[the deleted column covered the whole data validation's range, \"A2:A3\", which is gone with it]",
     },
     WritingWitness {
@@ -2499,11 +2614,6 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         mark: "edit_span_between",
         case: "xlsx/xlsx_edit/format_cells@width_span",
         witness: "between 0 and 255",
-    },
-    WritingWitness {
-        mark: "edit_stale_note",
-        case: "xlsx/xlsx_edit/delete_column@formula_left",
-        witness: "[the shift left the workbook's defined names and the sheet's table ranges and the sheet's drawing anchors pointing at the old cells — they were not rewritten]",
     },
     WritingWitness {
         mark: "edit_font_too_long",
@@ -3312,7 +3422,6 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
             "edit_font_empty",
             "edit_height_span",
             "edit_number_format_empty",
-            "edit_toggle_boolean",
             "edit_vertical_value",
             "edit_wrap_boolean",
         ],
@@ -3426,13 +3535,12 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         ],
     },
     Unreached {
-        reason: "a kind of stale reference the recorded workbook does not carry: comments and their shapes, another sheet's formula naming the renamed sheet, or a conditional-format or data-validation formula",
-        marks: &[
-            "edit_kind_comment_shapes",
-            "edit_kind_comments",
-            "edit_kind_other_sheets",
-            "edit_kind_rule_formulas",
-        ],
+        reason: "a shift deliberately leaves comments and the shapes they are drawn with as the document states them, and the recorded workbook carries none",
+        marks: &["edit_kind_comment_shapes", "edit_kind_comments"],
+    },
+    Unreached {
+        reason: "a formula the lexer cannot read; every generated formula is well formed",
+        marks: &["edit_kind_unreadable_formulas"],
     },
     Unreached {
         reason: "an environmental failure a generated case cannot force: a call over the work budget, or a destination that refuses the write. Both belong to the edit seam, which charges the walks that take a part into hand; a create request charges nothing at all, because its parts are built as strings rather than read. The probes — one paragraph of 200,000 characters, then one of 2,000,000 — are produced in a tenth of a second each, so 21,474 such paragraphs are a fraction of `limits.edit_work_max_code_units`, and no generated case reaches it",

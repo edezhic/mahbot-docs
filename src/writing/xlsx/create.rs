@@ -1,4 +1,5 @@
-//! `create`'s spreadsheet family: a new workbook made from one list of sheets.
+//! `create`'s spreadsheet family: a new workbook made from one list of sheets and, optionally,
+//! its defined names.
 //!
 //! The package is written by hand — the writer is owned so that a text cell starting with `=`
 //! stays a text cell while a formula cell stays a formula — one part for one part:
@@ -31,12 +32,15 @@
 //! 4. The merge ranges, one sheet at a time and every sheet before any cell is written: every
 //!    range's shape and grid first, and only then the overlaps between the converted ranges — so a
 //!    malformed later range wins over an overlap an earlier pair makes.
-//! 5. The cells, one sheet at a time: a row that is not a list is a fault, and a cell that is null
+//! 5. The defined names, after the sheets they may be scoped to: each entry's shape, name, reference
+//!    and scope, in the order the request states them.
+//! 6. The cells, one sheet at a time: a row that is not a list is a fault, and a cell that is null
 //!    or a formula-shaped object that is not one is refused.
 //!
-//! So the content side runs before the sheets, the `merges` container before the names, and the
-//! names before the ranges — which is not the order the crate's other arms run in, and the reason
-//! each of those pairs has its own case.
+//! So the content side runs before the sheets, the `merges` container before the sheet names, the
+//! sheet names before the ranges, the ranges before the defined names, and the defined names
+//! before the cells — which is not the order the crate's other arms run in, and the reason each of
+//! those pairs has its own case.
 //!
 //! # What a fault is
 //!
@@ -135,7 +139,9 @@ fn run(
     // A Word-only shape is refused before the sheet list is read.
     shared::refuse_word_only(request, Family::Xlsx)?;
     let sheets = sheets(request)?;
-    let mut parts = fixed_parts(&sheets);
+    let sheet_names: Vec<String> = sheets.iter().map(|sheet| sheet.name.clone()).collect();
+    let names = super::names::create_names(request, &sheet_names)?;
+    let mut parts = fixed_parts(&sheets, &names);
     for (index, sheet) in sheets.iter().enumerate() {
         let part = format!("{XLSX_BASE}{}", worksheet_target(index));
         parts.push((part, worksheet(sheet)?.into_bytes()));
@@ -300,14 +306,14 @@ fn worksheet_target(index: usize) -> String {
 /// The parts every created workbook carries, in the order it writes them: its content types, the
 /// root relationship list, the workbook and its relationships, the minimal styles, and the two
 /// properties parts the engine adds.
-fn fixed_parts(sheets: &[Sheet<'_>]) -> Vec<(String, Vec<u8>)> {
+fn fixed_parts(sheets: &[Sheet<'_>], names: &[super::names::NewName]) -> Vec<(String, Vec<u8>)> {
     vec![
         (
             package::CONTENT_TYPES.to_string(),
             content_types(sheets).into_bytes(),
         ),
         (ROOT_RELS.to_string(), root_rels().into_bytes()),
-        (WORKBOOK.to_string(), workbook(sheets).into_bytes()),
+        (WORKBOOK.to_string(), workbook(sheets, names).into_bytes()),
         (
             WORKBOOK_RELS.to_string(),
             workbook_rels(sheets).into_bytes(),
@@ -392,8 +398,8 @@ fn root_rels() -> String {
 }
 
 /// `xl/workbook.xml`: the sheet list, each entry naming its worksheet's relationship id and its own
-/// one-based sheet id.
-fn workbook(sheets: &[Sheet<'_>]) -> String {
+/// one-based sheet id, and the workbook's defined names.
+fn workbook(sheets: &[Sheet<'_>], names: &[super::names::NewName]) -> String {
     let mut out = format!(
         "{DECLARATION}<workbook xmlns=\"{}\" xmlns:r=\"{}\"><sheets>",
         main_ns(),
@@ -409,7 +415,9 @@ fn workbook(sheets: &[Sheet<'_>]) -> String {
         )
         .expect("writing to a string cannot fail");
     }
-    out.push_str("</sheets></workbook>");
+    out.push_str("</sheets>");
+    out.push_str(&super::names::defined_names_xml(names));
+    out.push_str("</workbook>");
     out
 }
 

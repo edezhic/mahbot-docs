@@ -1,18 +1,10 @@
-//! The row and column operations, with every reference a shift moves.
+//! The row and column operations and the sheet-local ranges stored beside its cells.
 //!
 //! # Invariants
 //!
-//! - Formulas, defined names, charts and pivot caches keep their text on purpose: rewriting a
-//!   cell's formula is a spreadsheet engine's job, and a wrong rewrite is worse than a stale one. A
-//!   cell's formula text is not rewritten, but the value it shows is: the refresh that runs after
-//!   every workbook edit computes the whole workbook again, so a reference this shift left stale in
-//!   the text is evaluated exactly as the text reads — stale in the text, fresh in the value. The one
-//!   formula text a shift does move is the rule's own: a conditional format's and a data validation's
-//!   formulas name the cells the rule covers, so they move with its range. The notes this module
-//!   raises say the text was left alone, and they are raised here rather than at
-//!   each call site, so no row or column operation can forget them.
-//! - A note is raised only when the shift really moved an address: an insert past the used range
-//!   moves nothing and owes nothing.
+//! - This module moves the sheet's cells and the ranges its own geometry states (merges, filters,
+//!   sort state, dimensions, hyperlink anchors, page breaks); [`refs`] rewrites formula text and
+//!   the references other parts carry.
 //! - A shift that moved nothing returns the part it was handed, so a part rewritten for nothing is
 //!   not a change the caller sees.
 //! - Every part this module reads goes through the editor, so the walks it makes are charged like
@@ -23,91 +15,20 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use super::super::opc::relationships;
 use super::Editor;
+use super::refs::{self, Edit};
 use super::xml;
 use super::{
-    COLUMN, COUNT_ATTRIBUTE, ROW, insert_rows, materialize_addresses, remove_column, row_cells,
-    sheet_edit, sheet_part, sheet_row_max, sheet_rows, used_range, workbook_sheet_list,
+    COLUMN, ROW, insert_rows, materialize_addresses, remove_column, row_cells, sheet_edit,
+    sheet_part, sheet_row_max, sheet_rows, used_range,
 };
 use crate::operation::Failure;
 use crate::package::address::{Accept, column_value, parse, parse_cell};
-use crate::support::{
-    column_letters, escaped_x_string, part_directory, rels_part_for, resolve_part,
-};
+use crate::support::column_letters;
 use crate::vocabulary::vocabulary;
 
-/// The kinds of reference a shift leaves naming the cells it moved, once each, in the order the
-/// scan first found them. The reply joins them with `" and "`.
-#[derive(Default)]
-pub(super) struct Stale(Vec<&'static str>);
-
-impl Stale {
-    /// Keep `kind` once.
-    fn add(&mut self, kind: &'static str) {
-        if !self.0.contains(&kind) {
-            self.0.push(kind);
-        }
-    }
-
-    /// Whether the scan found nothing.
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The kinds as one phrase.
-    fn joined(&self) -> String {
-        self.0.join(" and ")
-    }
-}
-
-/// An `sqref` attribute, and the `ref` attribute a merge, a hyperlink and a range-anchored element
-/// each state: one pattern per spelling, so the arms below rewrite the attribute they read.
-static SQREF: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\bsqref="[^"]*""#).expect("an sqref attribute must be a pattern")
-});
-static REF_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\bref="[^"]*""#).expect("a reference attribute must be a pattern")
-});
-static COLUMN_SPAN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(min|max)="(\d+)""#).expect("a column's span must be a pattern")
-});
-static COLUMN_MIN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\bmin="\d+""#).expect("a column's min must be a pattern"));
-static COLUMN_MAX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\bmax="\d+""#).expect("a column's max must be a pattern"));
 static PANE_SELECTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<(?:pane|selection)\b[^<>]*>").expect("a pane or selection tag must be a pattern")
-});
-static EXTENDED_FORMULA: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        "({})([\\s\\S]*?)({})",
-        xml::open_tag("xm:f"),
-        xml::close_tag("xm:f")
-    ))
-    .expect("an extended formula must be a pattern")
-});
-
-/// A conditional format's `<formula>`: the open tag, the formula's own text, and the close.
-static RULE_FORMULA: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        "({})([\\s\\S]*?)({})",
-        xml::open_tag("formula"),
-        xml::close_tag("formula")
-    ))
-    .expect("a rule formula must be a pattern")
-});
-
-/// A data validation's `<formula1>` or `<formula2>`, read the same way.
-static VALIDATION_FORMULA: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        "({}|{})([\\s\\S]*?)({}|{})",
-        xml::open_tag("formula1"),
-        xml::open_tag("formula2"),
-        xml::close_tag("formula1"),
-        xml::close_tag("formula2")
-    ))
-    .expect("a validation formula must be a pattern")
 });
 
 /// Whether a line moves for an insert (a line at or after the point) or a delete (only the lines
@@ -424,63 +345,7 @@ pub(super) fn delete_range_ref(
     Some(rebuilt.join(":"))
 }
 
-/// A single-cell reference with one line deleted: the delete removes the element when it names the
-/// very cell that goes, and shifts it otherwise. An insert only shifts.
-fn delete_cell_ref(reference: &str, kind: &str, at: u64, delta: i64) -> Option<String> {
-    if delta > 0 {
-        return Some(shift_ref(reference, kind, at, delta));
-    }
-    let Some(cell) = cell_token(reference) else {
-        return Some(shift_ref(reference, kind, at, delta));
-    };
-    let doomed = (kind == ROW && cell.row == at)
-        || (kind == COLUMN
-            && u64::try_from(cell.column.saturating_add(1)).unwrap_or(u64::MAX) == at);
-    if doomed {
-        return None;
-    }
-    Some(shift_ref(reference, kind, at, delta))
-}
-
 // ── the containers and the ranges they carry ────────────────────────────────────────────────
-
-/// A container of counted children (`<mergeCells>`, `<hyperlinks>`, `<cols>`, `<dataValidations>`,
-/// `<protectedRanges>`, `<ignoredErrors>`): each child's own text is passed through `change`, which
-/// answers the child's new text or `None` to drop it. An emptied container is dropped whole, and a
-/// `count` the file stated follows the survivors — a count is never INVENTED, since several of
-/// these elements declare no attributes at all.
-pub(super) fn counted_container(
-    block: &str,
-    child: &Regex,
-    mut change: impl FnMut(&str) -> Option<String>,
-) -> String {
-    let mut held = 0usize;
-    let mut kept = 0usize;
-    let body = child.replace_all(block, |captures: &regex::Captures<'_>| {
-        held = held.saturating_add(1);
-        let entry = captures.get(0).map_or("", |found| found.as_str());
-        match change(entry) {
-            None => String::new(),
-            Some(next) => {
-                kept = kept.saturating_add(1);
-                next
-            }
-        }
-    });
-    if held == 0 {
-        return block.to_string();
-    }
-    if kept == 0 {
-        return String::new();
-    }
-    let open_end = block
-        .find('>')
-        .map_or(block.len(), |close| close.saturating_add(1));
-    let open = &block[..open_end];
-    let rewritten =
-        COUNT_ATTRIBUTE.replace(open, |_: &regex::Captures<'_>| format!("count=\"{kept}\""));
-    format!("{rewritten}{}", &body[open_end.min(body.len())..])
-}
 
 /// The `<selection>` element's own name.
 const SELECTION: &str = "selection";
@@ -505,14 +370,7 @@ fn describe_range(name: &str) -> String {
 /// The whitespace-separated range tokens of a value, each one moved the way a region is: a token
 /// the delete covered whole is dropped, so `None` means nothing of the range is left. `Some(vec![])`
 /// means the value held no token at all, so there was nothing to move and the element stays.
-fn moved_range(
-    editor: &mut Editor,
-    range: &str,
-    what: &str,
-    kind: &str,
-    at: u64,
-    delta: i64,
-) -> Option<Vec<String>> {
+fn kept_range(range: &str, kind: &str, at: u64, delta: i64) -> Option<Vec<String>> {
     let tokens: Vec<&str> = range.split_whitespace().collect();
     if tokens.is_empty() {
         return Some(Vec::new());
@@ -521,9 +379,10 @@ fn moved_range(
         .iter()
         .filter_map(|token| delete_range_ref(token, kind, at, delta, false))
         .collect();
-    if !kept.is_empty() {
-        return Some(kept);
-    }
+    (!kept.is_empty()).then_some(kept)
+}
+
+fn range_gone_note(editor: &mut Editor, range: &str, what: &str, kind: &str) {
     editor.note(
         vocabulary().marks.format(
             "edit_shift_range_gone",
@@ -535,11 +394,11 @@ fn moved_range(
         ),
         true,
     );
-    None
 }
 
 /// One element carrying an `sqref` attribute, its range moved: the element with its range
-/// rewritten, or `None` to drop it.
+/// rewritten, or `None` to drop it. An extended rule keeps its own `xm:sqref` child, so a
+/// nonstandard `sqref` attribute whose range vanishes is removed instead of dropping the rule.
 fn shifted_sqref(
     editor: &mut Editor,
     whole: &str,
@@ -550,18 +409,21 @@ fn shifted_sqref(
     delta: i64,
 ) -> Option<String> {
     let what = describe_range(name);
-    let kept = moved_range(editor, value, &what, kind, at, delta)?;
+    let kept = match kept_range(value, kind, at, delta) {
+        Some(kept) => kept,
+        None if xml::first_element(whole, "xm:sqref").is_some() => {
+            return Some(xml::set_xml_attribute(whole, "sqref", None));
+        }
+        None => {
+            range_gone_note(editor, value, &what, kind);
+            return None;
+        }
+    };
     if kept.is_empty() {
         return Some(whole.to_string());
     }
     let joined = kept.join(" ");
-    Some(
-        SQREF
-            .replace(whole, |_: &regex::Captures<'_>| {
-                format!("sqref=\"{joined}\"")
-            })
-            .into_owned(),
-    )
+    Some(xml::set_xml_attribute(whole, "sqref", Some(&joined)))
 }
 
 /// The counted containers whose children carry an `sqref` themselves, with the name each child is
@@ -602,36 +464,22 @@ fn open_tag_at(xml_text: &str, start: usize) -> Option<(usize, String, bool, &st
         name_end = local_end;
     }
     let name = xml_text[name_start..name_end].to_string();
-    let close = name_end.saturating_add(xml_text[name_end..].find('>')?);
+    let open_end = xml::open_tag_end(&xml_text[start..])?;
+    let tag_end = start.saturating_add(open_end);
+    let close = tag_end.saturating_sub(1);
     let middle = &xml_text[name_end..close];
     if middle.contains('<') {
         return None;
     }
-    Some((
-        close.saturating_add(1),
-        name,
-        middle.trim_end().ends_with('/'),
-        middle,
-    ))
+    Some((tag_end, name, middle.trim_end().ends_with('/'), middle))
 }
 
-/// The end of the element `name` whose open tag ends at `from`, by the shared rule that a close tag
-/// names its own element: the first `</name` followed by `>` or whitespace.
+/// The end of the element `name` whose open tag ends at `from`, by the shared close-tag pattern.
 fn close_of(xml_text: &str, from: usize, name: &str) -> Option<usize> {
-    let needle = format!("</{name}");
-    let mut search = from;
-    while let Some(offset) = xml_text.get(search..)?.find(&needle) {
-        let close_start = search.saturating_add(offset);
-        let after = close_start.saturating_add(needle.len());
-        let follows = xml_text.get(after..).and_then(|rest| rest.chars().next());
-        if follows.is_some_and(|next| next == '>' || next.is_whitespace())
-            && let Some(gt) = xml_text.get(after..)?.find('>')
-        {
-            return Some(after.saturating_add(gt).saturating_add(1));
-        }
-        search = after;
-    }
-    None
+    let close = xml::pattern(xml::close_tag(name));
+    close
+        .find(xml_text.get(from..)?)
+        .map(|found| from.saturating_add(found.end()))
 }
 
 /// A whole element that carries an `sqref` of addresses, with one line deleted: each token shrinks
@@ -650,7 +498,7 @@ fn shift_sqrefs(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i6
             position = start.saturating_add(1);
             continue;
         };
-        let Some(value) = xml::attribute_value(middle, "sqref") else {
+        let Some(value) = xml::attribute_value_any_quote(middle, "sqref") else {
             position = start.saturating_add(1);
             continue;
         };
@@ -683,8 +531,9 @@ fn shift_sqrefs(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i6
         moved = pattern
             .replace_all(&moved, |captures: &regex::Captures<'_>| {
                 let block = captures.get(0).map_or("", |found| found.as_str());
-                counted_container(block, &xml::element_pattern(child), |entry| {
-                    let Some(value) = xml::attribute_value(entry, "sqref") else {
+                xml::counted_container(block, &xml::element_pattern(child), |entry| {
+                    let open = xml::open_tag_of(entry, child);
+                    let Some(value) = xml::attribute_value_any_quote(open, "sqref") else {
                         return Some(entry.to_string());
                     };
                     shifted_sqref(editor, entry, child, value, kind, at, delta)
@@ -699,44 +548,30 @@ fn shift_sqrefs(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i6
 /// address moves, a delete shrinks the range and drops the entry when its own column is the deleted
 /// one, leaving it would give two entries the same range.
 fn column_entry(tag: &str, at: u64, delta: i64) -> Option<String> {
-    let min = xml::attribute_value(tag, "min")
-        .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|value| value.parse::<u64>().ok());
-    let max = xml::attribute_value(tag, "max")
-        .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|value| value.parse::<u64>().ok());
-    let (Some(min), Some(max)) = (min, max) else {
+    let open = xml::element_edges(tag, "col").map_or(tag, |edges| edges.open);
+    let number = |name: &str| {
+        xml::attribute_value_any_quote(open, name)
+            .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|value| value.parse::<u64>().ok())
+    };
+    let (Some(min), Some(max)) = (number("min"), number("max")) else {
         return Some(tag.to_string());
     };
-    if delta > 0 {
+    let (low, high) = if delta > 0 {
         let max_column = u64::try_from(super::sheet_column_max()).unwrap_or(u64::MAX);
-        return Some(
-            COLUMN_SPAN
-                .replace_all(tag, |captures: &regex::Captures<'_>| {
-                    let value = captures
-                        .get(2)
-                        .and_then(|found| found.as_str().parse::<u64>().ok())
-                        .unwrap_or(0);
-                    format!(
-                        "{}=\"{}\"",
-                        captures.get(1).map_or("", |found| found.as_str()),
-                        shift_number(value, at, delta, max_column)
-                    )
-                })
-                .into_owned(),
-        );
-    }
-    let (low, high) = delete_range(min, max, at)?;
-    let with_min = COLUMN_MIN
-        .replace(tag, |_: &regex::Captures<'_>| format!("min=\"{low}\""))
-        .into_owned();
-    Some(
-        COLUMN_MAX
-            .replace(&with_min, |_: &regex::Captures<'_>| {
-                format!("max=\"{high}\"")
-            })
-            .into_owned(),
-    )
+        (
+            shift_number(min, at, delta, max_column),
+            shift_number(max, at, delta, max_column),
+        )
+    } else {
+        delete_range(min, max, at)?
+    };
+    let with_min = xml::set_xml_attribute(tag, "min", Some(&low.to_string()));
+    Some(xml::set_xml_attribute(
+        &with_min,
+        "max",
+        Some(&high.to_string()),
+    ))
 }
 
 /// The `<brk id>` page breaks of a `<rowBreaks>`/`<colBreaks>` block. A break's id is a BOUNDARY —
@@ -745,222 +580,30 @@ fn column_entry(tag: &str, at: u64, delta: i64) -> Option<String> {
 fn shift_breaks(block: &str, at: u64, delta: i64, max: u64) -> String {
     static BREAK: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"<brk\b[^<>]*>").expect("a page break must be a pattern"));
-    static ID: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(\bid=")(\d+)(")"#).expect("a break's id must be a pattern")
-    });
     BREAK
         .replace_all(block, |captures: &regex::Captures<'_>| {
             let tag = captures.get(0).map_or("", |found| found.as_str());
-            ID.replace_all(tag, |id: &regex::Captures<'_>| {
-                let value = id
-                    .get(2)
-                    .and_then(|found| found.as_str().parse::<u64>().ok())
-                    .unwrap_or(0);
-                if value < at {
-                    return id
-                        .get(0)
-                        .map_or(String::new(), |found| found.as_str().to_string());
-                }
-                let next = if delta > 0 {
-                    value
-                        .saturating_add(u64::try_from(delta).unwrap_or(0))
-                        .min(max)
-                } else {
-                    value
-                        .saturating_sub(u64::try_from(-delta).unwrap_or(0))
-                        .max(1)
-                };
-                format!(
-                    "{}{next}{}",
-                    id.get(1).map_or("", |found| found.as_str()),
-                    id.get(3).map_or("", |found| found.as_str())
-                )
-            })
-            .into_owned()
+            let Some(raw) = xml::attribute_value_any_quote(tag, "id") else {
+                return tag.to_string();
+            };
+            let Ok(value) = raw.parse::<u64>() else {
+                return tag.to_string();
+            };
+            if value < at {
+                return tag.to_string();
+            }
+            let next = if delta > 0 {
+                value
+                    .saturating_add(u64::try_from(delta).unwrap_or(0))
+                    .min(max)
+            } else {
+                value
+                    .saturating_sub(u64::try_from(-delta).unwrap_or(0))
+                    .max(1)
+            };
+            xml::set_xml_attribute(tag, "id", Some(&next.to_string()))
         })
         .into_owned()
-}
-
-// ── formulas ────────────────────────────────────────────────────────────────────────────────
-
-/// One end of a sheet qualifier, as two capture groups: a quoted name and a bare one. The pattern
-/// is matched against the text a reader sees, so the quoted spelling is the `'` the part's `&apos;`
-/// became.
-const SHEET_NAME_PATTERN: &str = r"(?:'((?:[^']|'')*)'|([\p{L}_][\p{L}\p{N}_.]*))";
-
-/// A cell range (`A1`, `A1:B2`) or a whole-line range (`B:D`, `3:7`), each end with or without its
-/// `$` markers.
-const A1_OR_LINE: &str = r"(?:\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?\d+:\$?\d+)";
-
-/// An A1 reference or whole-line range inside a conditional-format or data-validation formula,
-/// with the sheet qualifier such a reference may carry. A quoted string is matched whole so it can
-/// be skipped: it is a list of values, not a reference.
-///
-/// This is one pattern with a lookbehind and a lookahead; the `regex` crate has
-/// neither, so the two guards are applied to each match by [`shift_formula`] and [`qualified_refs`]
-/// — a match that starts or ends where the guards would refuse is passed over and the scan
-/// resumes one character after its start, exactly where a backtracking engine would try next.
-static A1_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        "\"(?:[^\"]|\"\")*\"|{SHEET_NAME_PATTERN}(?::{SHEET_NAME_PATTERN})?!({A1_OR_LINE})|({A1_OR_LINE})"
-    ))
-    .expect("an A1 reference must be a pattern")
-});
-
-/// What one match of [`A1_REFERENCE`] names.
-struct RefMatch {
-    reference: Option<String>,
-    sheet: Option<String>,
-    last_sheet: Option<String>,
-}
-
-/// One match split into what it names: the reference itself, the sheet its qualifier names, and,
-/// for a 3-D range, the qualifier's other end.
-///
-/// `captures` hold a formula's text as a reader sees it — the part's entities and the `_xHHHH_`
-/// escape both undone where the text was taken ([`cell_formulas`] and its siblings) — so a name is
-/// compared with what a reader sees rather than with the spelling the part chose.
-fn ref_match(captures: &regex::Captures<'_>) -> RefMatch {
-    let quoted = captures.get(1).map(|found| found.as_str());
-    let bare = captures.get(2).map(|found| found.as_str());
-    let last_quoted = captures.get(3).map(|found| found.as_str());
-    let last_bare = captures.get(4).map(|found| found.as_str());
-    let qualified = captures.get(5).map(|found| found.as_str());
-    let local = captures.get(6).map(|found| found.as_str());
-    // The `''` a quoted name doubles its apostrophe with is a formula quoting rule, unquoted here.
-    let name = |quoted: Option<&str>, bare: Option<&str>| match (quoted, bare) {
-        (None, None) => None,
-        _ => Some(quoted.or(bare).unwrap_or_default().replace("''", "'")),
-    };
-    let ends: Vec<&str> = quoted.unwrap_or_default().split(':').collect();
-    let range = ends.len() == 2;
-    RefMatch {
-        reference: qualified.or(local).map(str::to_string),
-        sheet: if range {
-            name(ends.first().copied(), None)
-        } else {
-            name(quoted, bare)
-        },
-        last_sheet: if range {
-            name(ends.get(1).copied(), None)
-        } else {
-            name(last_quoted, last_bare)
-        },
-    }
-}
-
-/// Whether a match may start at `start`: `(?<![\w.!$[:])` — no word character, `.`, `!`,
-/// `$`, `[` or `:` immediately before it.
-fn starts_a_reference(text: &str, start: usize) -> bool {
-    match text.get(..start).and_then(|head| head.chars().next_back()) {
-        None => true,
-        Some(character) => {
-            !(character.is_ascii_alphanumeric()
-                || matches!(character, '_' | '.' | '!' | '$' | '[' | ':'))
-        }
-    }
-}
-
-/// Whether a match may end at `end`: `(?![\w(!])` — no word character, `(` or `!`
-/// immediately after it.
-fn ends_a_reference(text: &str, end: usize) -> bool {
-    match text.get(end..).and_then(|tail| tail.chars().next()) {
-        None => true,
-        Some(character) => {
-            !(character.is_ascii_alphanumeric() || matches!(character, '_' | '(' | '!'))
-        }
-    }
-}
-
-/// The length of the character at `at`, so a refused match resumes at the next one.
-fn next_char(text: &str, at: usize) -> usize {
-    text.get(at..)
-        .and_then(|rest| rest.chars().next())
-        .map_or(1, char::len_utf8)
-}
-
-/// `text` as a reader sees it — the part's XML entities and the format's escape both undone — with
-/// every reference to the sheet named `sheet_name` moved by the shift: a reference the file
-/// qualified with its own name moves with it, while a reference to any other sheet keeps its text,
-/// and a 3-D range keeps its own text because this shift moves the cells of ONE sheet.
-fn shift_formula(text: &str, kind: &str, at: u64, delta: i64, sheet_name: &str) -> String {
-    let wanted = sheet_name.to_lowercase();
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0usize;
-    let mut from = 0usize;
-    while from <= text.len() {
-        let Some(captures) = A1_REFERENCE.captures_at(text, from) else {
-            break;
-        };
-        let Some(whole) = captures.get(0) else {
-            break;
-        };
-        let (start, end) = (whole.start(), whole.end());
-        if !starts_a_reference(text, start) || !ends_a_reference(text, end) {
-            from = start.saturating_add(next_char(text, start));
-            continue;
-        }
-        let parsed = ref_match(&captures);
-        from = end;
-        let Some(reference) = parsed.reference else {
-            // A quoted string is a list of values rather than a reference: it stays as it is.
-            continue;
-        };
-        if parsed.last_sheet.is_some() {
-            continue;
-        }
-        if parsed
-            .sheet
-            .as_ref()
-            .is_some_and(|qualifier| qualifier.to_lowercase() != wanted)
-        {
-            continue;
-        }
-        out.push_str(&text[copied..start]);
-        match delete_range_ref(&reference, kind, at, delta, false) {
-            None => out.push_str("#REF!"),
-            Some(next) => {
-                let prefix = whole.as_str().len().saturating_sub(reference.len());
-                out.push_str(whole.as_str().get(..prefix).unwrap_or_default());
-                out.push_str(&next);
-            }
-        }
-        copied = end;
-    }
-    out.push_str(text.get(copied.min(text.len())..).unwrap_or_default());
-    out
-}
-
-/// The references `text` — a formula as a reader sees it — spells under a qualifier naming the
-/// sheet `sheet_name`: what a formula held by ANOTHER part writes about this one. Either end of a
-/// 3-D range names the sheet, since the range covers every sheet between them.
-pub(super) fn qualified_refs(text: &str, sheet_name: &str) -> Vec<String> {
-    let wanted = sheet_name.to_lowercase();
-    let mut out = Vec::new();
-    let mut from = 0usize;
-    while from <= text.len() {
-        let Some(captures) = A1_REFERENCE.captures_at(text, from) else {
-            break;
-        };
-        let Some(whole) = captures.get(0) else {
-            break;
-        };
-        let (start, end) = (whole.start(), whole.end());
-        if !starts_a_reference(text, start) || !ends_a_reference(text, end) {
-            from = start.saturating_add(next_char(text, start));
-            continue;
-        }
-        from = end;
-        let parsed = ref_match(&captures);
-        let names = [parsed.sheet.as_ref(), parsed.last_sheet.as_ref()]
-            .into_iter()
-            .flatten()
-            .any(|name| name.to_lowercase() == wanted);
-        if names && let Some(reference) = parsed.reference {
-            out.push(reference);
-        }
-    }
-    out
 }
 
 /// One extended rule, or `None` to drop it when the delete took its whole range.
@@ -971,72 +614,27 @@ fn extended_rule(
     kind: &str,
     at: u64,
     delta: i64,
-    sheet_name: &str,
 ) -> Option<String> {
     let mut entry = entry.to_string();
     if let Some(sqref) = xml::first_element(&entry, "xm:sqref") {
         let range =
             xml::element_parts(&sqref.text, "xm:sqref").map_or_else(String::new, |p| p.body);
-        let kept = moved_range(editor, &range, what, kind, at, delta)?;
+        let Some(kept) = kept_range(&range, kind, at, delta) else {
+            range_gone_note(editor, &range, what, kind);
+            return None;
+        };
         if !kept.is_empty() {
             let range = format!("<xm:sqref>{}</xm:sqref>", kept.join(" "));
             entry = format!("{}{range}{}", &entry[..sqref.start], &entry[sqref.end..]);
         }
     }
-    Some(shift_matched(
-        &EXTENDED_FORMULA,
-        &entry,
-        kind,
-        at,
-        delta,
-        sheet_name,
-    ))
+    Some(entry)
 }
 
-/// `text` with the formula each match of `pattern` holds shifted, every other byte of the part kept:
-/// the body is read as a reader sees it — a CDATA section's content, the part's entities, then the
-/// escape — moved, and written back as the character data the format states a formula in. A match
-/// the shift leaves alone is answered exactly as the part states it.
-///
-/// `pattern` must capture the element's open tag, its body and its close tag, in that order.
-fn shift_matched(
-    pattern: &Regex,
-    text: &str,
-    kind: &str,
-    at: u64,
-    delta: i64,
-    sheet_name: &str,
-) -> String {
-    pattern
-        .replace_all(text, |captures: &regex::Captures<'_>| {
-            let body = xml::element_text(captures.get(2).map_or("", |found| found.as_str()));
-            let moved = shift_formula(&body, kind, at, delta, sheet_name);
-            if moved == body {
-                return captures
-                    .get(0)
-                    .map_or(String::new(), |found| found.as_str().to_string());
-            }
-            format!(
-                "{}{}{}",
-                captures.get(1).map_or("", |found| found.as_str()),
-                escaped_x_string(&moved),
-                captures.get(3).map_or("", |found| found.as_str())
-            )
-        })
-        .into_owned()
-}
-
-/// `xml` with the extended rules above moved. An extended conditional format keeps its range beside
-/// its own `<x14:cfRule>` children, an extended data validation holds its own: each goes whole when
-/// the range is gone, and a container the delete emptied goes with it.
-fn extended_rules(
-    editor: &mut Editor,
-    sheet: &str,
-    kind: &str,
-    at: u64,
-    delta: i64,
-    sheet_name: &str,
-) -> String {
+/// `xml` with the extended rules' ranges narrowed. An extended conditional format keeps its range
+/// beside its own `<x14:cfRule>` children, an extended data validation holds its own: each goes
+/// whole when the range is gone, and a container the delete emptied goes with it.
+fn extended_rules(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i64) -> String {
     let shift = |block: &str, editor: &mut Editor| -> String {
         let conditional = xml::element_pattern("x14:conditionalFormattings").replace_all(
             block,
@@ -1046,10 +644,10 @@ fn extended_rules(
                     .marks
                     .get("edit_range_extended_conditional_format")
                     .to_string();
-                counted_container(
+                xml::counted_container(
                     container,
                     &xml::element_pattern("x14:conditionalFormatting"),
-                    |entry| extended_rule(editor, entry, &what, kind, at, delta, sheet_name),
+                    |entry| extended_rule(editor, entry, &what, kind, at, delta),
                 )
             },
         );
@@ -1061,10 +659,10 @@ fn extended_rules(
                     .marks
                     .get("edit_range_extended_data_validation")
                     .to_string();
-                counted_container(
+                xml::counted_container(
                     container,
                     &xml::element_pattern("x14:dataValidation"),
-                    |entry| extended_rule(editor, entry, &what, kind, at, delta, sheet_name),
+                    |entry| extended_rule(editor, entry, &what, kind, at, delta),
                 )
             },
         );
@@ -1077,7 +675,7 @@ fn extended_rules(
         }
         // The wrapper's own open tag is not payload: a wrapper whose shift left no element inside
         // it held one of the two containers and nothing else, so it goes with them.
-        let body_start = shifted.find('>').map_or(0, |close| close.saturating_add(1));
+        let body_start = xml::element_edges(&shifted, "ext").map_or(0, |edges| edges.body_start);
         if shifted.get(body_start..).is_some_and(holds_an_element) {
             shifted
         } else {
@@ -1139,330 +737,20 @@ fn holds_rule_container(block: &str) -> bool {
 /// A whole element that names a range in its own `ref` — the sheet's own `<dimension>` extent, its
 /// `<autoFilter>` range — with the ref narrowed on the deleted axis the way the merges are. A ref
 /// the delete covered whole takes the element with it rather than leaving an empty `ref`.
-fn ref_element(element: &str, kind: &str, at: u64, delta: i64) -> Option<String> {
-    let Some(reference) = xml::attribute_value(element, "ref") else {
+fn ref_element(element: &str, name: &str, kind: &str, at: u64, delta: i64) -> Option<String> {
+    let open = xml::open_tag_of(element, name);
+    let Some(reference) = xml::attribute_value_any_quote(open, "ref") else {
         return Some(element.to_string());
     };
     let next = delete_range_ref(reference, kind, at, delta, false)?;
-    Some(
-        REF_ATTRIBUTE
-            .replace(element, |_: &regex::Captures<'_>| format!("ref=\"{next}\""))
-            .into_owned(),
-    )
-}
-
-// ── the parts a shift leaves behind ─────────────────────────────────────────────────────────
-
-/// The `<f>` elements a part holds: a cell's formula, with the `ref` a shared formula states and
-/// the formula's own text as a reader sees it, which is what [`ref_match`] reads a qualifier in.
-pub(super) struct CellFormula {
-    pub(super) range: Option<String>,
-    pub(super) text: String,
-}
-
-/// The `<f>` elements a part holds.
-pub(super) fn cell_formulas(text: &str) -> Vec<CellFormula> {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            "{}|{}([\\s\\S]*?){}",
-            xml::self_closing_tag_with("f", r"\b([^<>]*)"),
-            xml::open_tag_with("f", r"\b([^<>]*)"),
-            xml::close_tag("f")
-        ))
-        .expect("a cell formula must be a pattern")
-    });
-    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\bref="([^"]*)""#).expect("a shared formula's range must be a pattern")
-    });
-    PATTERN
-        .captures_iter(text)
-        .map(|captures| {
-            let attributes = captures
-                .get(1)
-                .or_else(|| captures.get(2))
-                .map_or("", |found| found.as_str());
-            CellFormula {
-                range: REFERENCE
-                    .captures(attributes)
-                    .and_then(|reference| reference.get(1))
-                    .map(|found| found.as_str().to_string()),
-                text: xml::element_text(captures.get(3).map_or("", |found| found.as_str()))
-                    .into_owned(),
-            }
-        })
-        .collect()
-}
-
-/// The formulas a SHEET part holds outside its cells: a conditional format's `<formula>` and a data
-/// validation's `<formula1>`/`<formula2>`, plus the `<xm:f>` body an extended rule writes its copy
-/// of one in — each as a reader sees it: the part's entities and the format's escape undone.
-pub(super) fn rule_formulas(sheet: &str) -> Vec<String> {
-    static EXTENDED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            "{}([\\s\\S]*?){}",
-            xml::open_tag("xm:f"),
-            xml::close_tag("xm:f")
-        ))
-        .expect("an extended formula must be a pattern")
-    });
-    let mut out = Vec::new();
-    for name in ["formula", "formula1", "formula2"] {
-        for found in xml::element_pattern(name).find_iter(sheet) {
-            if let Some(parts) = xml::element_parts(found.as_str(), name) {
-                out.push(xml::element_text(&parts.body).into_owned());
-            }
-        }
-    }
-    for captures in EXTENDED.captures_iter(sheet) {
-        if let Some(body) = captures.get(1) {
-            out.push(xml::element_text(body.as_str()).into_owned());
-        }
-    }
-    out
-}
-
-/// The addresses a cell- or range-anchored part names in its own text, which is what a shift has to
-/// move for the part to be left behind: the `ref` of a comment, of a table and of its autofilter,
-/// as a reader sees it.
-fn part_refs(text: &str) -> Vec<String> {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\bref="([^"]*)""#).expect("a part's reference must be a pattern")
-    });
-    PATTERN
-        .captures_iter(text)
-        .filter_map(|captures| captures.get(1))
-        .map(|found| xml::decoded_x_string(found.as_str()).into_owned())
-        .collect()
-}
-
-/// The formula each `<definedName>` element states, as a reader sees it: the part's entities and the
-/// format's escape both undone, so a name spelled with either layer is the sheet it names.
-pub(super) fn defined_name_texts(text: &str) -> Vec<String> {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            "{}([\\s\\S]*?){}",
-            xml::open_tag("definedName"),
-            xml::close_tag("definedName")
-        ))
-        .expect("a defined name must be a pattern")
-    });
-    PATTERN
-        .captures_iter(text)
-        .filter_map(|captures| captures.get(1))
-        .map(|found| xml::element_text(found.as_str()).into_owned())
-        .collect()
-}
-
-/// The row and column a floating drawing anchors its object at, as cell references (0-based in the
-/// markup, so one is added).
-fn anchored_cells(text: &str) -> Vec<String> {
-    static ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            "{}[\\s\\S]*?{}",
-            xml::open_tag_with("xdr:(?:from|to)", r"\b[\s\S]*?"),
-            xml::close_tag("xdr:(?:from|to)")
-        ))
-        .expect("a drawing anchor must be a pattern")
-    });
-    static COLUMN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            "{}(\\d+){}",
-            xml::open_tag("xdr:col"),
-            xml::close_tag("xdr:col")
-        ))
-        .expect("an anchor's column must be a pattern")
-    });
-    static ROW: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            "{}(\\d+){}",
-            xml::open_tag("xdr:row"),
-            xml::close_tag("xdr:row")
-        ))
-        .expect("an anchor's row must be a pattern")
-    });
-    ANCHOR
-        .captures_iter(text)
-        .filter_map(|captures| captures.get(0))
-        .filter_map(|anchor| {
-            let text = anchor.as_str();
-            let column = COLUMN
-                .captures(text)
-                .and_then(|captures| captures.get(1))
-                .and_then(|found| found.as_str().parse::<usize>().ok())?;
-            let row = ROW
-                .captures(text)
-                .and_then(|captures| captures.get(1))
-                .and_then(|found| found.as_str().parse::<u64>().ok())?;
-            Some(format!(
-                "{}{}",
-                column_letters(column),
-                row.saturating_add(1)
-            ))
-        })
-        .collect()
-}
-
-/// One note when a sheet a row or column shift touched holds cell formulas naming a cell the shift
-/// moved: their own text is not rewritten, so a reference may now mean a different cell. A formula
-/// naming nothing the shift moved is left out rather than named.
-fn formula_note(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i64, name: &str) {
-    let moves_reference = |text: &str| shift_formula(text, kind, at, delta, name) != text;
-    let mut count = 0usize;
-    for formula in cell_formulas(sheet) {
-        if moves_reference(&formula.text)
-            || formula
-                .range
-                .as_ref()
-                .is_some_and(|range| moves_reference(range))
-        {
-            count = count.saturating_add(1);
-        }
-    }
-    if count == 0 {
-        return;
-    }
-    let marks = &vocabulary().marks;
-    let one = count == 1;
-    let note = marks.format(
-        "edit_formula_note",
-        &[
-            ("count", &count.to_string()),
-            (
-                "phrase",
-                marks.get(if one {
-                    "edit_formula_phrase_one"
-                } else {
-                    "edit_formula_phrase_many"
-                }),
-            ),
-            (
-                "moved",
-                marks.get(if one {
-                    "edit_formula_subject_one"
-                } else {
-                    "edit_formula_subject_many"
-                }),
-            ),
-        ],
-    );
-    editor.note(note, true);
-}
-
-/// The parts a row/column shift leaves naming the cells it moved, because their own text is not
-/// rewritten: the workbook's defined names, the shifted sheet's own table ranges, its comments and
-/// the shapes they are drawn with, its drawing anchors, and the formulas of the workbook's other
-/// sheets that qualify a reference with this sheet's name.
-///
-/// # Errors
-///
-/// A walk over a part takes the call past its work budget.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one argument per value the scan takes"
-)]
-fn stale_refs(
-    editor: &mut Editor,
-    part: &str,
-    sheet: &str,
-    stale: &mut Stale,
-    kind: &str,
-    at: u64,
-    delta: i64,
-    name: &str,
-) -> Result<(), Failure> {
-    let base = part_directory(part);
-    let relations = relationships(&editor.read(&rels_part_for(part))?.unwrap_or_default());
-    // Whether the shift changes what an address names. The test is the shift's own reference rule,
-    // so a part anchored on a line the delete took is stale like one below it.
-    let moves_address = |address: &str| shift_formula(address, kind, at, delta, name) != address;
-    let any_moves = |addresses: Vec<String>| addresses.iter().any(|address| moves_address(address));
-    let declares = |what: &str| {
-        relations
-            .iter()
-            .any(|rel| rel.kind.ends_with(&format!("/{what}")))
-    };
-    let moved_part = |what: &str,
-                      addresses: fn(&str) -> Vec<String>,
-                      editor: &mut Editor|
-     -> Result<bool, Failure> {
-        for relation in relations
-            .iter()
-            .filter(|rel| rel.kind.ends_with(&format!("/{what}")))
-        {
-            let target = resolve_part(base, &relation.target);
-            match editor.read(&target)? {
-                None => return Ok(true),
-                Some(text) => {
-                    if addresses(&text)
-                        .iter()
-                        .any(|address| moves_address(address))
-                    {
-                        return Ok(true);
-                    }
-                }
-            }
-        }
-        Ok(false)
-    };
-    let super::SheetList { workbook, sheets } = workbook_sheet_list(editor)?;
-    if let Some(workbook) = &workbook
-        && any_moves(defined_name_texts(workbook))
-    {
-        stale.add(vocabulary().marks.get("edit_kind_defined_names"));
-    }
-    // A table declared by the sheet's `<tableParts>` but named by no relationship of its own can be
-    // neither read nor ruled out.
-    if moved_part("table", part_refs, editor)?
-        || (sheet.contains("<tableParts") && !declares("table"))
-    {
-        stale.add(vocabulary().marks.get("edit_kind_table_ranges"));
-    }
-    if moved_part("comments", part_refs, editor)? {
-        stale.add(vocabulary().marks.get("edit_kind_comments"));
-        // The shape a comment is drawn with follows the comment's own cell.
-        if declares("vmlDrawing") {
-            stale.add(vocabulary().marks.get("edit_kind_comment_shapes"));
-        }
-    }
-    if moved_part("drawing", anchored_cells, editor)? {
-        stale.add(vocabulary().marks.get("edit_kind_drawing_anchors"));
-    }
-    // A formula held by ANOTHER sheet is not this shift's to rewrite, so a reference it qualifies
-    // with this sheet's name keeps naming cells that moved.
-    let others: Vec<String> = sheets
-        .iter()
-        .map(|entry| entry.part.clone())
-        .filter(|other| other != part)
-        .collect();
-    for other in &others {
-        let Some(text) = editor.read(other)? else {
-            continue;
-        };
-        let mut formulas: Vec<String> = cell_formulas(&text)
-            .into_iter()
-            .map(|formula| formula.text)
-            .collect();
-        formulas.extend(rule_formulas(&text));
-        if formulas.iter().any(|formula| {
-            qualified_refs(formula, name)
-                .iter()
-                .any(|reference| moves_address(reference))
-        }) {
-            stale.add(vocabulary().marks.get("edit_kind_other_sheets"));
-            break;
-        }
-    }
-    Ok(())
+    Some(xml::set_xml_attribute(element, "ref", Some(&next)))
 }
 
 // ── the shift itself ────────────────────────────────────────────────────────────────────────
 
-/// What a shift carries: the stale references collected for this part, the name the workbook spells
-/// for the sheet, whether the caller's own delete took cells out before this call, and whether the
-/// caller already materialized the addresses.
-pub(super) struct ShiftOptions<'a> {
-    pub(super) stale: &'a Stale,
-    pub(super) sheet_name: &'a str,
+/// What a shift carries: whether the caller's own delete took cells out before this call, and
+/// whether the caller already materialized the addresses.
+pub(super) struct ShiftOptions {
     pub(super) removed: bool,
     pub(super) addressed: bool,
 }
@@ -1472,17 +760,13 @@ pub(super) struct ShiftOptions<'a> {
 /// # Errors
 ///
 /// A walk over a part takes the call past its work budget.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass per kind of carrier the shift walks, in its order"
-)]
 fn shift_sheet(
     editor: &mut Editor,
     sheet: &str,
     kind: &str,
     at: u64,
     delta: i64,
-    options: &ShiftOptions<'_>,
+    options: &ShiftOptions,
 ) -> Result<String, Failure> {
     let materialized = if options.addressed {
         sheet.to_string()
@@ -1491,30 +775,32 @@ fn shift_sheet(
     };
     let mut shifted = super::shift_sheet_data(&materialized, kind, at, delta);
     shifted = replace_elements(&shifted, "dimension", |element| {
-        ref_element(element, kind, at, delta)
+        ref_element(element, "dimension", kind, at, delta)
     });
     shifted = replace_elements(&shifted, "mergeCells", |block| {
-        Some(counted_container(
+        Some(xml::counted_container(
             block,
             &xml::element_pattern("mergeCell"),
             |cell| {
-                let Some(reference) = xml::attribute_value(cell, "ref") else {
+                let open = xml::open_tag_of(cell, "mergeCell");
+                let Some(reference) = xml::attribute_value_any_quote(open, "ref") else {
                     return Some(cell.to_string());
                 };
                 let next = delete_range_ref(reference, kind, at, delta, true)?;
-                Some(
-                    REF_ATTRIBUTE
-                        .replace(cell, |_: &regex::Captures<'_>| format!("ref=\"{next}\""))
-                        .into_owned(),
-                )
+                Some(xml::set_xml_attribute(cell, "ref", Some(&next)))
             },
         ))
     });
     // An `<autoFilter ref>` names the range the filter covers, so it narrows or goes with a delete
     // exactly as the merges above do.
     shifted = replace_elements(&shifted, "autoFilter", |element| {
-        ref_element(element, kind, at, delta)
+        ref_element(element, "autoFilter", kind, at, delta)
     });
+    for name in ["sortState", "sortCondition"] {
+        shifted = replace_elements(&shifted, name, |element| {
+            ref_element(element, name, kind, at, delta)
+        });
+    }
     // A pane's `topLeftCell` and a selection's `activeCell` name a cursor POSITION in the grid
     // rather than a range of content, so a position after the deleted line moves up and an insert
     // pushes a position at or after the point down.
@@ -1530,19 +816,16 @@ fn shift_sheet(
         })
         .into_owned();
     shifted = replace_elements(&shifted, "hyperlinks", |block| {
-        Some(counted_container(
+        Some(xml::counted_container(
             block,
             &xml::element_pattern("hyperlink"),
             |link| {
-                let Some(reference) = xml::attribute_value(link, "ref") else {
+                let open = xml::open_tag_of(link, "hyperlink");
+                let Some(reference) = xml::attribute_value_any_quote(open, "ref") else {
                     return Some(link.to_string());
                 };
-                let next = delete_cell_ref(reference, kind, at, delta)?;
-                Some(
-                    REF_ATTRIBUTE
-                        .replace(link, |_: &regex::Captures<'_>| format!("ref=\"{next}\""))
-                        .into_owned(),
-                )
+                let next = delete_range_ref(reference, kind, at, delta, false)?;
+                Some(xml::set_xml_attribute(link, "ref", Some(&next)))
             },
         ))
     });
@@ -1551,7 +834,7 @@ fn shift_sheet(
     let mut sqrefs = shift_sqrefs(editor, &shifted, kind, at, delta);
     if kind == COLUMN {
         sqrefs = replace_elements(&sqrefs, "cols", |block| {
-            Some(counted_container(
+            Some(xml::counted_container(
                 block,
                 &xml::element_pattern("col"),
                 |entry| column_entry(entry, at, delta),
@@ -1572,48 +855,16 @@ fn shift_sheet(
             Some(shift_breaks(block, at, delta, break_max))
         });
     }
-    // The ranges conditional formatting and data validation name are moved above with their
-    // `sqref`; the references their own formulas carry move with them. A cell's `<f>` is not
-    // touched — see [`formula_note`].
-    sqrefs = replace_elements(&sqrefs, "conditionalFormatting", |block| {
-        Some(shift_matched(
-            &RULE_FORMULA,
-            block,
-            kind,
-            at,
-            delta,
-            options.sheet_name,
-        ))
-    });
-    sqrefs = replace_elements(&sqrefs, "dataValidation", |entry| {
-        Some(shift_matched(
-            &VALIDATION_FORMULA,
-            entry,
-            kind,
-            at,
-            delta,
-            options.sheet_name,
-        ))
-    });
     // The extended forms of the same two rules live in an `<extLst>` beside them.
-    let moved = extended_rules(editor, &sqrefs, kind, at, delta, options.sheet_name);
-    // What owes a content change and a note is the sheet having changed: a shift that moved a
-    // surviving address, or a delete that took cells without moving one (the last line of a
-    // sheet). An insert past the used range did neither.
+    let moved = extended_rules(editor, &sqrefs, kind, at, delta);
+    // What owes a content change is the sheet having changed: a shift that moved a surviving
+    // address, or a delete that took cells without moving one (the last line of a sheet). An
+    // insert past the used range did neither.
     let shifted_part = moved != materialized;
     if !shifted_part && !options.removed {
         return Ok(sheet.to_string());
     }
     editor.mark_content();
-    formula_note(editor, &moved, kind, at, delta, options.sheet_name);
-    if !options.stale.is_empty() {
-        editor.note(
-            vocabulary()
-                .marks
-                .format("edit_stale_note", &[("kinds", &options.stale.joined())]),
-            true,
-        );
-    }
     Ok(if shifted_part {
         moved
     } else {
@@ -1636,17 +887,15 @@ fn replace_elements(
 
 /// `tag` with the value of its first `name` attribute passed through `change`.
 fn replace_attribute_value(tag: &str, name: &str, change: impl Fn(&str) -> String) -> String {
-    let pattern = xml::pattern(format!(r#"(\b{}=")([^"]*)(")"#, regex::escape(name)));
-    pattern
-        .replace(tag, |captures: &regex::Captures<'_>| {
-            format!(
-                "{}{}{}",
-                captures.get(1).map_or("", |found| found.as_str()),
-                change(captures.get(2).map_or("", |found| found.as_str())),
-                captures.get(3).map_or("", |found| found.as_str())
-            )
-        })
-        .into_owned()
+    let Some(value) = xml::attribute_value_any_quote(tag, name) else {
+        return tag.to_string();
+    };
+    let next = change(value);
+    if next == value {
+        tag.to_string()
+    } else {
+        xml::set_xml_attribute(tag, name, Some(&next))
+    }
 }
 
 // ── the four arms ───────────────────────────────────────────────────────────────────────────
@@ -1656,11 +905,7 @@ fn replace_attribute_value(tag: &str, name: &str, change: impl Fn(&str) -> Strin
 /// # Errors
 ///
 /// The sheet cannot be read, the row is past the used range, or the grid has no room for it.
-pub(super) fn insert_row(
-    editor: &mut Editor,
-    edit: &Value,
-    stale: &mut Stale,
-) -> Result<(), Failure> {
+pub(super) fn insert_row(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let row = super::row_number(edit.get(ROW))?;
     let name = sheet.name;
@@ -1691,16 +936,26 @@ pub(super) fn insert_row(
                 ],
             )));
         }
-        stale_refs(editor, &part, xml_text, stale, ROW, row, 1, &name)?;
+        refs::check_shift_cut(xml_text, ROW, row, 1)?;
         let options = ShiftOptions {
-            stale,
-            sheet_name: &name,
             removed: false,
             addressed: false,
         };
         let shifted = shift_sheet(editor, xml_text, ROW, row, 1, &options)?;
         insert_rows(&shifted, &[(row, format!("<row r=\"{row}\"/>"))])
-    })
+    })?;
+    let outcome = refs::rewrite_workbook(
+        editor,
+        &Edit::Shift {
+            sheet: &name,
+            axis: ROW,
+            at: row,
+            delta: 1,
+        },
+        None,
+    )?;
+    outcome.emit(editor, "shift");
+    Ok(())
 }
 
 /// `delete_row`: the row at the caller's position taken out, every line below it moved up by one.
@@ -1708,11 +963,7 @@ pub(super) fn insert_row(
 /// # Errors
 ///
 /// The sheet cannot be read, or the row is past the used range.
-pub(super) fn delete_row(
-    editor: &mut Editor,
-    edit: &Value,
-    stale: &mut Stale,
-) -> Result<(), Failure> {
+pub(super) fn delete_row(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let row = super::row_number(edit.get(ROW))?;
     let name = sheet.name;
@@ -1731,7 +982,7 @@ pub(super) fn delete_row(
                 &[(ROW, &row.to_string()), ("max", &row_max.to_string())],
             )));
         }
-        stale_refs(editor, &part, xml_text, stale, ROW, row, -1, &name)?;
+        refs::check_shift_cut(xml_text, ROW, row, -1)?;
         // The addresses a writer left implicit are materialized BEFORE the line goes, so a line
         // taken out from above an addressless row does not renumber it.
         let materialized = materialize_addresses(xml_text)?;
@@ -1751,13 +1002,23 @@ pub(super) fn delete_row(
             .as_ref()
             .is_some_and(|target| row_cells(&target.xml).is_ok_and(|cells| !cells.is_empty()));
         let options = ShiftOptions {
-            stale,
-            sheet_name: &name,
             removed: took_cells,
             addressed: true,
         };
         shift_sheet(editor, &without, ROW, row, -1, &options)
-    })
+    })?;
+    let outcome = refs::rewrite_workbook(
+        editor,
+        &Edit::Shift {
+            sheet: &name,
+            axis: ROW,
+            at: row,
+            delta: -1,
+        },
+        None,
+    )?;
+    outcome.emit(editor, "shift");
+    Ok(())
 }
 
 /// `insert_column`: an empty column at the caller's position, every column from there right moved by
@@ -1766,11 +1027,7 @@ pub(super) fn delete_row(
 /// # Errors
 ///
 /// The sheet cannot be read, the column is past the used range, or the grid has no room for it.
-pub(super) fn insert_column(
-    editor: &mut Editor,
-    edit: &Value,
-    stale: &mut Stale,
-) -> Result<(), Failure> {
+pub(super) fn insert_column(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let column = super::column_number(edit.get(COLUMN))?;
     let name = sheet.name;
@@ -1807,15 +1064,25 @@ pub(super) fn insert_column(
                 ],
             )));
         }
-        stale_refs(editor, &part, xml_text, stale, COLUMN, column, 1, &name)?;
+        refs::check_shift_cut(xml_text, COLUMN, column, 1)?;
         let options = ShiftOptions {
-            stale,
-            sheet_name: &name,
             removed: false,
             addressed: false,
         };
         shift_sheet(editor, xml_text, COLUMN, column, 1, &options)
-    })
+    })?;
+    let outcome = refs::rewrite_workbook(
+        editor,
+        &Edit::Shift {
+            sheet: &name,
+            axis: COLUMN,
+            at: column,
+            delta: 1,
+        },
+        None,
+    )?;
+    outcome.emit(editor, "shift");
+    Ok(())
 }
 
 /// `delete_column`: the column at the caller's position taken out, every column to its right moved
@@ -1824,11 +1091,7 @@ pub(super) fn insert_column(
 /// # Errors
 ///
 /// The sheet cannot be read, or the column is past the used range.
-pub(super) fn delete_column(
-    editor: &mut Editor,
-    edit: &Value,
-    stale: &mut Stale,
-) -> Result<(), Failure> {
+pub(super) fn delete_column(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let column = super::column_number(edit.get(COLUMN))?;
     let name = sheet.name;
@@ -1852,19 +1115,29 @@ pub(super) fn delete_column(
                 ],
             )));
         }
-        stale_refs(editor, &part, xml_text, stale, COLUMN, column, -1, &name)?;
+        refs::check_shift_cut(xml_text, COLUMN, column, -1)?;
         // The addresses a writer left implicit are materialized before the column is removed, so
         // the cell that sits in the deleted column by position is found rather than left behind.
         let materialized = materialize_addresses(xml_text)?;
         let stripped = remove_column(&materialized, column)?;
         let options = ShiftOptions {
-            stale,
-            sheet_name: &name,
             removed: stripped != materialized,
             addressed: true,
         };
         shift_sheet(editor, &stripped, COLUMN, column, -1, &options)
-    })
+    })?;
+    let outcome = refs::rewrite_workbook(
+        editor,
+        &Edit::Shift {
+            sheet: &name,
+            axis: COLUMN,
+            at: column,
+            delta: -1,
+        },
+        None,
+    )?;
+    outcome.emit(editor, "shift");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1935,163 +1208,75 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_moves_its_own_references_and_leaves_another_sheets_alone() {
-        assert_eq!(shift_formula("SUM(A1:A3)", ROW, 2, 1, "Data"), "SUM(A1:A4)");
-        assert_eq!(
-            shift_formula("Data!B2", ROW, 2, 1, "Data"),
-            "Data!B3",
-            "a reference the sheet qualifies with its own name moves with it"
-        );
-        assert_eq!(
-            shift_formula("Other!B2", ROW, 2, 1, "Data"),
-            "Other!B2",
-            "a reference to another sheet keeps its text"
-        );
-        assert_eq!(
-            shift_formula("Sheet1:Sheet3!B2", ROW, 2, 1, "Data"),
-            "Sheet1:Sheet3!B2",
-            "a 3-D range covers every sheet between its ends and stays as it is"
-        );
-        assert_eq!(
-            shift_formula("a_x0001_b!B2", ROW, 2, 1, "a_x0001_b"),
-            "a_x0001_b!B3",
-            "a sheet whose name spells the escape is the sheet the qualifier names"
-        );
-        assert_eq!(
-            shift_formula("'a\u{1}b'!B2", ROW, 2, 1, "a\u{1}b"),
-            "'a\u{1}b'!B3",
-            "a sheet whose own name holds the character the escape spells is that sheet too"
-        );
-        assert_eq!(
-            shift_formula("B2", ROW, 2, -1, "Data"),
-            "#REF!",
-            "a reference to the deleted line itself becomes Excel's own error"
-        );
-    }
-
-    #[test]
-    fn a_quoted_string_in_a_formula_is_not_a_reference() {
-        assert_eq!(
-            shift_formula("IF(A2=\"B2\",1,0)", ROW, 2, 1, "Data"),
-            "IF(A3=\"B2\",1,0)"
-        );
-    }
-
-    /// A part spells a formula's quotes as `&quot;`, and the write path reads the body as a reader
-    /// sees it: a reference inside a string literal is not moved, and the part's own spelling is what
-    /// goes back into it.
-    #[test]
-    fn a_rule_formula_is_moved_with_the_part_s_spelling_kept() {
-        assert_eq!(
-            shift_matched(
-                &RULE_FORMULA,
-                r"<formula>IF(A2=&quot;B2&quot;,1,0)</formula>",
-                ROW,
-                2,
-                1,
-                "Data"
-            ),
-            r"<formula>IF(A3=&quot;B2&quot;,1,0)</formula>"
-        );
-        // A formula the shift leaves alone keeps every byte the part states.
-        assert_eq!(
-            shift_matched(
-                &RULE_FORMULA,
-                r"<formula>&quot;x&quot;&amp;1</formula>",
-                ROW,
-                2,
-                1,
-                "Data"
-            ),
-            r"<formula>&quot;x&quot;&amp;1</formula>"
-        );
-        // The part's escape is undone before the move and written back after it, so a formula whose
-        // text spells the escape keeps spelling it, and the reference beside it is moved.
-        assert_eq!(
-            shift_matched(
-                &RULE_FORMULA,
-                "<formula>_x005F_x0041_&amp;A1</formula>",
-                ROW,
-                1,
-                1,
-                "Data"
-            ),
-            "<formula>_x005F_x0041_&amp;A2</formula>"
-        );
-        // A qualifier spelled the same way names its sheet: both layers are undone before the
-        // match, so the reference a rule holds is the one that moves.
-        assert_eq!(
-            shift_matched(
-                &RULE_FORMULA,
-                "<formula>SUM(a_x005F_x0001_b!A1)</formula>",
-                ROW,
-                1,
-                1,
-                "a_x0001_b"
-            ),
-            "<formula>SUM(a_x005F_x0001_b!A2)</formula>"
-        );
-        // A body a part wrote as a CDATA section states the same text: the reference in it moves,
-        // and the moved text is written back as the character data that reads the same way.
-        assert_eq!(
-            shift_matched(
-                &RULE_FORMULA,
-                "<formula><![CDATA[SUM(A1:A3)]]></formula>",
-                ROW,
-                2,
-                1,
-                "Data"
-            ),
-            "<formula>SUM(A1:A4)</formula>"
-        );
-    }
-
-    #[test]
-    fn a_cell_formula_is_taken_as_a_reader_sees_it() {
-        let part = r#"<c r="A1"><f>IF(A1=&quot;B2&quot;,1,0)</f></c>"#;
-        assert_eq!(cell_formulas(part)[0].text, r#"IF(A1="B2",1,0)"#);
-        // Both layers: a name whose own text spells the escape is written protected, and read back
-        // as the name it is.
-        let part = r#"<c r="A1"><f>SUM(a_x005F_x0001_b!A1)</f></c>"#;
-        assert_eq!(cell_formulas(part)[0].text, "SUM(a_x0001_b!A1)");
-    }
-
-    #[test]
-    fn a_qualified_reference_names_its_sheet_whichever_end_of_a_range_it_is() {
-        assert_eq!(qualified_refs("Data!A1", "Data"), vec!["A1".to_string()]);
-        assert_eq!(qualified_refs("Other!A1", "Data"), Vec::<String>::new());
-        // The extractors hand this the text a reader sees, so a name that spells the format's
-        // escape, or an entity's characters, is the sheet the workbook list holds.
-        assert_eq!(
-            qualified_refs("a_x0001_b!A1", "a_x0001_b"),
-            vec!["A1".to_string()],
-            "a qualifier that spells the escape names the sheet whose name spells it"
-        );
-        assert_eq!(
-            qualified_refs("'a&b'!A1", "a&b"),
-            vec!["A1".to_string()],
-            "a name spelled through markup is undone once, where the formula is taken"
-        );
-        assert_eq!(
-            qualified_refs("'Week 1:Week 5'!D5", "Week 5"),
-            vec!["D5".to_string()]
-        );
-    }
-
-    #[test]
     fn a_deleted_line_takes_a_hyperlink_naming_it_and_moves_one_below_it() {
-        assert_eq!(delete_cell_ref("B2", ROW, 2, -1), None);
-        assert_eq!(delete_cell_ref("B3", ROW, 2, -1), Some("B2".to_string()));
+        assert_eq!(delete_range_ref("B2", ROW, 2, -1, false), None);
+        assert_eq!(
+            delete_range_ref("B3", ROW, 2, -1, false),
+            Some("B2".to_string())
+        );
+    }
+
+    #[test]
+    fn a_greater_than_inside_a_value_does_not_end_the_open_tag() {
+        let element =
+            r#"<conditionalFormatting note="a > b" sqref="A2"><cfRule/></conditionalFormatting>"#;
+        let Some((tag_end, name, self_closing, middle)) = open_tag_at(element, 0) else {
+            panic!("the element starts with an open tag");
+        };
+        assert_eq!(name, "conditionalFormatting");
+        assert!(!self_closing);
+        assert_eq!(&element[tag_end..], "<cfRule/></conditionalFormatting>");
+        assert_eq!(xml::attribute_value_any_quote(middle, "sqref"), Some("A2"));
+        let tag = r#"<cfRule note="a > b" sqref="A2"/>"#;
+        let Some((tag_end, _, self_closing, middle)) = open_tag_at(tag, 0) else {
+            panic!("the tag starts with an open tag");
+        };
+        assert!(self_closing);
+        assert_eq!(tag_end, tag.len());
+        assert_eq!(xml::attribute_value_any_quote(middle, "sqref"), Some("A2"));
+    }
+
+    #[test]
+    fn single_quoted_attributes_move_like_double_quoted_ones() {
+        assert_eq!(
+            ref_element("<dimension ref='A1:B3'/>", "dimension", ROW, 2, 1).as_deref(),
+            Some("<dimension ref=\"A1:B4\"/>")
+        );
+        assert_eq!(
+            column_entry("<col min='2' max='3' width='8'/>", 2, 1).as_deref(),
+            Some("<col min=\"3\" max=\"4\" width='8'/>")
+        );
+        assert_eq!(
+            replace_attribute_value("<selection activeCell='A3'/>", "activeCell", |value| {
+                shift_ref(value, ROW, 2, -1)
+            }),
+            "<selection activeCell=\"A2\"/>"
+        );
+    }
+
+    #[test]
+    fn a_worksheet_sort_state_moves_with_its_rows() {
+        let part = r#"<sortState ref="A2:B5"><sortCondition ref="A2:A5"/></sortState>"#;
+        let moved = replace_elements(part, "sortState", |element| {
+            ref_element(element, "sortState", ROW, 2, 1)
+        });
+        let moved = replace_elements(&moved, "sortCondition", |element| {
+            ref_element(element, "sortCondition", ROW, 2, 1)
+        });
+        assert_eq!(
+            moved,
+            r#"<sortState ref="A3:B6"><sortCondition ref="A3:A6"/></sortState>"#
+        );
     }
 
     #[test]
     fn a_counted_container_follows_its_survivors_and_goes_when_it_holds_none() {
         let block = r#"<hyperlinks><hyperlink ref="A1"/><hyperlink ref="A2"/></hyperlinks>"#;
-        let kept = counted_container(block, &xml::element_pattern("hyperlink"), |entry| {
+        let kept = xml::counted_container(block, &xml::element_pattern("hyperlink"), |entry| {
             (entry != r#"<hyperlink ref="A1"/>"#).then(|| entry.to_string())
         });
         assert_eq!(kept, r#"<hyperlinks><hyperlink ref="A2"/></hyperlinks>"#);
-        let gone = counted_container(block, &xml::element_pattern("hyperlink"), |_| None);
+        let gone = xml::counted_container(block, &xml::element_pattern("hyperlink"), |_| None);
         assert_eq!(gone, "");
     }
 
