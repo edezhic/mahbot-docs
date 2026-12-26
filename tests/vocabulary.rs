@@ -656,6 +656,13 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "src/package/threaded.rs",
+        &[(
+            "comment",
+            "the `Comment:` lead a workbook's legacy comment stub carries",
+        )],
+    ),
+    (
         "src/reading/ooxml/xlsx.rs",
         &[
             ("author", "the `author` element a comment part carries"),
@@ -752,11 +759,85 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         )],
     ),
     (
+        "src/writing/comments.rs",
+        &[
+            (
+                "text",
+                "the `text` request field name a refusal calls by its own key",
+            ),
+            (
+                "author",
+                "the `author` request field name a refusal calls by its own key",
+            ),
+        ],
+    ),
+    (
+        "src/writing/docx/comments.rs",
+        &[
+            (
+                "author",
+                "the WordprocessingML `<w:comment>` `author` attribute's own local name, format knowledge rather than a printed word",
+            ),
+            (
+                "comment",
+                "the WordprocessingML `<w:comment>` element's own name and the `comment` request field, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/writing/pptx/comments.rs",
+        &[
+            (
+                "author",
+                "the PresentationML `<p188:author>` element's own name, format knowledge rather than a printed word",
+            ),
+            (
+                "comment",
+                "the PresentationML `<p:cm>`/`<p188:cm>` element's own name and the `comment` request field, format knowledge rather than a printed word",
+            ),
+            (
+                "text",
+                "the PresentationML `<p:text>`/`<a:t>` element's own name, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/writing/xlsx/comments.rs",
+        &[
+            (
+                "author",
+                "the SpreadsheetML `<author>` element's own name, format knowledge rather than a printed word",
+            ),
+            (
+                "comment",
+                "the SpreadsheetML `<comment>` element's own name and the `comment` request field, format knowledge rather than a printed word",
+            ),
+            (
+                "text",
+                "the SpreadsheetML `<text>` element's own name, format knowledge rather than a printed word",
+            ),
+            (
+                "Comment",
+                "the `Comment:` lead a legacy threaded-comment stub carries, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
         "src/writing/xlsx/refs.rs",
-        &[(
-            "comment",
-            "the SpreadsheetML `<comment>` element's own name a shift checks, format knowledge rather than a printed word",
-        )],
+        &[
+            (
+                "comment",
+                "the SpreadsheetML `<comment>` element's own name a shift checks, format knowledge rather than a printed word",
+            ),
+            (
+                "row",
+                "the `row` axis a shift names, the format's own word rather than a printed noun",
+            ),
+            (
+                "column",
+                "the `column` axis a shift names, the format's own word rather than a printed noun",
+            ),
+        ],
     ),
     (
         "src/writing/xlsx/names.rs",

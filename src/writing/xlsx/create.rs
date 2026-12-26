@@ -5,11 +5,12 @@
 //! stays a text cell while a formula cell stays a formula — one part for one part:
 //! `[Content_Types].xml`, the root relationship list, `xl/workbook.xml` and its relationship
 //! list, the minimal styles part every created workbook carries, and one worksheet per sheet —
-//! plus the two properties parts, which this engine writes, because a file the engine builds
-//! names itself as its producer and its author. It reuses the edit path's styles part, sheet-name
-//! check and merge reading, and it shares the cell serialiser with `set_cell` through one routine
-//! whose `omit_empty` argument is the only difference between them ([`super::value_cell`]'s doc
-//! states the rule).
+//! plus the two properties parts: `docProps/app.xml` names the engine as the producer, while the
+//! created workbook's description states only what the caller stated — no invented title or
+//! author — and the caller's description is applied by [`super::super::description::apply_create`].
+//! It reuses the edit path's styles part, sheet-name check and merge reading, and it shares the
+//! cell serialiser with `set_cell` through one routine whose `omit_empty` argument is the only
+//! difference between them ([`super::value_cell`]'s doc states the rule).
 //!
 //! A created formula cell states its `<f>` and no value; the value it shows is the one the whole
 //! workbook computes, written by [`super::refresh`] before the package is written, exactly as the
@@ -148,6 +149,7 @@ fn run(
     }
     // A created formula cell states its `<f>` and nothing else; the value it shows is the one the
     // whole workbook computes.
+    super::super::description::apply_create(&mut parts, request.values.get("metadata"))?;
     let refreshed = super::refresh::refresh_within_budget(&mut parts, formula)?;
     shared::write_parts(output, &parts)?;
     Ok(refreshed)
@@ -364,9 +366,8 @@ fn app() -> String {
     )
 }
 
-/// `docProps/core.xml`: the core properties, which name the engine as the workbook's title, its
-/// author and its last author — every field a producer or an author is named in — and state the
-/// two moments it was made.
+/// `docProps/core.xml`: the fixed revision and the two moments the workbook was made. The engine
+/// invents no title or author; the caller's description overrides or clears any entry.
 fn core() -> String {
     let now = crate::writing::date::now_w3cdtf_millis();
     let xsi = crate::vocabulary::vocabulary().namespaces.uri("xsi", 0);
@@ -377,8 +378,7 @@ fn core() -> String {
          xmlns:dcterms=\"http://purl.org/dc/terms/\" \
          xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" \
          xmlns:xsi=\"{xsi}\">\
-         <dc:title>{PRODUCER} Workbook</dc:title><dc:creator>{PRODUCER}</dc:creator>\
-         <cp:lastModifiedBy>{PRODUCER}</cp:lastModifiedBy><cp:revision>1</cp:revision>\
+         <cp:revision>1</cp:revision>\
          <dcterms:created xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:created>\
          <dcterms:modified xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:modified>\
          </cp:coreProperties>"
@@ -518,8 +518,8 @@ mod tests {
         }
     }
 
-    /// A workbook the engine builds names the engine in every field that names a producer or an
-    /// author ([`super::app`], [`super::core`]).
+    /// A workbook the engine builds names the engine as the producing application and invents no
+    /// title or author ([`super::app`], [`super::core`]).
     #[test]
     fn a_created_workbook_names_the_engine_as_its_producer() {
         let directory = crate::testing::scratch();
@@ -540,10 +540,7 @@ mod tests {
         }
         let core = crate::test_support::part(&path, "docProps/core.xml");
         for element in ["dc:title", "dc:creator", "cp:lastModifiedBy"] {
-            assert!(
-                core.contains(&format!("<{element}>{PRODUCER}")),
-                "{element}: {core}"
-            );
+            assert!(!core.contains(&format!("<{element}>")), "{element}: {core}");
         }
     }
 

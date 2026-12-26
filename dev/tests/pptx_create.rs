@@ -8,9 +8,9 @@
 //!
 //! Three claims:
 //!
-//! - [`the_core_properties_are_the_frozen_strings_with_this_runs_utc_dates`][]: the engine's own
-//!   strings where pptxgenjs stated its, a revision of 1, and two stamps that are in the shape the
-//!   format states, mean UTC, and sit within a stated tolerance of this run's clock.
+//! - [`the_core_properties_are_the_frozen_strings_with_this_runs_utc_dates`][]: no title, subject,
+//!   creator or last-modified-by is invented, a revision of 1, and two stamps that are in the shape
+//!   the format states, mean UTC, and sit within a stated tolerance of this run's clock.
 //! - [`the_application_properties_state_the_frozen_counts_titles_format_and_application`][]: the
 //!   part's slide and notes counts, its title list, its format string, the engine's name as the
 //!   application that wrote the deck, and the engine's name as the company.
@@ -40,19 +40,15 @@ use std::sync::LazyLock;
 /// cannot show it, and the crate's `now_w3cdtf` is then the only statement that its `Z` means UTC.
 const TOLERANCE_SECS: i64 = 300;
 
-/// The engine's own strings where pptxgenjs named itself, which no request changes.
-const TITLE: &str = "mahbot Presentation";
-const SUBJECT: &str = "mahbot Presentation";
-const CREATOR: &str = "mahbot";
-const LAST_MODIFIED_BY: &str = "mahbot";
+/// The engine's own revision, which no request changes.
 const REVISION: &str = "1";
 
 // ── the core properties ──────────────────────────────────────────────────────────────────────
 
 #[test]
 fn the_core_properties_are_the_frozen_strings_with_this_runs_utc_dates() {
-    // The strings name the engine where pptxgenjs named itself, and the revision of 1 is a
-    // frozen expectation; the dates are this run's clock, not a frozen value.
+    // The revision of 1 is a frozen expectation and the core invents no title or author; the dates
+    // are this run's clock, not a frozen value.
     let scratch = tempfile::tempdir().expect("a temporary directory");
     let crate_writer = CrateWriter;
 
@@ -65,18 +61,13 @@ fn the_core_properties_are_the_frozen_strings_with_this_runs_utc_dates() {
             None,
         );
         let core = content_of(&part(&ours, "docProps/core.xml"));
-        for (element, expected) in [
-            ("dc:title", TITLE),
-            ("dc:subject", SUBJECT),
-            ("dc:creator", CREATOR),
-            ("cp:lastModifiedBy", LAST_MODIFIED_BY),
-            ("cp:revision", REVISION),
-        ] {
-            assert_eq!(
-                element_text(&core, element).as_deref(),
-                Some(expected),
-                "{name}: {element}"
-            );
+        assert_eq!(
+            element_text(&core, "cp:revision").as_deref(),
+            Some(REVISION),
+            "{name}: cp:revision"
+        );
+        for element in ["dc:title", "dc:subject", "dc:creator", "cp:lastModifiedBy"] {
+            assert_eq!(element_text(&core, element), None, "{name}: {element}");
         }
         let now = now_seconds();
         for element in ["dcterms:created", "dcterms:modified"] {

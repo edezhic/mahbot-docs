@@ -256,8 +256,13 @@ fn convert_xlsx_package<R: Read + Seek>(
             notes.push(note.clone());
         }
     }
+    let description = super::description(archive, &mut notes);
+    let page_text = !blocks.is_empty();
+    if let Some(description) = description {
+        blocks.insert(0, description);
+    }
     let text = blocks.join("\n\n").trim_end().to_string();
-    DocOutcome::text(text, images, notes, unshown)
+    DocOutcome::text(text, images, notes, unshown).with_page_text(page_text)
 }
 
 /// The workbook and caches one sheet walk threads through.
@@ -1474,6 +1479,12 @@ struct Comment {
     reference: String,
     author: Author,
     text: String,
+    /// The threaded entry's id, when it states one.
+    id: Option<String>,
+    /// The id of the threaded entry this one answers, when it states one.
+    parent: Option<String>,
+    /// When delivered as a reply: the parent comment's 1-based order among the cell's comments.
+    reply_to: Option<usize>,
 }
 
 /// A comment's author: none named, one this reader resolved, or one the workbook names and
@@ -1503,13 +1514,48 @@ impl Comment {
                 author => author,
             },
             text: unescaped_x_string(text).into_owned(),
+            id: None,
+            parent: None,
+            reply_to: None,
         })
     }
 
+    /// A threaded entry, keeping the id and parent id its part states.
+    fn threaded(
+        reference: String,
+        author: Author,
+        text: &str,
+        id: Option<String>,
+        parent: Option<String>,
+    ) -> Option<Self> {
+        let mut comment = Self::new(reference, author, text)?;
+        comment.id = id;
+        comment.parent = parent;
+        Some(comment)
+    }
+
     /// The comment's line: its cell, its author when one is known, its text in one
-    /// line whatever lines the part wrote it in.
+    /// line whatever lines the part wrote it in. A reply names the comment it answers.
     fn line(&self) -> String {
         let text = flatten(&self.text);
+        if let Some(parent) = self.reply_to {
+            let n = parent.to_string();
+            return match &self.author {
+                Author::Named(author) => note(
+                    "xlsx_comment_reply",
+                    &[
+                        ("ref", &self.reference),
+                        ("n", &n),
+                        ("author", author),
+                        ("text", &text),
+                    ],
+                ),
+                Author::None | Author::Lost => note(
+                    "xlsx_comment_reply_no_author",
+                    &[("ref", &self.reference), ("n", &n), ("text", &text)],
+                ),
+            };
+        }
         match &self.author {
             Author::Named(author) => note(
                 "xlsx_comment",
@@ -1683,7 +1729,7 @@ fn threaded_comments(
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
-    let mut current: Option<(String, Author)> = None;
+    let mut current: Option<(String, Author, Option<String>, Option<String>)> = None;
     let mut text = String::new();
     let mut in_text = false;
     let mut comments = Vec::new();
@@ -1724,7 +1770,18 @@ fn threaded_comments(
                             .map_or(Author::Lost, Author::Named),
                         None => Author::None,
                     };
-                    current = Some((attr(&scopes, &event, "ref").unwrap_or_default(), author));
+                    let id = attr(&scopes, &event, "id")
+                        .map(|value| value.trim().to_owned())
+                        .filter(|value| !value.is_empty());
+                    let parent = attr(&scopes, &event, "parentId")
+                        .map(|value| value.trim().to_owned())
+                        .filter(|value| !value.is_empty());
+                    current = Some((
+                        attr(&scopes, &event, "ref").unwrap_or_default(),
+                        author,
+                        id,
+                        parent,
+                    ));
                     text.clear();
                 }
                 "text" if current.is_some() => in_text = true,
@@ -1740,8 +1797,9 @@ fn threaded_comments(
             Event::End(event) => match event.local_name().as_ref() {
                 "text" => in_text = false,
                 "threadedComment" => {
-                    if let Some((reference, author)) = current.take()
-                        && let Some(comment) = Comment::new(reference, author, &text)
+                    if let Some((reference, author, id, parent)) = current.take()
+                        && let Some(comment) =
+                            Comment::threaded(reference, author, &text, id, parent)
                     {
                         comments.push(comment);
                     }
@@ -1826,13 +1884,24 @@ fn cell_comments<R: Read + Seek>(
                             .or_default()
                             .push(comment);
                     }
-                    for (reference, thread) in threaded {
+                    for (reference, entries) in threaded {
+                        let thread = order_thread(entries);
+                        let thread_texts: Vec<&str> =
+                            thread.iter().map(|comment| comment.text.as_str()).collect();
                         let cell = by_cell.entry(reference).or_default();
                         // A real workbook keeps the discussion's own text in the legacy
                         // part as a stub; a legacy comment the thread does not carry is a
                         // comment of its own, so it keeps its line.
-                        cell.retain(|comment| !is_the_stub_of(comment, &thread));
-                        cell.extend(thread);
+                        cell.retain(|comment| {
+                            !crate::package::threaded::is_stub_of(&comment.text, &thread_texts)
+                        });
+                        let offset = cell.len();
+                        for mut comment in thread {
+                            if let Some(parent) = comment.reply_to {
+                                comment.reply_to = Some(offset + parent);
+                            }
+                            cell.push(comment);
+                        }
                     }
                 }
                 Ok(None) => notes.push(note(
@@ -1851,55 +1920,42 @@ fn cell_comments<R: Read + Seek>(
     by_cell.into_values().flatten().collect()
 }
 
-/// Whether a legacy comment on a cell is the stub of the threaded discussion on it — the same
-/// discussion written twice, shown once. Excel keeps such a copy for readers without threaded
-/// comments: a `[Threaded comment]` preamble, a note to the reader, then each entry's text
-/// behind a `Comment:` (or `Reply:`) lead in thread order. A legacy comment carrying no lead,
-/// or texts that are not the thread's, is a comment of its own and keeps its line — dropping it
-/// would lose a person's words on a guess.
-fn is_the_stub_of(comment: &Comment, thread: &[Comment]) -> bool {
-    let entries = stub_entries(&comment.text);
-    !entries.is_empty()
-        && entries.len() <= thread.len()
-        && entries
-            .iter()
-            .zip(thread)
-            .all(|(entry, comment)| flatten(entry) == flatten(&comment.text))
-}
-
-/// The entries a legacy comment's text carries as a threaded stub: the text behind each
-/// `Comment:`/`Reply:` lead up to the next, everything before the first lead dropped. Empty
-/// when there is no lead at all — a comment of its own rather than a copy of a discussion.
-fn stub_entries(text: &str) -> Vec<String> {
-    let mut entries: Vec<String> = Vec::new();
-    let mut current: Option<String> = None;
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        match stub_lead(line) {
-            Some(body) => {
-                entries.extend(current.take());
-                current = Some(body.to_owned());
-            }
-            None => {
-                if let Some(entry) = current.as_mut() {
-                    if !entry.is_empty() {
-                        entry.push(' ');
-                    }
-                    entry.push_str(line);
-                }
-            }
-        }
+/// One cell's threaded entries in thread order: each root in file order, then its replies
+/// depth-first in file order. A reply's `reply_to` is its parent's 1-based position in this
+/// order; an entry whose parent id names none in the cell is a root in file order.
+fn order_thread(entries: Vec<Comment>) -> Vec<Comment> {
+    let index_by_id: HashMap<&str, usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, comment)| comment.id.as_deref().map(|id| (id, index)))
+        .collect();
+    let parents: Vec<Option<usize>> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, comment)| {
+            comment
+                .parent
+                .as_deref()
+                .and_then(|id| index_by_id.get(id).copied())
+                .filter(|parent| *parent != index)
+        })
+        .collect();
+    let order = crate::support::depth_first_by_parent(&parents);
+    let mut position = vec![0usize; entries.len()];
+    for (index, (entry, _)) in order.iter().enumerate() {
+        position[*entry] = index + 1;
     }
-    entries.extend(current);
-    entries
-}
-
-/// The text behind a `Comment:` or `Reply:` lead at the start of `line`, or `None`
-/// when the line carries no lead.
-fn stub_lead(line: &str) -> Option<&str> {
-    let (lead, rest) = line.split_once(':')?;
-    let lead = lead.trim();
-    (lead.eq_ignore_ascii_case("comment") || lead.eq_ignore_ascii_case("reply"))
-        .then(|| rest.trim())
+    let mut slots: Vec<Option<Comment>> = entries.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .map(|(index, parent)| {
+            let mut comment = slots[index].take().expect("each entry is ordered once");
+            if let Some(parent) = parent {
+                comment.reply_to = Some(position[parent]);
+            }
+            comment
+        })
+        .collect()
 }
 
 /// The sheet's comment lines, one per comment, sorted by the (row, column) of their cell. A
@@ -4849,6 +4905,73 @@ a reply</text></comment><comment ref="A2" authorId="0"><text>legacy two</text></
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
     }
 
+    /// A threaded discussion's replies are delivered under the comment they answer, in thread
+    /// order, and name their parent's order among the cell's comments; an entry whose parent id
+    /// names none is a root in file order, and the legacy stub is not repeated.
+    #[test]
+    fn xlsx_marks_threaded_comment_replies_under_their_parents() {
+        let bytes = zip_fixture(&[
+            (
+                "xl/workbook.xml",
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/person" Target="persons/person.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
+            ),
+            (
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/comments1.xml",
+                br#"<comments><authors><author>Old Author</author></authors><commentList><comment ref="A1" authorId="0"><text>kept note</text></comment><comment ref="A1" authorId="0"><text>[Threaded comment]
+
+Your version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924
+
+Comment:
+root text
+Reply:
+first reply
+Reply:
+nested reply
+Reply:
+second reply
+Reply:
+orphan reply</text></comment></commentList></comments>"#,
+            ),
+            (
+                "xl/threadedComments/threadedComment1.xml",
+                br#"<ThreadedComments><threadedComment ref="A1" id="1" personId="{P1}"><text>root text</text></threadedComment><threadedComment ref="A1" id="2" parentId="1" personId="{P2}"><text>first reply</text></threadedComment><threadedComment ref="A1" id="3" parentId="2" personId="{P3}"><text>nested reply</text></threadedComment><threadedComment ref="A1" id="4" parentId="1" personId="{P2}"><text>second reply</text></threadedComment><threadedComment ref="A1" id="5" parentId="missing" personId="{P1}"><text>orphan reply</text></threadedComment></ThreadedComments>"#,
+            ),
+            (
+                "xl/persons/person.xml",
+                br#"<personList><person id="{P1}" displayName="Ann"/><person id="{P2}" displayName="Bob"/><person id="{P3}" displayName="Cat"/></personList>"#,
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 1\n  \
+             A1 comment (Old Author): kept note\n  \
+             A1 comment (Ann): root text\n  \
+             A1 reply to comment 2 (Bob): first reply\n  \
+             A1 reply to comment 3 (Cat): nested reply\n  \
+             A1 reply to comment 2 (Bob): second reply\n  \
+             A1 comment (Ann): orphan reply"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
     /// A comment naming an author this reader cannot resolve — a `personId` the person names do
     /// not hold, whether the part is absent, has no person list, or is not declared at all — has
     /// an author in the file but not in this answer, which its sheet says.
@@ -5519,6 +5642,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             kind: "http://schemas.openxmlformats.org/officeDocument/2017/10/relationships/person"
                 .to_owned(),
             target: "persons/person.xml".to_owned(),
+            external: false,
         }];
         let mut notes = Vec::new();
         let persons = read_persons(&mut archive, &rels, &mut notes);

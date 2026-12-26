@@ -185,7 +185,7 @@ fn run(request: &Request, output: &Path) -> Result<Answer, Failure> {
     // The first pack writes the document the request asked for: a table of contents filled in from
     // the headings, and every number a layout pass owns left blank and dirty.
     let first = document.pack(None, true);
-    let packed = if numbered {
+    let mut packed = if numbered {
         // The pass measures the parts the first pack produced, not the request's blocks.
         match crate::writing::docx::layout::estimate(&first.parts) {
             // The same body is written again with the numbers, and keeps the bookmark ids it was
@@ -207,6 +207,7 @@ fn run(request: &Request, output: &Path) -> Result<Answer, Failure> {
         first
     };
     document.report(&packed);
+    crate::writing::description::apply_create(&mut packed.parts, request.values.get("metadata"))?;
     // The package is written by this arm's own writer: a created package carries a folder entry for
     // each directory the archive library creates, which the shared writer drops.
     let bytes = parts::write(&packed.parts)?;

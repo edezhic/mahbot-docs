@@ -97,12 +97,12 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "block_table_cell_marks",
         document: "rich-table.docx",
-        witness: "C1 (deleted, merge revised): Gone",
+        witness: "C1 (deleted 3, merge revised 4): Gone",
     },
     Witness {
         mark: "block_table_revised",
         document: "rich-table.docx",
-        witness: "Table 1 (formatting revised):",
+        witness: "Table 1 (formatting revised 1):",
     },
     Witness {
         mark: "block_table_row",
@@ -112,7 +112,7 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "block_table_row_marks",
         document: "rich-table.docx",
-        witness: "  R2 (inserted): C1: Inserted row | C2: Second | C3: Third",
+        witness: "R2 (inserted 2): C1: Inserted row | C2: Second | C3: Third",
     },
     Witness {
         mark: "block_table_summary",
@@ -122,7 +122,7 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "block_table_summary_revised",
         document: "rich-table.docx",
-        witness: "Table 1 (formatting revised): 4 rows, 3 columns",
+        witness: "Table 1 (formatting revised 1): 4 rows, 3 columns",
     },
     Witness {
         mark: "chart_excess",
@@ -372,12 +372,12 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "docx_del_close",
         document: "tracked.docx",
-        witness: "[/del]",
+        witness: "[/del 4]",
     },
     Witness {
         mark: "docx_del_open",
         document: "tracked.docx",
-        witness: "[del]",
+        witness: "[del 4]",
     },
     Witness {
         mark: "field",
@@ -392,17 +392,17 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "docx_format_paragraph",
         document: "tracked.docx",
-        witness: "[fmt ¶]",
+        witness: "[fmt ¶ 1]",
     },
     Witness {
         mark: "docx_format_run",
         document: "tracked.docx",
-        witness: "[fmt]",
+        witness: "[fmt 2]",
     },
     Witness {
         mark: "docx_format_section",
         document: "tracked.docx",
-        witness: "[fmt section]",
+        witness: "[fmt section 10]",
     },
     Witness {
         mark: "docx_hidden_close",
@@ -422,12 +422,12 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "docx_ins_close",
         document: "tracked.docx",
-        witness: "[/ins]",
+        witness: "[/ins 3]",
     },
     Witness {
         mark: "docx_ins_open",
         document: "tracked.docx",
-        witness: "[ins]",
+        witness: "[ins 3]",
     },
     Witness {
         mark: "docx_link",
@@ -447,42 +447,42 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "docx_mark_deleted",
         document: "rich-table.docx",
-        witness: "deleted",
+        witness: "deleted 3",
     },
     Witness {
         mark: "docx_mark_formatting_revised",
         document: "rich-table.docx",
-        witness: "formatting revised",
+        witness: "formatting revised 5",
     },
     Witness {
         mark: "docx_mark_inserted",
         document: "rich-table.docx",
-        witness: "inserted",
+        witness: "inserted 2",
     },
     Witness {
         mark: "docx_mark_merge_revised",
         document: "rich-table.docx",
-        witness: "merge revised",
+        witness: "merge revised 4",
     },
     Witness {
         mark: "docx_moved_away_close",
         document: "tracked.docx",
-        witness: "[/moved-away]",
+        witness: "[/moved-away 5]",
     },
     Witness {
         mark: "docx_moved_away_open",
         document: "tracked.docx",
-        witness: "[moved-away]",
+        witness: "[moved-away 5]",
     },
     Witness {
         mark: "docx_moved_here_close",
         document: "tracked.docx",
-        witness: "[/moved-here]",
+        witness: "[/moved-here 5]",
     },
     Witness {
         mark: "docx_moved_here_open",
         document: "tracked.docx",
-        witness: "[moved-here]",
+        witness: "[moved-here 5]",
     },
     Witness {
         mark: "docx_not_referenced",
@@ -527,22 +527,22 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "docx_para_mark_del",
         document: "tracked.docx",
-        witness: "[del ¶]",
+        witness: "[del ¶ 8]",
     },
     Witness {
         mark: "docx_para_mark_ins",
         document: "tracked.docx",
-        witness: "[ins ¶]",
+        witness: "[ins ¶ 7]",
     },
     Witness {
         mark: "docx_para_mark_moved_away",
         document: "tracked.docx",
-        witness: "[moved-away ¶]",
+        witness: "[moved-away ¶ 9]",
     },
     Witness {
         mark: "docx_para_mark_moved_here",
         document: "tracked.docx",
-        witness: "[moved-here ¶]",
+        witness: "[moved-here ¶ 9]",
     },
     Witness {
         mark: "docx_story_numbered",
@@ -1745,6 +1745,31 @@ pub const WITNESSES: &[Witness] = &[
         document: "extended-chart.docx",
         witness: "sunburst chart",
     },
+    Witness {
+        mark: "office_description_entry",
+        document: "described.docx",
+        witness: "title: Described title",
+    },
+    Witness {
+        mark: "pptx_comment_reply",
+        document: "comment-slide.pptx",
+        witness: "Ivan Petrov: Agreed (reply to comment 2)",
+    },
+    Witness {
+        mark: "pptx_comment_reply_no_author",
+        document: "comment-slide.pptx",
+        witness: "No author reply (reply to comment 2)",
+    },
+    Witness {
+        mark: "xlsx_comment_reply",
+        document: "comment-cell.xlsx",
+        witness: "B3 reply to comment 1 (Anna Petrova): A reply on B3",
+    },
+    Witness {
+        mark: "xlsx_comment_reply_no_author",
+        document: "comment-cell.xlsx",
+        witness: "B3 reply to comment 1: An anonymous reply",
+    },
 ];
 
 /// Why no generated document names a part whose ZIP entry cannot be read.
@@ -2147,7 +2172,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     },
     WritingWitness {
         mark: "edit_reached_revision",
-        case: "docx/docx_edit/remove_paragraph@reaches_revision",
+        case: "docx/docx_edit/remove_paragraph@reaches_paragraph_mark_revision",
         witness: "an unaccepted tracked change",
     },
     WritingWitness {
@@ -2419,6 +2444,11 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         mark: "edit_shift_cut",
         case: "xlsx/xlsx_edit/delete_row@cut_shared",
         witness: "would cut the shared or array formula",
+    },
+    WritingWitness {
+        mark: "edit_shift_shared_part",
+        case: "xlsx/xlsx_edit/insert_row@shared_comments",
+        witness: "the shift cannot move the shared part xl/comments1.xml",
     },
     WritingWitness {
         mark: "edit_name_collision",
@@ -3319,6 +3349,106 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         case: "docx/fill_template@unbalanced_loops",
         witness: "the sample cannot be filled: Unbalanced loop tags {#a}{/a}{#b}{/b}",
     },
+    WritingWitness {
+        mark: "edit_comment_many",
+        case: "docx/docx_edit/add_comment@too_many",
+        witness: "one call may state at most 100 comments, got: 101",
+    },
+    WritingWitness {
+        mark: "edit_comment_text_empty",
+        case: "docx/docx_edit/add_comment@empty_text",
+        witness: "comment text must not be empty",
+    },
+    WritingWitness {
+        mark: "edit_comment_fields_empty",
+        case: "docx/docx_edit/edit_comment@no_fields",
+        witness: "a comment edit must state text, author, initials or date",
+    },
+    WritingWitness {
+        mark: "edit_comment_text_long",
+        case: "docx/docx_edit/add_comment@text_too_long",
+        witness: "a comment's text is longer than 32767 characters",
+    },
+    WritingWitness {
+        mark: "edit_comment_upgraded",
+        case: "xlsx/xlsx_edit/edit_comment@upgrade",
+        witness: "[the comment is written in the family's current comment encoding]",
+    },
+    WritingWitness {
+        mark: "edit_docx_comment_missing",
+        case: "docx/docx_edit/edit_comment@missing",
+        witness: "no comment 1: the document has 0 comments",
+    },
+    WritingWitness {
+        mark: "edit_pptx_comment_initials",
+        case: "pptx/pptx_edit/add_comment@initials_without_author",
+        witness: "a deck comment's initials need an author",
+    },
+    WritingWitness {
+        mark: "edit_pptx_comment_missing",
+        case: "pptx/pptx_edit/edit_comment@missing",
+        witness: "no comment 9 on slide 1: the slide has 0 comments",
+    },
+    WritingWitness {
+        mark: "edit_revision_bad",
+        case: "docx/docx_edit/accept_revisions@bad_selection",
+        witness: "revisions must be a list of positive whole numbers, got:",
+    },
+    WritingWitness {
+        mark: "edit_revision_empty",
+        case: "docx/docx_edit/accept_revisions@empty_selection",
+        witness: "revisions must name at least one revision; omit it to resolve every revision",
+    },
+    WritingWitness {
+        mark: "edit_revision_inside",
+        case: "docx/docx_edit/replace_text@inside_revision",
+        witness: "the edit would land inside 1 unaccepted tracked change: insertion",
+    },
+    WritingWitness {
+        mark: "edit_revision_missing",
+        case: "docx/docx_edit/accept_revisions@missing",
+        witness: "no revision 99: the document has",
+    },
+    WritingWitness {
+        mark: "edit_xlsx_comment_initials",
+        case: "xlsx/xlsx_edit/edit_comment@initials_only",
+        witness: "a workbook comment does not store initials",
+    },
+    WritingWitness {
+        mark: "edit_xlsx_comment_missing",
+        case: "xlsx/xlsx_edit/edit_comment@missing",
+        witness: "no comment 1 on A1: the cell has 0 comments",
+    },
+    WritingWitness {
+        mark: "note_fill_description_request",
+        case: "docx/fill_template@metadata",
+        witness: "[description fields from the request: category]",
+    },
+    WritingWitness {
+        mark: "note_fill_description_template",
+        case: "docx/fill_template@metadata",
+        witness: "[description fields from the template: title]",
+    },
+    WritingWitness {
+        mark: "office_metadata_date",
+        case: "docx/create@metadata_bad_date",
+        witness: "\"created\" must be a date in the form",
+    },
+    WritingWitness {
+        mark: "office_metadata_refused",
+        case: "docx/create@metadata_creator",
+        witness: "\"creator\" is not a property an Office document states",
+    },
+    WritingWitness {
+        mark: "office_metadata_text",
+        case: "docx/create@metadata_not_text",
+        witness: "\"title\" must be text",
+    },
+    WritingWitness {
+        mark: "office_metadata_too_long",
+        case: "docx/create@metadata_too_long",
+        witness: "\"title\" is longer than 4096 characters",
+    },
 ];
 
 pub const WRITING_UNREACHED: &[Unreached] = &[
@@ -3533,10 +3663,6 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
             "edit_range_protected",
             "edit_range_selection",
         ],
-    },
-    Unreached {
-        reason: "a shift deliberately leaves comments and the shapes they are drawn with as the document states them, and the recorded workbook carries none",
-        marks: &["edit_kind_comment_shapes", "edit_kind_comments"],
     },
     Unreached {
         reason: "a formula the lexer cannot read; every generated formula is well formed",

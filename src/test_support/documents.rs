@@ -118,10 +118,28 @@ pub const COMMENT_CELL_XLSX: Document = Document {
     build: build::xlsx_comment_cell,
 };
 
+/// A workbook whose two sheets reference the same comments part.
+pub const SHARED_COMMENTS_XLSX: Document = Document {
+    name: "shared-comments.xlsx",
+    build: build::xlsx_shared_comments,
+};
+
 /// A deck whose slide carries a comment.
 pub const COMMENT_SLIDE_PPTX: Document = Document {
     name: "comment-slide.pptx",
     build: build::pptx_comment_slide,
+};
+
+/// A Word document stating every description field beside one body paragraph.
+pub const DESCRIBED_DOCX: Document = Document {
+    name: "described.docx",
+    build: build::docx_with_description,
+};
+
+/// A Word document whose only content is its description.
+pub const DESCRIPTION_ONLY_DOCX: Document = Document {
+    name: "description-only.docx",
+    build: build::docx_description_only,
 };
 
 /// A Word document whose media and embedded parts cover every kind the reading reports.
@@ -3159,6 +3177,8 @@ pub fn reader_documents() -> Vec<Document> {
         COMMENT_THREAD_DOCX,
         COMMENT_CELL_XLSX,
         COMMENT_SLIDE_PPTX,
+        DESCRIBED_DOCX,
+        DESCRIPTION_ONLY_DOCX,
         TEXT_BOX_DOCX,
         DOCX_SYMBOLS,
         CHART_DOCX,
@@ -3345,6 +3365,7 @@ pub fn writer_documents() -> Vec<Document> {
         XLSX_ONE_VISIBLE,
         XLSX_ONLY_SHEET,
         XLSX_SELF_CLOSING,
+        SHARED_COMMENTS_XLSX,
         XLSX_UNCLOSED_MERGE_CELL,
         OPTION_FORM_PDF,
         EMPTY_CHOICE_FORM_PDF,

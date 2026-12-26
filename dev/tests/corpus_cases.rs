@@ -41,6 +41,11 @@ const DOCX_EDITS: &[&str] = &[
     "add_paragraph",
     "add_image",
     "add_table",
+    "add_comment",
+    "edit_comment",
+    "remove_comment",
+    "accept_revisions",
+    "reject_revisions",
 ];
 const XLSX_EDITS: &[&str] = &[
     "set_cell",
@@ -60,6 +65,9 @@ const XLSX_EDITS: &[&str] = &[
     "define_name",
     "rename_name",
     "delete_name",
+    "add_comment",
+    "edit_comment",
+    "remove_comment",
 ];
 const PPTX_EDITS: &[&str] = &[
     "replace_text",
@@ -76,6 +84,9 @@ const PPTX_EDITS: &[&str] = &[
     "replace_notes",
     "remove_notes",
     "add_notes",
+    "add_comment",
+    "edit_comment",
+    "remove_comment",
 ];
 
 /// The names a request spells with `$prefix/`, without the prefix.

@@ -35,14 +35,16 @@
 //!   (`the_archive_is_normalised_away`).
 //! - **Generated identifiers**: Word's seven `rsid…` revision-save attributes — `rsidR`, `rsidRPr`,
 //!   `rsidRDefault`, `rsidP`, `rsidDel`, `rsidSect` and `rsidTr`, listed in `DROPPED_ATTRIBUTES` —
-//!   together with `w:paraId`/`w:textId`/`w:tblId`/`w:anchorId`/`w:editId` (and their
-//!   `w14:`/`wp14:` spellings, since an attribute is matched by its local name wherever it appears)
-//!   are dropped (`every_dropped_attribute_is_ignored`,
-//!   `generated_identifiers_are_normalised_away`); relationship `Id`s are dropped and a reference to
-//!   one is rewritten to the relationship's own key, so two writers may number relationships
-//!   differently (`every_relationship_attribute_is_rewritten`). Only the
-//!   attributes the model names are rewritten, and only when the id resolves in the owning part's
-//!   `.rels`: a dangling reference is kept as written, so it stays visible.
+//!   are dropped (`every_dropped_attribute_is_ignored`); the generated identifiers
+//!   `paraId`/`textId`/`tblId`/`anchorId`/`editId`/`durableId` and the reference `paraIdParent`
+//!   (and their `w14:`/`wp14:` spellings, since an attribute is matched by its local name wherever
+//!   it appears) are replaced by a stable token shared by every occurrence of one value, so two
+//!   writers' identifiers compare alike while a reply still compares as pointing at its parent
+//!   (`a_generated_identifier_keeps_the_linkage_it_names`); relationship `Id`s are dropped and a
+//!   reference to one is rewritten to the relationship's own key, so two writers may number
+//!   relationships differently (`every_relationship_attribute_is_rewritten`). Only the attributes
+//!   the model names are rewritten, and only when the id resolves in the owning part's `.rels`: a
+//!   dangling reference is kept as written, so it stays visible.
 //!
 //! Because a reference is rewritten to the relationship's target, the model cannot see **which**
 //! relationship a drawing names, nor how many relationships a package writes: two packages whose
@@ -67,10 +69,12 @@
 //!   second and later carry an occurrence number, assigned in the order of the generated names, so
 //!   which relationship points at which of two identical parts is still visible
 //!   (`two_media_parts_with_identical_bytes_stay_two_parts`).
-//! - **Metadata dates and derived statistics**: `dcterms:created`/`dcterms:modified` and
-//!   `cp:revision` are dropped from `docProps/core.xml` (`every_dropped_element_is_ignored`);
-//!   `docProps/app.xml` and `docProps/custom.xml` are excluded entirely (see "What the model does
-//!   not compare").
+//! - **Metadata dates and derived statistics**: the elements `dcterms:created`/`dcterms:modified`
+//!   and `cp:revision` in `docProps/core.xml` are kept with their value replaced by `STAMP`, so a
+//!   document's description compares on the fields it states while a date's spelling, its
+//!   advancement and the revision counter do not
+//!   (`the_description_elements_are_kept_while_their_values_are_dropped`); `docProps/app.xml` and
+//!   `docProps/custom.xml` are excluded entirely (see "What the model does not compare").
 //! - **Whitespace**: a text node that is entirely whitespace — by Unicode's definition, not XML's
 //!   four characters — is dropped unless the nearest `xml:space` in force says `preserve`, which
 //!   any ancestor may state and `default` may reset. Text content is otherwise kept exactly
@@ -113,9 +117,10 @@
 //!   (`every_ignored_part_is_ignored`). A template fill substitutes in both, so a wrong value
 //!   there is not a difference this model can see; the corpus has no case that would show it.
 //! - **An attribute the model drops by local name**: see "Generated identifiers" above — an
-//!   unrelated attribute of one of the twelve names in `DROPPED_ATTRIBUTES` is invisible wherever
-//!   it appears, and an attribute of any other name, `rsidNew` included, is compared
+//!   unrelated attribute of one of the names in `DROPPED_ATTRIBUTES` is invisible wherever it
+//!   appears, and an attribute of any other name, `rsidNew` included, is compared
 //!   (`every_dropped_attribute_is_ignored`, `an_attribute_the_table_does_not_name_is_compared`).
+//!   A generated identifier's raw value is not compared either: only which occurrences share it.
 //! - **A `.rels` part beyond its relationships' type, target and whether the target is external**:
 //!   the part is rebuilt from those three, so its root element, its namespace declarations and any
 //!   other attribute or child are not compared
@@ -181,7 +186,7 @@ pub const MAX_XML_DEPTH: usize = 256;
 /// Parts excluded from the model; the module docs state what each holds and what that costs.
 pub const IGNORED_PARTS: &[&str] = &["docProps/app.xml", "docProps/custom.xml"];
 
-/// Attributes dropped by local name wherever they appear: generated identifiers.
+/// Attributes dropped by local name wherever they appear: revision-save identifiers.
 pub const DROPPED_ATTRIBUTES: &[&str] = &[
     "rsidR",
     "rsidRPr",
@@ -190,15 +195,28 @@ pub const DROPPED_ATTRIBUTES: &[&str] = &[
     "rsidDel",
     "rsidSect",
     "rsidTr",
+];
+
+/// Attributes whose generated identifier value is replaced by a stable token, per package, so two
+/// writers' identifiers compare alike while the references between them — a reply's parent, a
+/// comment's durable id — still compare as the same linkage.
+pub const GENERATED_ID_ATTRIBUTES: &[&str] = &[
     "paraId",
     "textId",
     "tblId",
     "anchorId",
     "editId",
+    "durableId",
+    "paraIdParent",
 ];
 
-/// Elements dropped by local name, per part: metadata dates and the revision counter.
-pub const DROPPED_ELEMENTS: &[(&str, &str)] = &[
+/// The token a volatile element's value is replaced by: a date's spelling and the moment it
+/// advances to, and the revision counter's number, are not compared; whether the document states
+/// the element is.
+pub const STAMP: &str = "STAMP";
+
+/// Elements whose presence is compared and whose value is replaced by [`STAMP`], per part.
+pub const VOLATILE_ELEMENTS: &[(&str, &str)] = &[
     ("docProps/core.xml", "created"),
     ("docProps/core.xml", "modified"),
     ("docProps/core.xml", "revision"),
@@ -240,6 +258,7 @@ pub fn canonical(family: Family, bytes: &[u8]) -> Result<Value> {
 
     let media = media_names(&parts);
     let rels = relationships(&parts, &media);
+    let mut generated: BTreeMap<String, String> = BTreeMap::new();
 
     let mut canonical_parts = Map::new();
     for (name, bytes) in &parts {
@@ -250,7 +269,7 @@ pub fn canonical(family: Family, bytes: &[u8]) -> Result<Value> {
         let part = if name.ends_with(".rels") {
             canonical_rels(name, bytes, &media)?
         } else if name.ends_with(".xml") {
-            let mut tree = parse_xml(bytes, name, &rels)?;
+            let mut tree = parse_xml(bytes, name, &rels, &mut generated)?;
             // A content-types part and a relationships part are sets: their members' order is
             // generated, so the model sorts them.
             if name == "[Content_Types].xml" {
@@ -549,14 +568,19 @@ fn canonical_rels(name: &str, bytes: &[u8], media: &BTreeMap<String, String>) ->
 
 /// Parse one XML part into the canonical tree.
 ///
-/// `owner` names the part whose relationships its `r:*` attributes refer to.
-fn parse_xml(bytes: &[u8], owner: &str, rels: &Rels) -> Result<Value> {
+/// `owner` names the part whose relationships its `r:*` attributes refer to; `generated` maps each
+/// generated identifier value to the token it is compared under, across the whole package.
+fn parse_xml(
+    bytes: &[u8],
+    owner: &str,
+    rels: &Rels,
+    generated: &mut BTreeMap<String, String>,
+) -> Result<Value> {
     let mut reader = Reader::from_reader(bytes);
     // A tree under construction: each open element, and the children collected for it.
     let mut stack: Vec<(Value, Vec<Value>)> = Vec::new();
     let mut root: Option<Value> = None;
     let mut preserve_depth: Vec<bool> = Vec::new();
-    let drop_elements = DROPPED_ELEMENTS.iter().any(|(part, _)| *part == owner);
     let owner_rels = rels.get(owner);
     loop {
         match reader.read_event() {
@@ -568,10 +592,14 @@ fn parse_xml(bytes: &[u8], owner: &str, rels: &Rels) -> Result<Value> {
                     &element,
                     owner_rels,
                     preserve_depth.last().copied().unwrap_or(false),
+                    generated,
                 )?;
-                if drop_elements && dropped_element(owner, &element) {
-                    // A dropped element still has to be read to its end; its content is not kept.
+                if volatile_element(owner, &element) {
+                    // The element stays and its value is a fixed token: its presence compares,
+                    // its spelling and number do not.
                     reader.read_to_end(element.name())?;
+                    let node = with_children(node, vec![json!({ "text": STAMP })]);
+                    push_node(&mut stack, &mut root, node);
                     continue;
                 }
                 preserve_depth.push(preserve);
@@ -582,10 +610,13 @@ fn parse_xml(bytes: &[u8], owner: &str, rels: &Rels) -> Result<Value> {
                     &element,
                     owner_rels,
                     preserve_depth.last().copied().unwrap_or(false),
+                    generated,
                 )?;
-                if drop_elements && dropped_element(owner, &element) {
-                    continue;
-                }
+                let node = if volatile_element(owner, &element) {
+                    with_children(node, vec![json!({ "text": STAMP })])
+                } else {
+                    node
+                };
                 push_node(&mut stack, &mut root, node);
             }
             Ok(Event::End(_)) => {
@@ -624,13 +655,23 @@ fn parse_xml(bytes: &[u8], owner: &str, rels: &Rels) -> Result<Value> {
     root.context("an XML part holds no root element")
 }
 
-/// Whether this element is one [`DROPPED_ELEMENTS`] names for its part.
-fn dropped_element(owner: &str, element: &BytesStart<'_>) -> bool {
+/// Whether this element is one [`VOLATILE_ELEMENTS`] names for its part.
+fn volatile_element(owner: &str, element: &BytesStart<'_>) -> bool {
     let name = element.name();
     let local = local_name(name.as_ref());
-    DROPPED_ELEMENTS
+    VOLATILE_ELEMENTS
         .iter()
         .any(|(part, name)| *part == owner && *name == local)
+}
+
+/// The token `value` compares under, minting the next one the first time the value is seen.
+fn generated_token(generated: &mut BTreeMap<String, String>, value: &str) -> String {
+    if let Some(token) = generated.get(value) {
+        return token.clone();
+    }
+    let token = format!("#{}", generated.len().saturating_add(1));
+    generated.insert(value.to_string(), token.clone());
+    token
 }
 
 /// One element's node, whether its children keep whitespace, and whether it is skipped entirely.
@@ -638,6 +679,7 @@ fn element_node(
     element: &BytesStart<'_>,
     owner_rels: Option<&BTreeMap<String, Relationship>>,
     inherited_preserve: bool,
+    generated: &mut BTreeMap<String, String>,
 ) -> Result<(Value, bool)> {
     let name = String::from_utf8_lossy(element.name().as_ref()).into_owned();
     let mut attrs = Map::new();
@@ -655,6 +697,13 @@ fn element_node(
         }
         if key == "xml:space" {
             preserve = value == "preserve";
+        }
+        if GENERATED_ID_ATTRIBUTES.contains(&local) {
+            // A generated identifier is replaced by a stable token shared by every reference to
+            // the same value, so the linkage between a reply and its parent still compares.
+            let token = generated_token(generated, &value);
+            attrs.insert(key, json!(token));
+            continue;
         }
         if RELATIONSHIP_ATTRIBUTES.contains(&key.as_str()) {
             // A reference to a relationship is rewritten to what the relationship means; an id
@@ -840,10 +889,21 @@ mod tests {
             xml.into_bytes()
         };
         let rels = Rels::new();
-        parse_xml(&deep(MAX_XML_DEPTH - 2), "word/document.xml", &rels)
-            .expect("a part within the depth limit is read");
-        let error = parse_xml(&deep(MAX_XML_DEPTH), "word/document.xml", &rels)
-            .expect_err("a part past the depth limit is refused");
+        let mut generated = BTreeMap::new();
+        parse_xml(
+            &deep(MAX_XML_DEPTH - 2),
+            "word/document.xml",
+            &rels,
+            &mut generated,
+        )
+        .expect("a part within the depth limit is read");
+        let error = parse_xml(
+            &deep(MAX_XML_DEPTH),
+            "word/document.xml",
+            &rels,
+            &mut generated,
+        )
+        .expect_err("a part past the depth limit is refused");
         assert!(error.to_string().contains("deep"), "{error}");
     }
 }

@@ -1,9 +1,8 @@
 //! The parts a created Word document ships, as frozen bytes, with one replacement:
-//! the properties parts name the engine in every field that names a producer or an author —
-//! `app.xml` as the application and the company, `core-open.xml` as the title, the author and the
-//! last author — because a file the engine builds must not name a program that did not write it and
-//! must not leave a placeholder in its place. Nothing can re-derive the rest, so a change here is a
-//! deliberate replacement of a frozen expectation rather than a re-capture.
+//! `app.xml` names the engine as the application and the company, while `core-open.xml` is only the
+//! core-properties opening tag — the engine invents no title or author. Nothing can re-derive the
+//! rest, so a change here is a deliberate replacement of a frozen expectation rather than a
+//! re-capture.
 //!
 //! [`SHIPPED`] pins every file the crate ships by its digest, and the test asserts it against the
 //! files on disk in both directions: a shipped file with no entry fails, and an entry with no file
@@ -32,7 +31,7 @@ const SHIPPED: &[(&str, &str)] = &[
     ),
     (
         "core-open.xml",
-        "db954df2f324abeb0594d35b52144212dd9b4d8f67c72ea06f910308ef8b05ed",
+        "b30f4ff307ff42db124f0bb5f55338406b21d06c6209a01952fb8e16ae0df560",
     ),
     (
         "custom.xml",

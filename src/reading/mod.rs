@@ -573,8 +573,8 @@ pub(crate) enum DocOutcome {
 }
 
 impl DocOutcome {
-    /// A reading whose text is the document's own content: `page_text` is whether it printed
-    /// anything, and `all_page_text_lost` is false.
+    /// A reading whose page-text flag is whether it returned any text, and `all_page_text_lost`
+    /// false.
     #[expect(
         clippy::large_types_passed_by_value,
         reason = "the outcome owns the report, so the caller moves it rather than borrowing it"
@@ -585,8 +585,9 @@ impl DocOutcome {
         notes: Vec<String>,
         unshown: Unshown,
     ) -> Self {
+        let page_text = !text.is_empty();
         Self::Text {
-            page_text: !text.is_empty(),
+            page_text,
             text,
             images,
             notes,
@@ -594,6 +595,15 @@ impl DocOutcome {
             all_page_text_lost: false,
             faces: Vec::new(),
         }
+    }
+
+    /// State whether the text is the document's own content rather than only its description or
+    /// form list.
+    pub(crate) fn with_page_text(mut self, value: bool) -> Self {
+        if let Self::Text { page_text, .. } = &mut self {
+            *page_text = value;
+        }
+        self
     }
 }
 

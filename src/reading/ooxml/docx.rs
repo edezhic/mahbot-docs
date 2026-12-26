@@ -44,11 +44,12 @@ use super::{
 use crate::names::Scopes;
 use crate::package::content_types::ContentTypes;
 use crate::package::rels::{Relationship, related_part, targets};
-use crate::package::{Entry, Package};
+use crate::package::{Entry, Package, PartSource};
 use crate::reading::output::{labeled_block, lines_of, note, text_lines};
 use crate::reading::pictures::{self, Place, Placement};
 use crate::support::{
-    Ending, Step, attr, counted, mark, one_line, part_directory, rels_part_for, step, truncate,
+    Ending, Step, attr, counted, mark, one_line, part_directory, reader_position, rels_part_for,
+    step, truncate,
 };
 use crate::symbols::FaceStatement;
 use crate::vocabulary::Family;
@@ -118,12 +119,16 @@ struct Elem {
     /// Each attribute's conventional name — its namespace's prefix and its local name, or the local
     /// name alone for an attribute in no namespace — and its value.
     attrs: Vec<(String, String)>,
+    /// The byte offset of the element's opening `<`.
+    start: usize,
+    /// The byte offset just past the element's opening tag.
+    open_end: usize,
 }
 
 impl Elem {
     /// The element with its namespace and its attributes' names resolved through the part's scopes;
     /// an unreadable value reads as empty rather than costing the part.
-    fn of(event: &BytesStart<'_>, scopes: &Scopes) -> Self {
+    fn of(event: &BytesStart<'_>, scopes: &Scopes, start: usize, open_end: usize) -> Self {
         Self {
             namespace: scopes.namespace(event.name().as_ref()),
             name: event.local_name().as_ref().to_owned(),
@@ -138,6 +143,8 @@ impl Elem {
                     )
                 })
                 .collect(),
+            start,
+            open_end,
         }
     }
 
@@ -162,7 +169,11 @@ enum Ev {
     Empty(Elem),
     /// Character data, with entity references already resolved.
     Text(String),
-    End,
+    /// The element's closing tag: its opening `<` and the byte just past its `>`.
+    End {
+        start: usize,
+        end: usize,
+    },
     Eof,
     /// An event that contributes nothing (CDATA, comments, declarations).
     Skip,
@@ -174,11 +185,12 @@ enum Ev {
 /// stack follows every start, empty and end event, so an element's name is read in the namespace
 /// its own declarations and its ancestors state.
 fn event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>, scopes: &mut Scopes, walk: &mut Ending) -> Ev {
+    let start = reader_position(reader);
     match step(reader, buffer) {
         Step::Event(event) => {
             let fault = scopes.advance(&event).err();
             match &event {
-                Event::Start(start) => {
+                Event::Start(start_elem) => {
                     // A declaration the reader cannot unescape leaves the scope unknown, so no name
                     // below it can be resolved: the part is named with the fault rather than read as
                     // one holding nothing. A part past the depth bound is answered by the walk's own
@@ -188,17 +200,20 @@ fn event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>, scopes: &mut Scopes, walk: 
                     {
                         return Ev::Fault(reason);
                     }
-                    Ev::Start(Elem::of(start, scopes))
+                    Ev::Start(Elem::of(start_elem, scopes, start, reader_position(reader)))
                 }
-                Event::Empty(start) => {
+                Event::Empty(start_elem) => {
                     if let Some(fault) = fault
                         && let Some(reason) = crate::support::scope_fault(&fault)
                     {
                         return Ev::Fault(reason);
                     }
-                    Ev::Empty(Elem::of(start, scopes))
+                    Ev::Empty(Elem::of(start_elem, scopes, start, reader_position(reader)))
                 }
-                Event::End(_) => Ev::End,
+                Event::End(_) => Ev::End {
+                    start,
+                    end: reader_position(reader),
+                },
                 Event::Text(text) => Ev::Text(text.xml10_content().into_owned()),
                 Event::GeneralRef(reference) => {
                     let mut text = String::new();
@@ -259,7 +274,7 @@ struct Sink {
 /// One open `w:p`: the markers printed at its end and the heading it is given.
 #[derive(Default)]
 struct Para {
-    marks: Vec<&'static str>,
+    marks: Vec<String>,
     /// The `w:outlineLvl` the paragraph states, clamped to 0..=9 — 9 is the schema's body
     /// text, which overrides what its style says.
     outline: Option<usize>,
@@ -435,8 +450,8 @@ struct Word {
     charts: HashMap<String, chart::ChartRead>,
     /// The chart parts already printed in place: the package's census leaves them out.
     described: HashSet<String>,
-    /// Whether the run's `w:rPr` being read carries an `rPrChange`.
-    run_revised: bool,
+    /// The identity of the run's `w:rPr` `rPrChange`, when it carries one.
+    run_revised: Option<usize>,
     /// Header and footer parts the body's section properties reference, with their variants.
     headers: PartRefs,
     footers: PartRefs,
@@ -451,6 +466,8 @@ struct Word {
     /// Whether the walk in progress is rendered: a duplicate copy the walk skips contributes
     /// no text, raises no marker and counts no revision.
     counting: bool,
+    /// Whether the walk logs the byte span and identity of every revision element it records.
+    collect_addressing: bool,
     /// The tracked changes seen, for the summary line.
     revisions: Revisions,
     /// The fault the part's reader found, when it stopped on one: what a reading names a part it
@@ -487,6 +504,18 @@ struct Word {
     named_objects: HashSet<String>,
     /// The package's content-type declarations, for an embedded object that names no program.
     content_types: ContentTypes,
+    /// The closing tag the walk just consumed, while addressing spans are being collected.
+    last_end: Option<(usize, usize)>,
+    /// The byte length of the part being walked.
+    part_len: usize,
+    /// The comment definitions the walk accepted, with their byte spans.
+    comment_spans: Vec<CommentSpan>,
+    /// The collected containers currently open, innermost last.
+    container_stack: Vec<usize>,
+    /// The elements currently open, innermost last, by opening-tag offset.
+    element_stack: Vec<usize>,
+    /// Whether the walk records every complete comment definition, not only the ones the reading shows.
+    collect_all_comments: bool,
 }
 
 impl Word {
@@ -495,11 +524,11 @@ impl Word {
     /// relationship list — so every part a reading could not read is named in one list.
     #[expect(
         clippy::too_many_lines,
-        reason = "one construction of the walker's loaded parts and state"
+        reason = "the walker's loaded state is built in one place"
     )]
-    fn new<R: Read + Seek>(
+    fn new<A: PartSource>(
         rels: &[Relationship],
-        archive: &mut Package<R>,
+        archive: &mut A,
         charts: HashMap<String, chart::ChartRead>,
         mut notes: Vec<String>,
         vector: super::VectorTexts,
@@ -519,10 +548,7 @@ impl Word {
             |kind| kind.ends_with(REL_NUMBERING),
             DOCX_NUMBERING_PART,
         );
-        if let Some(xml) = archive
-            .read(&numbering)
-            .unwrap_or(Entry::Unreadable)
-            .bytes()
+        if let Some(xml) = archive.read(&numbering).bytes()
             && let Some(line) = crate::support::scan_part(&numbering, &xml)
         {
             notes.push(line);
@@ -533,11 +559,8 @@ impl Word {
             |kind| kind.ends_with("/settings"),
             DOCX_SETTINGS_PART,
         );
-        let (base_footnote_numbering, base_endnote_numbering) = archive
-            .read(&settings_part)
-            .unwrap_or(Entry::Unreadable)
-            .bytes()
-            .map_or_else(
+        let (base_footnote_numbering, base_endnote_numbering) =
+            archive.read(&settings_part).bytes().map_or_else(
                 || (NoteNumbering::new(true), NoteNumbering::new(false)),
                 |xml| settings_numbering(&xml),
             );
@@ -587,7 +610,7 @@ impl Word {
             move_ranges: HashMap::new(),
             charts,
             described: HashSet::new(),
-            run_revised: false,
+            run_revised: None,
             headers: PartRefs::default(),
             footers: PartRefs::default(),
             collect_sections: false,
@@ -595,6 +618,7 @@ impl Word {
             tables_opened: 0,
             tables_empty: 0,
             counting: true,
+            collect_addressing: false,
             revisions: Revisions::default(),
             fault: None,
             elements_seen: 0,
@@ -610,6 +634,12 @@ impl Word {
             story_position: 0,
             named_objects: HashSet::new(),
             content_types: ContentTypes::load(archive),
+            last_end: None,
+            part_len: 0,
+            comment_spans: Vec::new(),
+            container_stack: Vec::new(),
+            element_stack: Vec::new(),
+            collect_all_comments: false,
         }
     }
 
@@ -817,7 +847,7 @@ impl Word {
                     read_ole_attrs(&elem, &mut attrs);
                     self.capture_picture(&elem);
                 }
-                Ev::End => {
+                Ev::End { .. } => {
                     if nested == 0 {
                         break;
                     }
@@ -955,11 +985,11 @@ impl Word {
         self.push_str(text);
     }
 
-    /// Count one element as a tracked change, unless the walk is a duplicate copy.
-    fn record(&mut self, elem: &Elem) {
-        if self.counting {
-            self.revisions.record(elem);
-        }
+    /// Count one element as a tracked change, unless the walk is a duplicate copy; answers the
+    /// address-log index when the element was logged.
+    fn record(&mut self, elem: &Elem) -> Option<usize> {
+        self.revisions
+            .record(elem, self.counting, self.collect_addressing)
     }
 
     /// Walk the body part, whose own content is the answer. The body's relationships are the
@@ -986,6 +1016,62 @@ impl Word {
         self.fault.as_deref()
     }
 
+    /// Reset the walker for another addressing walk, keeping the parts it loaded once.
+    fn reset_walk(&mut self, body_rels: &HashMap<String, String>) {
+        self.rel_targets.clone_from(body_rels);
+        DOCX_BASE.clone_into(&mut self.base);
+        self.footnotes
+            .reset_walk(self.base_footnote_numbering.start);
+        self.endnotes.reset_walk(self.base_endnote_numbering.start);
+        self.comments.reset_walk(1);
+        self.section_props.clear();
+        self.section_index = 0;
+        self.footnote_numbering = self.base_footnote_numbering.clone();
+        self.endnote_numbering = self.base_endnote_numbering.clone();
+        self.run_style = None;
+        self.run_vanish = None;
+        self.run_font = None;
+        self.run_font_explicit = false;
+        self.run_symbol = RunSymbol::Unknown;
+        self.current_para_id = None;
+        self.section_pending = false;
+        self.buffers.clear();
+        self.paras.clear();
+        self.tables.clear();
+        self.cells.clear();
+        self.fields.clear();
+        self.comment_ranges.clear();
+        self.move_ranges.clear();
+        self.described.clear();
+        self.run_revised = None;
+        self.headers = PartRefs::default();
+        self.footers = PartRefs::default();
+        self.collect_sections = false;
+        self.text_boxes = 0;
+        self.tables_opened = 0;
+        self.tables_empty = 0;
+        self.counting = true;
+        self.collect_addressing = true;
+        self.revisions = Revisions::default();
+        self.fault = None;
+        self.elements_seen = 0;
+        self.walk = Ending::default();
+        self.scopes = Scopes::new();
+        self.notes.clear();
+        self.anchors.clear();
+        self.pictures.clear();
+        self.picture_captures.clear();
+        mark("word_body").clone_into(&mut self.story);
+        self.story_position = 0;
+        self.named_objects.clear();
+        self.last_end = None;
+        self.part_len = 0;
+        self.comment_spans.clear();
+        self.container_stack.clear();
+        self.element_stack.clear();
+        self.collect_all_comments = false;
+    }
+
     /// The notes the walk raised about parts it could not read.
     fn part_notes(&self) -> &[String] {
         &self.notes
@@ -1005,8 +1091,8 @@ impl Word {
         loop {
             match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Start(_) => depth += 1,
-                Ev::End if depth == 0 => return Ok(()),
-                Ev::End => depth -= 1,
+                Ev::End { .. } if depth == 0 => return Ok(()),
+                Ev::End { .. } => depth -= 1,
                 Ev::Eof => return Ok(()),
                 Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Empty(_) | Ev::Text(_) | Ev::Skip => {}
@@ -1026,7 +1112,7 @@ impl Word {
 
     /// Enter the story part `part`: its directory and relationship lookup are set together,
     /// so a reference in it resolves the way that part's own relationships spell it.
-    fn enter_story_part<R: Read + Seek>(&mut self, archive: &mut Package<R>, part: &str) {
+    fn enter_story_part<A: PartSource>(&mut self, archive: &mut A, part: &str) {
         // The part names its own notes, comments and charts nowhere else: a list that cannot be read
         // is named rather than left to the conventional names.
         let rels = relationships_noted(archive, &rels_part_for(part), &mut self.notes).or_default();
@@ -1039,6 +1125,7 @@ impl Word {
 
     fn read_part(&mut self, xml: &[u8], collect_sections: bool) -> Result<Sink, Fault> {
         self.reset_part();
+        self.part_len = xml.len();
         self.collect_sections = collect_sections;
         let mut reader = Reader::from_reader(xml);
         // The part's own top level is a block like any other: a field it left open is
@@ -1063,6 +1150,10 @@ impl Word {
         self.fields.clear();
         self.comment_ranges.clear();
         self.move_ranges.clear();
+        self.container_stack.clear();
+        self.element_stack.clear();
+        self.last_end = None;
+        self.revisions.reset_moves();
         self.text_boxes = 0;
         self.anchors.clear();
         self.scopes = Scopes::new();
@@ -1087,10 +1178,14 @@ impl Word {
                 }
                 Ev::Empty(elem) => {
                     self.elements_seen = self.elements_seen.saturating_add(1);
-                    self.record(&elem);
+                    let _ = self.record(&elem);
                     self.element(reader, level + 1, ctx, &elem, true)?;
                 }
-                Ev::End | Ev::Eof => return Ok(()),
+                Ev::End { start, end } => {
+                    self.last_end = Some((start, end));
+                    return Ok(());
+                }
+                Ev::Eof => return Ok(()),
                 Ev::Fault(reason) => return Err(self.faulted(reason)),
                 // Character data belongs to `w:t`/`w:delText`/`w:instrText` alone.
                 Ev::Text(_) | Ev::Skip => {}
@@ -1100,6 +1195,104 @@ impl Word {
     }
 
     fn element(
+        &mut self,
+        reader: &mut Xml<'_>,
+        level: usize,
+        ctx: Ctx,
+        elem: &Elem,
+        empty: bool,
+    ) -> Result<(), Fault> {
+        let xml_parent = self.element_stack.last().copied();
+        let container = self.begin_container(elem, empty, xml_parent);
+        let address = self
+            .revisions
+            .addresses
+            .len()
+            .checked_sub(1)
+            .filter(|&index| self.revisions.addresses[index].start == elem.start);
+        self.last_end = None;
+        if !empty {
+            self.element_stack.push(elem.start);
+        }
+        let result = self.element_inner(reader, level, ctx, elem, empty);
+        if !empty {
+            self.element_stack.pop();
+        }
+        if let Some(index) = container {
+            self.finish_container(index, elem, empty);
+        }
+        if let Some(index) = address {
+            self.finish_revision_address(index, elem, empty);
+        }
+        result
+    }
+
+    fn begin_container(
+        &mut self,
+        elem: &Elem,
+        empty: bool,
+        xml_parent: Option<usize>,
+    ) -> Option<usize> {
+        if !self.collect_addressing || !self.counting || !elem.in_namespace("w") {
+            return None;
+        }
+        let kind = ContainerKind::of(&elem.name)?;
+        let index = self.revisions.containers.len();
+        let parent = self.container_stack.last().copied();
+        self.revisions.containers.push(ContainerAddress {
+            kind,
+            start: elem.start,
+            open_end: elem.open_end,
+            end: elem.open_end,
+            close_at: None,
+            self_closing: empty,
+            parent,
+            xml_parent,
+        });
+        self.container_stack.push(index);
+        Some(index)
+    }
+
+    fn finish_container(&mut self, index: usize, elem: &Elem, empty: bool) {
+        if self.container_stack.last() == Some(&index) {
+            self.container_stack.pop();
+        }
+        let Some(container) = self.revisions.containers.get_mut(index) else {
+            return;
+        };
+        if empty {
+            return;
+        }
+        if let Some((close_start, end)) = self.last_end {
+            container.close_at = Some(close_start);
+            container.end = end;
+        } else {
+            container.end = elem.open_end;
+        }
+    }
+
+    fn finish_revision_address(&mut self, index: usize, elem: &Elem, empty: bool) {
+        if !self.collect_addressing {
+            return;
+        }
+        let Some(address) = self.revisions.addresses.get_mut(index) else {
+            return;
+        };
+        address.open_end = elem.open_end;
+        if empty {
+            address.end = elem.open_end;
+            address.close_at = None;
+            address.self_closing = true;
+        } else if let Some((close_start, end)) = self.last_end {
+            address.end = end;
+            address.close_at = Some(close_start);
+            address.self_closing = false;
+        } else {
+            address.end = elem.open_end;
+        }
+    }
+
+    fn element_inner(
         &mut self,
         reader: &mut Xml<'_>,
         level: usize,
@@ -1206,7 +1399,7 @@ impl Word {
             sink.insert_str(at, &note("docx_heading", &[("n", &heading.to_string())]));
         }
         for mark in para.marks {
-            self.push_str(mark);
+            self.push_str(&mark);
         }
         self.end_line();
         if self.section_pending {
@@ -1353,10 +1546,17 @@ impl Word {
                 Ev::Text(text) => self.push_run_text(&text),
                 Ev::Start(elem) => {
                     self.record(&elem);
-                    self.ignored(reader, level, false)?;
+                    self.element(reader, level, Ctx::Ignored, &elem, false)?;
                 }
-                Ev::Empty(elem) => self.record(&elem),
-                Ev::End | Ev::Eof => return Ok(()),
+                Ev::Empty(elem) => {
+                    let _ = self.record(&elem);
+                    self.element(reader, level, Ctx::Ignored, &elem, true)?;
+                }
+                Ev::End { start, end } => {
+                    self.last_end = Some((start, end));
+                    return Ok(());
+                }
+                Ev::Eof => return Ok(()),
                 Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Skip => {}
             }
@@ -1482,11 +1682,38 @@ impl Word {
             }
             (Some("w"), "moveFromRangeStart" | "moveToRangeStart") => {
                 self.open_move_range(elem);
-                self.ignored(reader, level, empty)
+                let result = self.ignored(reader, level, empty);
+                if !empty
+                    && let Some((_, end)) = self.last_end
+                    && let Some(range) = self
+                        .move_ranges
+                        .values_mut()
+                        .find(|range| range.start_span.0 == elem.start)
+                {
+                    range.start_span = (elem.start, end);
+                    range.content_start = end;
+                }
+                result
             }
             (Some("w"), "moveFromRangeEnd" | "moveToRangeEnd") => {
                 self.close_move_range(elem);
-                self.ignored(reader, level, empty)
+                let result = self.ignored(reader, level, empty);
+                if !empty
+                    && let Some((_, end)) = self.last_end
+                    && let Some(address) =
+                        self.revisions
+                            .move_addresses
+                            .iter_mut()
+                            .rev()
+                            .find(|address| {
+                                address
+                                    .end_span
+                                    .is_some_and(|(start, _)| start == elem.start)
+                            })
+                {
+                    address.end_span = Some((elem.start, end));
+                }
+                result
             }
             (Some("w"), "footnoteReference") => {
                 self.note_reference(elem, NoteKind::Footnote);
@@ -1780,12 +2007,14 @@ impl Word {
         if !elem.in_namespace("w") {
             return self.ignored(reader, level, empty);
         }
-        match elem.name.as_str() {
-            "ins" => self.para_mark(mark("docx_para_mark_ins")),
-            "del" => self.para_mark(mark("docx_para_mark_del")),
-            "moveTo" => self.para_mark(mark("docx_para_mark_moved_here")),
-            "moveFrom" => self.para_mark(mark("docx_para_mark_moved_away")),
-            _ => {}
+        if let Some(id) = self.revisions.last_identity() {
+            match elem.name.as_str() {
+                "ins" => self.para_mark("docx_para_mark_ins", id),
+                "del" => self.para_mark("docx_para_mark_del", id),
+                "moveTo" => self.para_mark("docx_para_mark_moved_here", id),
+                "moveFrom" => self.para_mark("docx_para_mark_moved_away", id),
+                _ => {}
+            }
         }
         self.ignored(reader, level, empty)
     }
@@ -1793,10 +2022,10 @@ impl Word {
     /// A run's own `w:rPr`: an `rPrChange` inside it marks the run's formatting just before its
     /// text.
     fn run_props(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
-        self.run_revised = false;
+        self.run_revised = None;
         let result = self.props(reader, level, Ctx::RunProps, empty);
-        if self.run_revised {
-            self.push_str(mark("docx_format_run"));
+        if let Some(id) = self.run_revised.take() {
+            self.push_str(&note("docx_format_run", &[("n", &id.to_string())]));
         }
         result
     }
@@ -1813,8 +2042,16 @@ impl Word {
             return self.ignored(reader, level, empty);
         }
         match elem.name.as_str() {
-            "ins" | "moveTo" => self.row_mark(Mark::Inserted),
-            "del" | "moveFrom" => self.row_mark(Mark::Deleted),
+            "ins" | "moveTo" => {
+                if let Some(id) = self.revisions.last_identity() {
+                    self.row_mark(Mark::Inserted(id));
+                }
+            }
+            "del" | "moveFrom" => {
+                if let Some(id) = self.revisions.last_identity() {
+                    self.row_mark(Mark::Deleted(id));
+                }
+            }
             "gridBefore" => {
                 if let Some(table) = self.tables.last_mut() {
                     table.column = table
@@ -1866,9 +2103,21 @@ impl Word {
                     };
                 }
             }
-            "cellIns" => self.cell_mark(Mark::Inserted),
-            "cellDel" => self.cell_mark(Mark::Deleted),
-            "cellMerge" => self.cell_mark(Mark::MergeRevised),
+            "cellIns" => {
+                if let Some(id) = self.revisions.last_identity() {
+                    self.cell_mark(Mark::Inserted(id));
+                }
+            }
+            "cellDel" => {
+                if let Some(id) = self.revisions.last_identity() {
+                    self.cell_mark(Mark::Deleted(id));
+                }
+            }
+            "cellMerge" => {
+                if let Some(id) = self.revisions.last_identity() {
+                    self.cell_mark(Mark::MergeRevised(id));
+                }
+            }
             _ => {}
         }
         self.ignored(reader, level, empty)
@@ -1967,7 +2216,10 @@ impl Word {
                 to: elem.name == "moveToRangeStart",
                 depth,
                 start,
+                start_span: (elem.start, elem.open_end),
+                content_start: elem.open_end,
                 author: elem.attr("w:author").map(str::to_owned),
+                identity: self.revisions.last_identity(),
             },
         );
     }
@@ -1981,47 +2233,102 @@ impl Word {
         let Some(range) = self.move_ranges.remove(id) else {
             return;
         };
-        if self.buffers.len() != range.depth {
-            return;
-        }
-        let end = self.buffers.last().map_or(0, |sink| sink.text.len());
-        let inserted = {
-            let Some(sink) = self.buffers.last_mut() else {
-                return;
-            };
-            wrap_move_range(&range, sink, end)
-        };
-        let Some(inserted) = inserted else {
-            return;
-        };
-        for other in self.move_ranges.values_mut() {
-            if other.depth == range.depth && other.start >= range.start {
-                other.start += inserted;
+        let end_span = (elem.start, elem.open_end);
+        let mut counted = false;
+        if self.buffers.len() == range.depth {
+            let end = self.buffers.last().map_or(0, |sink| sink.text.len());
+            if let Some(sink) = self.buffers.last_mut()
+                && let Some(inserted) = wrap_move_range(&range, sink, end)
+            {
+                counted = true;
+                for other in self.move_ranges.values_mut() {
+                    if other.depth == range.depth && other.start >= range.start {
+                        other.start += inserted;
+                    }
+                }
             }
         }
-        tally_move_range(self.counting, &mut self.revisions, &range);
+        if counted {
+            tally_move_range(self.counting, &mut self.revisions, &range);
+        }
+        if self.collect_addressing
+            && self.counting
+            && let Some(identity) = range.identity
+        {
+            self.revisions.move_addresses.push(MoveRangeAddress {
+                identity,
+                half: if range.to {
+                    MoveHalf::To
+                } else {
+                    MoveHalf::From
+                },
+                start_span: range.start_span,
+                end_span: Some(end_span),
+                content_start: range.content_start,
+                content_end: elem.start,
+                counted,
+            });
+        }
     }
 
     /// A move range marker the part never closed still marks the content after its start to the
     /// part's end, as the page draws an active range to the part's end.
     fn close_dangling_move_ranges(&mut self, sink: &mut Sink) {
-        let mut ranges: Vec<MoveRange> = self
-            .move_ranges
-            .drain()
-            .filter(|(_, range)| range.depth == 1)
-            .map(|(_, range)| range)
-            .collect();
+        let all: Vec<MoveRange> = self.move_ranges.drain().map(|(_, range)| range).collect();
+        if self.collect_addressing && self.counting {
+            for range in all.iter().filter(|range| range.depth != 1) {
+                if let Some(identity) = range.identity {
+                    self.revisions.move_addresses.push(MoveRangeAddress {
+                        identity,
+                        half: if range.to {
+                            MoveHalf::To
+                        } else {
+                            MoveHalf::From
+                        },
+                        start_span: range.start_span,
+                        end_span: None,
+                        content_start: range.content_start,
+                        content_end: range.content_start,
+                        counted: false,
+                    });
+                }
+            }
+        }
+        let mut ranges: Vec<MoveRange> = all.into_iter().filter(|range| range.depth == 1).collect();
         ranges.sort_by_key(|one| std::cmp::Reverse(one.start));
+        let mut wrapped = false;
         for range in ranges {
             let end = sink
                 .text
                 .len()
                 .saturating_sub(usize::from(sink.text.ends_with('\n')));
-            if wrap_move_range(&range, sink, end).is_some() {
-                tally_move_range(self.counting, &mut self.revisions, &range);
-                // An earlier range's segment now holds this range's opening marker, so it would be
-                // skipped as a wrapper it already states.
-                break;
+            let counted = if wrapped {
+                false
+            } else {
+                let counted = wrap_move_range(&range, sink, end).is_some();
+                if counted {
+                    tally_move_range(self.counting, &mut self.revisions, &range);
+                    wrapped = true;
+                }
+                counted
+            };
+            if self.collect_addressing
+                && self.counting
+                && let Some(identity) = range.identity
+            {
+                self.revisions.move_addresses.push(MoveRangeAddress {
+                    identity,
+                    half: if range.to {
+                        MoveHalf::To
+                    } else {
+                        MoveHalf::From
+                    },
+                    start_span: range.start_span,
+                    end_span: None,
+                    content_start: range.content_start,
+                    content_end: self.part_len,
+                    counted,
+                });
             }
         }
     }
@@ -2040,42 +2347,47 @@ impl Word {
         if !self.counting {
             return;
         }
+        let Some(id) = self.revisions.last_identity() else {
+            return;
+        };
         match ctx {
-            Ctx::RunProps => self.run_revised = true,
-            Ctx::MarkProps | Ctx::ParagraphProps => self.para_mark(mark("docx_format_paragraph")),
+            Ctx::RunProps => self.run_revised = Some(id),
+            Ctx::MarkProps | Ctx::ParagraphProps => {
+                self.para_mark("docx_format_paragraph", id);
+            }
             // A paragraph carries its section's mark at its own end; the document's last section
             // is carried by no paragraph.
-            Ctx::SectionProps => self.section_mark(),
-            Ctx::TableProps => self.table_mark(),
-            Ctx::RowProps => self.row_mark(Mark::FormatRevised),
-            Ctx::CellProps => self.cell_mark(Mark::FormatRevised),
+            Ctx::SectionProps => self.section_mark(id),
+            Ctx::TableProps => self.table_mark(id),
+            Ctx::RowProps => self.row_mark(Mark::FormatRevised(id)),
+            Ctx::CellProps => self.cell_mark(Mark::FormatRevised(id)),
             // The one property change a table holds outside `w:tblPr`: a `w:tblGridChange`
             // written beside its `w:tblGrid` is still that table's.
-            _ if name == "tblGridChange" => self.table_mark(),
+            _ if name == "tblGridChange" => self.table_mark(id),
             _ => {}
         }
     }
 
-    fn table_mark(&mut self) {
+    fn table_mark(&mut self, id: usize) {
         if let Some(table) = self.tables.last_mut() {
-            table.format_revised = true;
+            table.format_revised.get_or_insert(id);
         }
     }
 
     /// The marker a section's revision carries: at the end of the paragraph whose properties hold
     /// the section, or — for the document's own last section — in the flow where it was read.
-    fn section_mark(&mut self) {
+    fn section_mark(&mut self, id: usize) {
         if self.paras.is_empty() {
-            self.push_str(mark("docx_format_section"));
+            self.push_str(&note("docx_format_section", &[("n", &id.to_string())]));
         } else {
-            self.para_mark(mark("docx_format_section"));
+            self.para_mark("docx_format_section", id);
         }
     }
 
     /// The marker a paragraph mark carries, at the end of the paragraph being read.
-    fn para_mark(&mut self, mark: &'static str) {
+    fn para_mark(&mut self, key: &str, id: usize) {
         if let Some(para) = self.paras.last_mut() {
-            para.marks.push(mark);
+            para.marks.push(note(key, &[("n", &id.to_string())]));
         }
     }
 
@@ -2128,11 +2440,12 @@ impl Word {
         let columns = table.columns.max(table.grid);
         let rows = counted(table.rows.len(), mark("table_row_noun"));
         let columns = counted(columns, mark("table_column_noun"));
-        let mut text = if table.format_revised {
+        let mut text = if let Some(rev) = table.format_revised {
             note(
                 "block_table_summary_revised",
                 &[
                     ("n", &table.number.to_string()),
+                    ("rev", &rev.to_string()),
                     ("rows", &rows),
                     ("columns", &columns),
                 ],
@@ -2167,15 +2480,20 @@ impl Word {
                     if self.grid_child(&elem) {
                         columns += 1;
                     }
-                    self.ignored(reader, level + 1, false)?;
+                    self.element(reader, level + 1, Ctx::Ignored, &elem, false)?;
                 }
                 Ev::Empty(elem) => {
-                    self.record(&elem);
+                    let _ = self.record(&elem);
                     if self.grid_child(&elem) {
                         columns += 1;
                     }
+                    self.element(reader, level + 1, Ctx::Ignored, &elem, true)?;
                 }
-                Ev::End | Ev::Eof => break,
+                Ev::End { start, end } => {
+                    self.last_end = Some((start, end));
+                    break;
+                }
+                Ev::Eof => break,
                 Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Text(_) | Ev::Skip => {}
             }
@@ -2196,7 +2514,9 @@ impl Word {
         match elem.name.as_str() {
             "gridCol" => true,
             "tblGridChange" => {
-                self.table_mark();
+                if let Some(id) = self.revisions.last_identity() {
+                    self.table_mark(id);
+                }
                 false
             }
             _ => false,
@@ -2231,7 +2551,8 @@ impl Word {
                 // A row the document marked twice in two ways still names each change once.
                 table.row_marks.sort();
                 table.row_marks.dedup();
-                let names: Vec<&str> = table.row_marks.iter().map(|mark| mark.text()).collect();
+                let names: Vec<String> = table.row_marks.iter().map(|mark| mark.text()).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 note(
                     "block_table_row_marks",
                     &[
@@ -2277,7 +2598,7 @@ impl Word {
     }
 
     /// A run-level revision (`w:ins`/`w:del`/`w:moveTo`/`w:moveFrom`): its content, wrapped in its
-    /// markers. A wrapper that produced no text is still counted, but emits nothing.
+    /// markers. A wrapper that produced no text still prints its open and close markers.
     fn revision(
         &mut self,
         reader: &mut Xml<'_>,
@@ -2285,22 +2606,32 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
+        let Some(id) = self.revisions.last_identity() else {
+            return if empty {
+                Ok(())
+            } else {
+                self.content(reader, level + 1, Ctx::Flow)
+            };
+        };
+        let n = id.to_string();
+        let (open_key, close_key) = match elem.name.as_str() {
+            "ins" => ("docx_ins_open", "docx_ins_close"),
+            "del" => ("docx_del_open", "docx_del_close"),
+            "moveTo" => ("docx_moved_here_open", "docx_moved_here_close"),
+            _ => ("docx_moved_away_open", "docx_moved_away_close"),
+        };
+        let open = note(open_key, &[("n", &n)]);
+        let close = note(close_key, &[("n", &n)]);
         if empty {
+            self.push_str(&open);
+            self.push_str(&close);
             return Ok(());
         }
-        let (open, close) = match elem.name.as_str() {
-            "ins" => (mark("docx_ins_open"), mark("docx_ins_close")),
-            "del" => (mark("docx_del_open"), mark("docx_del_close")),
-            "moveTo" => (mark("docx_moved_here_open"), mark("docx_moved_here_close")),
-            _ => (mark("docx_moved_away_open"), mark("docx_moved_away_close")),
-        };
         let before = self.buffers.last().map_or(0, |sink| sink.text.len());
         let result = self.content(reader, level + 1, Ctx::Flow);
-        if let Some(sink) = self.buffers.last_mut().map(|sink| &mut sink.text)
-            && sink.len() > before
-        {
-            sink.insert_str(before, open);
-            sink.push_str(close);
+        if let Some(sink) = self.buffers.last_mut().map(|sink| &mut sink.text) {
+            sink.insert_str(before, &open);
+            sink.push_str(&close);
         }
         result
     }
@@ -2422,7 +2753,7 @@ impl Word {
             match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Text(piece) => text.push_str(&piece),
                 Ev::Start(_) => self.ignored(reader, level + 1, false)?,
-                Ev::End | Ev::Eof => break,
+                Ev::End { .. } | Ev::Eof => break,
                 Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Empty(_) | Ev::Skip => {}
             }
@@ -2484,7 +2815,7 @@ impl Word {
                 // anything: Word writes the same content in each copy.
                 Ev::Start(elem) if elem.in_namespace("mc") && elem.name == "Choice" => {
                     if renders_nothing(choice.as_ref()) {
-                        self.revisions.rollback(base);
+                        self.revisions.rollback(&base);
                         choice = Some(self.render_block(reader, level + 1)?);
                     } else {
                         self.discarded(reader, level + 1, false)?;
@@ -2492,14 +2823,14 @@ impl Word {
                 }
                 Ev::Start(elem) if elem.in_namespace("mc") && elem.name == "Fallback" => {
                     if renders_nothing(fallback.as_ref()) && renders_nothing(choice.as_ref()) {
-                        self.revisions.rollback(base);
+                        self.revisions.rollback(&base);
                         fallback = Some(self.render_block(reader, level + 1)?);
                     } else {
                         self.discarded(reader, level + 1, false)?;
                     }
                 }
                 Ev::Start(_) => self.discarded(reader, level + 1, false)?,
-                Ev::End | Ev::Eof => break,
+                Ev::End { .. } | Ev::Eof => break,
                 Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Text(_) | Ev::Empty(_) | Ev::Skip => {}
             }
@@ -2521,7 +2852,7 @@ impl Word {
             }
             // Nothing is rendered at all, so no copy's revisions are part of the
             // document's text either.
-            _ => self.revisions.rollback(base),
+            _ => self.revisions.rollback(&base),
         }
         Ok(())
     }
@@ -2621,7 +2952,7 @@ impl Word {
                 if has_text {
                     self.described.extend(sink.described);
                 } else {
-                    self.revisions.rollback(mark);
+                    self.revisions.rollback(&mark);
                 }
                 let has_pictures = self.pictures.len() > picture_start;
                 if has_text || has_pictures {
@@ -2639,7 +2970,7 @@ impl Word {
                 if let Some(reason) = self.fault.take() {
                     self.notes.push(part_malformed_note(&entry.part, &reason));
                 }
-                self.revisions.rollback(mark);
+                self.revisions.rollback(&mark);
                 if self.pictures.len() > picture_start {
                     stories += 1;
                     ranges.push((picture_start, self.pictures.len(), stories));
@@ -2716,6 +3047,7 @@ impl Word {
         // relationships, against the part's own directory.
         self.enter_story_part(archive, &part);
         self.reset_part();
+        self.part_len = xml.len();
         kind.label().clone_into(&mut self.story);
         self.story_position = 0;
         let mut reader = Reader::from_reader(xml.as_slice());
@@ -2749,7 +3081,7 @@ impl Word {
                     self.definition(reader, level + 1, kind, &elem, true)?;
                 }
                 Ev::Start(_) => self.definitions(reader, level + 1, kind)?,
-                Ev::End | Ev::Eof => return Ok(()),
+                Ev::End { .. } | Ev::Eof => return Ok(()),
                 Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Text(_) | Ev::Empty(_) | Ev::Skip => {}
             }
@@ -2799,36 +3131,64 @@ impl Word {
         if !keeps_definition(kind, &id, elem.attr("w:type")) {
             return self.ignored(reader, level, empty);
         }
-        let mark = self.revisions.mark();
         self.move_ranges.clear();
+        self.revisions.reset_moves();
+        let mark = self.revisions.mark();
         self.current_para_id = None;
         self.story_position = 0;
         let picture_start = self.pictures.len();
+        self.last_end = None;
         let rendered = if empty {
             Sink::default()
         } else {
-            match self.render_block(reader, level) {
+            self.element_stack.push(elem.start);
+            let rendered = match self.render_block(reader, level) {
                 Ok(mut rendered) => {
                     self.close_dangling_move_ranges(&mut rendered);
-                    rendered
+                    Ok(rendered)
                 }
                 // The fault drops the definition with the rest of the part, so
                 // the revisions read out of it are not the document's either.
                 Err(fault) => {
-                    self.revisions.rollback(mark);
-                    return Err(fault);
+                    self.revisions.rollback(&mark);
+                    Err(fault)
                 }
-            }
+            };
+            self.element_stack.pop();
+            rendered?
         };
+        let end_span = self.last_end.take();
         let para_id = self.current_para_id.take();
         let text = rendered.text.trim_end().to_owned();
         // A definition the flow never references is shown only when it has text:
         // an empty one would be a label with nothing under it, while a referenced
         // one must appear or its anchor would name a note with no block.
-        if text.trim().is_empty() && !self.notes(kind).referenced.contains(&id) {
+        let shown = !text.trim().is_empty() || self.notes(kind).referenced.contains(&id);
+        let complete = empty || end_span.is_some() || !self.walk.cut;
+        if self.collect_addressing
+            && kind == NoteKind::Comment
+            && (shown || (self.collect_all_comments && complete))
+        {
+            self.comment_spans.push(CommentSpan {
+                id: id.clone(),
+                author: author.clone(),
+                para_id: para_id.clone(),
+                start: elem.start,
+                open_end: elem.open_end,
+                end: end_span.map_or(elem.open_end, |(_, end)| end),
+                close_at: end_span.map(|(close_start, _)| close_start),
+                self_closing: empty,
+            });
+        }
+        if !shown {
             // One that is not shown contributes no revision either, and its pictures get a story
-            // named by the definition id without taking a displayed note number.
-            self.revisions.rollback(mark);
+            // named by the definition id without taking a displayed note number. Addressing keeps
+            // its containers so the writer can still address the paragraphs of an empty definition.
+            if self.collect_all_comments {
+                self.revisions.rollback_keeping_containers(&mark);
+            } else {
+                self.revisions.rollback(&mark);
+            }
             if self.pictures.len() > picture_start {
                 let story = note(
                     "docx_story_numbered",
@@ -2853,11 +3213,16 @@ impl Word {
     }
 
     /// The `Footnote`/`Endnote`/`Comment` blocks of a notes part: in reference order, then part
-    /// order for the definitions nothing references.
+    /// order for the definitions nothing references. A comment's replies follow it depth-first.
     fn note_blocks(&self, kind: NoteKind) -> Vec<String> {
         let notes = self.notes(kind);
         let mut defs: Vec<&Definition> = notes.defs.iter().collect();
         defs.sort_by_key(|definition| definition.order);
+        let defs = if kind == NoteKind::Comment {
+            self.comment_order(&defs)
+        } else {
+            defs
+        };
         let comment_numbers: HashMap<&str, &str> = if kind == NoteKind::Comment {
             notes
                 .defs
@@ -2915,6 +3280,34 @@ impl Word {
             .collect()
     }
 
+    /// A comment's definitions in the order its blocks print: each parent followed by its
+    /// replies, recursively, while roots keep their reference-then-part order.
+    fn comment_order<'a>(&self, defs: &[&'a Definition]) -> Vec<&'a Definition> {
+        let index_by_para: HashMap<&str, usize> = defs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, definition)| {
+                definition.para_id.as_deref().map(|para| (para, index))
+            })
+            .collect();
+        let parents: Vec<Option<usize>> = defs
+            .iter()
+            .enumerate()
+            .map(|(index, definition)| {
+                definition
+                    .para_id
+                    .as_deref()
+                    .and_then(|para| self.comment_para_parents.get(para))
+                    .and_then(|parent| index_by_para.get(parent.as_str()).copied())
+                    .filter(|parent| *parent != index)
+            })
+            .collect();
+        crate::support::depth_first_by_parent(&parents)
+            .into_iter()
+            .map(|(index, _)| defs[index])
+            .collect()
+    }
+
     /// The `Unaccepted tracked changes: …` line, when the document carries any.
     fn revision_summary(&self) -> Option<String> {
         let tallies = self.revisions.tallies;
@@ -2947,6 +3340,228 @@ impl Word {
     }
 }
 
+/// A reading walk used only to address revisions and comments for the writer: the writer resolves
+/// the spans this session returns with its own byte surgery, but every semantic decision — which
+/// elements count, their identities, duplicate-copy rollback, depth bound, story order and comment
+/// numbering — is the reading walk's own.
+pub(crate) struct AddressSession {
+    word: Word,
+    body_rels: HashMap<String, String>,
+}
+
+#[derive(Clone, Copy)]
+struct AddressStart {
+    revisions: usize,
+    containers: usize,
+    moves: usize,
+    comments: usize,
+    tally: Tallies,
+}
+
+impl AddressSession {
+    /// Start an addressing walk over a package's Word parts, loading the parts the reading walk
+    /// itself loads so duplicate copies, definitions, charts, diagrams and depth are decided by
+    /// the same state.
+    #[must_use]
+    pub(crate) fn new<A: PartSource>(archive: &mut A, rels: &[Relationship]) -> Self {
+        let charts = chart::read_charts(archive, DOCX_CHARTS_PREFIX, false);
+        let vector = super::VectorTexts::load(archive, DOCX_MEDIA_PREFIX);
+        let mut word = Word::new(rels, archive, charts, Vec::new(), vector);
+        word.collect_addressing = true;
+        Self {
+            word,
+            body_rels: targets(rels),
+        }
+    }
+
+    /// Return the walker to its starting state so another part or document can be walked with
+    /// the parts this session already loaded.
+    pub(crate) fn reset(&mut self) {
+        self.word.reset_walk(&self.body_rels);
+    }
+
+    fn address_start(&self) -> AddressStart {
+        AddressStart {
+            revisions: self.word.revisions.addresses.len(),
+            containers: self.word.revisions.containers.len(),
+            moves: self.word.revisions.move_addresses.len(),
+            comments: self.word.comment_spans.len(),
+            tally: self.word.revisions.tallies,
+        }
+    }
+
+    fn take_addresses(&self, start: AddressStart) -> PartAddresses {
+        let containers = self.word.revisions.containers[start.containers..]
+            .iter()
+            .map(|container| ContainerAddress {
+                parent: container
+                    .parent
+                    .and_then(|parent| parent.checked_sub(start.containers)),
+                ..*container
+            })
+            .collect();
+        let tally = self.word.revisions.tallies.since(start.tally);
+        PartAddresses {
+            revisions: self.word.revisions.addresses[start.revisions..].to_vec(),
+            containers,
+            moves: self.word.revisions.move_addresses[start.moves..].to_vec(),
+            comments: self.word.comment_spans[start.comments..].to_vec(),
+            tally: RevisionCounts {
+                insertions: tally.insertions,
+                deletions: tally.deletions,
+                moves: tally.moves(),
+                formatting: tally.formatting,
+            },
+        }
+    }
+
+    /// Walk the body part, answering what it addressed; `None` when the reading walk refuses the
+    /// body as unreadable or malformed.
+    #[must_use]
+    pub(crate) fn walk_body(&mut self, xml: &[u8]) -> Option<PartAddresses> {
+        let start = self.address_start();
+        self.word.body(xml)?;
+        Some(self.take_addresses(start))
+    }
+
+    /// Walk a header or footer part, answering what it addressed.
+    #[must_use]
+    pub(crate) fn walk_story<A: PartSource>(
+        &mut self,
+        archive: &mut A,
+        part: &str,
+        xml: &[u8],
+        header: bool,
+    ) -> PartAddresses {
+        let start = self.address_start();
+        let checkpoint = self.word.revisions.mark();
+        self.word.enter_story_part(archive, part);
+        mark(if header { "word_header" } else { "word_footer" }).clone_into(&mut self.word.story);
+        self.word.story_position = 0;
+        if let Ok(sink) = self.word.read_part(xml, false) {
+            if sink.text.trim().is_empty() {
+                self.word.revisions.rollback(&checkpoint);
+            }
+        } else {
+            self.word.revisions.rollback(&checkpoint);
+        }
+        self.take_addresses(start)
+    }
+
+    /// Walk a footnotes, endnotes or comments part, answering what it addressed.
+    #[must_use]
+    pub(crate) fn walk_definitions<A: PartSource>(
+        &mut self,
+        archive: &mut A,
+        part: &str,
+        xml: &[u8],
+        kind: NoteKind,
+    ) -> PartAddresses {
+        let start = self.address_start();
+        self.word.enter_story_part(archive, part);
+        self.word.reset_part();
+        self.word.part_len = xml.len();
+        kind.label().clone_into(&mut self.word.story);
+        self.word.story_position = 0;
+        let mut reader = Reader::from_reader(xml);
+        let _ = self.word.definitions(&mut reader, 0, kind);
+        self.take_addresses(start)
+    }
+
+    /// Walk one comments part through the reading walk's own definitions pass, reusing the
+    /// package state this session already loaded and answering the definitions and containers it
+    /// addressed.
+    #[must_use]
+    pub(crate) fn comment_definitions_in(&mut self, xml: &[u8]) -> PartAddresses {
+        let start = self.address_start();
+        let saved = self.word.collect_all_comments;
+        self.word.collect_all_comments = true;
+        self.word.reset_part();
+        self.word.part_len = xml.len();
+        NoteKind::Comment.label().clone_into(&mut self.word.story);
+        self.word.story_position = 0;
+        let mut reader = Reader::from_reader(xml);
+        let _ = self.word.definitions(&mut reader, 0, NoteKind::Comment);
+        self.word.collect_all_comments = saved;
+        self.take_addresses(start)
+    }
+
+    /// Parse one comments part through the reading walk's own definitions pass.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn comment_definitions(xml: &[u8]) -> PartAddresses {
+        let mut archive = crate::package::EmptyArchive;
+        let mut session = Self::new(&mut archive, &[]);
+        session.comment_definitions_in(xml)
+    }
+
+    /// The part the walk resolves for `kind`.
+    #[must_use]
+    pub(crate) fn note_part(&self, kind: NoteKind) -> String {
+        self.word.notes(kind).part.clone()
+    }
+
+    /// Why the last body walk was refused, when it was.
+    #[must_use]
+    pub(crate) fn fault(&self) -> Option<&str> {
+        self.word.fault()
+    }
+
+    /// Whether the last walk stopped on a fault, a cut-short part or the depth bound.
+    #[must_use]
+    pub(crate) fn walk_faulted(&self) -> bool {
+        self.word.fault().is_some()
+            || self.word.scopes.too_deep()
+            || self.word.walk.cut
+            || self.word.walk.lost_chunk
+    }
+
+    /// The header parts the body's section properties named, in first-encounter order.
+    #[must_use]
+    pub(crate) fn header_parts(&self) -> Vec<String> {
+        self.word
+            .headers
+            .parts
+            .iter()
+            .map(|entry| entry.part.clone())
+            .collect()
+    }
+
+    /// The footer parts the body's section properties named, in first-encounter order.
+    #[must_use]
+    pub(crate) fn footer_parts(&self) -> Vec<String> {
+        self.word
+            .footers
+            .parts
+            .iter()
+            .map(|entry| entry.part.clone())
+            .collect()
+    }
+
+    /// The revision identities handed out so far.
+    #[must_use]
+    pub(crate) fn revision_total(&self) -> usize {
+        self.word.revisions.next
+    }
+
+    /// Each shown comment definition's id, under the number the reading prints.
+    #[must_use]
+    pub(crate) fn comment_numbers(&self) -> HashMap<String, usize> {
+        self.word
+            .comments
+            .defs
+            .iter()
+            .filter_map(|definition| {
+                definition
+                    .number
+                    .parse::<usize>()
+                    .ok()
+                    .map(|number| (definition.id.clone(), number))
+            })
+            .collect()
+    }
+}
+
 /// A table being read: the rows already rendered, the geometry of the row being read, and the
 /// vertical merges reaching into it.
 #[derive(Default)]
@@ -2967,7 +3582,7 @@ struct Table {
     cells: Vec<String>,
     row_marks: Vec<Mark>,
     hmerge: Option<usize>,
-    format_revised: bool,
+    format_revised: Option<usize>,
     /// The parts a cell of this table delivered: a chart or diagram a cell holds is described where
     /// the table prints, unless the cell is a merge continuation.
     described: Vec<String>,
@@ -3169,7 +3784,7 @@ fn table_shape(reader: &Xml<'_>, scopes: &Scopes) -> TableShape {
                 let fault = scan_scopes.advance(&event);
                 match &event {
                     Event::Start(start) => {
-                        let elem = Elem::of(start, &scan_scopes);
+                        let elem = Elem::of(start, &scan_scopes, 0, 0);
                         let in_cell = state.in_cell;
                         if state.skip_depth > 0 {
                             state.skip_depth += 1;
@@ -3202,7 +3817,7 @@ fn table_shape(reader: &Xml<'_>, scopes: &Scopes) -> TableShape {
                         }
                     }
                     Event::Empty(start) => {
-                        let elem = Elem::of(start, &scan_scopes);
+                        let elem = Elem::of(start, &scan_scopes, 0, 0);
                         let in_cell = state.in_cell;
                         if state.skip_depth == 0
                             && fault.is_ok()
@@ -3326,7 +3941,7 @@ impl Table {
         let mut marks = cell.marks;
         marks.sort();
         marks.dedup();
-        notes.extend(marks.iter().map(|mark| mark.text().to_owned()));
+        notes.extend(marks.iter().map(|mark| mark.text()));
         // A row is one line, so a cell's own line ends are spelled as spaces. A continuation
         // shows no value, and so none of the parts that value's content names either.
         let value = if holds_value {
@@ -3346,20 +3961,21 @@ impl Table {
 /// read in.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Mark {
-    Inserted,
-    Deleted,
-    MergeRevised,
-    FormatRevised,
+    Inserted(usize),
+    Deleted(usize),
+    MergeRevised(usize),
+    FormatRevised(usize),
 }
 
 impl Mark {
-    fn text(self) -> &'static str {
-        match self {
-            Self::Inserted => mark("docx_mark_inserted"),
-            Self::Deleted => mark("docx_mark_deleted"),
-            Self::MergeRevised => mark("docx_mark_merge_revised"),
-            Self::FormatRevised => mark("docx_mark_formatting_revised"),
-        }
+    fn text(self) -> String {
+        let (key, id) = match self {
+            Self::Inserted(id) => ("docx_mark_inserted", id),
+            Self::Deleted(id) => ("docx_mark_deleted", id),
+            Self::MergeRevised(id) => ("docx_mark_merge_revised", id),
+            Self::FormatRevised(id) => ("docx_mark_formatting_revised", id),
+        };
+        note(key, &[("n", &id.to_string())])
     }
 }
 
@@ -3387,7 +4003,7 @@ enum Merge {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum NoteKind {
+pub(crate) enum NoteKind {
     Footnote,
     Endnote,
     Comment,
@@ -3474,7 +4090,7 @@ fn settings_numbering(xml: &[u8]) -> (NoteNumbering, NoteNumbering) {
                     numbering.apply(&elem.name, elem.attr("w:val"));
                 }
             }
-            Ev::End => {
+            Ev::End { .. } => {
                 if let Some((_, depth)) = open.as_mut() {
                     if *depth == 0 {
                         open = None;
@@ -3592,7 +4208,7 @@ fn section_note_props(xml: &[u8]) -> Vec<SectionNoteProps> {
                     }
                 }
             }
-            Ev::End => {
+            Ev::End { .. } => {
                 if change.is_some_and(|at| at == depth) {
                     change = None;
                 }
@@ -3637,9 +4253,9 @@ fn apply_section_override(sections: &mut [SectionNoteProps], kind: NoteKind, ele
 
 /// The comment replies `word/commentsExtended.xml` states, by the paragraph id of the reply and
 /// the paragraph id of the comment it answers.
-fn comment_para_parents<R: Read + Seek>(
+fn comment_para_parents<A: PartSource>(
     rels: &[Relationship],
-    archive: &mut Package<R>,
+    archive: &mut A,
     notes: &mut Vec<String>,
 ) -> HashMap<String, String> {
     let part = related_part(
@@ -3648,7 +4264,7 @@ fn comment_para_parents<R: Read + Seek>(
         |kind| kind.ends_with("/commentsExtended"),
         "word/commentsExtended.xml",
     );
-    let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
+    let Some(xml) = archive.read(&part).bytes() else {
         return HashMap::new();
     };
     match crate::support::scan_names_in_checked(
@@ -3702,18 +4318,13 @@ struct Notes {
 impl Notes {
     /// Note the ids `part` defines, so a reference in the body can say `?` and
     /// be numbered; the definitions themselves are read after the body.
-    fn load<R: Read + Seek>(
-        kind: NoteKind,
-        part: &str,
-        archive: &mut Package<R>,
-        start: i64,
-    ) -> Self {
+    fn load<A: PartSource>(kind: NoteKind, part: &str, archive: &mut A, start: i64) -> Self {
         let mut notes = Self {
             part: part.to_owned(),
             next: start,
             ..Self::default()
         };
-        if let Some(xml) = archive.read(part).unwrap_or(Entry::Unreadable).bytes() {
+        if let Some(xml) = archive.read(part).bytes() {
             notes.defined = definition_ids(&xml, kind).into_iter().collect();
         }
         notes
@@ -3747,6 +4358,15 @@ impl Notes {
     /// Restart the counter at the section boundary.
     fn reset(&mut self, numbering: &NoteNumbering) {
         self.next = numbering.start;
+    }
+
+    /// Forget the definitions and numbers a walk assigned, keeping the ids the part defines.
+    fn reset_walk(&mut self, start: i64) {
+        self.defs.clear();
+        self.numbers.clear();
+        self.referenced.clear();
+        self.next = start;
+        self.order = 0;
     }
 }
 
@@ -3877,9 +4497,9 @@ impl Styles {
     ///
     /// A part cut short delivers the styles it reached and the cut is named with the part; one that is
     /// present but not readable XML is named with what stopped its walk; a missing part is not named.
-    fn load<R: Read + Seek>(
+    fn load<A: PartSource>(
         rels: &[Relationship],
-        archive: &mut Package<R>,
+        archive: &mut A,
         notes: &mut Vec<String>,
     ) -> Self {
         let part = related_part(
@@ -3888,7 +4508,7 @@ impl Styles {
             |kind| kind.ends_with(REL_STYLES),
             DOCX_STYLES_PART,
         );
-        match archive.read(&part).unwrap_or(Entry::Unreadable) {
+        match archive.read(&part) {
             Entry::Bytes(xml) => match Self::parse(&xml) {
                 Ok((styles, walk)) => {
                     walk.report(notes, &part);
@@ -4208,8 +4828,8 @@ impl StyleScan {
     /// Note one event of the styles part, returning the style a close completed.
     fn note(&mut self, event: &Event, scopes: &Scopes) -> Option<(String, StyleDef)> {
         match event {
-            Event::Start(event) => self.element(&Elem::of(event, scopes), false),
-            Event::Empty(event) => self.element(&Elem::of(event, scopes), true),
+            Event::Start(event) => self.element(&Elem::of(event, scopes, 0, 0), false),
+            Event::Empty(event) => self.element(&Elem::of(event, scopes, 0, 0), true),
             Event::End(event) => match (
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
@@ -4453,7 +5073,141 @@ fn field_marker(instruction: &str) -> String {
     }
 }
 
-/// The tracked changes a document carries, for its summary line.
+/// The tracked changes a document carries, for its summary line and the identity of each revision.
+/// One revision element's byte span and identity, for a writer that resolves it.
+#[derive(Clone, Copy)]
+pub(crate) struct RevisionAddress {
+    /// The byte offset of the element's opening `<`.
+    pub(crate) start: usize,
+    /// The byte offset just past the element's opening tag.
+    pub(crate) open_end: usize,
+    /// The byte offset just past the element's closing tag, or past its opening tag when empty.
+    pub(crate) end: usize,
+    /// The byte offset of the element's closing tag, when it has one.
+    pub(crate) close_at: Option<usize>,
+    /// Whether the element was written self-closing.
+    pub(crate) self_closing: bool,
+    /// The revision's conventional element name.
+    pub(crate) name: &'static str,
+    /// What resolving the revision does to its content.
+    pub(crate) kind: RevisionKind,
+    /// The identity the reading prints; `0` for a move range end, which shares its start's.
+    pub(crate) identity: usize,
+}
+
+/// A WordprocessingML container the reading walk entered, with the byte span it covered.
+#[derive(Clone, Copy)]
+pub(crate) struct ContainerAddress {
+    pub(crate) kind: ContainerKind,
+    pub(crate) start: usize,
+    pub(crate) open_end: usize,
+    pub(crate) end: usize,
+    pub(crate) close_at: Option<usize>,
+    pub(crate) self_closing: bool,
+    /// The index of the enclosing collected container in this part's address list, when there is
+    /// one.
+    pub(crate) parent: Option<usize>,
+    /// The opening-tag offset of the element's immediate XML parent, collected or not.
+    pub(crate) xml_parent: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContainerKind {
+    Paragraph,
+    Run,
+    Row,
+    Cell,
+    ParagraphProperties,
+    RunProperties,
+    RowProperties,
+    CellProperties,
+    TableProperties,
+    TablePropertiesException,
+    TableGrid,
+    SectionProperties,
+}
+
+impl ContainerKind {
+    fn of(local: &str) -> Option<Self> {
+        Some(match local {
+            "p" => Self::Paragraph,
+            "r" => Self::Run,
+            "tr" => Self::Row,
+            "tc" => Self::Cell,
+            "pPr" => Self::ParagraphProperties,
+            "rPr" => Self::RunProperties,
+            "trPr" => Self::RowProperties,
+            "tcPr" => Self::CellProperties,
+            "tblPr" => Self::TableProperties,
+            "tblPrEx" => Self::TablePropertiesException,
+            "tblGrid" => Self::TableGrid,
+            "sectPr" => Self::SectionProperties,
+            _ => return None,
+        })
+    }
+}
+
+/// One move range the reading walk paired: the two markers it matched, the content they bracket
+/// and whether the reading wrapped and counted that content as a move half.
+#[derive(Clone, Copy)]
+pub(crate) struct MoveRangeAddress {
+    pub(crate) identity: usize,
+    pub(crate) half: MoveHalf,
+    pub(crate) start_span: (usize, usize),
+    pub(crate) end_span: Option<(usize, usize)>,
+    pub(crate) content_start: usize,
+    pub(crate) content_end: usize,
+    pub(crate) counted: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MoveHalf {
+    From,
+    To,
+}
+
+/// One comment definition the reading walk's definitions pass accepted, with its byte span.
+#[derive(Clone)]
+pub(crate) struct CommentSpan {
+    pub(crate) id: String,
+    pub(crate) author: Option<String>,
+    pub(crate) para_id: Option<String>,
+    pub(crate) start: usize,
+    pub(crate) open_end: usize,
+    pub(crate) end: usize,
+    pub(crate) close_at: Option<usize>,
+    pub(crate) self_closing: bool,
+}
+
+/// One part's addressing data: the reading walk's own spans for revisions, containers, paired
+/// move ranges and comment definitions.
+#[derive(Default)]
+pub(crate) struct PartAddresses {
+    pub(crate) revisions: Vec<RevisionAddress>,
+    pub(crate) containers: Vec<ContainerAddress>,
+    pub(crate) moves: Vec<MoveRangeAddress>,
+    pub(crate) comments: Vec<CommentSpan>,
+    pub(crate) tally: RevisionCounts,
+}
+
+/// The revisions one walked part carries, counted by the reading walk's own rule.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RevisionCounts {
+    pub(crate) insertions: usize,
+    pub(crate) deletions: usize,
+    pub(crate) moves: usize,
+    pub(crate) formatting: usize,
+}
+
+/// How a revision resolves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RevisionKind {
+    Insertion,
+    Deletion,
+    Move,
+    Formatting,
+}
+
 #[derive(Default)]
 struct Revisions {
     /// One tally per kind of change.
@@ -4464,25 +5218,68 @@ struct Revisions {
     /// The authors already in [`Self::authors`], so a package with a revision
     /// per author does not scan them all for each revision it records.
     seen_authors: HashSet<Rc<str>>,
+    /// The last identity handed out; the next revision takes the value after it.
+    next: usize,
+    /// The identity of the revision element most recently recorded.
+    last: Option<usize>,
+    /// The state that gives the two halves of one move a single identity.
+    moves: MoveState,
+    /// The revision elements logged for a writer, in walk order.
+    addresses: Vec<RevisionAddress>,
+    /// The WordprocessingML containers the walk entered, with their byte spans.
+    containers: Vec<ContainerAddress>,
+    /// The move ranges the walk paired, with their byte spans.
+    move_addresses: Vec<MoveRangeAddress>,
+}
+
+/// Move pairing state: which range markers and wrappers belong to one move.
+#[derive(Clone, Default)]
+struct MoveState {
+    /// Range identities by the `w:name` a range start states.
+    named: HashMap<String, usize>,
+    /// Nameless range starts waiting for their other half.
+    pending_from_ranges: Vec<usize>,
+    pending_to_ranges: Vec<usize>,
+    /// Wrappers outside any range, waiting for their other half.
+    pending_from_wrappers: Vec<usize>,
+    pending_to_wrappers: Vec<usize>,
+    /// Open range starts in the part, by `w:id`: which half and which move.
+    open: HashMap<String, (bool, usize)>,
 }
 
 /// Wrap the text from `range.start` to `end` in the move half's markers, answering the length of
 /// the opening marker inserted, or `None` when the range holds no text or already holds a wrapper.
 fn wrap_move_range(range: &MoveRange, sink: &mut Sink, end: usize) -> Option<usize> {
-    let (open, close) = if range.to {
-        (mark("docx_moved_here_open"), mark("docx_moved_here_close"))
+    let identity = range.identity?;
+    let n = identity.to_string();
+    let (open_key, close_key) = if range.to {
+        ("docx_moved_here_open", "docx_moved_here_close")
     } else {
-        (mark("docx_moved_away_open"), mark("docx_moved_away_close"))
+        ("docx_moved_away_open", "docx_moved_away_close")
     };
-    let wrapper = [mark("docx_moved_away_open"), mark("docx_moved_here_open")];
+    let open = note(open_key, &[("n", &n)]);
+    let close = note(close_key, &[("n", &n)]);
     let segment = sink.text.get(range.start..end)?;
-    if segment.trim().is_empty() || wrapper.iter().any(|open| segment.contains(open)) {
+    if segment.trim().is_empty() || has_move_wrapper(segment) {
         return None;
     }
-    sink.text.insert_str(range.start, open);
+    sink.text.insert_str(range.start, &open);
     let close_at = sink.text.len() - usize::from(sink.text.ends_with('\n'));
-    sink.text.insert_str(close_at, close);
+    sink.text.insert_str(close_at, &close);
     Some(open.len())
+}
+
+/// Whether a segment already carries a move wrapper, so an outer range does not wrap it again.
+fn has_move_wrapper(segment: &str) -> bool {
+    ["docx_moved_away_open", "docx_moved_here_open"]
+        .into_iter()
+        .any(|key| {
+            let template = mark(key);
+            let prefix = template
+                .split_once("{n}")
+                .map_or(template, |(head, _)| head);
+            segment.contains(prefix)
+        })
 }
 
 /// Count one move range half and remember its author.
@@ -4504,7 +5301,10 @@ struct MoveRange {
     to: bool,
     depth: usize,
     start: usize,
+    start_span: (usize, usize),
+    content_start: usize,
     author: Option<String>,
+    identity: Option<usize>,
 }
 
 /// One tally per kind of tracked change.
@@ -4527,33 +5327,52 @@ struct Tallies {
 }
 
 impl Tallies {
+    /// The counts gained since `before`, field by field, so the move rule is applied once to the
+    /// part's own delta.
+    fn since(self, before: Self) -> Self {
+        Self {
+            insertions: self.insertions.saturating_sub(before.insertions),
+            deletions: self.deletions.saturating_sub(before.deletions),
+            moved_here: self.moved_here.saturating_sub(before.moved_here),
+            moved_away: self.moved_away.saturating_sub(before.moved_away),
+            move_ranges: self.move_ranges.saturating_sub(before.move_ranges),
+            move_from_ranges: self
+                .move_from_ranges
+                .saturating_sub(before.move_from_ranges),
+            move_to_ranges: self.move_to_ranges.saturating_sub(before.move_to_ranges),
+            formatting: self.formatting.saturating_sub(before.formatting),
+        }
+    }
+
     /// The move count: one moved range is one move, whatever marks it carries. A producer
     /// that brackets a move with no range marks leaves the content marks to count instead,
     /// and `w:moveTo` decides it where `w:moveFrom` is only the fallback. The tally covers
     /// the whole document.
     fn moves(&self) -> usize {
-        // A range whose content no wrapper marks is one move, counted by the walk when it drew
-        // the range's markers; a range that brackets no content draws none and counts none.
-        if self.moved_here == 0 && self.moved_away == 0 {
-            return self.move_from_ranges.max(self.move_to_ranges);
-        }
-        if self.move_ranges > 0 {
-            self.move_ranges
-        } else if self.moved_here > 0 {
-            self.moved_here
-        } else {
-            self.moved_away
-        }
+        crate::support::moves_tally(
+            self.moved_here,
+            self.moved_away,
+            self.move_ranges,
+            self.move_from_ranges,
+            self.move_to_ranges,
+        )
     }
 }
 
 /// Where a copy of an `mc:AlternateContent` may have to give its revisions
-/// back: the tallies are values, and the authors are only ever appended, so a
-/// discarded copy costs a checkpoint rather than a copy of the accumulator.
-#[derive(Clone, Copy)]
+/// back: the tallies are values, the authors are only ever appended, and the
+/// move pairing state is small, so a discarded copy costs a checkpoint rather
+/// than a copy of the accumulator.
+#[derive(Clone)]
 struct RevisionsMark {
     tallies: Tallies,
     authors: usize,
+    next: usize,
+    last: Option<usize>,
+    moves: MoveState,
+    addresses: usize,
+    containers: usize,
+    move_addresses: usize,
 }
 
 /// The property-change elements: each holds the properties that applied before
@@ -4562,37 +5381,232 @@ struct RevisionsMark {
 /// `w:numberingChange` — a list-numbering change, which this reader leaves
 /// alone like the rest of list numbering.
 fn is_property_change(name: &str) -> bool {
-    matches!(
+    property_change_props(name).is_some()
+}
+
+/// The properties element a property-change element restores on reject.
+pub(crate) fn property_change_props(name: &str) -> Option<&'static str> {
+    let local = name.rsplit_once(':').map_or(name, |(_, local)| local);
+    Some(match local {
+        "rPrChange" => "w:rPr",
+        "pPrChange" => "w:pPr",
+        "tblPrChange" => "w:tblPr",
+        "tblPrExChange" => "w:tblPrEx",
+        "tblGridChange" => "w:tblGrid",
+        "trPrChange" => "w:trPr",
+        "tcPrChange" => "w:tcPr",
+        "sectPrChange" => "w:sectPr",
+        _ => return None,
+    })
+}
+
+fn revision_name(name: &str) -> Option<&'static str> {
+    match name {
+        "ins" => Some("w:ins"),
+        "del" => Some("w:del"),
+        "moveTo" => Some("w:moveTo"),
+        "moveFrom" => Some("w:moveFrom"),
+        "moveFromRangeStart" => Some("w:moveFromRangeStart"),
+        "moveFromRangeEnd" => Some("w:moveFromRangeEnd"),
+        "moveToRangeStart" => Some("w:moveToRangeStart"),
+        "moveToRangeEnd" => Some("w:moveToRangeEnd"),
+        "cellIns" => Some("w:cellIns"),
+        "cellDel" => Some("w:cellDel"),
+        "cellMerge" => Some("w:cellMerge"),
+        "rPrChange" => Some("w:rPrChange"),
+        "pPrChange" => Some("w:pPrChange"),
+        "tblPrChange" => Some("w:tblPrChange"),
+        "tblPrExChange" => Some("w:tblPrExChange"),
+        "tblGridChange" => Some("w:tblGridChange"),
+        "trPrChange" => Some("w:trPrChange"),
+        "tcPrChange" => Some("w:tcPrChange"),
+        "sectPrChange" => Some("w:sectPrChange"),
+        _ => None,
+    }
+}
+
+fn revision_kind(name: &str) -> RevisionKind {
+    if matches!(name, "ins" | "cellIns") {
+        RevisionKind::Insertion
+    } else if matches!(name, "del" | "cellDel") {
+        RevisionKind::Deletion
+    } else if matches!(
         name,
-        "rPrChange"
-            | "pPrChange"
-            | "tblPrChange"
-            | "tblPrExChange"
-            | "tblGridChange"
-            | "trPrChange"
-            | "tcPrChange"
-            | "sectPrChange"
-    )
+        "moveTo"
+            | "moveFrom"
+            | "moveFromRangeStart"
+            | "moveFromRangeEnd"
+            | "moveToRangeStart"
+            | "moveToRangeEnd"
+    ) {
+        RevisionKind::Move
+    } else {
+        RevisionKind::Formatting
+    }
 }
 
 impl Revisions {
-    /// Count one element when it is a revision, and remember who made it.
-    fn record(&mut self, elem: &Elem) {
-        if !elem.in_namespace("w") {
-            return;
+    /// Count one element when it is a revision, give it an identity and remember who made it;
+    /// answers the address-log index when `collect` is set and the element was logged.
+    fn record(&mut self, elem: &Elem, counting: bool, collect: bool) -> Option<usize> {
+        self.last = None;
+        if !counting || !elem.in_namespace("w") {
+            return None;
         }
-        match elem.name.as_str() {
-            "ins" | "cellIns" => self.tallies.insertions += 1,
-            "del" | "cellDel" => self.tallies.deletions += 1,
-            "moveTo" => self.tallies.moved_here += 1,
-            "moveFrom" => self.tallies.moved_away += 1,
-            "moveFromRangeStart" => self.tallies.move_ranges += 1,
-            "moveToRangeStart" => {}
-            "cellMerge" => self.tallies.formatting += 1,
-            name if is_property_change(name) => self.tallies.formatting += 1,
-            _ => return,
-        }
+        let name = elem.name.as_str();
+        let conventional = revision_name(name)?;
+        let id = match conventional {
+            "w:ins" | "w:cellIns" => {
+                self.tallies.insertions += 1;
+                self.allocate()
+            }
+            "w:del" | "w:cellDel" => {
+                self.tallies.deletions += 1;
+                self.allocate()
+            }
+            "w:moveTo" | "w:moveFrom" => {
+                if conventional == "w:moveTo" {
+                    self.tallies.moved_here += 1;
+                } else {
+                    self.tallies.moved_away += 1;
+                }
+                self.move_wrapper(conventional == "w:moveTo")
+            }
+            "w:moveFromRangeStart" | "w:moveToRangeStart" => {
+                if conventional == "w:moveFromRangeStart" {
+                    self.tallies.move_ranges += 1;
+                }
+                self.move_range_start(conventional == "w:moveToRangeStart", elem)
+            }
+            "w:moveFromRangeEnd" | "w:moveToRangeEnd" => {
+                if let Some(id) = elem.attr("w:id") {
+                    self.moves.open.remove(id);
+                }
+                return self.log(elem, conventional, revision_kind(name), 0, collect);
+            }
+            "w:cellMerge" => {
+                self.tallies.formatting += 1;
+                self.allocate()
+            }
+            _ if is_property_change(name) => {
+                self.tallies.formatting += 1;
+                self.allocate()
+            }
+            _ => return None,
+        };
         self.author(elem.attr("w:author"));
+        self.last = Some(id);
+        self.log(elem, conventional, revision_kind(name), id, collect)
+    }
+
+    fn log(
+        &mut self,
+        elem: &Elem,
+        name: &'static str,
+        kind: RevisionKind,
+        identity: usize,
+        collect: bool,
+    ) -> Option<usize> {
+        if !collect {
+            return None;
+        }
+        self.addresses.push(RevisionAddress {
+            start: elem.start,
+            open_end: elem.open_end,
+            end: elem.open_end,
+            close_at: None,
+            self_closing: false,
+            name,
+            kind,
+            identity,
+        });
+        Some(self.addresses.len().saturating_sub(1))
+    }
+
+    /// The identity of the revision element most recently recorded.
+    fn last_identity(&self) -> Option<usize> {
+        self.last
+    }
+
+    /// The next revision identity.
+    fn allocate(&mut self) -> usize {
+        self.next += 1;
+        self.next
+    }
+
+    /// Forget the moves a part read: a move never spans two stories.
+    fn reset_moves(&mut self) {
+        self.moves = MoveState::default();
+    }
+
+    /// The identity of one half of a move wrapper: the range it sits in, or the other wrapper by
+    /// order.
+    fn move_wrapper(&mut self, to: bool) -> usize {
+        let open = self
+            .moves
+            .open
+            .values()
+            .filter(|(open_to, _)| *open_to == to)
+            .map(|(_, id)| *id)
+            .max()
+            .or_else(|| self.moves.open.values().map(|(_, id)| *id).max());
+        if let Some(id) = open {
+            return id;
+        }
+        let paired = if to {
+            self.moves.pending_from_wrappers.pop()
+        } else {
+            self.moves.pending_to_wrappers.pop()
+        };
+        if let Some(id) = paired {
+            return id;
+        }
+        let id = self.allocate();
+        if to {
+            self.moves.pending_to_wrappers.push(id);
+        } else {
+            self.moves.pending_from_wrappers.push(id);
+        }
+        id
+    }
+
+    /// The identity of one half of a move range pair: the other half by `w:name` when stated,
+    /// else by order.
+    fn move_range_start(&mut self, to: bool, elem: &Elem) -> usize {
+        let name = elem
+            .attr("w:name")
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let id = if let Some(name) = name {
+            if let Some(&id) = self.moves.named.get(name) {
+                id
+            } else {
+                let id = self.allocate();
+                self.moves.named.insert(name.to_owned(), id);
+                id
+            }
+        } else {
+            let paired = if to {
+                self.moves.pending_from_ranges.pop()
+            } else {
+                self.moves.pending_to_ranges.pop()
+            };
+            if let Some(id) = paired {
+                id
+            } else {
+                let id = self.allocate();
+                if to {
+                    self.moves.pending_to_ranges.push(id);
+                } else {
+                    self.moves.pending_from_ranges.push(id);
+                }
+                id
+            }
+        };
+        if let Some(range_id) = elem.attr("w:id") {
+            self.moves.open.insert(range_id.to_owned(), (to, id));
+        }
+        id
     }
 
     /// Remember the author a revision names, once.
@@ -4616,13 +5630,30 @@ impl Revisions {
         RevisionsMark {
             tallies: self.tallies,
             authors: self.authors.len(),
+            next: self.next,
+            last: self.last,
+            moves: self.moves.clone(),
+            addresses: self.addresses.len(),
+            containers: self.containers.len(),
+            move_addresses: self.move_addresses.len(),
         }
     }
 
     /// Undo what was recorded since `mark`: the revisions of a copy the walk
     /// did not keep are not the document's.
-    fn rollback(&mut self, mark: RevisionsMark) {
+    fn rollback(&mut self, mark: &RevisionsMark) {
+        self.rollback_keeping_containers(mark);
+        self.containers.truncate(mark.containers);
+    }
+
+    /// Undo revisions since `mark` while keeping the container spans recorded in between.
+    fn rollback_keeping_containers(&mut self, mark: &RevisionsMark) {
         self.tallies = mark.tallies;
+        self.next = mark.next;
+        self.last = mark.last;
+        self.moves = mark.moves.clone();
+        self.addresses.truncate(mark.addresses);
+        self.move_addresses.truncate(mark.move_addresses);
         for author in self.authors.drain(mark.authors..) {
             self.seen_authors.remove(&author);
         }
@@ -4712,6 +5743,8 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     // header or a footnote is a revision of the document too.
     let blocks = word.extra_sections(archive);
 
+    let mut notes = word.part_notes().to_vec();
+    let description = super::description(archive, &mut notes);
     let mut sections: Vec<String> = Vec::new();
     if let Some(summary) = word.revision_summary() {
         // The summary leads, with a blank line after it.
@@ -4724,7 +5757,6 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     sections.extend(blocks);
     ensure_out_dir(out_dir);
 
-    let mut notes = word.part_notes().to_vec();
     let mut unshown = unopened_parts(
         archive,
         DOCX_CHARTS_PREFIX,
@@ -4748,9 +5780,13 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
     if let Some(block) = pictures::block(&statements) {
         sections.push(block);
     }
+    let page_text = !sections.is_empty();
+    if let Some(description) = description {
+        sections.insert(0, description);
+    }
     let text = sections.join("\n").trim().to_owned();
     notes.extend(skipped.notes());
-    DocOutcome::text(text, images, notes, unshown)
+    DocOutcome::text(text, images, notes, unshown).with_page_text(page_text)
 }
 
 #[cfg(test)]
@@ -5316,8 +6352,8 @@ mod tests {
             "Unaccepted tracked changes: 1 insertion, 1 deletion \
              (authors: Ivan Petrov, Anna).\n\n\
              Table 1: 2 rows, 1 column\n  \
-             R1 (inserted): C1: A\n  \
-             R2 (deleted): C1: B"
+             R1 (inserted 1): C1: A\n  \
+             R2 (deleted 2): C1: B"
         );
     }
 
@@ -5339,8 +6375,8 @@ mod tests {
 </w:tbl>"#,
                 "Unaccepted tracked changes: 1 insertion, 1 deletion, 3 formatting changes \
                  (authors: Anna).\n\n\
-                 Table 1 (formatting revised): 1 row, 2 columns\n  \
-                 R1: C1 (inserted, deleted, merge revised): C | C2 (formatting revised):",
+                 Table 1 (formatting revised 1): 1 row, 2 columns\n  \
+                 R1: C1 (inserted 2, deleted 3, merge revised 4): C | C2 (formatting revised 5):",
             ),
             (
                 "a row property exception beside the row's own change",
@@ -5350,8 +6386,8 @@ mod tests {
 </w:tbl>"#,
                 "Unaccepted tracked changes: 3 formatting changes (authors: QA).\n\n\
                  Table 1: 2 rows, 1 column\n  \
-                 R1 (formatting revised): C1: A\n  \
-                 R2 (formatting revised): C1: B",
+                 R1 (formatting revised 1): C1: A\n  \
+                 R2 (formatting revised 2, formatting revised 3): C1: B",
             ),
             (
                 "a revised grid",
@@ -5359,7 +6395,7 @@ mod tests {
 <w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr>
 </w:tbl>"#,
                 "Unaccepted tracked changes: 1 formatting change (authors: QA).\n\n\
-                 Table 1 (formatting revised): 1 row, 1 column\n  R1: C1: A",
+                 Table 1 (formatting revised 1): 1 row, 1 column\n  R1: C1: A",
             ),
         ];
         for (label, body, expected) in cases {
@@ -5574,16 +6610,16 @@ mod tests {
                         rel("rId2", "footnotes", "footnotes.xml"),
                     )),
                 ),
-                // A header whose only content is an empty insertion renders
-                // nothing, so it is skipped.
+                // A header whose only content renders nothing, though it holds
+                // a counted revision, shows none of it.
                 (
                     "word/header1.xml",
-                    r#"<w:hdr><w:p><w:r><w:ins w:author="Anna"/></w:r></w:p></w:hdr>"#,
+                    r#"<w:hdr><w:p><w:r><w:tbl><w:tblPr><w:tblPrChange w:author="Anna"/></w:tblPr></w:tbl></w:r></w:p></w:hdr>"#,
                 ),
                 // An unreferenced footnote that renders nothing is not shown.
                 (
                     "word/footnotes.xml",
-                    r#"<w:footnotes><w:footnote w:id="1"><w:p><w:ins w:author="Anna"/></w:p></w:footnote></w:footnotes>"#,
+                    r#"<w:footnotes><w:footnote w:id="1"><w:p><w:tbl><w:tblPr><w:tblPrChange w:author="Anna"/></w:tblPr></w:tbl></w:p></w:footnote></w:footnotes>"#,
                 ),
             ],
         );
@@ -5619,8 +6655,8 @@ mod tests {
                 revised,
                 "Unaccepted tracked changes: 1 insertion, 1 deletion (authors: Anna).\n\n\
                  Body[footnote 1]\n\
-                 Header (default):\n  [ins]Draft[/ins]\n\
-                 Footnote 1:\n  [del]gone[/del]",
+                 Header (default):\n  [ins 1]Draft[/ins 1]\n\
+                 Footnote 1:\n  [del 2]gone[/del 2]",
             ),
         ];
         for (label, bytes, expected) in cases {
@@ -5711,6 +6747,46 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
             "{text}"
         );
         assert!(!text.contains("not referenced in the text"), "{text}");
+    }
+
+    /// A comment reply is delivered directly under the comment it answers, even when the
+    /// part or the references meet the reply first.
+    #[test]
+    fn docx_delivers_a_comment_reply_under_the_comment_it_answers() {
+        let body = r#"<w:p>\
+<w:commentRangeStart w:id="2"/><w:r><w:t>text</w:t></w:r><w:commentRangeEnd w:id="2"/>\
+<w:r><w:commentReference w:id="2"/></w:r>\
+<w:r><w:commentReference w:id="1"/></w:r></w:p>"#;
+        let comments = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" \
+xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
+<w:comment w:id="2" w:author="Ivan"><w:p w14:paraId="22222222"><w:r><w:t>Agreed</w:t></w:r></w:p></w:comment>\
+<w:comment w:id="1" w:author="Anna"><w:p w14:paraId="11111111"><w:r><w:t>Needs a citation</w:t></w:r></w:p></w:comment>\
+</w:comments>"#;
+        let extended = r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">\
+<w15:commentEx w15:paraId="22222222" w15:paraIdParent="11111111"/>\
+<w15:commentEx w15:paraId="11111111"/>\
+</w15:commentsEx>"#;
+        let rels = rels(&format!(
+            "{}{}",
+            rel("rId2", "comments", "comments.xml"),
+            r#"<Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>"#,
+        ));
+        let bytes = package(
+            body,
+            &[
+                ("word/_rels/document.xml.rels", &rels),
+                ("word/comments.xml", comments),
+                ("word/commentsExtended.xml", extended),
+            ],
+        );
+        let text = text_of(&bytes);
+        let parent = text.find("Comment 2 (Anna):").expect("parent block");
+        let reply = text
+            .find("Comment 1 (Ivan, reply to Comment 2):")
+            .expect("reply block");
+        assert!(parent < reply, "{text}");
+        assert!(text.contains("Needs a citation"), "{text}");
+        assert!(text.contains("Agreed"), "{text}");
     }
 
     #[test]
@@ -6262,8 +7338,9 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
 <w:ins w:author="Ivan Petrov"/></w:p>"#,
                 "Unaccepted tracked changes: 2 insertions, 1 deletion, 1 move, \
                  2 formatting changes (authors: Anna, Ivan Petrov).\n\n\
-                 [fmt]kept[ins] added[/ins][del] gone[/del]\
-                 [moved-away] away[/moved-away][moved-here] here[/moved-here][fmt ¶]",
+                 [fmt 2]kept[ins 3] added[/ins 3][del 4] gone[/del 4]\
+                 [moved-away 5] away[/moved-away 5][moved-here 5] here[/moved-here 5]\
+                 [ins 6][/ins 6][fmt ¶ 1]",
             ),
             (
                 "a move bracketed by range marks",
@@ -6275,8 +7352,8 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
 <w:moveTo w:author="Anna"><w:r><w:t> and there</w:t></w:r></w:moveTo>\
 </w:p>"#,
                 "Unaccepted tracked changes: 1 move (authors: Anna).\n\n\
-                 [moved-away]away[/moved-away][moved-here]here[/moved-here]\
-                 [moved-here] and there[/moved-here]",
+                 [moved-away 1]away[/moved-away 1][moved-here 1]here[/moved-here 1]\
+                 [moved-here 1] and there[/moved-here 1]",
             ),
             (
                 "a move bracketed only by range marks",
@@ -6284,14 +7361,14 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
 <w:p><w:r><w:t>Plain</w:t></w:r></w:p>\
 <w:moveFromRangeEnd w:id="1"/>"#,
                 "Unaccepted tracked changes: 1 move (authors: Anna).\n\n\
-                 [moved-away]Plain[/moved-away]",
+                 [moved-away 1]Plain[/moved-away 1]",
             ),
             (
                 "a move range the part never closes",
                 r#"<w:moveFromRangeStart w:id="1" w:author="Anna" w:name="move1"/>\
 <w:p><w:r><w:t>Plain</w:t></w:r></w:p>"#,
                 "Unaccepted tracked changes: 1 move (authors: Anna).\n\n\
-                 [moved-away]Plain[/moved-away]",
+                 [moved-away 1]Plain[/moved-away 1]",
             ),
         ];
         for (label, body, expected) in cases {
@@ -6315,13 +7392,13 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
 </w:pPr><w:r><w:t>Text</w:t></w:r></w:p>"#,
                 "Unaccepted tracked changes: 1 deletion, 2 formatting changes \
                  (authors: Anna).\n\n\
-                 Text[del ¶][fmt ¶][fmt section]",
+                 Text[del ¶ 1][fmt ¶ 2][fmt section 3]",
             ),
             (
                 "the document's last section",
                 r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:sectPrChange w:author="Anna"/></w:sectPr>"#,
                 "Unaccepted tracked changes: 1 formatting change (authors: Anna).\n\n\
-                 Body\n[fmt section]",
+                 Body\n[fmt section 1]",
             ),
         ];
         for (label, body, expected) in cases {
@@ -6573,7 +7650,7 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
 </w:tbl>"#;
 
         let empty_choice = r#"<w:p><w:r><mc:AlternateContent>\
-<mc:Choice Requires="wps"><w:ins w:author="Anna"/></mc:Choice>\
+<mc:Choice Requires="wps"><w:tbl><w:tblPr><w:tblPrChange w:author="Anna"/></w:tblPr></w:tbl></mc:Choice>\
 <mc:Choice Requires="wpg"><w:drawing><wps:txbx><w:txbxContent>\
 <w:p><w:ins w:author="Anna"><w:r><w:t>once</w:t></w:r></w:ins></w:p>\
 </w:txbxContent></wps:txbx></w:drawing></mc:Choice>\
@@ -6598,7 +7675,7 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
                 "revisions of the copy word writes twice",
                 repeated_revisions,
                 "Unaccepted tracked changes: 1 insertion (authors: Anna).\n\n\
-                 [text box]\n  [ins]once[/ins]",
+                 [text box]\n  [ins 1]once[/ins 1]",
             ),
             (
                 "a discarded copy raises no marker",
@@ -6609,7 +7686,7 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
                 "a copy that rendered nothing is not tallied",
                 empty_choice,
                 "Unaccepted tracked changes: 1 insertion (authors: Anna).\n\n\
-                 [text box]\n  [ins]once[/ins]",
+                 [text box]\n  [ins 1]once[/ins 1]",
             ),
             (
                 "a choice that renders nothing leaves the fallback",
@@ -6904,12 +7981,30 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
             r#"<w:tc><w:p><w:r><w:t>H</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
         );
 
+        // Each numbered marker has to show its identity starting at 1, so every kind is
+        // witnessed by a document whose first revision is that kind.
+        let numbered = [
+            r#"<w:p><w:ins w:author="A"><w:r><w:t>a</w:t></w:r></w:ins></w:p>"#,
+            r#"<w:p><w:del w:author="A"><w:r><w:delText>b</w:delText></w:r></w:del></w:p>"#,
+            r#"<w:p><w:moveFrom w:author="A"><w:r><w:t>c</w:t></w:r></w:moveFrom><w:moveTo w:author="A"><w:r><w:t>d</w:t></w:r></w:moveTo></w:p>"#,
+            r#"<w:p><w:r><w:rPr><w:rPrChange w:author="A"/></w:rPr><w:t>e</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>f</w:t></w:r></w:p><w:sectPr><w:sectPrChange w:author="A"/></w:sectPr>"#,
+            r#"<w:p><w:pPr><w:rPr><w:ins w:author="A"/></w:rPr></w:pPr><w:r><w:t>g</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:rPr><w:del w:author="A"/></w:rPr></w:pPr><w:r><w:t>h</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:rPr><w:moveTo w:author="A"/><w:moveFrom w:author="A"/></w:rPr></w:pPr><w:r><w:t>i</w:t></w:r></w:p>"#,
+            r"<w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc><w:tcPr><w:cellMerge/></w:tcPr><w:p><w:r><w:t>j</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+        ]
+        .into_iter()
+        .map(|body| text_of(&package(body, &[])))
+        .collect::<Vec<_>>()
+        .join("\n");
         let corpus = format!(
-            "{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}",
             text_of(&revised),
             text_of(&package(paragraph_marks, &[])),
             text_of(&package(tables, &[])),
             text_of(&charts_package()),
+            numbered,
         );
 
         let marks = crate::vocabulary::docx_marks();

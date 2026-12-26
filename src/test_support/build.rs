@@ -2021,6 +2021,43 @@ pub fn docx_comment_thread() -> Vec<u8> {
     )
 }
 
+/// A Word document stating every description field beside one body paragraph.
+#[must_use]
+pub fn docx_with_description() -> Vec<u8> {
+    described_docx("<w:p><w:r><w:t>Described body</w:t></w:r></w:p>")
+}
+
+/// A Word document whose only content is its description: no page text of its own.
+#[must_use]
+pub fn docx_description_only() -> Vec<u8> {
+    described_docx("<w:p/>")
+}
+
+/// A Word package around `body` whose core properties state every description field.
+fn described_docx(body: &str) -> Vec<u8> {
+    let core = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" "#,
+        r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" "#,
+        r#"xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"#,
+        r#"<dc:title>Described title</dc:title><dc:subject>Described subject</dc:subject>"#,
+        r#"<dc:creator>Anna Petrova</dc:creator><cp:keywords>one, two</cp:keywords>"#,
+        r#"<cp:category>Report</cp:category><dc:description>A note about the document</dc:description>"#,
+        r#"<cp:lastModifiedBy>Ivan Petrov</cp:lastModifiedBy><cp:revision>2</cp:revision>"#,
+        r#"<dcterms:created xsi:type="dcterms:W3CDTF">2024-01-02T03:04:05Z</dcterms:created>"#,
+        r#"<dcterms:modified xsi:type="dcterms:W3CDTF">2024-01-03T04:05:06Z</dcterms:modified>"#,
+        "</cp:coreProperties>",
+    );
+    let content_types = docx_content_types(&[], &[("/docProps/core.xml", DOCX_CORE_TYPE)]);
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[]),
+        &content_types,
+        &[("docProps/core.xml", core.as_bytes())],
+    )
+}
+
 /// A Word document whose media and embedded parts cover every kind the Word reading reports it
 /// does not show: two videos, an audio part, a drawing, a media part of no known kind, an embedded
 /// object and a diagram.
@@ -3322,13 +3359,16 @@ pub fn xlsx_comment_cell() -> Vec<u8> {
     let threaded = concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
         r#"<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">"#,
-        r#"<threadedComment ref="B3" personId="{P1}"><text>Threaded comment on B3</text></threadedComment>"#,
+        r#"<threadedComment ref="B3" personId="{P1}" id="{C1}"><text>Threaded comment on B3</text></threadedComment>"#,
+        r#"<threadedComment ref="B3" personId="{P2}" id="{C2}" parentId="{C1}"><text>A reply on B3</text></threadedComment>"#,
+        r#"<threadedComment ref="B3" id="{C3}" parentId="{C1}"><text>An anonymous reply</text></threadedComment>"#,
         r#"</ThreadedComments>"#,
     );
     let persons = concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
         r#"<personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">"#,
         r#"<person id="{P1}" displayName="Ivan Petrov"/>"#,
+        r#"<person id="{P2}" displayName="Anna Petrova"/>"#,
         r#"</personList>"#,
     );
     xlsx_package_around(
@@ -3349,7 +3389,55 @@ pub fn xlsx_comment_cell() -> Vec<u8> {
     )
 }
 
-/// A deck whose one slide carries a comment by a named author.
+/// A workbook whose two sheets reference the same comments part: a shift cannot attribute its
+/// comments to either sheet.
+#[must_use]
+pub fn xlsx_shared_comments() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="First" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Second" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "sharedStrings", "sharedStrings.xml"),
+        ("rId4", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        ("/xl/sharedStrings.xml", XLSX_SHARED_TYPE),
+        ("/xl/comments1.xml", XLSX_COMMENTS_TYPE),
+    ]);
+    let sheet_rels = xlsx_rels(&[("rId1", "comments", "../comments1.xml")]);
+    let comments = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<authors><author>Anna Petrova</author></authors><commentList>"#,
+        r#"<comment ref="A1" authorId="0"><text>Shared note</text></comment>"#,
+        r#"</commentList></comments>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", XLSX_SHEET_ONE.as_bytes()),
+            ("xl/worksheets/sheet2.xml", XLSX_SHEET_TWO.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/worksheets/_rels/sheet2.xml.rels", sheet_rels.as_bytes()),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+            ("xl/sharedStrings.xml", XLSX_SHARED_STRINGS.as_bytes()),
+            ("xl/comments1.xml", comments.as_bytes()),
+        ],
+    )
+}
+
+/// A deck whose one slide carries a legacy comment and a modern comment with replies.
 #[must_use]
 pub fn pptx_comment_slide() -> Vec<u8> {
     let shape = concat!(
@@ -3359,10 +3447,14 @@ pub fn pptx_comment_slide() -> Vec<u8> {
         r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2400"/>"#,
         r#"<a:t>Commented slide</a:t></a:r></a:p></p:txBody></p:sp>"#,
     );
-    let slide = PptxSlide::new(pptx_slide(shape)).with_rels(pptx_rel(
-        "rId5",
-        "comments",
-        "../comments/comment1.xml",
+    let slide = PptxSlide::new(pptx_slide(shape)).with_rels(format!(
+        "{}{}",
+        pptx_rel("rId5", "comments", "../comments/comment1.xml"),
+        pptx_rel(
+            "rId6",
+            "http://schemas.microsoft.com/office/2018/10/relationships/comments",
+            "../comments/modernComment_1.xml",
+        ),
     ));
     let authors = concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
@@ -3370,22 +3462,60 @@ pub fn pptx_comment_slide() -> Vec<u8> {
         r#"<p:cmAuthor id="0" name="Anna Petrova" initials="AP"/>"#,
         r#"</p:cmAuthorLst>"#,
     );
+    let modern_authors = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<p188:authorLst xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main">"#,
+        r#"<p188:author id="{5C4A1C0A-0000-0000-0000-000000000001}" name="Anna Petrova" initials="AP"/>"#,
+        r#"<p188:author id="{5C4A1C0A-0000-0000-0000-000000000002}" name="Ivan Petrov" initials="IP"/>"#,
+        r#"</p188:authorLst>"#,
+    );
     let comments = concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
         r#"<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
         r#"<p:cm authorId="0" idx="1" dt="2026-01-01T00:00:00"><p:pos x="1" y="2"/>"#,
         r#"<p:text>Needs a shorter title</p:text></p:cm></p:cmLst>"#,
     );
+    let modern_comments = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<p188:cmLst xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<p188:cm authorId="{5C4A1C0A-0000-0000-0000-000000000001}" idx="2">"#,
+        r#"<p188:txBody><a:p><a:r><a:t>Modern comment</a:t></a:r></a:p></p188:txBody>"#,
+        r#"<p188:replyLst>"#,
+        r#"<p188:reply authorId="{5C4A1C0A-0000-0000-0000-000000000002}">"#,
+        r#"<p188:txBody><a:p><a:r><a:t>Agreed</a:t></a:r></a:p></p188:txBody></p188:reply>"#,
+        r#"<p188:reply><p188:txBody><a:p><a:r><a:t>No author reply</a:t></a:r></a:p></p188:txBody></p188:reply>"#,
+        r#"</p188:replyLst></p188:cm></p188:cmLst>"#,
+    );
     let types = format!(
-        r#"<Override PartName="/ppt/commentAuthors.xml" ContentType="{PPTX_COMMENT_AUTHORS_TYPE}"/><Override PartName="/ppt/comments/comment1.xml" ContentType="{PPTX_LEGACY_COMMENTS_TYPE}"/>"#
+        concat!(
+            r#"<Override PartName="/ppt/commentAuthors.xml" ContentType="{legacy_authors}"/>"#,
+            r#"<Override PartName="/ppt/authors.xml" ContentType="{modern_authors}"/>"#,
+            r#"<Override PartName="/ppt/comments/comment1.xml" ContentType="{legacy}"/>"#,
+            r#"<Override PartName="/ppt/comments/modernComment_1.xml" ContentType="{modern}"/>"#,
+        ),
+        legacy_authors = PPTX_COMMENT_AUTHORS_TYPE,
+        modern_authors = PPTX_MODERN_AUTHORS_TYPE,
+        legacy = PPTX_LEGACY_COMMENTS_TYPE,
+        modern = PPTX_MODERN_COMMENTS_TYPE,
+    );
+    let presentation_rels = format!(
+        "{}{}",
+        pptx_rel("rId7", "commentAuthors", "commentAuthors.xml"),
+        r#"<Relationship Id="rId8" Type="http://schemas.microsoft.com/office/2018/10/relationships/authors" Target="authors.xml"/>"#,
     );
     pptx_deck(
         &[slide],
-        &pptx_rel("rId7", "commentAuthors", "commentAuthors.xml"),
+        &presentation_rels,
         &types,
         &[
             ("ppt/commentAuthors.xml", authors.as_bytes()),
+            ("ppt/authors.xml", modern_authors.as_bytes()),
             ("ppt/comments/comment1.xml", comments.as_bytes()),
+            (
+                "ppt/comments/modernComment_1.xml",
+                modern_comments.as_bytes(),
+            ),
         ],
     )
 }

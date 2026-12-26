@@ -202,6 +202,12 @@ fn run(
         render_parts(compiled, &mut filled, &selection, &mut scope, &mut answer)?;
         fill_presenter_notes(&mut filled, selection.config.family, &scope, &mut answer)?;
     }
+    let mut description_notes = Vec::new();
+    super::description::apply_fill(
+        &mut filled,
+        request.values.get("metadata"),
+        &mut description_notes,
+    )?;
     let written = package::write_package(&filled).map_err(|failure| {
         Failure::internal(marks.format(FILL_WRITE_FAILED, &[("message", &failure.to_string())]))
     })?;
@@ -209,6 +215,7 @@ fn run(
     let missing = answer.missing_names();
     let mut notes = answer.notes();
     notes.extend(refresh_notes);
+    notes.extend(description_notes);
     Ok((missing, answer.tags.len(), notes))
 }
 

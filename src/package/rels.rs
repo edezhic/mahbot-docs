@@ -17,6 +17,8 @@ pub(crate) struct Relationship {
     pub(crate) kind: String,
     /// The target as the part states it, unresolved.
     pub(crate) target: String,
+    /// Whether the relationship names an external resource rather than a package part.
+    pub(crate) external: bool,
 }
 
 /// What a relationships part states.
@@ -162,6 +164,8 @@ fn relationship_entry(scopes: &Scopes, event: &BytesStart<'_>) -> Option<Relatio
         id,
         kind: attr(scopes, event, "Type").unwrap_or_default(),
         target,
+        external: attr(scopes, event, "TargetMode")
+            .is_some_and(|mode| mode.eq_ignore_ascii_case("External")),
     })
 }
 
@@ -179,7 +183,7 @@ pub(crate) fn target_where(
     matches: impl Fn(&str) -> bool,
 ) -> Option<String> {
     rels.iter()
-        .find(|rel| matches(&rel.kind))
+        .find(|rel| !rel.external && matches(&rel.kind))
         .map(|rel| resolve_part(base, &rel.target))
 }
 
@@ -210,6 +214,21 @@ mod tests {
         assert_eq!(entries[0].target, "a&b.xml");
         assert_eq!(entries[1].kind, "t");
         assert!(!declared.cut);
+    }
+
+    #[test]
+    fn an_external_relationship_does_not_resolve_to_a_package_part() {
+        let declared = parse(
+            br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="t" Target="https://example.com/a" TargetMode="External"/><Relationship Id="rId2" Type="t" Target="a.xml"/></Relationships>"#,
+        )
+        .expect("a whole list");
+        let entries = declared.entries.expect("a list");
+        assert!(entries[0].external);
+        assert!(!entries[1].external);
+        assert_eq!(
+            target_where(&entries, "", |kind| kind == "t"),
+            Some("a.xml".to_owned())
+        );
     }
 
     #[test]

@@ -56,6 +56,84 @@ pub(super) fn tag_pattern(name: &str) -> Arc<Regex> {
     ))
 }
 
+/// A local name with any namespace prefix (or none) in front of it.
+fn any_prefix(local: &str) -> String {
+    format!(r"(?:[A-Za-z_][\w.-]*:)?{}", regex::escape(local))
+}
+
+/// [`tag_pattern`] for a caller-stated local name, matching the element under any namespace prefix.
+///
+/// # Panics
+///
+/// The local name is a format word the caller states; one that does not build a regular expression
+/// is a defect here.
+#[must_use]
+pub(super) fn local_tag_pattern(local: &str) -> Arc<Regex> {
+    tag_pattern(&any_prefix(local))
+}
+
+/// [`element_pattern`] for a caller-stated local name under any namespace prefix.
+///
+/// # Panics
+///
+/// The local name is a format word the caller states; one that does not build a regular expression
+/// is a defect here.
+#[must_use]
+pub(super) fn local_element_pattern(local: &str) -> Arc<Regex> {
+    element_pattern(&any_prefix(local))
+}
+
+/// The close tag of a caller-stated local name under any namespace prefix.
+///
+/// # Panics
+///
+/// The local name is a format word the caller states; one that does not build a regular expression
+/// is a defect here.
+#[must_use]
+pub(super) fn local_close_pattern(local: &str) -> Arc<Regex> {
+    pattern(close_tag(&any_prefix(local)))
+}
+
+/// The prefix the element tag spells, with its colon (`x:`), or the empty string when it has none.
+#[must_use]
+pub(super) fn tag_prefix(tag: &str) -> String {
+    let rest = tag.strip_prefix("</").or_else(|| tag.strip_prefix('<'));
+    let Some(name) = rest.and_then(|rest| {
+        rest.split(|character: char| {
+            character.is_whitespace() || character == '/' || character == '>'
+        })
+        .next()
+    }) else {
+        return String::new();
+    };
+    name.rsplit_once(':')
+        .map_or_else(String::new, |(prefix, _)| format!("{prefix}:"))
+}
+
+/// The local name of the root element of `xml_text`.
+#[must_use]
+pub(super) fn root_local(xml_text: &str) -> Option<String> {
+    let mut reader = quick_xml::Reader::from_str(xml_text);
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start)) => {
+                return Some(start.local_name().as_ref().to_string());
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+}
+
+/// [`open_to_paired`] of a self-closing tag: the tag with its `/>` turned into `>`.
+#[must_use]
+pub(super) fn open_to_paired(tag: &str) -> String {
+    tag.strip_suffix("/>").map_or_else(
+        || tag.to_string(),
+        |stripped| format!("{}>", stripped.trim_end()),
+    )
+}
+
 /// The pattern of an element of `name` in both shapes, whose open tag also states
 /// `attr="value"` — a `<w:br w:type="page"/>` told apart from a bare line break.
 ///
@@ -221,6 +299,12 @@ pub(super) fn element_edges<'a>(element: &'a str, name: &str) -> Option<ElementE
         self_closing: false,
         close,
     })
+}
+
+/// [`element_edges`] for a caller-stated local name under any namespace prefix.
+#[must_use]
+pub(super) fn element_edges_local<'a>(element: &'a str, local: &str) -> Option<ElementEdges<'a>> {
+    element_edges(element, &any_prefix(local))
 }
 
 /// An element's open tag with the self-closing form opened, so a caller can write children into

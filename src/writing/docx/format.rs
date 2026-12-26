@@ -876,7 +876,7 @@ pub(super) fn format_paragraph(
     let mut num_id: Option<u64> = None;
     let mut matched = 0usize;
     let mut style_numbering: Option<StyleNumbering> = None;
-    let out = text::map_paragraphs(xml_text, &mut |element, excluded| {
+    let out = text::map_paragraphs(xml_text, &mut |_, element, excluded| {
         if !text::addressed_text(element, excluded).contains(find) {
             return Ok(None);
         }

@@ -49,8 +49,10 @@ pub(super) use crate::number::js_number;
 /// sentence of the answer, so it is not a vocabulary mark.
 pub(crate) const PRODUCER: &str = "mahbot";
 
+pub(crate) mod comments;
 pub(crate) mod create;
 mod date;
+pub(crate) mod description;
 pub(crate) mod docx;
 mod fill;
 pub(crate) mod image;
@@ -611,6 +613,9 @@ pub(crate) struct Editor {
     /// other family reads the archive again. Held behind an `Arc` so the derivation can outlive a
     /// borrow of the editor.
     source: Option<Arc<Vec<u8>>>,
+    /// Advanced whenever a part is stored or removed, so a cached walk over the package knows when
+    /// it is stale.
+    generation: u64,
 }
 
 impl Editor {
@@ -663,6 +668,7 @@ impl Editor {
             work: 0,
             signed,
             source: (family == Family::Pptx).then(|| Arc::new(opened.bytes)),
+            generation: 0,
         })
     }
 
@@ -748,23 +754,28 @@ impl Editor {
     /// The walk takes the call past its work budget, or the part cannot be rewritten safely or is
     /// not well-formed XML.
     pub(crate) fn read(&mut self, part: &str) -> Result<Option<String>, Failure> {
+        let Some(text) = self.text_of(part)? else {
+            return Ok(None);
+        };
+        self.charge(code_units(&text))?;
+        Ok(Some(text))
+    }
+
+    /// The part's text after the shared held-part and UTF-8 checks.
+    fn text_of(&self, part: &str) -> Result<Option<String>, Failure> {
         if let Some(reason) = self.held.get(part) {
             return Err(reason.failure(part));
         }
         let Some((_, bytes)) = self.parts.iter().find(|(name, _)| name == part) else {
             return Ok(None);
         };
-        let text = match std::str::from_utf8(bytes) {
-            Ok(text) => text.to_owned(),
-            Err(error) => {
-                return Err(package::malformed_failure(
-                    part,
-                    &crate::support::utf8_fault(error),
-                ));
-            }
-        };
-        self.charge(code_units(&text))?;
-        Ok(Some(text))
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Ok(Some(text.to_owned())),
+            Err(error) => Err(package::malformed_failure(
+                part,
+                &crate::support::utf8_fault(error),
+            )),
+        }
     }
 
     /// Read a part's text for a refusal check, charging the walk but not refusing a part the
@@ -861,6 +872,22 @@ impl Editor {
         self.changed = true;
     }
 
+    /// Write `part` as `content` without charging the part again, after the caller already read
+    /// it. A held part is still refused and the part's bytes are still checked as UTF-8, so the
+    /// write has the same refusals as [`Editor::read`] without its second charge.
+    ///
+    /// # Errors
+    ///
+    /// The part is held or is not valid UTF-8, or a new part cannot be declared.
+    pub(crate) fn write_text(&mut self, part: &str, content: String) -> Result<(), Failure> {
+        if let Some(current) = self.text_of(part)? {
+            self.rewrite(part, &current, &content);
+            Ok(())
+        } else {
+            self.add(part, content)
+        }
+    }
+
     /// Add a part the input did not have, or put one back with new content. A name the package
     /// already holds with the same content is not a change.
     ///
@@ -898,12 +925,18 @@ impl Editor {
         self.held.remove(part);
         if self.parts.len() != before {
             self.changed = true;
+            self.generation = self.generation.wrapping_add(1);
         }
     }
 
     /// The work this call has been charged, in UTF-16 code units.
     pub(crate) fn work(&self) -> u64 {
         self.work
+    }
+
+    /// How many times the package's parts have been stored or removed.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Charge one walk over a part's text against the call's budget. The budget bounds the work a
@@ -985,6 +1018,7 @@ impl Editor {
         self.charge(usize::try_from(refreshed.work).unwrap_or(usize::MAX))?;
         if refreshed.changed {
             self.changed = true;
+            self.generation = self.generation.wrapping_add(1);
         }
         for note in refreshed.notes() {
             self.note(note, false);
@@ -1037,6 +1071,7 @@ impl Editor {
             self.parts.push((part.to_string(), bytes));
         }
         self.held.remove(part);
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 
@@ -1162,12 +1197,32 @@ fn run_edit(
             ],
         )));
     }
+    let comments = edits
+        .iter()
+        .filter(|edit| {
+            matches!(
+                edit.get("op").and_then(Value::as_str),
+                Some("add_comment" | "edit_comment" | "remove_comment")
+            )
+        })
+        .count();
+    let comments_max = vocabulary().engine.comments_per_call_max;
+    if comments > comments_max {
+        return Err(Failure::usage(marks.format(
+            "edit_comment_many",
+            &[
+                ("max", &comments_max.to_string()),
+                ("count", &comments.to_string()),
+            ],
+        )));
+    }
     port(&mut editor, edits)?;
     // A workbook's formula caches are refreshed from one computation of the whole package, after
     // the edits have written what they write and before the file is finished.
     if family == Family::Xlsx {
         editor.refresh_formulas(formula)?;
     }
+    description::apply_edit(&mut editor, request.values.get("metadata"))?;
     let finished = editor.finish()?;
     write_new(output, &finished.bytes, EDIT_WRITE_FAILED)?;
     Ok(finished)

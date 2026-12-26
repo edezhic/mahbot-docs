@@ -19,23 +19,24 @@
 use super::documents::{
     BASIC_DOCX, BASIC_PDF, BASIC_PPTX, BASIC_XLSX, BODY_UNPARSABLE_PDF, BROKEN_FORM_PDF,
     BROKEN_PAIR_OPTIONS_FORM_PDF, CATALOG_WITHOUT_TYPE_PDF, COMBED_FORM_PDF,
-    COMBED_OVERFLOW_FORM_PDF, CONTENTS_DICTIONARY_PDF, CONTENTS_SELF_PDF, DAMAGED_BODY_PDF,
-    DAMAGED_ENCRYPTED_PDF, DAMAGED_INCREMENTAL_PDF, DAMAGED_INDEX_STREAM_PDF,
-    DAMAGED_INDEX_SYNTAX_PDF, DAMAGED_LENGTH_ABSENT_PDF, DAMAGED_LENGTH_LONG_MANY_PDF,
-    DAMAGED_LENGTH_LONG_PDF, DAMAGED_LENGTH_SHORT_PDF, DAMAGED_NO_INDEX_PDF,
-    DAMAGED_OBJECT_STREAM_LENGTH_PDF, DAMAGED_OBJECT_STREAM_PDF, DAMAGED_POINTER_PDF,
-    DAMAGED_ROOT_PDF, DAMAGED_SHIFTED_PDF, DANGLING_REFERENCE_PDF, DECK_AS_DOCX,
-    DEGENERATE_PAGE_PDF, DIAGRAM_MEDIA_PPTX, DOCX_BODYLESS, DOCX_BREAKS, DOCX_BROKEN, DOCX_COLUMNS,
-    DOCX_EDIT, DOCX_MACRO, DOCX_NUMBERING_BROKEN, DOCX_NUMBERING_MISSING_ROOT, DOCX_REVISIONS,
-    DOCX_RUN_PROPERTIES_BROKEN, DOCX_STRICT, DOCX_UNRELATED_UNSAFE, EMPTY_CHOICE_FORM_PDF,
-    ENCRYPTED_PDF, FILL_ARCHIVE_DOCX, FILL_BAD_DELIMITERS_DOCX, FILL_COMPILE_BEFORE_RENDER_DOCX,
-    FILL_CORRUPT_DOCX, FILL_DELIMITER_DOCX, FILL_DOT_DOCX, FILL_DUPLICATE_CLOSE_DOCX,
-    FILL_DUPLICATE_OPEN_DOCX, FILL_DUPLICATE_XLSX, FILL_EMPTY_ZIP, FILL_FORMULA_XLSX,
-    FILL_HEADER_ONLY_DOCX, FILL_INVALID_XML_DOCX, FILL_LIST_DOCX, FILL_LOOP_POSITION_DOCX,
-    FILL_MACRO_DOCM, FILL_MACRO_PLAIN_XLSX, FILL_MACRO_PPTM, FILL_MACRO_XLSX,
-    FILL_MALFORMED_XML_DOCX, FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX, FILL_MULTI_ERROR_DOCX,
-    FILL_NESTED_DOCX, FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX, FILL_NO_MAIN_DOCX,
-    FILL_NOTES_PPTX, FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX, FILL_ORDER_XLSX,
+    COMBED_OVERFLOW_FORM_PDF, COMMENT_CELL_XLSX, COMMENT_SLIDE_PPTX, COMMENT_THREAD_DOCX,
+    CONTENTS_DICTIONARY_PDF, CONTENTS_SELF_PDF, DAMAGED_BODY_PDF, DAMAGED_ENCRYPTED_PDF,
+    DAMAGED_INCREMENTAL_PDF, DAMAGED_INDEX_STREAM_PDF, DAMAGED_INDEX_SYNTAX_PDF,
+    DAMAGED_LENGTH_ABSENT_PDF, DAMAGED_LENGTH_LONG_MANY_PDF, DAMAGED_LENGTH_LONG_PDF,
+    DAMAGED_LENGTH_SHORT_PDF, DAMAGED_NO_INDEX_PDF, DAMAGED_OBJECT_STREAM_LENGTH_PDF,
+    DAMAGED_OBJECT_STREAM_PDF, DAMAGED_POINTER_PDF, DAMAGED_ROOT_PDF, DAMAGED_SHIFTED_PDF,
+    DANGLING_REFERENCE_PDF, DECK_AS_DOCX, DEGENERATE_PAGE_PDF, DESCRIBED_DOCX, DIAGRAM_MEDIA_PPTX,
+    DOCX_BODYLESS, DOCX_BREAKS, DOCX_BROKEN, DOCX_COLUMNS, DOCX_EDIT, DOCX_MACRO,
+    DOCX_NUMBERING_BROKEN, DOCX_NUMBERING_MISSING_ROOT, DOCX_REVISIONS, DOCX_RUN_PROPERTIES_BROKEN,
+    DOCX_STRICT, DOCX_UNRELATED_UNSAFE, EMPTY_CHOICE_FORM_PDF, ENCRYPTED_PDF, FILL_ARCHIVE_DOCX,
+    FILL_BAD_DELIMITERS_DOCX, FILL_COMPILE_BEFORE_RENDER_DOCX, FILL_CORRUPT_DOCX,
+    FILL_DELIMITER_DOCX, FILL_DOT_DOCX, FILL_DUPLICATE_CLOSE_DOCX, FILL_DUPLICATE_OPEN_DOCX,
+    FILL_DUPLICATE_XLSX, FILL_EMPTY_ZIP, FILL_FORMULA_XLSX, FILL_HEADER_ONLY_DOCX,
+    FILL_INVALID_XML_DOCX, FILL_LIST_DOCX, FILL_LOOP_POSITION_DOCX, FILL_MACRO_DOCM,
+    FILL_MACRO_PLAIN_XLSX, FILL_MACRO_PPTM, FILL_MACRO_XLSX, FILL_MALFORMED_XML_DOCX,
+    FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX, FILL_MULTI_ERROR_DOCX, FILL_NESTED_DOCX,
+    FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX, FILL_NO_MAIN_DOCX, FILL_NOTES_PPTX,
+    FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX, FILL_ORDER_XLSX,
     FILL_OWN_SECTIONS_DOCX, FILL_PARTS_DOCX, FILL_PLAIN_DOCX, FILL_PREFIX_DELIMITERS_DOCX,
     FILL_RAW_AND_SECTION_DOCX, FILL_RAW_NOT_IN_PARAGRAPH_DOCX, FILL_RAW_TEXT_DOCX,
     FILL_RAW_TWO_IN_PARAGRAPH_DOCX, FILL_RAW_TWO_OUTSIDE_DOCX, FILL_RAW_VALUE_DOCX,
@@ -69,11 +70,11 @@ use super::documents::{
     PPTX_TWO_NOTES_MASTERS, PPTX_TWO_TABLES, PPTX_UNLISTED_MASTER, PUSHBUTTON_CAPTION_FORM_PDF,
     PUSHBUTTON_FORM_PDF, RADIO_OPTIONS_FORM_PDF, RADIO_OUTRUN_FORM_PDF, RECTLESS_BUTTON_FORM_PDF,
     RECTLESS_FLAT_FORM_PDF, RECTLESS_FORM_PDF, REPEATED_PAGE_ANNOTATED_PDF, REPEATED_PAGE_PDF,
-    RICH_PDF, RICH_PPTX, ROTATED_PDF, SIGNATURE_FORM_PDF, STATE_APPEARANCE_FORM_PDF,
-    STATED_SIZE_FORM_PDF, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX, TRUNCATED_PDF,
-    TRUNCATED_XLSX, TWO_CATALOGS_PDF, WORD_AS_PPTX, XLSX_ALL_HIDDEN, XLSX_BAD_MERGE_REF,
-    XLSX_BROKEN_MERGES, XLSX_EDIT, XLSX_MACRO, XLSX_NO_CONTENT_TYPES, XLSX_NO_FAMILY,
-    XLSX_ONE_VISIBLE, XLSX_ONLY_SHEET, XLSX_SELF_CLOSING, XLSX_UNCLOSED_MERGE_CELL,
+    RICH_PDF, RICH_PPTX, ROTATED_PDF, SHARED_COMMENTS_XLSX, SIGNATURE_FORM_PDF,
+    STATE_APPEARANCE_FORM_PDF, STATED_SIZE_FORM_PDF, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX,
+    TRACKED_DOCX, TRUNCATED_PDF, TRUNCATED_XLSX, TWO_CATALOGS_PDF, WORD_AS_PPTX, XLSX_ALL_HIDDEN,
+    XLSX_BAD_MERGE_REF, XLSX_BROKEN_MERGES, XLSX_EDIT, XLSX_MACRO, XLSX_NO_CONTENT_TYPES,
+    XLSX_NO_FAMILY, XLSX_ONE_VISIBLE, XLSX_ONLY_SHEET, XLSX_SELF_CLOSING, XLSX_UNCLOSED_MERGE_CELL,
 };
 use super::effect::{BoxKind, Scalar, Scope};
 use super::{
@@ -12899,15 +12900,24 @@ fn docx_edit_paths() -> Vec<Case> {
                 present: false,
             }],
         ),
-        docx_edit_on(
+        docx_refusal_on(
             "remove_paragraph",
             "reaches_revision",
             DOCX_EDIT,
             json!([{ "op": "remove_paragraph", "find": "Lambda inserted" }]),
+            Reason::contains("the edit would land inside 1 unaccepted tracked change: insertion"),
+        ),
+        // Removing a paragraph whose paragraph-mark revisions sit outside the matched text is
+        // still allowed; the note names the tracked change the removal went along with.
+        docx_edit_on(
+            "remove_paragraph",
+            "reaches_paragraph_mark_revision",
+            TRACKED_DOCX,
+            json!([{ "op": "remove_paragraph", "find": "Paragraph mark revisions" }]),
             vec![Effect::Text {
                 output: None,
                 part: body,
-                text: "Lambda inserted",
+                text: "Paragraph mark revisions",
                 present: false,
             }],
         ),
@@ -16352,9 +16362,10 @@ fn pptx_edit_paths() -> Vec<Case> {
             ],
         ),
         // ── the parts a slide's deletion leaves behind and a copy shares ──────────────────────
-        // A deletion removes the slide, its relationships, its notes and its own declarations —
-        // nothing a chart, a picture, a comment or a diagram lives in. The picture's part is named
-        // by its content in the model, so the part-by-part comparison is what proves it survived.
+        // A deletion removes the slide, its relationships, its notes, its comments and its own
+        // declarations — nothing a chart, a picture or a diagram lives in. The picture's part is
+        // named by its content in the model, so the part-by-part comparison is what proves it
+        // survived.
         pptx_edit(
             "delete_slide",
             Some("assets"),
@@ -16379,7 +16390,7 @@ fn pptx_edit_paths() -> Vec<Case> {
                 Effect::PartPresent {
                     output: None,
                     part: "ppt/comments/comment1.xml",
-                    present: true,
+                    present: false,
                 },
                 Effect::PartPresent {
                     output: None,
@@ -20688,6 +20699,739 @@ fn failure_cases() -> Vec<Case> {
     ]
 }
 
+// ── description, comments and revisions ─────────────────────────────────────────────────────────
+/// The description, comment and revision sub-operations and the marks they raise.
+fn description_comment_revision_cases() -> Vec<Case> {
+    let text = |part: &'static str, text: &'static str, present: bool| Effect::Text {
+        output: None,
+        part: Some(part),
+        text,
+        present,
+    };
+    let part = |part: &'static str, present: bool| Effect::PartPresent {
+        output: None,
+        part,
+        present,
+    };
+    vec![
+        produced(
+            Family::Docx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "docx",
+                "content": [{ "type": "paragraph", "text": "Body" }],
+                "metadata": {
+                    "title": "Stated title",
+                    "subject": "Stated subject",
+                    "author": "Anna Petrova",
+                    "keywords": "one, two",
+                    "category": "Report",
+                    "comment": "A note",
+                    "last_modified_by": "Ivan Petrov",
+                    "created": "2024-01-02T03:04:05Z",
+                    "modified": "2024-01-03T04:05:06Z",
+                },
+                "output": "$out/described.docx",
+            }),
+            vec!["described.docx"],
+            vec![
+                text("docProps/core.xml", "Stated title", true),
+                text("docProps/core.xml", "Stated subject", true),
+                text("docProps/core.xml", "Anna Petrova", true),
+                text("docProps/core.xml", "one, two", true),
+                text("docProps/core.xml", "Report", true),
+                text("docProps/core.xml", "A note", true),
+                text("docProps/core.xml", "Ivan Petrov", true),
+            ],
+        )
+        .named("metadata"),
+        produced(
+            Family::Xlsx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "xlsx",
+                "sheets": [{ "name": "Data", "rows": [["x"]] }],
+                "metadata": { "title": "Workbook title", "author": "Anna Petrova" },
+                "output": "$out/described.xlsx",
+            }),
+            vec!["described.xlsx"],
+            vec![
+                text("docProps/core.xml", "Workbook title", true),
+                text("docProps/core.xml", "Anna Petrova", true),
+            ],
+        )
+        .named("metadata"),
+        produced(
+            Family::Pptx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "pptx",
+                "content": [{ "type": "paragraph", "text": "Body" }],
+                "metadata": { "title": "Deck title", "category": "Review" },
+                "output": "$out/described.pptx",
+            }),
+            vec!["described.pptx"],
+            vec![
+                text("docProps/core.xml", "Deck title", true),
+                text("docProps/core.xml", "Review", true),
+            ],
+        )
+        .named("metadata"),
+        declined(
+            Family::Docx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "docx",
+                "content": [{ "type": "paragraph", "text": "Body" }],
+                "metadata": { "creator": "X" },
+                "output": "$out/refused.docx",
+            }),
+            vec!["refused.docx"],
+            Expect::Refused(Reason::contains(
+                "\"creator\" is not a property an Office document states",
+            )),
+        )
+        .named("metadata_creator"),
+        declined(
+            Family::Docx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "docx",
+                "content": [{ "type": "paragraph", "text": "Body" }],
+                "metadata": { "title": 5 },
+                "output": "$out/refused.docx",
+            }),
+            vec!["refused.docx"],
+            Expect::Refused(Reason::contains("\"title\" must be text")),
+        )
+        .named("metadata_not_text"),
+        declined(
+            Family::Docx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "docx",
+                "content": [{ "type": "paragraph", "text": "Body" }],
+                "metadata": { "created": "2024-01-02" },
+                "output": "$out/refused.docx",
+            }),
+            vec!["refused.docx"],
+            Expect::Refused(Reason::contains(
+                "\"created\" must be a date in the form",
+            )),
+        )
+        .named("metadata_bad_date"),
+        declined(
+            Family::Docx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "docx",
+                "content": [{ "type": "paragraph", "text": "Body" }],
+                "metadata": { "title": "x".repeat(4097) },
+                "output": "$out/refused.docx",
+            }),
+            vec!["refused.docx"],
+            Expect::Refused(Reason::contains(
+                "\"title\" is longer than 4096 characters",
+            )),
+        )
+        .named("metadata_too_long"),
+        produced(
+            Family::Docx,
+            "docx_edit",
+            None,
+            vec![DESCRIBED_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/described.docx",
+                "edits": [],
+                "metadata": {
+                    "title": "Changed title",
+                    "category": "",
+                    "modified": "2025-02-03T04:05:06Z",
+                },
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![
+                text("docProps/core.xml", "Changed title", true),
+                text("docProps/core.xml", "Report", false),
+            ],
+        )
+        .named("metadata"),
+        produced(
+            Family::Xlsx,
+            "xlsx_edit",
+            None,
+            vec![BASIC_XLSX],
+            json!({
+                "op": "xlsx_edit",
+                "input": "$in/basic.xlsx",
+                "edits": [],
+                "metadata": { "title": "Added title" },
+                "output": "$out/edited.xlsx",
+            }),
+            vec!["edited.xlsx"],
+            vec![
+                part("docProps/core.xml", true),
+                text("docProps/core.xml", "Added title", true),
+            ],
+        )
+        .named("metadata"),
+        produced(
+            Family::Pptx,
+            "pptx_edit",
+            None,
+            vec![BASIC_PPTX],
+            json!({
+                "op": "pptx_edit",
+                "input": "$in/basic.pptx",
+                "edits": [],
+                "metadata": { "title": "Added deck title" },
+                "output": "$out/edited.pptx",
+            }),
+            vec!["edited.pptx"],
+            vec![
+                part("docProps/core.xml", true),
+                text("docProps/core.xml", "Added deck title", true),
+            ],
+        )
+        .named("metadata"),
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_PARTS_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-parts.docx",
+                "format": "docx",
+                "values": { "main": "Body", "core": "Core value" },
+                "metadata": { "category": "Request category" },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                text("docProps/core.xml", "Core value", true),
+                text("docProps/core.xml", "Request category", true),
+            ],
+        )
+        .named("metadata"),
+        // ── comments ────────────────────────────────────────────────────────────────────────────
+        produced(
+            Family::Docx,
+            "docx_edit",
+            Some("add_comment"),
+            vec![BASIC_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/basic.docx",
+                "edits": [{
+                    "op": "add_comment",
+                    "find": "Alpha",
+                    "text": "Note one",
+                    "author": "Anna Petrova",
+                    "initials": "AP",
+                    "date": "2026-01-01T00:00:00Z",
+                }],
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![
+                text("word/comments.xml", "Note one", true),
+                Effect::PartAttribute {
+                    output: None,
+                    part: "word/comments.xml",
+                    element: "comment",
+                    index: 0,
+                    attribute: "author",
+                    value: "Anna Petrova",
+                },
+                part("word/commentsExtended.xml", true),
+                part("word/commentsIds.xml", true),
+                part("word/people.xml", true),
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/document.xml",
+                    element: "w:commentRangeStart",
+                    count: 1,
+                },
+            ],
+        )
+        .named("basic"),
+        produced(
+            Family::Docx,
+            "docx_edit",
+            Some("add_comment"),
+            vec![COMMENT_THREAD_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/comment-thread.docx",
+                "edits": [{
+                    "op": "add_comment",
+                    "reply_to": 1,
+                    "text": "Another reply",
+                    "author": "Ivan Petrov",
+                }],
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![
+                text("word/comments.xml", "Another reply", true),
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/commentsExtended.xml",
+                    element: "w15:commentEx",
+                    count: 4,
+                },
+            ],
+        )
+        .named("reply"),
+        produced(
+            Family::Docx,
+            "docx_edit",
+            Some("edit_comment"),
+            vec![COMMENT_THREAD_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/comment-thread.docx",
+                "edits": [{ "op": "edit_comment", "comment": 1, "text": "Edited note" }],
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![
+                text("word/comments.xml", "Edited note", true),
+                text("word/comments.xml", "Needs a citation", false),
+            ],
+        )
+        .named("edit"),
+        produced(
+            Family::Docx,
+            "docx_edit",
+            Some("remove_comment"),
+            vec![COMMENT_THREAD_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/comment-thread.docx",
+                "edits": [{ "op": "remove_comment", "comment": 1 }],
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![
+                text("word/comments.xml", "Needs a citation", false),
+                text("word/comments.xml", "Agreed, I will add one", false),
+                text("word/comments.xml", "Unanchored note", true),
+            ],
+        )
+        .named("remove"),
+        produced(
+            Family::Docx,
+            "docx_edit",
+            Some("add_comment"),
+            vec![TRACKED_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/tracked.docx",
+                "edits": [{
+                    "op": "add_comment",
+                    "find": "added words",
+                    "text": "On a revision",
+                    "author": "Anna Petrova",
+                }],
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![text("word/comments.xml", "On a revision", true)],
+        )
+        .named("anchored_in_revision"),
+        docx_refusal_on(
+            "add_comment",
+            "empty_text",
+            BASIC_DOCX,
+            json!([{ "op": "add_comment", "find": "Alpha", "text": "" }]),
+            Reason::contains("comment text must not be empty"),
+        ),
+        docx_refusal_on(
+            "add_comment",
+            "text_too_long",
+            BASIC_DOCX,
+            json!([{ "op": "add_comment", "find": "Alpha", "text": "x".repeat(32_768) }]),
+            Reason::contains("a comment's text is longer than 32767 characters"),
+        ),
+        docx_refusal_on(
+            "edit_comment",
+            "missing",
+            BASIC_DOCX,
+            json!([{ "op": "edit_comment", "comment": 1, "text": "x" }]),
+            Reason::contains("no comment 1: the document has 0 comments"),
+        ),
+        docx_refusal_on(
+            "edit_comment",
+            "no_fields",
+            BASIC_DOCX,
+            json!([{ "op": "edit_comment", "comment": 1 }]),
+            Reason::contains("a comment edit must state text, author, initials or date"),
+        ),
+        declined(
+            Family::Docx,
+            "docx_edit",
+            Some("add_comment"),
+            vec![BASIC_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/basic.docx",
+                "edits": Value::Array(
+                    (0..101)
+                        .map(|_| json!({ "op": "add_comment", "find": "Alpha", "text": "x" }))
+                        .collect(),
+                ),
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            Expect::Refused(Reason::contains("at most 100 comments, got: 101")),
+        )
+        .named("too_many"),
+        produced(
+            Family::Xlsx,
+            "xlsx_edit",
+            Some("add_comment"),
+            vec![BASIC_XLSX],
+            json!({
+                "op": "xlsx_edit",
+                "input": "$in/basic.xlsx",
+                "edits": [{
+                    "op": "add_comment",
+                    "cell": "A1",
+                    "text": "Cell note",
+                    "author": "Anna Petrova",
+                    "date": "2026-01-01T00:00:00Z",
+                }],
+                "output": "$out/edited.xlsx",
+            }),
+            vec!["edited.xlsx"],
+            vec![
+                text("xl/threadedComments/threadedComment1.xml", "Cell note", true),
+                part("xl/comments1.xml", true),
+                part("xl/drawings/vmlDrawing1.vml", true),
+                part("xl/persons/person.xml", true),
+            ],
+        )
+        .named("basic"),
+        produced(
+            Family::Xlsx,
+            "xlsx_edit",
+            Some("add_comment"),
+            vec![COMMENT_CELL_XLSX],
+            json!({
+                "op": "xlsx_edit",
+                "input": "$in/comment-cell.xlsx",
+                "edits": [{
+                    "op": "add_comment",
+                    "cell": "B3",
+                    "reply_to": 1,
+                    "text": "Reply note",
+                    "author": "Anna Petrova",
+                }],
+                "output": "$out/edited.xlsx",
+            }),
+            vec!["edited.xlsx"],
+            vec![text(
+                "xl/threadedComments/threadedComment1.xml",
+                "Reply note",
+                true,
+            )],
+        )
+        .named("reply"),
+        produced(
+            Family::Xlsx,
+            "xlsx_edit",
+            Some("edit_comment"),
+            vec![COMMENT_CELL_XLSX],
+            json!({
+                "op": "xlsx_edit",
+                "input": "$in/comment-cell.xlsx",
+                "edits": [{ "op": "edit_comment", "cell": "B2", "comment": 1, "text": "Edited legacy" }],
+                "output": "$out/edited.xlsx",
+            }),
+            vec!["edited.xlsx"],
+            vec![
+                text("xl/comments1.xml", "Edited legacy", true),
+                text("xl/comments1.xml", "Legacy comment on B2", false),
+            ],
+        )
+        .named("edit"),
+        produced(
+            Family::Xlsx,
+            "xlsx_edit",
+            Some("remove_comment"),
+            vec![COMMENT_CELL_XLSX],
+            json!({
+                "op": "xlsx_edit",
+                "input": "$in/comment-cell.xlsx",
+                "edits": [{ "op": "remove_comment", "cell": "B3", "comment": 1 }],
+                "output": "$out/edited.xlsx",
+            }),
+            vec!["edited.xlsx"],
+            vec![text(
+                "xl/threadedComments/threadedComment1.xml",
+                "Threaded comment on B3",
+                false,
+            )],
+        )
+        .named("remove"),
+        produced(
+            Family::Xlsx,
+            "xlsx_edit",
+            Some("edit_comment"),
+            vec![COMMENT_CELL_XLSX],
+            json!({
+                "op": "xlsx_edit",
+                "input": "$in/comment-cell.xlsx",
+                "edits": [{
+                    "op": "edit_comment",
+                    "cell": "B2",
+                    "comment": 1,
+                    "date": "2026-01-01T00:00:00Z",
+                }],
+                "output": "$out/edited.xlsx",
+            }),
+            vec!["edited.xlsx"],
+            vec![text(
+                "xl/threadedComments/threadedComment1.xml",
+                "Legacy comment on B2",
+                true,
+            )],
+        )
+        .named("upgrade"),
+        workbook_refusal(
+            "edit_comment",
+            "missing",
+            BASIC_XLSX,
+            json!([{ "op": "edit_comment", "cell": "A1", "comment": 1, "text": "x" }]),
+            Reason::contains("no comment 1 on A1: the cell has 0 comments"),
+        ),
+        workbook_refusal(
+            "edit_comment",
+            "initials_only",
+            COMMENT_CELL_XLSX,
+            json!([{ "op": "edit_comment", "cell": "B2", "comment": 1, "initials": "AB" }]),
+            Reason::contains("a workbook comment does not store initials"),
+        ),
+        workbook_refusal(
+            "insert_row",
+            "shared_comments",
+            SHARED_COMMENTS_XLSX,
+            json!([{ "op": "insert_row", "sheet": "First", "row": 1 }]),
+            Reason::contains("the shift cannot move the shared part xl/comments1.xml"),
+        ),
+        produced(
+            Family::Pptx,
+            "pptx_edit",
+            Some("add_comment"),
+            vec![BASIC_PPTX],
+            json!({
+                "op": "pptx_edit",
+                "input": "$in/basic.pptx",
+                "edits": [{
+                    "op": "add_comment",
+                    "slide": 1,
+                    "text": "Deck note",
+                    "author": "Anna Petrova",
+                    "initials": "AP",
+                    "x_fraction": 0.5,
+                    "y_fraction": 0.5,
+                }],
+                "output": "$out/edited.pptx",
+            }),
+            vec!["edited.pptx"],
+            vec![
+                text("ppt/comments/modernComment_1.xml", "Deck note", true),
+                part("ppt/authors.xml", true),
+            ],
+        )
+        .named("basic"),
+        pptx_refusal_on(
+            "add_comment",
+            "initials_without_author",
+            BASIC_PPTX,
+            json!([{ "op": "add_comment", "slide": 1, "text": "Deck note", "initials": "AP", "x_fraction": 0.5, "y_fraction": 0.5 }]),
+            Reason::contains("a deck comment's initials need an author"),
+        ),
+        produced(
+            Family::Pptx,
+            "pptx_edit",
+            Some("add_comment"),
+            vec![COMMENT_SLIDE_PPTX],
+            json!({
+                "op": "pptx_edit",
+                "input": "$in/comment-slide.pptx",
+                "edits": [{
+                    "op": "add_comment",
+                    "slide": 1,
+                    "reply_to": 2,
+                    "text": "Reply note",
+                    "author": "Ivan Petrov",
+                }],
+                "output": "$out/edited.pptx",
+            }),
+            vec!["edited.pptx"],
+            vec![text("ppt/comments/modernComment_1.xml", "Reply note", true)],
+        )
+        .named("reply"),
+        produced(
+            Family::Pptx,
+            "pptx_edit",
+            Some("edit_comment"),
+            vec![COMMENT_SLIDE_PPTX],
+            json!({
+                "op": "pptx_edit",
+                "input": "$in/comment-slide.pptx",
+                "edits": [{ "op": "edit_comment", "slide": 1, "comment": 1, "text": "Edited legacy" }],
+                "output": "$out/edited.pptx",
+            }),
+            vec!["edited.pptx"],
+            vec![
+                text("ppt/comments/comment1.xml", "Edited legacy", true),
+                text("ppt/comments/comment1.xml", "Needs a shorter title", false),
+            ],
+        )
+        .named("edit"),
+        produced(
+            Family::Pptx,
+            "pptx_edit",
+            Some("remove_comment"),
+            vec![COMMENT_SLIDE_PPTX],
+            json!({
+                "op": "pptx_edit",
+                "input": "$in/comment-slide.pptx",
+                "edits": [{ "op": "remove_comment", "slide": 1, "comment": 1 }],
+                "output": "$out/edited.pptx",
+            }),
+            vec!["edited.pptx"],
+            vec![text("ppt/comments/comment1.xml", "Needs a shorter title", false)],
+        )
+        .named("remove"),
+        pptx_refusal_on(
+            "edit_comment",
+            "missing",
+            BASIC_PPTX,
+            json!([{ "op": "edit_comment", "slide": 1, "comment": 9, "text": "x" }]),
+            Reason::contains("no comment 9 on slide 1: the slide has 0 comments"),
+        ),
+        // ── revisions ───────────────────────────────────────────────────────────────────────────
+        produced(
+            Family::Docx,
+            "docx_edit",
+            Some("accept_revisions"),
+            vec![TRACKED_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/tracked.docx",
+                "edits": [{ "op": "accept_revisions" }],
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![
+                text("word/document.xml", "added words", true),
+                text("word/document.xml", "removed words", false),
+                text("word/document.xml", "moved here", true),
+                text("word/document.xml", "moved away", false),
+            ],
+        )
+        .named("all"),
+        produced(
+            Family::Docx,
+            "docx_edit",
+            Some("reject_revisions"),
+            vec![TRACKED_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/tracked.docx",
+                "edits": [{ "op": "reject_revisions" }],
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![
+                text("word/document.xml", "added words", false),
+                text("word/document.xml", "removed words", true),
+                text("word/document.xml", "moved here", false),
+                text("word/document.xml", "moved away", true),
+            ],
+        )
+        .named("all"),
+        produced(
+            Family::Docx,
+            "docx_edit",
+            Some("reject_revisions"),
+            vec![TRACKED_DOCX],
+            json!({
+                "op": "docx_edit",
+                "input": "$in/tracked.docx",
+                "edits": [{ "op": "reject_revisions", "revisions": [3] }],
+                "output": "$out/edited.docx",
+            }),
+            vec!["edited.docx"],
+            vec![
+                text("word/document.xml", "added words", false),
+                text("word/document.xml", "removed words", true),
+            ],
+        )
+        .named("selective"),
+        docx_refusal_on(
+            "accept_revisions",
+            "missing",
+            TRACKED_DOCX,
+            json!([{ "op": "accept_revisions", "revisions": [99] }]),
+            Reason::contains("no revision 99: the document has"),
+        ),
+        docx_refusal_on(
+            "accept_revisions",
+            "bad_selection",
+            TRACKED_DOCX,
+            json!([{ "op": "accept_revisions", "revisions": ["x"] }]),
+            Reason::contains("revisions must be a list of positive whole numbers, got:"),
+        ),
+        docx_refusal_on(
+            "accept_revisions",
+            "empty_selection",
+            TRACKED_DOCX,
+            json!([{ "op": "accept_revisions", "revisions": [] }]),
+            Reason::contains(
+                "revisions must name at least one revision; omit it to resolve every revision",
+            ),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "inside_revision",
+            TRACKED_DOCX,
+            json!([{ "op": "replace_text", "find": "added words", "replace": "changed" }]),
+            Reason::contains(
+                "the edit would land inside 1 unaccepted tracked change: insertion",
+            ),
+        ),
+    ]
+}
+
 /// Every writer case, in a stable order: by family, then operation, then sub-operation.
 #[must_use]
 pub fn all() -> Vec<Case> {
@@ -20702,5 +21446,6 @@ pub fn all() -> Vec<Case> {
     cases.extend(pdf_cases());
     cases.extend(damaged_input_cases());
     cases.extend(failure_cases());
+    cases.extend(description_comment_revision_cases());
     cases
 }

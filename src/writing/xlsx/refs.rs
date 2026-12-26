@@ -1036,6 +1036,8 @@ pub(super) enum CarrierKind {
     PivotTable,
     Drawing,
     Comments,
+    ThreadedComments,
+    VmlDrawing,
 }
 
 /// One carrier part and the sheet that owns it.
@@ -1044,7 +1046,6 @@ pub(super) struct Carrier {
     pub(super) part: String,
     pub(super) sheet: Option<usize>,
     pub(super) kind: CarrierKind,
-    pub(super) comment_shapes: bool,
 }
 
 /// Every carrier part a workbook holds, with its owning sheet's index.
@@ -1062,18 +1063,18 @@ pub(super) fn carriers(
     let mut pivot_owner = HashMap::new();
     let mut drawings = Vec::new();
     let mut comments = Vec::new();
+    let mut threaded_comments = Vec::new();
+    let mut vml_drawings = Vec::new();
     for (index, sheet) in sheets.iter().enumerate() {
         out.push(Carrier {
             part: sheet.part.clone(),
             sheet: Some(index),
             kind: CarrierKind::Sheet,
-            comment_shapes: false,
         });
         out.push(Carrier {
             part: rels_part_for(&sheet.part),
             sheet: Some(index),
             kind: CarrierKind::SheetRels,
-            comment_shapes: false,
         });
         let base = part_directory(&sheet.part);
         let relations = read_relationships(editor, &sheet.part)?;
@@ -1100,16 +1101,27 @@ pub(super) fn carriers(
                 part: drawing,
                 sheet: Some(index),
                 kind: CarrierKind::Drawing,
-                comment_shapes: false,
             });
         }
-        let comment_shapes = !related_targets(&relations, base, "vmlDrawing").is_empty();
+        for vml in related_targets(&relations, base, "vmlDrawing") {
+            vml_drawings.push(Carrier {
+                part: vml,
+                sheet: Some(index),
+                kind: CarrierKind::VmlDrawing,
+            });
+        }
         for comment in related_targets(&relations, base, "comments") {
             comments.push(Carrier {
                 part: comment,
                 sheet: Some(index),
                 kind: CarrierKind::Comments,
-                comment_shapes,
+            });
+        }
+        for threaded in related_targets(&relations, base, "threadedComment") {
+            threaded_comments.push(Carrier {
+                part: threaded,
+                sheet: Some(index),
+                kind: CarrierKind::ThreadedComments,
             });
         }
     }
@@ -1126,16 +1138,13 @@ pub(super) fn carriers(
             None
         };
         if let Some((kind, sheet)) = carrier {
-            out.push(Carrier {
-                part,
-                sheet,
-                kind,
-                comment_shapes: false,
-            });
+            out.push(Carrier { part, sheet, kind });
         }
     }
     out.extend(drawings);
     out.extend(comments);
+    out.extend(threaded_comments);
+    out.extend(vml_drawings);
     Ok(out)
 }
 
@@ -1149,7 +1158,7 @@ fn read_relationships(editor: &mut Editor, part: &str) -> Result<Vec<Relationshi
 fn related_targets(relations: &[Relationship], base: &str, kind: &str) -> Vec<String> {
     relations
         .iter()
-        .filter(|relation| relation.kind.ends_with(&format!("/{kind}")))
+        .filter(|relation| !relation.external && relation.kind.ends_with(&format!("/{kind}")))
         .map(|relation| resolve_part(base, &relation.target))
         .collect()
 }
@@ -1174,6 +1183,12 @@ pub(super) fn rewrite_workbook(
             .iter()
             .position(|sheet| eq_ignore_case(&sheet.name, name))
     });
+    if let Edit::Shift { .. } = edit
+        && let Some(index) = target
+        && let Some(sheet) = sheets.get(index)
+    {
+        super::comments::check_shift_parts(editor, sheet, &sheets)?;
+    }
     if let Some(workbook) = &workbook {
         super::names::ensure_defined_names_closed(workbook)?;
     }
@@ -1405,7 +1420,11 @@ fn rewrite_carrier_formulas(
                 })
                 .into_owned();
         }
-        CarrierKind::PivotTable | CarrierKind::Drawing | CarrierKind::Comments => {}
+        CarrierKind::PivotTable
+        | CarrierKind::Drawing
+        | CarrierKind::Comments
+        | CarrierKind::ThreadedComments
+        | CarrierKind::VmlDrawing => {}
     }
     (out, report)
 }
@@ -1531,15 +1550,179 @@ impl CarrierRewriter for EditRewriter<'_> {
                     rewritten = shift_anchors(&rewritten, axis, *at, *delta, self.outcome);
                 }
             }
-            CarrierKind::Comments => {
-                if let Some(context) = context {
-                    comments_note(carrier, context, text, self.ctx, self.outcome);
+            CarrierKind::Comments | CarrierKind::ThreadedComments | CarrierKind::VmlDrawing => {
+                if let Some(context) = context
+                    && let Edit::Shift {
+                        sheet,
+                        axis,
+                        at,
+                        delta,
+                    } = self.ctx.edit
+                    && eq_ignore_case(context, sheet)
+                {
+                    rewritten = match carrier.kind {
+                        CarrierKind::Comments => {
+                            shift_comment_refs(&rewritten, "comment", axis, *at, *delta)
+                        }
+                        CarrierKind::ThreadedComments => {
+                            shift_comment_refs(&rewritten, "threadedComment", axis, *at, *delta)
+                        }
+                        CarrierKind::VmlDrawing => shift_vml_anchors(&rewritten, axis, *at, *delta),
+                        _ => rewritten,
+                    };
                 }
             }
             CarrierKind::SheetRels | CarrierKind::Chart => {}
         }
         rewritten
     }
+}
+
+fn shift_comment_refs(part: &str, element_name: &str, axis: &str, at: u64, delta: i64) -> String {
+    let pattern = xml::local_element_pattern(element_name);
+    pattern
+        .replace_all(part, |captures: &regex::Captures<'_>| {
+            let element = captures.get(0).map_or("", |found| found.as_str());
+            let open =
+                xml::element_edges_local(element, element_name).map_or(element, |edges| edges.open);
+            let Some(raw) = xml::attribute_value_any_quote(open, "ref") else {
+                return element.to_string();
+            };
+            let reference = xml::decoded_x_string(raw);
+            match super::shift::delete_range_ref(&reference, axis, at, delta, false) {
+                None => String::new(),
+                Some(moved) if moved == reference.as_ref() => element.to_string(),
+                Some(moved) => xml::set_xml_attribute(
+                    element,
+                    "ref",
+                    Some(&escaped_x_string_attribute(&moved)),
+                ),
+            }
+        })
+        .into_owned()
+}
+
+fn shift_vml_anchors(part: &str, axis: &str, at: u64, delta: i64) -> String {
+    let pattern = xml::local_element_pattern("shape");
+    pattern
+        .replace_all(part, |captures: &regex::Captures<'_>| {
+            let shape = captures.get(0).map_or("", |found| found.as_str());
+            let row0 = vml_value(shape, "Row");
+            let column0 = vml_value(shape, "Column");
+            if delta < 0 {
+                let deleted = match axis {
+                    "row" => row0.is_some_and(|row| row.saturating_add(1) == at),
+                    "column" => column0.is_some_and(|column| column.saturating_add(1) == at),
+                    _ => false,
+                };
+                if deleted {
+                    return String::new();
+                }
+            }
+            let mut out = shape.to_string();
+            match axis {
+                "row" => {
+                    if let Some(row) = row0 {
+                        let max = sheet_row_max();
+                        let moved =
+                            super::shift::shift_number(row.saturating_add(1), at, delta, max)
+                                .saturating_sub(1);
+                        out = replace_vml_value(&out, "Row", moved);
+                    }
+                }
+                "column" => {
+                    if let Some(column) = column0 {
+                        let max = u64::try_from(sheet_column_max()).unwrap_or(u64::MAX);
+                        let moved =
+                            super::shift::shift_number(column.saturating_add(1), at, delta, max)
+                                .saturating_sub(1);
+                        out = replace_vml_value(&out, "Column", moved);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(anchor) = vml_anchor(&out) {
+                let parts: Vec<&str> = anchor.split(',').map(str::trim).collect();
+                if parts.len() == 8 {
+                    let mut values: Vec<u64> = parts
+                        .iter()
+                        .map(|part| part.parse::<u64>().unwrap_or(0))
+                        .collect();
+                    let max = match axis {
+                        "row" => sheet_row_max(),
+                        "column" => u64::try_from(sheet_column_max()).unwrap_or(u64::MAX),
+                        _ => 0,
+                    };
+                    let indices: &[usize] = match axis {
+                        "row" => &[2, 6],
+                        "column" => &[0, 4],
+                        _ => &[],
+                    };
+                    for &index in indices {
+                        values[index] = super::shift::shift_number(
+                            values[index].saturating_add(1),
+                            at,
+                            delta,
+                            max,
+                        )
+                        .saturating_sub(1);
+                    }
+                    let joined = values
+                        .iter()
+                        .map(u64::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    out = replace_vml_element(&out, "Anchor", &joined);
+                }
+            }
+            out
+        })
+        .into_owned()
+}
+
+fn vml_value(shape: &str, name: &str) -> Option<u64> {
+    let found = xml::local_element_pattern(name).find(shape)?;
+    let edges = xml::element_edges_local(found.as_str(), name)?;
+    if edges.self_closing {
+        return None;
+    }
+    let close = edges.close.unwrap_or(found.as_str().len());
+    xml::xml_unescape(found.as_str()[edges.body_start..close].trim())
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn replace_vml_value(shape: &str, name: &str, value: u64) -> String {
+    replace_vml_element(shape, name, &value.to_string())
+}
+
+fn replace_vml_element(shape: &str, name: &str, body: &str) -> String {
+    let Some(found) = xml::local_element_pattern(name).find(shape) else {
+        return shape.to_string();
+    };
+    let prefix = xml::tag_prefix(found.as_str());
+    let element = format!("<{prefix}{name}>{body}</{prefix}{name}>");
+    format!(
+        "{}{}{}",
+        &shape[..found.start()],
+        element,
+        &shape[found.end()..]
+    )
+}
+
+fn vml_anchor(shape: &str) -> Option<String> {
+    let found = xml::local_element_pattern("Anchor").find(shape)?;
+    let edges = xml::element_edges_local(found.as_str(), "Anchor")?;
+    if edges.self_closing {
+        return None;
+    }
+    let close = edges.close.unwrap_or(found.as_str().len());
+    Some(
+        xml::xml_unescape(found.as_str()[edges.body_start..close].trim())
+            .trim()
+            .to_string(),
+    )
 }
 
 fn rewrite_cell_formulas(
@@ -2233,45 +2416,6 @@ fn shift_anchor_block(block: &str, axis: &str, at: u64, delta: i64) -> String {
         .into_owned()
 }
 
-fn comments_note(
-    carrier: &Carrier,
-    context: &str,
-    text: &str,
-    ctx: &Ctx<'_>,
-    outcome: &mut Outcome,
-) {
-    let Edit::Shift {
-        sheet,
-        axis,
-        at,
-        delta,
-    } = ctx.edit
-    else {
-        return;
-    };
-    if !eq_ignore_case(context, sheet) {
-        return;
-    }
-    let moves = xml::element_pattern("comment")
-        .find_iter(text)
-        .any(|found| {
-            let element = found.as_str();
-            let open = xml::open_tag_of(element, "comment");
-            let Some(raw) = xml::attribute_value_any_quote(open, "ref") else {
-                return false;
-            };
-            let reference = xml::decoded_x_string(raw);
-            super::shift::delete_range_ref(&reference, axis, *at, *delta, false)
-                != Some(reference.into_owned())
-        });
-    if moves {
-        outcome.left("edit_kind_comments");
-        if carrier.comment_shapes {
-            outcome.left("edit_kind_comment_shapes");
-        }
-    }
-}
-
 // ── attribute surgery ───────────────────────────────────────────────────────────────────────
 /// Rewrite the fragment of every internal hyperlink relationship target through `rewrite`, which
 /// answers the new fragment and whether it found what it looked for. Only the sheet-name part and
@@ -2710,7 +2854,6 @@ mod tests {
             part: String::new(),
             sheet: None,
             kind: CarrierKind::Sheet,
-            comment_shapes: false,
         };
         let (text, _) = rewrite_carrier_formulas(part, &carrier, Some("Data"), &mut rewriter);
         let text = rewrite_sparkline_sqrefs(&text, "Data", &ctx, &mut outcome);
@@ -2741,7 +2884,6 @@ mod tests {
             part: String::new(),
             sheet: None,
             kind: CarrierKind::Sheet,
-            comment_shapes: false,
         };
         let (text, report) = rewrite_carrier_formulas(part, &carrier, Some("Data"), &mut rewriter);
         assert!(report.kinds.rule_formulas);
@@ -2772,7 +2914,6 @@ mod tests {
             part: String::new(),
             sheet: None,
             kind: CarrierKind::Sheet,
-            comment_shapes: false,
         };
         let (text, report) = rewrite_carrier_formulas(part, &carrier, Some("Data"), &mut rewriter);
         assert!(report.kinds.sparklines);
@@ -3005,13 +3146,11 @@ mod tests {
                 part: "xl/drawings/drawing1.xml".to_string(),
                 sheet: Some(0),
                 kind: CarrierKind::Drawing,
-                comment_shapes: false,
             },
             Carrier {
                 part: "xl/drawings/drawing1.xml".to_string(),
                 sheet: Some(1),
                 kind: CarrierKind::Drawing,
-                comment_shapes: false,
             },
         ];
         let unique = unique_carriers(carriers, Some(1));

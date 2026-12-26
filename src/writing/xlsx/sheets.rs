@@ -458,6 +458,7 @@ pub(super) fn delete_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
     {
         editor.part_edit(WORKBOOK_RELS, |rels| Ok(without_relationship(rels, id)))?;
     }
+    super::comments::delete_sheet_parts(editor, &part, &rest)?;
     if !rest.iter().any(|entry| entry.part == part) {
         editor.remove(&part);
         editor.remove(&rels_part_for(&part));

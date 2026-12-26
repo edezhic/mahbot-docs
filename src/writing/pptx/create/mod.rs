@@ -655,7 +655,9 @@ pub(crate) fn create(request: &Request, output: &Path) -> Outcome {
 fn run(request: &Request, output: &Path) -> Result<(), Failure> {
     // A Word-only shape is refused before the size or a block's fields are read.
     create::refuse_word_only(request, Family::Pptx)?;
-    create::write_parts(output, &assemble(build(request)?))
+    let mut parts = assemble(build(request)?);
+    crate::writing::description::apply_create(&mut parts, request.values.get("metadata"))?;
+    create::write_parts(output, &parts)
 }
 
 /// The archive's parts, in the order the library writes them. The deck is taken by value because

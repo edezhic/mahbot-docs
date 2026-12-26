@@ -2928,7 +2928,7 @@ fn describes(line: &str) -> bool {
     // numbers, a workbook's defined names, a footnote the text does not reference.
     // A cell's comment is the reading's description of something no page draws, and it is led by
     // the cell it stands on: `A2 comment: ...`.
-    let commented = body(line).starts_with("comment");
+    let commented = body(line).starts_with("comment") || body(line).starts_with("reply to comment");
     commented
         || opens("Slide ", " notes:")
         || opens("Slide ", " comments:")
@@ -2937,6 +2937,7 @@ fn describes(line: &str) -> bool {
         || opens("Sheet \"", "(very hidden):")
         || opens("Sheet \"", "(no values)")
         || starts("Chart:")
+        || starts("Description:")
         || starts("Chart (")
         || starts("Pictures:")
         || starts("Embedded object (")
@@ -8134,7 +8135,7 @@ fn comments_are_named_as_not_drawn() {
         pages[0]
             .notes
             .iter()
-            .any(|note| note == "this page carries 1 comment it does not draw"),
+            .any(|note| note == "this page carries 4 comments it does not draw"),
         "{:?}",
         pages[0].notes
     );

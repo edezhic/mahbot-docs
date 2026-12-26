@@ -192,6 +192,10 @@ pub(super) fn unsafe_failure(part: &str, reason: &str) -> Failure {
 pub(super) fn malformed_failure(part: &str, reason: &str) -> Failure {
     Failure::usage(crate::support::part_malformed_note(part, reason))
 }
+/// The refusal naming `part` as one the writer could not read.
+pub(super) fn unreadable_failure(part: &str) -> Failure {
+    Failure::usage(crate::support::part_unreadable_note(part))
+}
 
 /// Why a held part cannot be read back safely.
 #[derive(Clone)]

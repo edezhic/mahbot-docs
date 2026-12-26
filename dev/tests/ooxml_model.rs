@@ -5,8 +5,8 @@
 //! ignores and require the comparison to pass.
 //!
 //! The normalisation tables are read from the model itself (`DROPPED_ATTRIBUTES`,
-//! `DROPPED_ELEMENTS`, `IGNORED_PARTS`, `MEDIA_DIRS`, `RELATIONSHIP_ATTRIBUTES`), so a rule added
-//! to the model without a test here fails the table rather than passing silently.
+//! `IGNORED_PARTS`, `MEDIA_DIRS`, `RELATIONSHIP_ATTRIBUTES`), so a rule added to the model without
+//! a test here fails the table rather than passing silently.
 
 use crate::canonical::ooxml;
 use crate::canonical::{Comparison, compare};
@@ -423,45 +423,6 @@ fn an_attribute_the_table_does_not_name_is_compared() {
         !compare(&canonical(&basic()), &canonical(&lookalike)).is_same(),
         "an attribute the table does not name is compared"
     );
-}
-
-#[test]
-fn every_dropped_element_is_ignored() {
-    // Each entry is given two different values in its own part: the model must not see the
-    // difference. The test follows the table wherever it points rather than naming the elements.
-    for (part, element) in ooxml::DROPPED_ELEMENTS {
-        let core = |value: &str| {
-            format!(
-                "<?xml version=\"1.0\"?><cp:coreProperties \
-                 xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
-                 xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
-                 <dc:title>Parity</dc:title>\
-                 <x:{element} xmlns:x=\"urn:test\">{value}</x:{element}>\
-                 </cp:coreProperties>"
-            )
-        };
-        let package = |value: &str| {
-            let mut parts = basic();
-            add(&mut parts, part, core(value).as_bytes());
-            canonical(&parts)
-        };
-        assert_same(&package("one"), &package("two"), element);
-
-        // A neighbouring element of the same part, which the table does not name, stays
-        // sensitive: the part is read, only the dropped element is ignored.
-        let titled = |title: &str| {
-            let mut parts = basic();
-            add(
-                &mut parts,
-                part,
-                core("one")
-                    .replace("<dc:title>Parity", &format!("<dc:title>{title}"))
-                    .as_bytes(),
-            );
-            canonical(&parts)
-        };
-        assert_differs(&titled("Parity"), &titled("Other"), element);
-    }
 }
 
 #[test]
@@ -1186,4 +1147,77 @@ fn the_part_map_is_keyed_by_name() {
     assert!(parts.contains_key("word/styles.xml"));
     assert!(parts.contains_key("[Content_Types].xml"));
     assert!(parts.contains_key("_rels/.rels"));
+}
+
+#[test]
+fn a_generated_identifier_keeps_the_linkage_it_names() {
+    // Two comments whose reply points at the first: different generated ids, same linkage.
+    let package = |first: &str, second: &str, parent: &str| {
+        let mut parts = basic();
+        add(
+            &mut parts,
+            "word/comments.xml",
+            format!(
+                "<?xml version=\"1.0\"?><w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\"><w:comment w:id=\"1\"><w:p w14:paraId=\"{first}\"/></w:comment><w:comment w:id=\"2\"><w:p w14:paraId=\"{second}\"/></w:comment></w:comments>"
+            )
+            .as_bytes(),
+        );
+        add(
+            &mut parts,
+            "word/commentsExtended.xml",
+            format!(
+                "<?xml version=\"1.0\"?><w15:commentsEx xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\"><w15:commentEx w15:paraId=\"{first}\"/><w15:commentEx w15:paraId=\"{second}\" w15:paraIdParent=\"{parent}\"/></w15:commentsEx>"
+            )
+            .as_bytes(),
+        );
+        canonical(&parts)
+    };
+    assert_same(
+        &package("11111111", "22222222", "11111111"),
+        &package("AAAAAAAA", "BBBBBBBB", "AAAAAAAA"),
+        "the same reply linkage under other generated ids",
+    );
+    assert_differs(
+        &package("11111111", "22222222", "11111111"),
+        &package("11111111", "22222222", "22222222"),
+        "a reply pointing at another comment",
+    );
+}
+
+#[test]
+fn the_description_elements_are_kept_while_their_values_are_dropped() {
+    let package = |created: &str, modified: &str, revision: &str, title: &str| {
+        let mut parts = basic();
+        add(
+            &mut parts,
+            "docProps/core.xml",
+            format!(
+                "<?xml version=\"1.0\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\"><dc:title>{title}</dc:title><cp:revision>{revision}</cp:revision><dcterms:created>{created}</dcterms:created><dcterms:modified>{modified}</dcterms:modified></cp:coreProperties>"
+            )
+            .as_bytes(),
+        );
+        canonical(&parts)
+    };
+    assert_same(
+        &package("2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", "1", "A"),
+        &package("2025-06-02T03:04:05Z", "2026-01-01T00:00:00Z", "7", "A"),
+        "a date's spelling, its advancement and the revision counter",
+    );
+    assert_differs(
+        &package("2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", "1", "A"),
+        &package("2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", "1", "B"),
+        "the description's title",
+    );
+    // The element's presence is part of the description.
+    let mut absent = basic();
+    add(
+        &mut absent,
+        "docProps/core.xml",
+        b"<?xml version=\"1.0\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>A</dc:title></cp:coreProperties>",
+    );
+    assert_differs(
+        &package("2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", "1", "A"),
+        &canonical(&absent),
+        "a description that states its dates and revision",
+    );
 }

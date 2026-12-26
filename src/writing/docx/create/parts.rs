@@ -17,13 +17,11 @@
 //! type added after packing). The insertions are the only string work this module does.
 //!
 //! `docProps/core.xml` is built rather than captured: it states the moment the document was made, so
-//! no two runs produce the same bytes twice. Two captured pieces carry one replacement:
-//! `docProps/app.xml`, where an empty `Properties` was stated, and the fragment
-//! `docProps/core.xml` opens with, where a placeholder author was stated. A file this engine builds
-//! names the engine in every field that names a producer or an author — the application and the
-//! company, the title, the author and the last author. Everything else a created package carries
-//! — the body, the header and footer parts, their relationship lists, the media parts — depends on
-//! the request and is built here.
+//! no two runs produce the same bytes twice. Its fixed prefix is the captured `core-open.xml`, and
+//! `docProps/app.xml` states the producer. The description part invents no title or author; the
+//! caller's description is applied by `description::apply_create`. Everything else a created
+//! package carries — the body, the header and footer parts, their relationship lists, the media
+//! parts — depends on the request and is built here.
 //!
 //! # Folder entries
 //!
@@ -430,13 +428,12 @@ fn relationships(build: &Build<'_>) -> String {
     out
 }
 
-/// The core properties part: the engine's own name in the title, the author and the last author, the
-/// fixed revision, and the two moments the document was made. The comparison parser drops both moments
-/// and the revision, so only the names compare.
+/// The core properties part: the fixed revision and the two moments the document was made. The
+/// engine invents no title or author; the caller's description overrides or clears any entry.
 fn core() -> String {
     let now = crate::writing::date::now_w3cdtf_millis();
     format!(
-        "{CORE_OPEN}<dcterms:created xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:created><dcterms:modified xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:modified></cp:coreProperties>"
+        "{CORE_OPEN}<cp:revision>1</cp:revision><dcterms:created xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:created><dcterms:modified xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:modified></cp:coreProperties>"
     )
 }
 
@@ -481,9 +478,8 @@ mod tests {
     use super::captured;
     use crate::writing::PRODUCER;
 
-    /// The captured properties parts name the engine in every field that names a producer or an
-    /// author, as a file this engine builds must: the other created families state [`PRODUCER`] from
-    /// code, and this one ships it captured.
+    /// The captured properties parts name the engine as the producing application, and the core
+    /// properties invent no title or author.
     #[test]
     fn the_captured_properties_name_the_engine() {
         let app = std::str::from_utf8(captured("docProps/app.xml")).expect("the part is text");
@@ -495,11 +491,7 @@ mod tests {
         }
         let core = super::CORE_OPEN;
         for element in ["dc:title", "dc:creator", "cp:lastModifiedBy"] {
-            assert!(
-                core.contains(&format!("<{element}>{PRODUCER}")),
-                "{element}: {core}"
-            );
+            assert!(!core.contains(&format!("<{element}>")), "{element}: {core}");
         }
-        assert!(!core.contains("Un-named"), "{core}");
     }
 }

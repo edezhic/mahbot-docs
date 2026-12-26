@@ -76,27 +76,12 @@ const SENTENCES: &[(&str, &str)] = &[
         "create_write_failed",
         "the created document could not be written: {message}",
     ),
-    ("docx_del_close", "[/del]"),
-    ("docx_del_open", "[del]"),
-    ("docx_format_paragraph", "[fmt ¶]"),
-    ("docx_format_run", "[fmt]"),
-    ("docx_format_section", "[fmt section]"),
     ("docx_hidden_close", "[/hidden]"),
     ("docx_hidden_open", "[hidden]"),
-    ("docx_ins_close", "[/ins]"),
-    ("docx_ins_open", "[ins]"),
     ("docx_link_internal", "(link: internal)"),
-    ("docx_moved_away_close", "[/moved-away]"),
-    ("docx_moved_away_open", "[moved-away]"),
-    ("docx_moved_here_close", "[/moved-here]"),
-    ("docx_moved_here_open", "[moved-here]"),
     ("docx_note_kind_comment", "comment"),
     ("docx_note_kind_endnote", "endnote"),
     ("docx_note_kind_footnote", "footnote"),
-    ("docx_para_mark_del", "[del ¶]"),
-    ("docx_para_mark_ins", "[ins ¶]"),
-    ("docx_para_mark_moved_away", "[moved-away ¶]"),
-    ("docx_para_mark_moved_here", "[moved-here ¶]"),
     ("docx_text_box", "[text box]"),
     ("edit_absent_value", "undefined"),
     (
@@ -155,6 +140,23 @@ const SENTENCES: &[(&str, &str)] = &[
         "column {column} is past the sheet's used range (A-{last})",
     ),
     (
+        "edit_comment_many",
+        "one call may state at most {max} comments, got: {count}",
+    ),
+    (
+        "edit_comment_text_long",
+        "a comment's text is longer than {max} characters",
+    ),
+    ("edit_comment_text_empty", "comment text must not be empty"),
+    (
+        "edit_comment_fields_empty",
+        "a comment edit must state text, author, initials or date",
+    ),
+    (
+        "edit_comment_upgraded",
+        "[the comment is written in the family's current comment encoding]",
+    ),
+    (
         "edit_content_types_no_close",
         "[Content_Types].xml has no <Types> close to hold a part's content type",
     ),
@@ -174,6 +176,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_docx_bridged",
         "the text {find} reaches across a {markup} in the file: a {markup} is markup of its own, not text an edit addresses, so writing across it would leave it with nothing to belong to — name a fragment on one side of it",
+    ),
+    (
+        "edit_docx_comment_missing",
+        "no comment {n}: the document has {count} comment{s}",
     ),
     (
         "edit_docx_container_last",
@@ -410,8 +416,6 @@ const SENTENCES: &[(&str, &str)] = &[
         "the absolutely anchored objects",
     ),
     ("edit_kind_chart_series", "the charts' series"),
-    ("edit_kind_comment_shapes", "the sheet's comment shapes"),
-    ("edit_kind_comments", "the sheet's comments"),
     ("edit_kind_defined_names", "the workbook's defined names"),
     ("edit_kind_external", "the external-workbook references"),
     ("edit_kind_formulas", "the workbook's {count} formula{s}"),
@@ -580,6 +584,14 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_pptx_cell_op",
         "a table cell is addressed by add_paragraph and remove_paragraph; this operation addresses every match on the slide, table cells included",
+    ),
+    (
+        "edit_pptx_comment_initials",
+        "a deck comment's initials need an author",
+    ),
+    (
+        "edit_pptx_comment_missing",
+        "no comment {n} on slide {slide}: the slide has {count} comment{s}",
     ),
     (
         "edit_pptx_copy_outside",
@@ -804,6 +816,22 @@ const SENTENCES: &[(&str, &str)] = &[
         "edit_relationships_unreadable",
         "the relationships of {part} are not readable",
     ),
+    (
+        "edit_revision_bad",
+        "revisions must be a list of positive whole numbers, got: {value}",
+    ),
+    (
+        "edit_revision_empty",
+        "revisions must name at least one revision; omit it to resolve every revision",
+    ),
+    (
+        "edit_revision_inside",
+        "the edit would land inside {count} unaccepted tracked change{s}: {kinds}",
+    ),
+    (
+        "edit_revision_missing",
+        "no revision {n}: the document has {count} unaccepted tracked change{s}",
+    ),
     ("edit_row_address", "the row {number}"),
     (
         "edit_row_number",
@@ -905,6 +933,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "[the deleted {kind} covered the whole {what}, {range}, which is gone with it]",
     ),
     (
+        "edit_shift_shared_part",
+        "the shift cannot move the shared part {name}: more than one sheet references it, so its comments cannot be attributed",
+    ),
+    (
         "edit_signature_note",
         "[the input carries a digital signature, which was carried through unchanged — the file changed, so the signature no longer matches it]",
     ),
@@ -982,6 +1014,14 @@ const SENTENCES: &[(&str, &str)] = &[
         "the {noun} is really a .{family} package, not the .{expected} one its name says — hint: {hint}",
     ),
     ("edit_wrong_family_hint", "use {family}_edit to edit it"),
+    (
+        "edit_xlsx_comment_initials",
+        "a workbook comment does not store initials",
+    ),
+    (
+        "edit_xlsx_comment_missing",
+        "no comment {n} on {cell}: the cell has {count} comment{s}",
+    ),
     ("engine_failed", "the document engine failed unexpectedly"),
     (
         "fill_closing_mismatch",
@@ -1140,6 +1180,14 @@ const SENTENCES: &[(&str, &str)] = &[
         "[the document has tracked changes turned on, and what this call changed is written as plain content, not as a recorded revision]",
     ),
     (
+        "note_fill_description_request",
+        "[description fields from the request: {fields}]",
+    ),
+    (
+        "note_fill_description_template",
+        "[description fields from the template: {fields}]",
+    ),
+    (
         "note_fill_empty_list",
         "[the section \"{name}\" produced nothing — its value is an empty list]",
     ),
@@ -1171,6 +1219,19 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("note_slide_unreadable", "slide {n} could not be read"),
     (
+        "office_metadata_date",
+        "\"{key}\" must be a date in the form {form}, got: {value}",
+    ),
+    (
+        "office_metadata_refused",
+        "\"{key}\" is not a property an Office document states",
+    ),
+    ("office_metadata_text", "\"{key}\" must be text"),
+    (
+        "office_metadata_too_long",
+        "\"{key}\" is longer than {max} characters",
+    ),
+    (
         "package_part_too_large",
         "the part {name} expands past the {max} bytes one part may hold",
     ),
@@ -1183,6 +1244,7 @@ const SENTENCES: &[(&str, &str)] = &[
         "part_malformed",
         "the part {name} is not readable XML: {reason}",
     ),
+    ("part_unreadable", "the part {name} could not be read"),
     ("pdf_form_catalogue_field", "{name} ({kind})"),
     ("pdf_form_catalogue_more", ", and more"),
     ("pdf_form_catalogue_none", "no fillable fields"),
@@ -1467,6 +1529,11 @@ const SHARED: &[(&str, &str, &str)] = &[
         "edit_merge_none",
         "edit_name_none",
         "both list an empty set as `none` — a sheet with no merges and a workbook with no defined names",
+    ),
+    (
+        "office_metadata_text",
+        "pdf_page_metadata_text",
+        "both refuse a description value that is not text — the PDF and Office description surfaces state the same sentence",
     ),
 ];
 

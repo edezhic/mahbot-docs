@@ -11,7 +11,7 @@
 //! namespaces) rather than any one family's parts. A family's part names, content types and media
 //! prefixes live in [`crate::package::family`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -83,20 +83,34 @@ pub(super) fn relationship_map(rels: &str) -> HashMap<String, String> {
     crate::package::rels::targets(&relationships(rels))
 }
 
-/// `rels` without the first relationship whose id is `id`, or `rels` unchanged when it states
-/// none.
+/// `rels` without every relationship whose id is `id`, or `rels` unchanged when it states none.
 ///
-/// One element only, as a single replacement: a malformed list that states an id
-/// twice keeps its later copy. Built by slicing rather than by rewriting, so every byte that is not
-/// the removed element's open tag is carried through exactly as the package wrote it.
+/// Built by slicing rather than by rewriting, so every byte that is not a removed element is
+/// carried through exactly as the package wrote it.
 pub(super) fn without_relationship(rels: &str, id: &str) -> String {
-    let Some(found) = RELATIONSHIP_ELEMENT
-        .find_iter(rels)
-        .find(|found| xml::attribute_value_any_quote(found.as_str(), "Id") == Some(id))
-    else {
+    without_relationships(rels, |relationship| relationship.id == id)
+}
+
+/// `rels` without every relationship `matches` selects, in one pass over the part.
+pub(super) fn without_relationships(rels: &str, matches: impl Fn(&Relationship) -> bool) -> String {
+    let ids: HashSet<String> = relationships(rels)
+        .into_iter()
+        .filter(|relationship| matches(relationship))
+        .map(|relationship| relationship.id)
+        .collect();
+    if ids.is_empty() {
         return rels.to_string();
-    };
-    format!("{}{}", &rels[..found.start()], &rels[found.end()..])
+    }
+    let mut out = String::with_capacity(rels.len());
+    let mut cursor = 0usize;
+    for found in RELATIONSHIP_ELEMENT.find_iter(rels) {
+        if xml::attribute_value_any_quote(found.as_str(), "Id").is_some_and(|id| ids.contains(id)) {
+            out.push_str(&rels[cursor..found.start()]);
+            cursor = found.end();
+        }
+    }
+    out.push_str(&rels[cursor..]);
+    out
 }
 
 /// The target of a relationship, relative to the part that owns it.
@@ -155,13 +169,39 @@ pub(super) fn with_relationship_target(
     matches: &dyn Fn(&str) -> bool,
     target: &str,
 ) -> String {
+    rewrite_relationship_targets(
+        rels,
+        |element| {
+            let rel_type = xml::attribute_value_any_quote(element, "Type").unwrap_or_default();
+            matches(rel_type)
+        },
+        target,
+    )
+}
+
+/// `rels` with the `Target` of the relationship whose id is `id` replaced by `target`; every other
+/// relationship keeps its own bytes.
+#[must_use]
+pub(super) fn with_relationship_target_id(rels: &str, id: &str, target: &str) -> String {
+    rewrite_relationship_targets(
+        rels,
+        |element| xml::attribute_value_any_quote(element, "Id") == Some(id),
+        target,
+    )
+}
+
+/// `rels` with the `Target` of every relationship element `selects` picks replaced by `target`.
+fn rewrite_relationship_targets(
+    rels: &str,
+    selects: impl Fn(&str) -> bool,
+    target: &str,
+) -> String {
     let mut out = String::with_capacity(rels.len());
     let mut cursor = 0usize;
     for found in RELATIONSHIP_ELEMENT.find_iter(rels) {
         out.push_str(&rels[cursor..found.start()]);
         let element = found.as_str();
-        let rel_type = xml::attribute_value_any_quote(element, "Type").unwrap_or_default();
-        if matches(rel_type) {
+        if selects(element) {
             out.push_str(&replace_attribute(element, "Target", target));
         } else {
             out.push_str(element);
@@ -198,6 +238,43 @@ fn replace_attribute(element: &str, name: &str, value: &str) -> String {
     )
 }
 
+/// The next free `rIdN` identifier for the relationship entries `rels` states.
+pub(super) fn next_relationship_id(rels: &str) -> String {
+    let used: HashSet<u64> = relationships(rels)
+        .iter()
+        .filter_map(|rel| rel.id.strip_prefix("rId"))
+        .filter_map(|number| number.parse::<u64>().ok())
+        .collect();
+    format!(
+        "rId{}",
+        crate::support::next_free_number(&used, u64::MAX, 1)
+    )
+}
+
+/// One `<Relationship>` element as this writer spells it.
+pub(super) fn relationship_element(id: &str, rel_type: &str, target: &str) -> String {
+    format!("<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{target}\"/>")
+}
+
+/// `rels` with `element` written before its closing `</Relationships>`, or `None` when the list
+/// has no close of its own.
+pub(super) fn with_relationship_element(rels: &str, element: &str) -> Option<String> {
+    let close = RELATIONSHIPS_CLOSE.find(rels)?;
+    Some(format!(
+        "{}{element}{}",
+        &rels[..close.start()],
+        &rels[close.start()..]
+    ))
+}
+
+/// A fresh `.rels` part holding `relationships` in the package-relationships namespace.
+pub(super) fn fresh_rels(relationships: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{}\">{relationships}</Relationships>",
+        package_rel_ns()
+    )
+}
+
 /// Add a relationship of `rel_type` to `part`'s own relationships, naming the package path
 /// `target`, and answer with the fresh id it took. The relationship part is created when the
 /// package has none.
@@ -227,16 +304,19 @@ pub(super) fn add_relationship(
     } else {
         xml::pattern(r#"\br:id="rId(\d+)""#.to_string())
     };
-    let used = pattern
+    let used: HashSet<u64> = pattern
         .captures_iter(&holder)
         .filter_map(|captures| captures.get(1))
         .filter_map(|found| found.as_str().parse::<u64>().ok())
-        .max()
-        .unwrap_or(0);
-    let id = format!("rId{}", used.saturating_add(1));
-    let element = format!(
-        "<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{}\"/>",
-        relative_target(part_directory(part), target)
+        .collect();
+    let id = format!(
+        "rId{}",
+        crate::support::next_free_number(&used, u64::MAX, 1)
+    );
+    let element = relationship_element(
+        &id,
+        rel_type,
+        &relative_target(part_directory(part), target),
     );
     if !held {
         editor.add(
@@ -256,14 +336,7 @@ pub(super) fn add_relationship(
         )
     };
     editor.part_edit(&rels, |xml_text| {
-        let Some(close) = RELATIONSHIPS_CLOSE.find(xml_text) else {
-            return Err(refused());
-        };
-        Ok(format!(
-            "{}{element}{}",
-            &xml_text[..close.start()],
-            &xml_text[close.start()..]
-        ))
+        with_relationship_element(xml_text, &element).ok_or_else(refused)
     })?;
     Ok(id)
 }
@@ -348,15 +421,15 @@ pub(super) fn next_media_part(names: &[String], directory: &str, extension: &str
 /// The part's root declaring `prefix` when it does not already: the picture reaches its media part
 /// through `r:embed`, and an undeclared prefix is not XML in a part this engine did not write itself.
 pub(super) fn with_namespace(xml_text: &str, root: &str, prefix: &str, uri: &str) -> String {
-    let Some(found) = xml::element_pattern(root)
+    let local = root.rsplit(':').next().unwrap_or(root);
+    let Some(found) = xml::local_element_pattern(local)
         .find(xml_text)
         .filter(|found| !found.as_str().starts_with("</"))
     else {
         return xml_text.to_string();
     };
     let tag = found.as_str();
-    let declared = xml::pattern(format!(r"\bxmlns:{}=", regex::escape(prefix))).is_match(tag);
-    if declared {
+    if xml::attribute_value_any_quote(tag, &format!("xmlns:{prefix}")).is_some() {
         return xml_text.to_string();
     }
     let written = xml::set_xml_attribute(tag, &format!("xmlns:{prefix}"), Some(uri));
@@ -414,6 +487,13 @@ mod tests {
             without_relationship(rels, "rId1"),
             "<Relationships xmlns=\"urn:x\"><Relationship Id=\"rId2\" Target=\"b.xml\"/></Relationships>"
         );
+    }
+
+    #[test]
+    fn with_namespace_finds_a_root_spelled_with_another_prefix() {
+        let xml = r#"<x:comments xmlns:x="urn:x"><x:comment/></x:comments>"#;
+        let out = with_namespace(xml, "w:comments", "w14", "urn:w14");
+        assert!(out.contains(r#"xmlns:w14="urn:w14""#), "{out}");
     }
 
     #[test]

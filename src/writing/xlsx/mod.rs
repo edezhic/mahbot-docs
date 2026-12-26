@@ -8,14 +8,16 @@
 //! [`styles`] carries the whole styles-part engine and `format_cells`; [`shift`] the row and
 //! column operations; [`sheets`] merges, the sheet add/rename/delete/move and a picture; [`refs`]
 //! the reference rewriting every shift, rename and delete does across the workbook's parts;
-//! [`names`] defined-name creation, change, removal and rename; [`refresh`] the formula caches
-//! every produced workbook carries, computed once over the whole package.
+//! [`names`] defined-name creation, change, removal and rename; [`comments`] cell comments in the
+//! legacy and threaded encodings, their persons registry and the sheet's VML drawing; [`refresh`]
+//! the formula caches every produced workbook carries, computed once over the whole package.
 //!
 //! # Invariants
 //!
 //! - A part a call does not change keeps its exact content; a part it changes is rewritten with
 //!   string surgery, so the elements, their order and their identifiers are the ones the edit
-//!   writes. [`refs`] states which carriers a shift, rename or delete rewrites; [`refresh`] states
+//!   writes, except the comment, persons and VML parts, which [`comments`] re-serializes from its
+//!   models. [`refs`] states which carriers a shift, rename or delete rewrites; [`refresh`] states
 //!   the formula-cache pass that follows.
 //! - Every walk over a part's text is charged against the call's budget, through
 //!   [`Editor::read`], [`Editor::part_edit`] and [`Editor::part_edit_guarded`]; a helper here never
@@ -26,6 +28,7 @@
 //! - No part of a malformed package makes this module panic: a part whose rows, cells or root
 //!   cannot be read is refused with the vocabulary's own sentence.
 //!
+mod comments;
 mod create;
 mod names;
 mod refresh;
@@ -179,6 +182,9 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
             "delete_sheet" => sheets::delete_sheet(editor, edit)?,
             "move_sheet" => sheets::move_sheet(editor, edit)?,
             "add_image" => sheets::add_image(editor, edit)?,
+            "add_comment" => comments::add_comment(editor, edit)?,
+            "edit_comment" => comments::edit_comment(editor, edit)?,
+            "remove_comment" => comments::remove_comment(editor, edit)?,
             "define_name" => names::define_name(editor, edit)?,
             "rename_name" => names::rename_name(editor, edit)?,
             "delete_name" => names::delete_name(editor, edit)?,

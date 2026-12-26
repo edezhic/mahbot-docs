@@ -14,8 +14,73 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use regex::Regex;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
+
+/// The move count of a Word part: one moved range is one move, whatever marks it carries. A
+/// producer that brackets a move with no range marks leaves the content marks to count instead,
+/// and `w:moveTo` decides it where `w:moveFrom` is only the fallback.
+#[must_use]
+pub(crate) fn moves_tally(
+    moved_here: usize,
+    moved_away: usize,
+    move_ranges: usize,
+    move_from_ranges: usize,
+    move_to_ranges: usize,
+) -> usize {
+    // A range whose content no wrapper marks is one move, counted by the walk when it drew
+    // the range's markers; a range that brackets no content draws none and counts none.
+    if moved_here == 0 && moved_away == 0 {
+        return move_from_ranges.max(move_to_ranges);
+    }
+    if move_ranges > 0 {
+        move_ranges
+    } else if moved_here > 0 {
+        moved_here
+    } else {
+        moved_away
+    }
+}
+
+/// The next free positive number in `used`: one past its highest value when that is below
+/// `ceiling`, otherwise the first free number from `start` upwards, wrapping at the top of the
+/// range so a crafted maximum never stalls the search.
+#[must_use]
+pub(crate) fn next_free_number(used: &HashSet<u64>, ceiling: u64, start: u64) -> u64 {
+    let start = start.max(1);
+    let max = used.iter().copied().max().unwrap_or(0);
+    if max < ceiling {
+        return max.saturating_add(1);
+    }
+    for next in start..=u64::MAX {
+        if !used.contains(&next) {
+            return next;
+        }
+    }
+    for next in 1..start {
+        if !used.contains(&next) {
+            return next;
+        }
+    }
+    start
+}
+
+/// The reader's own byte position in the part, clamped to the platform's `usize`. After a lost
+/// chunk the reader was resumed over the remaining bytes, so the position counts from that resume
+/// point rather than from the start of the part.
+#[must_use]
+pub(crate) fn reader_position(reader: &Reader<&[u8]>) -> usize {
+    usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX)
+}
+
+/// The start of the tag `xml_text[from..to]` ends inside, for a reader's byte offset.
+#[must_use]
+pub(crate) fn tag_start(xml_text: &str, from: usize, to: usize) -> usize {
+    xml_text
+        .get(from..to)
+        .and_then(|slice| slice.rfind('<'))
+        .map_or(from, |at| from.saturating_add(at))
+}
 
 /// One compiled pattern per distinct pattern text. Every text is built from a format's own words —
 /// an element or attribute name the code states — and never from a document's bytes, so the map
@@ -400,6 +465,16 @@ pub(crate) fn value(attribute: &quick_xml::events::attributes::Attribute<'_>) ->
     quick_xml::escape::unescape(attribute.value.as_ref())
         .ok()
         .map(std::borrow::Cow::into_owned)
+}
+
+/// The value of the attribute whose local name is `local`, whatever prefix the part spells it with.
+pub(crate) fn local_attribute(event: &BytesStart<'_>, local: &str) -> Option<String> {
+    event
+        .attributes()
+        .with_checks(false)
+        .flatten()
+        .find(|attribute| attribute.key.local_name().as_ref() == local)
+        .and_then(|attribute| value(&attribute))
 }
 
 /// The relationship-id attribute of an element that refers to a part (`r:id="rId1"`), matched in
@@ -1094,9 +1169,8 @@ fn undecodable(error: &quick_xml::Error) -> bool {
 /// the hole — which is why [`cut_short`] does not read an element left open at the end as a cut when
 /// the part lost a chunk. The resumed reader allows an end tag it opened nothing for, because it does
 /// not know the elements the part opened before the hole; a mismatched end tag is still reported once
-/// a start tag has been read since. Its offsets count from where it resumed, so a fault after a hole
-/// is positioned relative to the hole, and a caller that needs a position in the part takes it from
-/// the part's own length rather than from the reader's count.
+/// a start tag has been read since. Its offsets count from where it resumed, so a position after a
+/// hole is relative to the hole, not to the start of the part.
 fn resume(reader: &mut Reader<&[u8]>) {
     let mut resumed = Reader::from_reader(*reader.get_ref());
     *resumed.config_mut() = reader.config().clone();
@@ -1231,6 +1305,45 @@ pub(crate) fn neutralized_name(name: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Order items depth-first by parent: each root followed by its descendants, roots and children in
+/// their input order, and any item a cycle leaves unreached after the roots. Each item answers its
+/// index and the parent it was reached under, in print order. Iterative, so a chain a document
+/// states cannot exhaust the stack.
+#[must_use]
+pub(crate) fn depth_first_by_parent(parents: &[Option<usize>]) -> Vec<(usize, Option<usize>)> {
+    let len = parents.len();
+    let mut children = vec![Vec::new(); len];
+    let mut roots = Vec::new();
+    for (index, parent) in parents.iter().enumerate() {
+        match parent.filter(|&parent| parent < len && parent != index) {
+            Some(parent) => children[parent].push(index),
+            None => roots.push(index),
+        }
+    }
+    let mut seen = vec![false; len];
+    let mut ordered = Vec::with_capacity(len);
+    let mut stack: Vec<(usize, Option<usize>)> = Vec::new();
+    for root in roots {
+        stack.push((root, None));
+        while let Some((index, parent)) = stack.pop() {
+            if seen[index] {
+                continue;
+            }
+            seen[index] = true;
+            ordered.push((index, parent));
+            for &child in children[index].iter().rev() {
+                stack.push((child, Some(index)));
+            }
+        }
+    }
+    for (index, seen) in seen.iter().enumerate() {
+        if !seen {
+            ordered.push((index, None));
+        }
+    }
+    ordered
 }
 
 /// Truncate to at most `max_chars` Unicode characters, appending "…" if truncated.
@@ -1409,6 +1522,26 @@ pub(crate) mod test {
             !matches!(event, quick_xml::events::Event::Empty(_))
         });
         assert!(!scopes.still_open());
+    }
+
+    #[test]
+    fn depth_first_by_parent_orders_children_after_their_parent_and_breaks_cycles() {
+        // 0 root, 1 child of 0, 2 root, 3 child of 1, 4 child of 2.
+        assert_eq!(
+            super::depth_first_by_parent(&[None, Some(0), None, Some(1), Some(2)]),
+            vec![
+                (0, None),
+                (1, Some(0)),
+                (3, Some(1)),
+                (2, None),
+                (4, Some(2))
+            ]
+        );
+        // A cycle is unreached from any root and follows in input order.
+        assert_eq!(
+            super::depth_first_by_parent(&[Some(1), Some(0), None]),
+            vec![(2, None), (0, None), (1, None)]
+        );
     }
 
     /// A part's name is folded where its sentence is built, so a name a document states cannot write

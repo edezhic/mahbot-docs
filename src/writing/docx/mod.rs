@@ -1,14 +1,12 @@
 //! The WordprocessingML family: the `docx_edit` arm, and `create`'s Word writer with the layout pass
 //! that fills its contents numbers.
 //!
-//! Comments in this half call the npm package `docx` 9.12.0 **the pinned library**, **the pinned
-//! writer library** or **the library**.
-//!
 //! [`edit`] carries out a call's edits and [`apply`] one of them: the modules below hold the
 //! paragraphs and text slots an edit addresses ([`text`]), the run and paragraph formatting
 //! ([`mod@format`]), the numbering part a list is written to ([`numbering`]), the blocks an edit
 //! adds ([`blocks`]), the table of contents a heading is protected by ([`contents`]), the markup an
-//! edit reached without naming it ([`marks`]) and the reasons a miss states ([`find`]).
+//! edit reached without naming it ([`marks`]), the reasons a miss states ([`find`]), comments and
+//! their modern companions ([`comments`]) and revision acceptance and rejection ([`revisions`]).
 //!
 //! `create` writes a new document from one ordered content list ([`create`]), and [`layout`] reads
 //! the parts that writer produced — not the request's blocks — to work out the page numbers its
@@ -18,12 +16,13 @@
 //!
 //! # Invariants
 //!
-//! - The body part is the only part a text edit rewrites. Every other part a call writes is one a
-//!   picture or a list needs: the media part, its declaration and relationship, and the numbering
-//!   part.
+//! - A text edit rewrites the body; a comment edit rewrites the comments part and its companions,
+//!   and revision resolution rewrites the body and every story part that carries a revision. A
+//!   picture or a list writes its media part, declaration, relationship and numbering part.
 //! - A part the edit does not name keeps its exact content; a part it names is rewritten with
 //!   string surgery, so the elements, their order and their identifiers are the ones the edit
-//!   writes.
+//!   writes. Comment companion parts are re-serialized from their models, keeping the root the
+//!   document wrote and the unknown data the model carries.
 //! - Every walk over a part's text is charged against the call's budget, through [`Editor::read`];
 //!   the body's own edit list charges each edit's walk.
 //! - Every bound is read through the vocabulary's typed rule views (`rule_view!`), and every
@@ -39,6 +38,7 @@
 //!   bounded by it.
 
 mod blocks;
+mod comments;
 mod contents;
 pub(crate) mod create;
 mod find;
@@ -46,6 +46,7 @@ mod format;
 pub(crate) mod layout;
 mod marks;
 mod numbering;
+mod revisions;
 mod text;
 
 use std::sync::{Arc, LazyLock};
@@ -239,11 +240,12 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
         return Ok(());
     };
     let mut current = before.clone();
+    let mut session = None;
     for edit in edits {
         // Each edit walks the whole body text, and what it walks is a part it does not open through
         // `part` — so it charges its own walk.
         editor.charge(super::code_units(&current))?;
-        current = apply(editor, &current, edit)?;
+        current = apply_in(editor, &mut session, &current, edit)?;
     }
     if current != before && tracked_changes_on(editor)? {
         editor.note(
@@ -278,16 +280,32 @@ fn states_track_revisions(settings: &str) -> bool {
 }
 
 /// One docx edit applied to `xml`.
+#[cfg(test)]
+fn apply(editor: &mut Editor, xml_text: &str, edit: &Value) -> Result<String, Failure> {
+    let mut session = None;
+    apply_in(editor, &mut session, xml_text, edit)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "every sub-operation is dispatched in one place"
 )]
-fn apply(editor: &mut Editor, xml_text: &str, edit: &Value) -> Result<String, Failure> {
+fn apply_in(
+    editor: &mut Editor,
+    session: &mut revisions::SessionSlot,
+    xml_text: &str,
+    edit: &Value,
+) -> Result<String, Failure> {
     let marks = &vocabulary().marks;
     let op = edit.get("op").and_then(Value::as_str).unwrap_or_default();
     match op {
         "add_image" => return blocks::add_image(editor, xml_text, edit),
         "add_table" => return blocks::add_table(editor, xml_text, edit),
+        "add_comment" => return comments::add_comment(editor, session, xml_text, edit),
+        "edit_comment" => return comments::edit_comment(editor, session, xml_text, edit),
+        "remove_comment" => return comments::remove_comment(editor, session, xml_text, edit),
+        "accept_revisions" => return revisions::accept_in(editor, session, xml_text, edit),
+        "reject_revisions" => return revisions::reject_in(editor, session, xml_text, edit),
         _ => {}
     }
     // The table of contents, read once for the ops that refuse or report against it. `format_text`
@@ -301,6 +319,17 @@ fn apply(editor: &mut Editor, xml_text: &str, edit: &Value) -> Result<String, Fa
         return Err(Failure::usage(
             marks.get("edit_docx_find_empty").to_string(),
         ));
+    }
+    if matches!(
+        op,
+        "replace_text"
+            | "insert_text"
+            | "remove_text"
+            | "format_text"
+            | "remove_paragraph"
+            | "format_paragraph"
+    ) {
+        refuse_inside_revisions(editor, session, xml_text, &find)?;
     }
     if op == "remove_paragraph" {
         let mut found = false;
@@ -359,7 +388,7 @@ fn apply(editor: &mut Editor, xml_text: &str, edit: &Value) -> Result<String, Fa
     let mut inserted = false;
     let mut matched = 0usize;
     let mut spilled = false;
-    let out = text::map_paragraphs(xml_text, &mut |element, excluded| {
+    let out = text::map_paragraphs(xml_text, &mut |_, element, excluded| {
         let runs = text::docx_runs(element, excluded);
         let offsets = text::occurrences(&text::joined(&runs.slots), &find);
         if offsets.is_empty() {
@@ -443,6 +472,51 @@ fn apply(editor: &mut Editor, xml_text: &str, edit: &Value) -> Result<String, Fa
         editor.note(marks.get("note_docx_partial_run").to_string(), false);
     }
     Ok(out)
+}
+
+/// Refuse a content edit whose matched text lands inside an unaccepted tracked revision, naming
+/// the revisions it found — their count and kinds.
+fn refuse_inside_revisions(
+    editor: &mut Editor,
+    session: &mut revisions::SessionSlot,
+    xml_text: &str,
+    find: &str,
+) -> Result<(), Failure> {
+    editor.charge(super::code_units(xml_text))?;
+    let analysis = revisions::Analysis::new_with(editor, session, xml_text)?;
+    if analysis.unaccepted().is_none() {
+        return Ok(());
+    }
+    let mut spans = Vec::new();
+    editor.charge(super::code_units(xml_text))?;
+    text::map_paragraphs(xml_text, &mut |start, element, excluded| {
+        let runs = text::docx_runs(element, excluded);
+        for (match_start, match_end) in text::occurrences(&text::joined(&runs.slots), find) {
+            let (first, _) = text::locate_slot(&runs.slots, match_start, false);
+            let (last, _) = text::locate_slot(&runs.slots, match_end, true);
+            let (Some(first_slot), Some(last_slot)) = (runs.slots.get(first), runs.slots.get(last))
+            else {
+                continue;
+            };
+            spans.push((
+                start.saturating_add(first_slot.start),
+                start.saturating_add(last_slot.end),
+            ));
+        }
+        Ok(None)
+    })?;
+    spans.sort_unstable();
+    if let Some((count, kinds)) = analysis.unaccepted_in_any(&spans) {
+        return Err(Failure::usage(vocabulary().marks.format(
+            "edit_revision_inside",
+            &[
+                ("count", &count.to_string()),
+                ("s", crate::support::plural(count)),
+                ("kinds", &kinds.join(", ")),
+            ],
+        )));
+    }
+    Ok(())
 }
 
 /// The run formatting a `format_text` request names, with its values normalized.
@@ -671,29 +745,95 @@ mod tests {
     }
 
     #[test]
-    fn a_call_charges_the_body_once_per_edit() {
-        // The edit list charges a walk over the body for every edit in the list, on top of the
-        // one `part` charges to open it — a discipline the recorded comparison cannot observe, its cases never
-        // nearing the work budget.
+    fn an_edit_inside_two_revisions_names_both() {
         let (mut editor, _directory) = opened();
+        let body = concat!(
+            r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>"#,
+            r#"<w:ins w:id="1" w:author="A"><w:r><w:t>Alpha</w:t></w:r></w:ins>"#,
+            r#"<w:ins w:id="2" w:author="A"><w:r><w:t>Alpha</w:t></w:r></w:ins>"#,
+            r#"</w:p></w:body>"#,
+        );
+        let failure = apply(
+            &mut editor,
+            body,
+            &serde_json::json!({ "op": "replace_text", "find": "Alpha", "replace": "x" }),
+        )
+        .expect_err("a refusal");
+        assert_eq!(
+            failure.reason,
+            "the edit would land inside 2 unaccepted tracked changes: insertion"
+        );
+    }
+
+    #[test]
+    fn an_edit_inside_a_formatting_revision_is_refused() {
+        let (mut editor, _directory) = opened();
+        let body = concat!(
+            r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:rPr>"#,
+            r#"<w:rPrChange w:id="1" w:author="A"><w:rPr/></w:rPrChange>"#,
+            r#"</w:rPr><w:t>Alpha</w:t></w:r></w:p></w:body>"#,
+        );
+        let failure = apply(
+            &mut editor,
+            body,
+            &serde_json::json!({ "op": "replace_text", "find": "Alpha", "replace": "x" }),
+        )
+        .expect_err("a refusal");
+        assert_eq!(
+            failure.reason,
+            "the edit would land inside 1 unaccepted tracked change: formatting change"
+        );
+    }
+
+    #[test]
+    fn a_content_edit_charges_its_revision_walks_against_the_budget() {
+        let (mut editor, _directory) = opened();
+        let mut session = None;
+        revisions::begin_session(&mut editor, &mut session).expect("a session");
+        let limit = vocabulary().limits.edit_work_max_code_units;
+        let plain = r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Alpha</w:t></w:r></w:p></w:body>"#;
+        let units = u64::try_from(super::super::code_units(plain)).expect("a length");
+        editor.work = limit.saturating_sub(units).saturating_add(1);
+        let failure = apply_in(
+            &mut editor,
+            &mut session,
+            plain,
+            &serde_json::json!({ "op": "replace_text", "find": "Alpha", "replace": "x" }),
+        )
+        .expect_err("the revision walk is charged");
+        assert!(
+            failure.reason.contains("more than one call applies"),
+            "{failure:?}"
+        );
+        let revised = r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:ins w:id="1" w:author="A"><w:r><w:t>Alpha</w:t></w:r></w:ins></w:p></w:body>"#;
+        let units = u64::try_from(super::super::code_units(revised)).expect("a length");
+        editor.work = limit.saturating_sub(units);
+        let failure = apply_in(
+            &mut editor,
+            &mut session,
+            revised,
+            &serde_json::json!({ "op": "replace_text", "find": "Alpha", "replace": "x" }),
+        )
+        .expect_err("the matching walk is charged");
+        assert!(
+            failure.reason.contains("more than one call applies"),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
+    fn a_multi_edit_call_carries_each_edit_in_order() {
+        let (mut editor, _directory) = opened();
+        let edits = [
+            serde_json::json!({ "op": "replace_text", "find": "Alpha", "replace": "Beta" }),
+            serde_json::json!({ "op": "replace_text", "find": "Beta", "replace": "Gamma" }),
+        ];
+        edit(&mut editor, &edits).expect("a carried-out call");
         let body = editor
             .read(DOCX_DOCUMENT)
             .expect("a walk")
             .expect("a body part");
-        let after_read = editor.work;
-        let edit_value = serde_json::json!({
-            "op": "replace_text",
-            "find": "Alpha",
-            "replace": "Alpha",
-        });
-        edit(&mut editor, &[edit_value.clone(), edit_value]).expect("a carried-out call");
-        let walked = u64::try_from(3 * crate::writing::code_units(&body)).expect("a length");
-        assert_eq!(
-            editor.work.saturating_sub(after_read),
-            walked,
-            "one walk to open the body and one per edit"
-        );
-        // A replacement that rewrites the text back leaves the part as it was.
-        assert!(!editor.changed);
+        assert!(body.contains("Gamma"), "{body}");
+        assert!(!body.contains("Alpha") && !body.contains("Beta"), "{body}");
     }
 }

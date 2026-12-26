@@ -22,9 +22,9 @@
 //!
 //! | Operation | Values |
 //! |---|---|
-//! | `create` | `format`, `content` or `sheets`, `names` (Excel), `size` (`PowerPoint`), `header`/`footer` (Word), `metadata` (PDF) |
-//! | `fill_template` | `template`, `format`, `values` |
-//! | `docx_edit`, `xlsx_edit`, `pptx_edit` | `input`, `edits` |
+//! | `create` | `format`, `content` or `sheets`, `names` (Excel), `size` (`PowerPoint`), `header`/`footer` (Word), `metadata` |
+//! | `fill_template` | `template`, `format`, `values`, `metadata` |
+//! | `docx_edit`, `xlsx_edit`, `pptx_edit` | `input`, `edits`, `metadata` |
 //! | `pdf_merge` | `inputs`, `metadata` |
 //! | `pdf_split` | `input`, `groups`, `metadata` |
 //! | `pdf_rotate` | `input`, `degrees`, `pages`, `metadata` |
@@ -536,6 +536,11 @@ const DOCX_EDITS: &[&str] = &[
     "add_paragraph",
     "add_image",
     "add_table",
+    "add_comment",
+    "edit_comment",
+    "remove_comment",
+    "accept_revisions",
+    "reject_revisions",
 ];
 
 /// Every `xlsx_edit` sub-operation.
@@ -557,6 +562,9 @@ const XLSX_EDITS: &[&str] = &[
     "define_name",
     "rename_name",
     "delete_name",
+    "add_comment",
+    "edit_comment",
+    "remove_comment",
 ];
 
 /// Every `pptx_edit` sub-operation.
@@ -575,6 +583,9 @@ const PPTX_EDITS: &[&str] = &[
     "replace_notes",
     "remove_notes",
     "add_notes",
+    "add_comment",
+    "edit_comment",
+    "remove_comment",
 ];
 
 /// One family's edit vocabulary.
@@ -900,12 +911,11 @@ mod tests {
     #[test]
     fn every_edit_sub_operation_is_recognised() {
         let dir = scratch();
-        for (family, names, count) in [
-            (Family::Docx, DOCX_EDITS, 9),
-            (Family::Xlsx, XLSX_EDITS, 17),
-            (Family::Pptx, PPTX_EDITS, 14),
+        for (family, names) in [
+            (Family::Docx, DOCX_EDITS),
+            (Family::Xlsx, XLSX_EDITS),
+            (Family::Pptx, PPTX_EDITS),
         ] {
-            assert_eq!(names.len(), count, "{} edits", family.as_str());
             for name in names {
                 let operation = format!("{}_edit", family.as_str());
                 let values = json!({

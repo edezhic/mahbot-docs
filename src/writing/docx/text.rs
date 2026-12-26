@@ -27,10 +27,11 @@ use super::DOCX_TXBX;
 use crate::operation::Failure;
 use crate::vocabulary::vocabulary;
 
-/// The change a paragraph walk applies: the paragraph's text and the field regions that reach into
-/// it, answering with the rewritten text when the change really changed it.
+/// The change a paragraph walk applies: the paragraph's offset in the walked part, its text and
+/// the field regions that reach into it, answering with the rewritten text when the change really
+/// changed it.
 pub(super) type ParagraphChange<'a> =
-    dyn FnMut(&str, &[(usize, usize)]) -> Result<Option<String>, Failure> + 'a;
+    dyn FnMut(usize, &str, &[(usize, usize)]) -> Result<Option<String>, Failure> + 'a;
 
 /// The `[start, end]` span of every complete `<w:p>` of a fragment, in the order the scan reaches
 /// their closing tags (a nested one before the one that holds it).
@@ -320,13 +321,19 @@ pub(super) fn edit_paragraph(
     element: &str,
     excluded: &[(usize, usize)],
     change: &mut ParagraphChange<'_>,
+    base: usize,
 ) -> Result<String, Failure> {
     let children = child_paragraph_spans(element);
     let mut out = element.to_string();
     let mut regions = excluded.to_vec();
     for (start, end) in children.into_iter().rev() {
         let before = out[start..end].to_string();
-        let edited = edit_paragraph(&before, &clip_spans(&regions, start, end), change)?;
+        let edited = edit_paragraph(
+            &before,
+            &clip_spans(&regions, start, end),
+            change,
+            base.saturating_add(start),
+        )?;
         out = format!("{}{}{}", &out[..start], edited, &out[end..]);
         let delta = isize::try_from(edited.len()).unwrap_or(isize::MAX)
             - isize::try_from(before.len()).unwrap_or(isize::MAX);
@@ -343,7 +350,7 @@ pub(super) fn edit_paragraph(
                 .collect();
         }
     }
-    Ok(change(&out, &regions)?.unwrap_or(out))
+    Ok(change(base, &out, &regions)?.unwrap_or(out))
 }
 
 /// `offset` moved by `delta`, saturating at zero.
@@ -368,7 +375,7 @@ pub(super) fn map_paragraphs(
     let mut end = xml_text.len();
     for (start, stop) in tops.into_iter().rev() {
         let element = &xml_text[start..stop];
-        let edited = edit_paragraph(element, &clip_spans(&regions, start, stop), change)?;
+        let edited = edit_paragraph(element, &clip_spans(&regions, start, stop), change, start)?;
         pieces.push(xml_text[stop..end].to_string());
         pieces.push(edited);
         end = start;

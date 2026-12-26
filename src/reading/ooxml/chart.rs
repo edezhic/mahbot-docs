@@ -49,8 +49,11 @@
 use super::{append_entity, is_chart_part, resolve_part};
 use crate::names::Fault;
 use crate::numfmt;
+use crate::package::Entry;
+#[cfg(test)]
+use crate::package::Package;
+use crate::package::PartSource;
 use crate::package::rels::Relationship;
-use crate::package::{Entry, Package};
 use crate::reading::output::{
     chart_excess, chart_header, chart_series, chart_size, note, stated_number,
 };
@@ -61,7 +64,6 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::io::{Read, Seek};
 use std::rc::Rc;
 
 /// How many chart parts of one package are read. A package that holds more keeps the rest as a loss
@@ -318,8 +320,8 @@ impl ChartRead {
 /// Every chart part under `prefix` — the same parts the package's census counts — read into the
 /// content a reading prints where the chart sits. `date1904` is the workbook's date system, used
 /// for a part that does not state its own.
-pub(crate) fn read_charts<R: Read + Seek>(
-    archive: &mut Package<R>,
+pub(crate) fn read_charts<A: PartSource>(
+    archive: &mut A,
     prefix: &str,
     date1904: bool,
 ) -> HashMap<String, ChartRead> {
@@ -338,7 +340,7 @@ pub(crate) fn read_charts<R: Read + Seek>(
                 carried: carried_workbook(archive, &part, &names),
                 external: Rc::clone(&external),
             };
-            let read = match archive.read(&part).unwrap_or(Entry::Unreadable) {
+            let read = match archive.read(&part) {
                 Entry::Bytes(xml) => read_part(&part, &xml, date1904, workbooks),
                 Entry::Missing | Entry::Unreadable => ChartRead::Unreadable(ChartLoss::Part),
             };
@@ -349,10 +351,7 @@ pub(crate) fn read_charts<R: Read + Seek>(
 
 /// The workbooks a package's external links name, by the one-based external-link index a formula
 /// uses: `externalLink1.xml`'s relationship target gives `[1]`'s workbook name.
-fn external_workbooks<R: Read + Seek>(
-    archive: &mut Package<R>,
-    names: &[String],
-) -> HashMap<usize, String> {
+fn external_workbooks<A: PartSource>(archive: &mut A, names: &[String]) -> HashMap<usize, String> {
     let mut books = HashMap::new();
     for part in names {
         let Some(index) = external_link_index(part) else {
@@ -408,8 +407,8 @@ fn external_workbook_name(target: &str) -> String {
 /// The workbook a chart part keeps beside itself in the package, by its own base name: the target
 /// of the relationship its `externalData` names, when the package carries that target. A path is
 /// never kept: only the workbook's own name is stated.
-fn carried_workbook<R: Read + Seek>(
-    archive: &mut Package<R>,
+fn carried_workbook<A: PartSource>(
+    archive: &mut A,
     part: &str,
     names: &[String],
 ) -> Option<String> {
@@ -3076,12 +3075,14 @@ mod tests {
                 kind: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart"
                     .to_owned(),
                 target: "../charts/chart1.xml".to_owned(),
+                external: false,
             },
             Relationship {
                 id: "rId2".to_owned(),
                 kind: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart"
                     .to_owned(),
                 target: "../charts/chart2.xml".to_owned(),
+                external: false,
             },
         ];
         assert_eq!(

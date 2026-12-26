@@ -32,7 +32,7 @@
     }
   ],
   "source": {
-    "digest": "sha256-38d86479665ddd6ca16c576288194edceb8e083a24d7f79639ffed2c5329274e",
+    "digest": "sha256-c8fd7a20a6d5273129b80ff6f8f9eca7b7ad691d6269ebe060b69db00ceea93e",
     "metadata_excluded": [
       "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
     ]
@@ -46,7 +46,7 @@
       "the six-letter tag the reference puts in front of every font subset's name",
       "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
     ],
-    "digest": "sha256-978e0837d2a7173a8ed5b9f4acbe67c7bb6af222643bb8058f854d86a14ecbd4"
+    "digest": "sha256-eada5993be4fbcaef110d3e1106d9f0b589168abe4f1c7e0d1d99aaae56c3545"
   },
   "pages": {
     "blank": [],

@@ -1,10 +1,9 @@
 //! The one reader of `[Content_Types].xml`: its `Override` and `Default` declarations and the
 //! content type each part resolves to.
 
-use std::io::{Read, Seek};
-
+use super::PartSource;
+use crate::package::Entry;
 use crate::package::family::CONTENT_TYPES;
-use crate::package::{Entry, Package};
 use crate::support::{element_pattern, pattern};
 
 /// One `Override` or `Default` declaration, in document order.
@@ -18,8 +17,8 @@ pub(crate) struct ContentTypes {
 impl ContentTypes {
     /// Read the package's content-type part once. A missing or unreadable part yields no
     /// declarations.
-    pub(crate) fn load<R: Read + Seek>(archive: &mut Package<R>) -> Self {
-        match archive.read(CONTENT_TYPES).unwrap_or(Entry::Unreadable) {
+    pub(crate) fn load<A: PartSource>(archive: &mut A) -> Self {
+        match archive.read(CONTENT_TYPES) {
             Entry::Bytes(bytes) => Self::parse(&bytes),
             Entry::Missing | Entry::Unreadable => Self {
                 overrides: Vec::new(),

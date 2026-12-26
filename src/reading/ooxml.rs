@@ -22,6 +22,7 @@
 //! and a writer refuses it).
 
 use crate::names::Scopes;
+use crate::package::PartSource;
 use crate::package::content_types::ContentTypes;
 use crate::package::family::{
     PPT_BASE, PPTX_CHARTS_PREFIX as PPT_CHARTS_PREFIX,
@@ -54,6 +55,10 @@ use std::rc::Rc;
 
 mod chart;
 mod docx;
+pub(crate) use docx::{
+    AddressSession, ContainerAddress, ContainerKind, MoveHalf, MoveRangeAddress, NoteKind,
+    PartAddresses, RevisionKind, property_change_props,
+};
 pub(crate) use docx::{DOCX_BODY_PART, convert_docx};
 pub(crate) mod pptx_table;
 mod xlsx;
@@ -323,8 +328,13 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         blocks.push(block);
     }
     notes.extend(skipped.notes());
+    let description = description(archive, &mut notes);
+    let page_text = !blocks.is_empty();
+    if let Some(description) = description {
+        blocks.insert(0, description);
+    }
     let text = blocks.join("\n\n").trim_end().to_string();
-    DocOutcome::text(text, images, notes, unshown)
+    DocOutcome::text(text, images, notes, unshown).with_page_text(page_text)
 }
 
 /// What a part's relationship list answered, so a caller can tell a part that declares no list from
@@ -352,12 +362,60 @@ impl Rels {
     }
 }
 
+/// The document's own description from `docProps/core.xml`, as the `Description:` block that leads
+/// a reading, or `None` when the document states none. A part that cannot be read is named among
+/// `notes` and the reading goes on without it; a part that is cut short or malformed is named
+/// among `notes` and the entries it reached are delivered.
+pub(super) fn description<R: Read + Seek>(
+    archive: &mut Package<R>,
+    notes: &mut Vec<String>,
+) -> Option<String> {
+    let root_rels =
+        relationships_noted(archive, crate::package::family::ROOT_RELS, notes).or_default();
+    let part = crate::package::rels::related_part(
+        &root_rels,
+        "",
+        |kind| kind.ends_with("/metadata/core-properties"),
+        crate::package::family::CORE_PART,
+    );
+    let bytes = match archive.read(&part).unwrap_or(Entry::Unreadable) {
+        Entry::Bytes(bytes) => bytes,
+        Entry::Missing => return None,
+        Entry::Unreadable => {
+            notes.push(crate::support::part_unreadable_note(&part));
+            return None;
+        }
+    };
+    if let Some(line) = crate::support::scan_part(&part, &bytes) {
+        note_once(notes, line);
+    }
+    let entries = crate::package::properties::read(&bytes);
+    if entries.is_empty() {
+        return None;
+    }
+    let marks = &crate::vocabulary::vocabulary().marks;
+    let body = entries
+        .into_iter()
+        .map(|(key, value)| {
+            marks.format(
+                "office_description_entry",
+                &[("label", &key), ("value", &value)],
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(text_lines(
+        mark("block_description"),
+        &crate::reading::output::lines_of(&body),
+    ))
+}
+
 /// The relationships the part at `name` declares, with a fault its walk stopped on named in
 /// `notes`: every reader that has a report prints that line rather than reducing it to a generic
 /// note. A part cut short delivers the entries it reached, and the loss is named with the part
 /// beside them rather than the list being thrown away for one the package never states.
-fn relationships_noted<R: Read + Seek>(
-    archive: &mut Package<R>,
+fn relationships_noted<A: PartSource>(
+    archive: &mut A,
     name: &str,
     notes: &mut Vec<String>,
 ) -> Rels {
@@ -366,13 +424,13 @@ fn relationships_noted<R: Read + Seek>(
 
 /// [`relationships_noted`] with the bytes the part was read from, so a later traversal of the same
 /// part can use them instead of reading the archive again.
-fn relationships_noted_bytes<R: Read + Seek>(
-    archive: &mut Package<R>,
+fn relationships_noted_bytes<A: PartSource>(
+    archive: &mut A,
     name: &str,
     notes: &mut Vec<String>,
 ) -> (Rels, Option<Vec<u8>>) {
     let mut lines = Vec::new();
-    let entry = archive.read(name).unwrap_or(Entry::Unreadable);
+    let entry = archive.read(name);
     let (declared, bytes) = match entry {
         Entry::Bytes(xml) => {
             let declared = if blank(&xml) {
@@ -623,19 +681,27 @@ fn slide_comments<R: Read + Seek>(
         return SlideComments::default();
     };
     let mut comments = SlideComments::default();
+    let mut legacy: Vec<CommentWalk> = Vec::new();
+    let mut modern: Vec<CommentWalk> = Vec::new();
     // The legacy kind and the 2018 threaded one both end `/comments`; one walk
-    // reads either, so both are collected here in the order the slide names them.
+    // reads either. Legacy entries print first in relationship order, then the
+    // modern entries in file order, with replies included in the numbering.
     for rel in rels.iter().filter(|rel| rel.kind.ends_with(REL_COMMENTS)) {
         let part = resolve_part(base, &rel.target);
         match archive.read(&part).unwrap_or(Entry::Unreadable) {
-            Entry::Bytes(xml) => match comment_lines(&xml, authors) {
-                Ok(Some(CommentWalk {
-                    lines,
-                    cut,
-                    lost_chunk,
-                })) => {
-                    comments.lines.extend(lines);
-                    crate::support::note_ending(&mut comments.losses, &part, cut, lost_chunk);
+            Entry::Bytes(xml) => match comment_lines(&xml) {
+                Ok(Some(walk)) => {
+                    crate::support::note_ending(
+                        &mut comments.losses,
+                        &part,
+                        walk.cut,
+                        walk.lost_chunk,
+                    );
+                    if walk.modern {
+                        modern.push(walk);
+                    } else {
+                        legacy.push(walk);
+                    }
                 }
                 Ok(None) => comments.lost = true,
                 Err(fault) => comments.malformed = Some(part_note(&part, &fault)),
@@ -646,31 +712,58 @@ fn slide_comments<R: Read + Seek>(
                 .push(crate::support::part_unreadable_note(&part)),
         }
     }
+    let mut position = 0usize;
+    for walk in legacy.iter().chain(modern.iter()) {
+        let base = position;
+        for entry in &walk.entries {
+            let parent_order = entry.parent.map(|parent| base + parent + 1);
+            comments.lines.push(entry.line(authors, parent_order));
+            position += 1;
+        }
+    }
     comments
 }
 
 /// One comment or reply: the id of the author the deck's registry names it by, its
-/// text, and its open position — a reply closes before the comment it answers, so the
-/// open order is what puts it after.
+/// text, whether it answers another entry and which one.
 struct CommentEntry {
-    order: usize,
     author_id: Option<String>,
     text: String,
+    /// Whether this entry is a `<reply>`.
+    reply: bool,
+    /// For a reply, the local index of the entry it answers.
+    parent: Option<usize>,
 }
 
 impl CommentEntry {
     /// The entry's line: its author followed by `: ` when the registry resolves the id,
     /// then its text as one line ([`flatten`]). Every entry the part holds is shown, so one
-    /// with no words prints the no-text mark rather than passing for no comment. The text is
-    /// document-controlled and never cut.
-    fn line(&self, authors: &HashMap<String, String>) -> String {
+    /// with no words prints the no-text mark rather than passing for no comment. A reply also
+    /// names the comment it answers. The text is document-controlled and never cut.
+    fn line(&self, authors: &HashMap<String, String>, parent_order: Option<usize>) -> String {
         let text = flatten(&self.text);
         let text = if text.is_empty() {
             ppt_marks().no_text.clone()
         } else {
             text
         };
-        match self.author_id.as_deref().and_then(|id| authors.get(id)) {
+        let author = self.author_id.as_deref().and_then(|id| authors.get(id));
+        if self.reply
+            && let Some(n) = parent_order
+        {
+            let n = n.to_string();
+            return match author {
+                Some(author) => crate::vocabulary::vocabulary().marks.format(
+                    "pptx_comment_reply",
+                    &[("author", author), ("text", &text), ("n", &n)],
+                ),
+                None => crate::vocabulary::vocabulary().marks.format(
+                    "pptx_comment_reply_no_author",
+                    &[("text", &text), ("n", &n)],
+                ),
+            };
+        }
+        match author {
             Some(author) => crate::vocabulary::vocabulary()
                 .marks
                 .format("pptx_comment", &[("author", author), ("text", &text)]),
@@ -681,26 +774,25 @@ impl CommentEntry {
     }
 }
 
-/// What a comments part's walk answered: the entries it reached, whether its bytes stopped before
-/// the part did, and whether a chunk of it is not valid UTF-8. A cut part delivers what it states,
-/// and the caller names each loss with the part.
+/// What a comments part's walk answered: the entries it reached, whether it is a modern
+/// threaded part, whether its bytes stopped before the part did, and whether a chunk of it is
+/// not valid UTF-8. A cut part delivers what it states, and the caller names each loss with
+/// the part.
 struct CommentWalk {
-    lines: Vec<String>,
+    entries: Vec<CommentEntry>,
+    modern: bool,
     cut: bool,
     lost_chunk: bool,
 }
 
-/// The comments and replies a comments part holds, one line each, in document order. One
-/// walk serves both encodings: legacy ISO 29500 and the 2018 threaded one.
+/// The comments and replies a comments part holds, in document order. One walk serves both
+/// encodings: legacy ISO 29500 and the 2018 threaded one.
 ///
 /// `Ok(None)` when the part is no comments document, and `Err` with what stopped the walk — a
 /// declaration in it cannot be unescaped, or it nests past the depth bound — so the caller names
 /// the part with the fault rather than passing the comments off as a slide with none. A part cut
 /// short delivers the entries it reached and says so.
-fn comment_lines(
-    xml: &[u8],
-    authors: &HashMap<String, String>,
-) -> Result<Option<CommentWalk>, crate::names::Fault> {
+fn comment_lines(xml: &[u8]) -> Result<Option<CommentWalk>, crate::names::Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -711,9 +803,9 @@ fn comment_lines(
     let mut scopes = Scopes::new();
     // The entries open right now, innermost last: a reply is pushed onto the comment it
     // answers, and its text belongs to the innermost entry.
-    let mut open: Vec<CommentEntry> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
     let mut entries: Vec<CommentEntry> = Vec::new();
-    let mut order = 0usize;
+    let mut modern = false;
     let mut stopped = false;
     let mut lost_chunk = false;
     loop {
@@ -735,33 +827,46 @@ fn comment_lines(
         };
         scopes.advance(&event)?;
         if runs.note(&event, &scopes, false) {
-            flush_paragraph(&mut runs, &mut open);
+            flush_paragraph(&mut runs, open.last().copied(), &mut entries);
         }
         match event {
-            Event::Start(event) => match event.local_name().as_ref() {
-                "cmLst" => part.kind_seen(),
-                "cm" | "reply" => {
-                    // Text read before the entry opened belongs to no comment: it
-                    // is discarded here rather than leaking into this one.
-                    runs.discard();
-                    open.push(CommentEntry {
-                        order,
-                        author_id: attr(&scopes, &event, "authorId").map(|id| id.trim().to_owned()),
-                        text: String::new(),
-                    });
-                    order += 1;
+            Event::Start(event) => {
+                if crate::package::comments::pptx_modern_marker(event.local_name().as_ref(), false)
+                {
+                    modern = true;
                 }
-                _ => {}
-            },
+                match event.local_name().as_ref() {
+                    "cmLst" => part.kind_seen(),
+                    "cm" | "reply" => {
+                        let reply = event.local_name().as_ref() == "reply";
+                        // Text read before the entry opened belongs to no comment: it
+                        // is discarded here rather than leaking into this one.
+                        runs.discard();
+                        let parent = if reply { open.last().copied() } else { None };
+                        entries.push(CommentEntry {
+                            author_id: attr(&scopes, &event, "authorId")
+                                .map(|id| id.trim().to_owned()),
+                            text: String::new(),
+                            reply,
+                            parent,
+                        });
+                        open.push(entries.len() - 1);
+                    }
+                    _ => {}
+                }
+            }
             Event::Empty(event) if event.local_name().as_ref() == "cmLst" => {
                 part.kind_seen();
             }
+            Event::Empty(event) => {
+                if crate::package::comments::pptx_modern_marker(event.local_name().as_ref(), true) {
+                    modern = true;
+                }
+            }
             Event::End(event) => {
                 if matches!(event.local_name().as_ref(), "cm" | "reply") {
-                    flush_paragraph(&mut runs, &mut open);
-                    if let Some(entry) = open.pop() {
-                        entries.push(entry);
-                    }
+                    flush_paragraph(&mut runs, open.last().copied(), &mut entries);
+                    open.pop();
                 }
             }
             Event::Eof => break,
@@ -774,9 +879,9 @@ fn comment_lines(
     if !part.is_the_part() && !cut {
         return Ok(None);
     }
-    entries.sort_by_key(|entry| entry.order);
     Ok(Some(CommentWalk {
-        lines: entries.iter().map(|entry| entry.line(authors)).collect(),
+        entries,
+        modern,
         cut,
         lost_chunk,
     }))
@@ -784,8 +889,8 @@ fn comment_lines(
 
 /// Hand the paragraph `runs` has finished to the innermost open entry, separated from
 /// the one before, and clear it: text outside any entry belongs to no comment.
-fn flush_paragraph(runs: &mut TextRuns, open: &mut [CommentEntry]) {
-    if let Some(entry) = open.last_mut() {
+fn flush_paragraph(runs: &mut TextRuns, at: Option<usize>, entries: &mut [CommentEntry]) {
+    if let Some(entry) = at.and_then(|index| entries.get_mut(index)) {
         entry.text.push_str(&runs.paragraph);
         entry.text.push(' ');
     }
@@ -2888,9 +2993,9 @@ struct DiagramCache(HashMap<String, DiagramRead>);
 impl DiagramCache {
     /// Load every diagram data part `rels` references, so a Word document or a workbook prints a
     /// diagram's text where it sits without reading a part twice.
-    fn load_rels<R: Read + Seek>(
+    fn load_rels<A: PartSource>(
         &mut self,
-        archive: &mut Package<R>,
+        archive: &mut A,
         rels: &[Relationship],
         base: &str,
         notes: &mut Vec<String>,
@@ -2911,16 +3016,16 @@ impl DiagramCache {
     /// delivers the text it reached and names the cut with the part; the cached drawing part the
     /// data part's relationships name is checked too, so a cut or malformed drawing is named here
     /// as the page view names it.
-    fn read<R: Read + Seek>(
+    fn read<A: PartSource>(
         &mut self,
-        archive: &mut Package<R>,
+        archive: &mut A,
         part: &str,
         notes: &mut Vec<String>,
     ) -> DiagramRead {
         if let Some(read) = self.0.get(part) {
             return read.clone();
         }
-        let read = match archive.read(part).unwrap_or(Entry::Unreadable) {
+        let read = match archive.read(part) {
             Entry::Bytes(xml) => {
                 note_drawing_losses(archive, part, notes);
                 match diagram_text_lines(&xml) {
@@ -2951,11 +3056,7 @@ impl DiagramCache {
 /// Note the loss a diagram data part's cached drawing part states, when the data part's
 /// relationships name one: a drawing part the package cannot read whole is named with its part, as
 /// the page view names it when it draws the cached drawing.
-fn note_drawing_losses<R: Read + Seek>(
-    archive: &mut Package<R>,
-    data: &str,
-    notes: &mut Vec<String>,
-) {
+fn note_drawing_losses<A: PartSource>(archive: &mut A, data: &str, notes: &mut Vec<String>) {
     let rels_part = rels_part_for(data);
     let Some(declared) =
         crate::package::rels::reported(read_relationships(archive, &rels_part), &rels_part, notes)
@@ -2970,7 +3071,7 @@ fn note_drawing_losses<R: Read + Seek>(
     else {
         return;
     };
-    match archive.read(&drawing).unwrap_or(Entry::Unreadable) {
+    match archive.read(&drawing) {
         Entry::Bytes(xml) => {
             if let Some(line) = crate::support::scan_part(&drawing, &xml) {
                 notes.push(line);
@@ -3285,7 +3386,7 @@ pub(crate) struct VectorTexts {
 
 impl VectorTexts {
     /// Read every media entry under `prefix` once, deciding its format by its bytes.
-    pub(crate) fn load<R: Read + Seek>(archive: &mut Package<R>, prefix: &str) -> Self {
+    pub(crate) fn load<A: PartSource>(archive: &mut A, prefix: &str) -> Self {
         let sniff_bytes = crate::vocabulary::vocabulary().reading.picture_sniff_bytes;
         let mut texts = HashMap::new();
         let mut media = Vec::new();
@@ -3303,7 +3404,7 @@ impl VectorTexts {
                 ) || crate::picture::xml_start(head)
             });
             let state = match head {
-                Ok(Head::Bytes(bytes)) => {
+                Head::Bytes(bytes) => {
                     let format = crate::picture::sniff(&bytes);
                     if matches!(
                         format,
@@ -3318,9 +3419,9 @@ impl VectorTexts {
                     }
                     MediaState::Bytes(format.kind())
                 }
-                Ok(Head::Missing) => MediaState::Missing,
-                Ok(Head::Unreadable) | Err(_) => MediaState::Unreadable,
-                Ok(Head::Declined(head)) => MediaState::Declined(head),
+                Head::Missing => MediaState::Missing,
+                Head::Unreadable => MediaState::Unreadable,
+                Head::Declined(head) => MediaState::Declined(head),
             };
             media.push(MediaEntry { name: entry, state });
         }
@@ -4133,11 +4234,11 @@ fn unopened_parts<R: Read + Seek>(
 /// reached, and the `cut` it answers with is the loss its caller names beside them. A part whose walk
 /// stopped on a fault answers the fault, which every caller that has a report to put it in names
 /// with its part rather than reducing to a generic note.
-fn read_relationships<R: Read + Seek>(
-    archive: &mut Package<R>,
+fn read_relationships<A: PartSource>(
+    archive: &mut A,
     name: &str,
 ) -> Result<Declared, crate::names::Fault> {
-    match archive.read(name).unwrap_or(Entry::Unreadable) {
+    match archive.read(name) {
         Entry::Bytes(xml) if blank(&xml) => Ok(Declared {
             entries: Some(Vec::new()),
             cut: false,
@@ -4325,6 +4426,29 @@ mod tests {
         .expect("a cut is not a fault");
         assert!(declared.cut, "the cut is stated");
         assert!(declared.entries.is_none(), "it declares no entry");
+    }
+
+    #[test]
+    fn a_cut_or_malformed_description_is_named_and_its_entries_are_delivered() {
+        let cut = br#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Reached</dc:title><dc:subject"#.as_slice();
+        let malformed = br#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Reached</dc:title></cp:wrong>"#.as_slice();
+        let malformed_line = crate::support::scan_part("docProps/core.xml", malformed)
+            .expect("a mismatched end tag is named");
+        for (core, line) in [
+            (cut, crate::support::part_cut_note("docProps/core.xml")),
+            (malformed, malformed_line),
+        ] {
+            let bytes = zip_fixture(&[
+                ("word/document.xml", DOCX_BODY),
+                ("docProps/core.xml", core),
+            ]);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let DocOutcome::Text { text, notes, .. } = convert_docx(&bytes, dir.path()) else {
+                panic!("the package reads");
+            };
+            assert!(text.contains("title: Reached"), "{text}");
+            assert_eq!(notes, [line]);
+        }
     }
 
     #[test]
@@ -5008,7 +5132,8 @@ mod tests {
                 "2018 threaded comments",
                 threaded,
                 "Slide 1:\n  Slide text\n\n\
-                 Slide 1 comments:\n  Anna Petrova: Needs a citation[field slidenum]7 for the figure\n  Ivan Petrov: Agreed",
+                 Slide 1 comments:\n  Anna Petrova: Needs a citation[field slidenum]7 for the figure\n  \
+                 Ivan Petrov: Agreed (reply to comment 1)",
             ),
         ] {
             let dir = tempfile::tempdir().expect("tempdir");
@@ -5024,6 +5149,59 @@ mod tests {
                 "{label}: the comments are shown: {notes:?}"
             );
         }
+    }
+
+    /// A modern comment's reply follows its comment and names the parent's 1-based order among
+    /// the slide's comments, with legacy entries counted first.
+    #[test]
+    fn pptx_delivers_comment_replies_with_their_parents_order() {
+        let fixture = zip_fixture(&[
+            (
+                "ppt/presentation.xml",
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors" Target="commentAuthors.xml"/><Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2018/10/relationships/authors" Target="authors.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/commentAuthors.xml",
+                br#"<p:cmAuthorLst><p:cmAuthor id="0" name="Anna Petrova" initials="AP"/><p:cmAuthor id="1" name="Ivan Petrov" initials="IP"/></p:cmAuthorLst>"#,
+            ),
+            (
+                "ppt/authors.xml",
+                br#"<p188:authorLst><p188:author id="{5C4A1C0A-0000-0000-0000-000000000001}" name="Anna Petrova" initials="AP" userId="anna@example.com" providerId="AD"/><p188:author id="{5C4A1C0A-0000-0000-0000-000000000002}" name="Ivan Petrov" initials="IP" userId="ivan@example.com" providerId="AD"/></p188:authorLst>"#,
+            ),
+            (
+                "ppt/slides/slide1.xml",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2018/10/relationships/comments" Target="../comments/modernComment_1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/comments/comment1.xml",
+                br#"<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm authorId="0" idx="1"><p:text>legacy note</p:text></p:cm></p:cmLst>"#,
+            ),
+            (
+                "ppt/comments/modernComment_1.xml",
+                br#"<p188:cmLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p188:cm authorId="{5C4A1C0A-0000-0000-0000-000000000001}" idx="1"><p188:txBody><a:p><a:r><a:t>Modern note</a:t></a:r></a:p></p188:txBody><p188:replyLst><p188:reply authorId="{5C4A1C0A-0000-0000-0000-000000000002}"><p188:txBody><a:p><a:r><a:t>Agreed</a:t></a:r></a:p></p188:txBody></p188:reply><p188:reply authorId="{5C4A1C0A-0000-0000-0000-000000000001}"><p188:txBody><a:p><a:r><a:t>Also agreed</a:t></a:r></a:p></p188:txBody><p188:replyLst><p188:reply authorId="{5C4A1C0A-0000-0000-0000-000000000002}"><p188:txBody><a:p><a:r><a:t>Nested reply</a:t></a:r></a:p></p188:txBody></p188:reply></p188:replyLst></p188:reply></p188:replyLst></p188:cm></p188:cmLst>"#,
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } = convert_pptx(&fixture, dir.path()) else {
+            panic!("expected Text outcome for a readable presentation");
+        };
+        assert_eq!(
+            text,
+            "Slide 1:\n  Slide text\n\n\
+             Slide 1 comments:\n  Anna Petrova: legacy note\n  Anna Petrova: Modern note\n  \
+             Ivan Petrov: Agreed (reply to comment 2)\n  \
+             Anna Petrova: Also agreed (reply to comment 2)\n  \
+             Ivan Petrov: Nested reply (reply to comment 4)"
+        );
+        assert!(notes.is_empty(), "the comments are shown: {notes:?}");
     }
 
     fn own_title_placeholders() -> Vec<u8> {

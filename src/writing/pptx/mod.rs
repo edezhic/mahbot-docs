@@ -1,15 +1,14 @@
 //! The PresentationML half of the writer: the edit port `pptx_edit`, one sub-operation at a time,
 //! and `create`'s presentation family in [`create()`].
 //!
-//! Comments in this half call `pptxgenjs` **the library**.
-//!
 //! This is the `pptx_edit` arm: [`edit`] is its entry point, and this module holds the deck's own
 //! machinery — the slide list the reader numbers and the slide a position addresses (`slide_parts`,
 //! `addressed_slide`, `numbered_slide_list`), the slides a call adds, removes, moves and copies
 //! (`add_slide`, `delete_slide`, `move_slide`, `duplicate_slide`) and the speaker notes
-//! (`related_part`, `add_slide_notes`, `create_notes_part`, `notes_text_body`). [`text`] carries the
-//! five slide-text operations, [`draw`] the slide, picture and table a call writes, and [`layout`]
-//! the deck's own layouts a new slide is built on.
+//! (`related_part`, `add_slide_notes`, `create_notes_part`, `notes_text_body`). [`comments`] carries
+//! comment edits, the author registries and the comment parts a deleted or copied slide leaves;
+//! [`text`] carries the five slide-text operations, [`draw`] the slide, picture and table a call
+//! writes, and [`layout`] the deck's own layouts a new slide is built on.
 //!
 //! The constants below are the ones both writers state — the EMU in an inch, the hundredths of a
 //! point a text size is given in, a table cell's points, the first `<p:sldId>` id a deck uses, the
@@ -25,6 +24,7 @@
 //! diagram or a media file the edit never mentions is carried into the produced file — which is why
 //! a deleted slide's chart and media stay behind, and a copied slide shares them with its source.
 
+mod comments;
 mod create;
 mod draw;
 mod layout;
@@ -174,6 +174,9 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
                 text::edit_slide_notes(editor, edit, operation == "replace_notes")?;
             }
             "add_notes" => add_slide_notes(editor, edit)?,
+            "add_comment" => comments::add_comment(editor, edit)?,
+            "edit_comment" => comments::edit_comment(editor, edit)?,
+            "remove_comment" => comments::remove_comment(editor, edit)?,
             _ => {
                 // The request surface refuses an unknown edit name before dispatch, so no request
                 // reaches this; it answers with the vocabulary's sentence all the same.
@@ -644,6 +647,7 @@ fn delete_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         .collect();
     // A part another remaining slide still references is not this slide's alone: removing it would
     // leave that slide dangling.
+    comments::delete_slide_comments(editor, &part)?;
     let part_shared = others.contains(&part);
     let notes_shared = notes.as_ref().is_some_and(|notes| {
         others
@@ -794,6 +798,7 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
                 &opc::relative_target(part_directory(&part), copy),
             ),
         };
+        let written = comments::duplicate_slide_comments(editor, &part, &written)?;
         editor.add(&rels_part_for(&part), written)?;
     }
     editor.part_edit(CONTENT_TYPES, |xml_text| {

@@ -1,5 +1,6 @@
 //! One home for OOXML package plumbing: the two archive bounds, part access, relationships,
-//! content types, family metadata and the cell-address grammar.
+//! content types, family metadata, the cell-address grammar, the workbook's legacy comment stub and
+//! the presentation comment encoding rule.
 //!
 //! A package is bounded twice, both bounds read from the vocabulary: one entry by
 //! `limits.zip_entry_max_bytes` and the parts together by `render.package_bytes_max`. A package
@@ -15,9 +16,12 @@
 //! invalid-XML sentence.
 
 pub(crate) mod address;
+pub(crate) mod comments;
 pub(crate) mod content_types;
 pub(crate) mod family;
+pub(crate) mod properties;
 pub(crate) mod rels;
+pub(crate) mod threaded;
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek};
@@ -25,6 +29,48 @@ use std::io::{Cursor, Read, Seek};
 use zip::ZipArchive;
 
 use crate::vocabulary::vocabulary;
+
+/// A package the reading walk can draw parts from: the ZIP package itself, or the writing
+/// half's editor when it asks the reading walk to address revisions and comments.
+pub(crate) trait PartSource {
+    fn names(&self) -> Vec<String>;
+    fn read(&mut self, name: &str) -> Entry;
+    fn read_head(&mut self, name: &str, head: usize, accept: impl FnOnce(&[u8]) -> bool) -> Head;
+}
+
+impl<R: Read + Seek> PartSource for Package<R> {
+    fn names(&self) -> Vec<String> {
+        Package::<R>::names(self)
+    }
+    fn read(&mut self, name: &str) -> Entry {
+        Package::<R>::read(self, name).unwrap_or(Entry::Unreadable)
+    }
+    fn read_head(&mut self, name: &str, head: usize, accept: impl FnOnce(&[u8]) -> bool) -> Head {
+        Package::<R>::read_head(self, name, head, accept).unwrap_or(Head::Unreadable)
+    }
+}
+
+/// An empty package source for tests and standalone part walks.
+#[cfg(test)]
+pub(crate) struct EmptyArchive;
+
+#[cfg(test)]
+impl PartSource for EmptyArchive {
+    fn names(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn read(&mut self, _name: &str) -> Entry {
+        Entry::Missing
+    }
+    fn read_head(
+        &mut self,
+        _name: &str,
+        _head: usize,
+        _accept: impl FnOnce(&[u8]) -> bool,
+    ) -> Head {
+        Head::Missing
+    }
+}
 
 /// Why a package could not be read: the archive itself, or one of the two bounds.
 #[derive(Clone, Debug, PartialEq, Eq)]

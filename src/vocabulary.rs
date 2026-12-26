@@ -96,21 +96,6 @@ fn marks_from_rules(rules: &Value) -> Vec<(String, String, &'static str)> {
     };
     let table = [
         ("docx_text_box", example(r"\[text box\]")),
-        ("docx_ins_open", example(r"\[ins\]")),
-        ("docx_ins_close", example(r"\[/ins\]")),
-        ("docx_del_open", example(r"\[del\]")),
-        ("docx_del_close", example(r"\[/del\]")),
-        ("docx_moved_here_open", example(r"\[moved-here\]")),
-        ("docx_moved_here_close", example(r"\[/moved-here\]")),
-        ("docx_moved_away_open", example(r"\[moved-away\]")),
-        ("docx_moved_away_close", example(r"\[/moved-away\]")),
-        ("docx_para_mark_ins", example(r"\[ins ¶\]")),
-        ("docx_para_mark_del", example(r"\[del ¶\]")),
-        ("docx_para_mark_moved_here", example(r"\[moved-here ¶\]")),
-        ("docx_para_mark_moved_away", example(r"\[moved-away ¶\]")),
-        ("docx_format_run", example(r"\[fmt\]")),
-        ("docx_format_paragraph", example(r"\[fmt ¶\]")),
-        ("docx_format_section", example(r"\[fmt section\]")),
         ("docx_hidden_open", example(r"\[hidden\]")),
         ("docx_hidden_close", example(r"\[/hidden\]")),
         ("docx_link_internal", example(r"\(link: .*\)")),
@@ -563,6 +548,12 @@ pub struct EngineBounds {
     pub vector_text_lines_max: usize,
     /// The most characters one vector drawing's text prints across its lines.
     pub vector_text_chars_max: usize,
+    /// The longest value one description field may state, in characters.
+    pub description_chars_max: usize,
+    /// The longest text one comment may state, in characters.
+    pub comment_text_chars_max: usize,
+    /// The most comments one call may state across its edits.
+    pub comments_per_call_max: usize,
 }
 
 /// The thresholds the reading's page-order reconstruction decides by: how a page's lines are
@@ -1330,6 +1321,20 @@ pub struct PdfMetadataField {
     pub date: bool,
 }
 
+/// One metadata field an Office document's description names.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfficeMetadataField {
+    /// The request key, which is also the word the description prints.
+    pub key: String,
+    /// The core-properties element the value is written to.
+    pub element: String,
+    /// What the key means, for the model-facing description.
+    pub description: String,
+    /// Whether the value is a date.
+    pub date: bool,
+}
+
 /// One mark a Word reading prints, as the pattern this crate matches and an example of its
 /// rendering.
 #[derive(Clone, Debug, Deserialize)]
@@ -1696,6 +1701,34 @@ pub fn pdf_metadata_fields() -> &'static [PdfMetadataField] {
         serde_json::from_value(rules()["pdf_metadata_fields"].clone())
             .expect("the rules must state the metadata fields a description names")
     })
+}
+
+/// The metadata fields an Office document's description names, in the rules' order.
+#[must_use]
+pub fn office_metadata_fields() -> &'static [OfficeMetadataField] {
+    static FIELDS: OnceLock<Vec<OfficeMetadataField>> = OnceLock::new();
+    FIELDS.get_or_init(|| {
+        serde_json::from_value(rules()["office_metadata_fields"].clone())
+            .expect("the rules must state the metadata fields an Office description names")
+    })
+}
+
+/// The request keys an Office document refuses as description fields.
+#[must_use]
+pub fn office_metadata_refused() -> &'static [String] {
+    static REFUSED: OnceLock<Vec<String>> = OnceLock::new();
+    REFUSED.get_or_init(|| {
+        serde_json::from_value(rules()["office_metadata_refused"].clone())
+            .expect("the rules must state the metadata fields an Office document refuses")
+    })
+}
+
+/// The date form an Office document's description accepts.
+#[must_use]
+pub fn office_date_format() -> &'static str {
+    rules()["office_date_format"]
+        .as_str()
+        .expect("the rules must state the date form an Office description accepts")
 }
 
 /// The marks a Word reading prints, each pattern a valid regular expression.

@@ -379,12 +379,10 @@ pub(super) fn app(slides: &[Slide]) -> String {
     )
 }
 
-/// The core properties: the engine's own name where the library stated its, its revision, and the
-/// moment this deck was made. The model normalises the two dates and drops the revision, so a test
-/// against the captured bytes is what holds the strings.
+/// The core properties: the fixed revision and the moment this deck was made. The engine invents
+/// no title or author; the caller's description overrides or clears any entry.
 pub(super) fn core() -> String {
     let now = crate::writing::date::now_w3cdtf();
-    let producer = crate::writing::PRODUCER;
     let xsi = crate::vocabulary::vocabulary().namespaces.uri("xsi", 0);
     format!(
         concat!(
@@ -392,17 +390,12 @@ pub(super) fn core() -> String {
             "\t<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" ",
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" ",
             "xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"{xsi}\">\n",
-            "\t\t<dc:title>{producer} Presentation</dc:title>\n",
-            "\t\t<dc:subject>{producer} Presentation</dc:subject>\n",
-            "\t\t<dc:creator>{producer}</dc:creator>\n",
-            "\t\t<cp:lastModifiedBy>{producer}</cp:lastModifiedBy>\n",
             "\t\t<cp:revision>1</cp:revision>\n",
             "\t\t<dcterms:created xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:created>\n",
             "\t\t<dcterms:modified xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:modified>\n",
             "\t</cp:coreProperties>",
         ),
         now = now,
-        producer = producer,
         xsi = xsi,
     )
 }

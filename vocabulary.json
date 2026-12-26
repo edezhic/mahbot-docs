@@ -167,6 +167,67 @@
         "date": true
       }
     ],
+    "office_date_format": "YYYY-MM-DDTHH:MM:SS with an optional fraction and a Z or ±HH:MM offset",
+    "office_metadata_fields": [
+      {
+        "key": "title",
+        "element": "dc:title",
+        "description": "The document's title.",
+        "date": false
+      },
+      {
+        "key": "subject",
+        "element": "dc:subject",
+        "description": "The document's subject.",
+        "date": false
+      },
+      {
+        "key": "author",
+        "element": "dc:creator",
+        "description": "The document's author.",
+        "date": false
+      },
+      {
+        "key": "keywords",
+        "element": "cp:keywords",
+        "description": "The document's keywords, as one text.",
+        "date": false
+      },
+      {
+        "key": "category",
+        "element": "cp:category",
+        "description": "The document's category.",
+        "date": false
+      },
+      {
+        "key": "comment",
+        "element": "dc:description",
+        "description": "The document's comment.",
+        "date": false
+      },
+      {
+        "key": "last_modified_by",
+        "element": "cp:lastModifiedBy",
+        "description": "The person who last modified the document.",
+        "date": false
+      },
+      {
+        "key": "created",
+        "element": "dcterms:created",
+        "description": "Creation date.",
+        "date": true
+      },
+      {
+        "key": "modified",
+        "element": "dcterms:modified",
+        "description": "Modification date.",
+        "date": true
+      }
+    ],
+    "office_metadata_refused": [
+      "creator",
+      "producer"
+    ],
     "color_digits": 6,
     "slide_alignments": [
       [
@@ -292,64 +353,64 @@
         "example": "[text box]"
       },
       {
-        "pattern": "\\[ins\\]",
-        "example": "[ins]"
+        "pattern": "\\[ins \\d+\\]",
+        "example": "[ins 1]"
       },
       {
-        "pattern": "\\[/ins\\]",
-        "example": "[/ins]"
+        "pattern": "\\[/ins \\d+\\]",
+        "example": "[/ins 1]"
       },
       {
-        "pattern": "\\[del\\]",
-        "example": "[del]"
+        "pattern": "\\[del \\d+\\]",
+        "example": "[del 1]"
       },
       {
-        "pattern": "\\[/del\\]",
-        "example": "[/del]"
+        "pattern": "\\[/del \\d+\\]",
+        "example": "[/del 1]"
       },
       {
-        "pattern": "\\[moved-here\\]",
-        "example": "[moved-here]"
+        "pattern": "\\[moved-here \\d+\\]",
+        "example": "[moved-here 1]"
       },
       {
-        "pattern": "\\[/moved-here\\]",
-        "example": "[/moved-here]"
+        "pattern": "\\[/moved-here \\d+\\]",
+        "example": "[/moved-here 1]"
       },
       {
-        "pattern": "\\[moved-away\\]",
-        "example": "[moved-away]"
+        "pattern": "\\[moved-away \\d+\\]",
+        "example": "[moved-away 1]"
       },
       {
-        "pattern": "\\[/moved-away\\]",
-        "example": "[/moved-away]"
+        "pattern": "\\[/moved-away \\d+\\]",
+        "example": "[/moved-away 1]"
       },
       {
-        "pattern": "\\[ins ¶\\]",
-        "example": "[ins ¶]"
+        "pattern": "\\[ins ¶ \\d+\\]",
+        "example": "[ins ¶ 1]"
       },
       {
-        "pattern": "\\[del ¶\\]",
-        "example": "[del ¶]"
+        "pattern": "\\[del ¶ \\d+\\]",
+        "example": "[del ¶ 1]"
       },
       {
-        "pattern": "\\[moved-here ¶\\]",
-        "example": "[moved-here ¶]"
+        "pattern": "\\[moved-here ¶ \\d+\\]",
+        "example": "[moved-here ¶ 1]"
       },
       {
-        "pattern": "\\[moved-away ¶\\]",
-        "example": "[moved-away ¶]"
+        "pattern": "\\[moved-away ¶ \\d+\\]",
+        "example": "[moved-away ¶ 1]"
       },
       {
-        "pattern": "\\[fmt\\]",
-        "example": "[fmt]"
+        "pattern": "\\[fmt \\d+\\]",
+        "example": "[fmt 1]"
       },
       {
-        "pattern": "\\[fmt ¶\\]",
-        "example": "[fmt ¶]"
+        "pattern": "\\[fmt ¶ \\d+\\]",
+        "example": "[fmt ¶ 1]"
       },
       {
-        "pattern": "\\[fmt section\\]",
-        "example": "[fmt section]"
+        "pattern": "\\[fmt section \\d+\\]",
+        "example": "[fmt section 1]"
       },
       {
         "pattern": "\\[hidden\\]",
@@ -372,8 +433,8 @@
         "example": "[comment 1 starts]"
       },
       {
-        "pattern": "Table \\d+(?: \\(formatting revised\\))?:",
-        "example": "Table 1 (formatting revised):"
+        "pattern": "Table \\d+(?: \\(formatting revised \\d+\\))?:",
+        "example": "Table 1 (formatting revised 1):"
       },
       {
         "pattern": "(?:R\\d+|C\\d+)(?: \\([^)]*\\))?:",
@@ -388,8 +449,8 @@
         "example": "(part of R3C2)"
       },
       {
-        "pattern": "\\((?:inserted|deleted|merge revised|formatting revised)\\)",
-        "example": "(merge revised)"
+        "pattern": "\\((?:inserted|deleted|merge revised|formatting revised) \\d+\\)",
+        "example": "(merge revised 1)"
       },
       {
         "pattern": "\\(link: .*\\)",
@@ -536,7 +597,10 @@
     "part_fault_chars_max": 240,
     "field_mark_chars_max": 80,
     "vector_text_lines_max": 1000,
-    "vector_text_chars_max": 65536
+    "vector_text_chars_max": 65536,
+    "description_chars_max": 4096,
+    "comment_text_chars_max": 32767,
+    "comments_per_call_max": 100
   },
   "reading_order": {
     "duplicate_draw_pt": 0.5,
@@ -1404,7 +1468,7 @@
       ]
     },
     "block_table_revised": {
-      "text": "Table {n} (formatting revised):",
+      "text": "Table {n} (formatting revised {rev}):",
       "printed_by": [
         "reading"
       ]
@@ -1428,7 +1492,7 @@
       ]
     },
     "block_table_summary_revised": {
-      "text": "Table {n} (formatting revised): {rows}, {columns}",
+      "text": "Table {n} (formatting revised {rev}): {rows}, {columns}",
       "printed_by": [
         "reading"
       ]
@@ -1800,25 +1864,115 @@
       ]
     },
     "docx_mark_deleted": {
-      "text": "deleted",
+      "text": "deleted {n}",
       "printed_by": [
         "reading"
       ]
     },
     "docx_mark_formatting_revised": {
-      "text": "formatting revised",
+      "text": "formatting revised {n}",
       "printed_by": [
         "reading"
       ]
     },
     "docx_mark_inserted": {
-      "text": "inserted",
+      "text": "inserted {n}",
       "printed_by": [
         "reading"
       ]
     },
     "docx_mark_merge_revised": {
-      "text": "merge revised",
+      "text": "merge revised {n}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_ins_open": {
+      "text": "[ins {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_ins_close": {
+      "text": "[/ins {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_del_open": {
+      "text": "[del {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_del_close": {
+      "text": "[/del {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_moved_here_open": {
+      "text": "[moved-here {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_moved_here_close": {
+      "text": "[/moved-here {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_moved_away_open": {
+      "text": "[moved-away {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_moved_away_close": {
+      "text": "[/moved-away {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_para_mark_ins": {
+      "text": "[ins ¶ {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_para_mark_del": {
+      "text": "[del ¶ {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_para_mark_moved_here": {
+      "text": "[moved-here ¶ {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_para_mark_moved_away": {
+      "text": "[moved-away ¶ {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_format_run": {
+      "text": "[fmt {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_format_paragraph": {
+      "text": "[fmt ¶ {n}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "docx_format_section": {
+      "text": "[fmt section {n}]",
       "printed_by": [
         "reading"
       ]
@@ -2301,6 +2455,36 @@
         "reading"
       ]
     },
+    "office_description_entry": {
+      "text": "{label}: {value}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_comment_reply": {
+      "text": "{ref} reply to comment {n} ({author}): {text}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_comment_reply_no_author": {
+      "text": "{ref} reply to comment {n}: {text}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_comment_reply": {
+      "text": "{author}: {text} (reply to comment {n})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_comment_reply_no_author": {
+      "text": "{text} (reply to comment {n})",
+      "printed_by": [
+        "reading"
+      ]
+    },
     "pdf_field": {
       "text": "{name} ({label}) on page {n}: {value}",
       "printed_by": [
@@ -2534,7 +2718,8 @@
       "text": "the part {name} could not be read",
       "printed_by": [
         "reading",
-        "rendering"
+        "rendering",
+        "writing"
       ]
     },
     "part_cut": {
@@ -3441,6 +3626,12 @@
         "writing"
       ]
     },
+    "edit_shift_shared_part": {
+      "text": "the shift cannot move the shared part {name}: more than one sheet references it, so its comments cannot be attributed",
+      "printed_by": [
+        "writing"
+      ]
+    },
     "edit_range_conditional_format": {
       "text": "conditional format's range",
       "printed_by": [
@@ -3563,18 +3754,6 @@
     },
     "edit_kind_absolute_anchors": {
       "text": "the absolutely anchored objects",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_kind_comments": {
-      "text": "the sheet's comments",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_kind_comment_shapes": {
-      "text": "the sheet's comment shapes",
       "printed_by": [
         "writing"
       ]
@@ -4950,6 +5129,126 @@
     },
     "edit_reached_revision": {
       "text": "an unaccepted tracked change",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "office_metadata_text": {
+      "text": "\"{key}\" must be text",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "office_metadata_refused": {
+      "text": "\"{key}\" is not a property an Office document states",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "office_metadata_date": {
+      "text": "\"{key}\" must be a date in the form {form}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "office_metadata_too_long": {
+      "text": "\"{key}\" is longer than {max} characters",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "note_fill_description_template": {
+      "text": "[description fields from the template: {fields}]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "note_fill_description_request": {
+      "text": "[description fields from the request: {fields}]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_comment_text_long": {
+      "text": "a comment's text is longer than {max} characters",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_comment_text_empty": {
+      "text": "comment text must not be empty",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_comment_fields_empty": {
+      "text": "a comment edit must state text, author, initials or date",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_comment_many": {
+      "text": "one call may state at most {max} comments, got: {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_comment_upgraded": {
+      "text": "[the comment is written in the family's current comment encoding]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_comment_missing": {
+      "text": "no comment {n}: the document has {count} comment{s}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_xlsx_comment_initials": {
+      "text": "a workbook comment does not store initials",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_xlsx_comment_missing": {
+      "text": "no comment {n} on {cell}: the cell has {count} comment{s}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_comment_initials": {
+      "text": "a deck comment's initials need an author",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_comment_missing": {
+      "text": "no comment {n} on slide {slide}: the slide has {count} comment{s}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_revision_inside": {
+      "text": "the edit would land inside {count} unaccepted tracked change{s}: {kinds}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_revision_missing": {
+      "text": "no revision {n}: the document has {count} unaccepted tracked change{s}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_revision_bad": {
+      "text": "revisions must be a list of positive whole numbers, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_revision_empty": {
+      "text": "revisions must name at least one revision; omit it to resolve every revision",
       "printed_by": [
         "writing"
       ]
@@ -6748,6 +7047,15 @@
     ],
     "vector_text_chars_max": [
       "reading"
+    ],
+    "description_chars_max": [
+      "writing"
+    ],
+    "comment_text_chars_max": [
+      "writing"
+    ],
+    "comments_per_call_max": [
+      "writing"
     ],
     "duplicate_draw_pt": [
       "reading"

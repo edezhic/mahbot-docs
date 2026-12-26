@@ -25,6 +25,10 @@ pub(crate) const DOCX_FOOTNOTES_PART: &str = "word/footnotes.xml";
 pub(crate) const DOCX_HEADER_PART: &str = "word/header1.xml";
 pub(crate) const DOCX_FOOTER_PART: &str = "word/footer1.xml";
 pub(crate) const DOCX_ENDNOTES_PART: &str = "word/endnotes.xml";
+pub(crate) const DOCX_COMMENTS_PART: &str = "word/comments.xml";
+pub(crate) const DOCX_COMMENTS_EXTENDED_PART: &str = "word/commentsExtended.xml";
+pub(crate) const DOCX_COMMENTS_IDS_PART: &str = "word/commentsIds.xml";
+pub(crate) const DOCX_PEOPLE_PART: &str = "word/people.xml";
 pub(crate) const DOCX_ENDNOTES_RELS_PART: &str = "word/_rels/endnotes.xml.rels";
 pub(crate) const DOCX_FONT_TABLE_RELS_PART: &str = "word/_rels/fontTable.xml.rels";
 pub(crate) const DOCX_FOOTNOTES_RELS_PART: &str = "word/_rels/footnotes.xml.rels";
@@ -50,6 +54,10 @@ pub(crate) const XLSX_TABLES_PREFIX: &str = "xl/tables/";
 pub(crate) const XLSX_DIAGRAMS_PREFIX: &str = "xl/diagrams/";
 pub(crate) const XLSX_EMBEDDINGS_PREFIX: &str = "xl/embeddings/";
 pub(crate) const XLSX_DRAWINGS_DIRECTORY: &str = "xl/drawings/";
+pub(crate) const XLSX_COMMENTS_PREFIX: &str = "xl/comments";
+pub(crate) const XLSX_THREADED_COMMENTS_PREFIX: &str = "xl/threadedComments/threadedComment";
+pub(crate) const XLSX_PERSONS_PART: &str = "xl/persons/person.xml";
+pub(crate) const XLSX_VML_DRAWINGS_PREFIX: &str = "xl/drawings/vmlDrawing";
 
 pub(crate) const XLSX_CALC_CHAIN_PART: &str = "xl/calcChain.xml";
 pub(crate) const XLSX_VBA_PROJECT_PART: &str = "xl/vbaProject.bin";
@@ -75,6 +83,8 @@ pub(crate) const PPTX_TABLE_STYLES_PART: &str = "ppt/tableStyles.xml";
 pub(crate) const PPTX_THEME_PART: &str = "ppt/theme/theme1.xml";
 pub(crate) const PPTX_COMMENT_AUTHORS_PART: &str = "ppt/commentAuthors.xml";
 pub(crate) const PPTX_MODERN_AUTHORS_PART: &str = "ppt/authors.xml";
+pub(crate) const PPTX_MODERN_COMMENTS_PREFIX: &str = "ppt/comments/modernComment_";
+pub(crate) const PPTX_LEGACY_COMMENTS_PREFIX: &str = "ppt/comments/comment";
 pub(crate) const PPTX_MEDIA_PREFIX: &str = "ppt/media/";
 pub(crate) const PPTX_CHARTS_PREFIX: &str = "ppt/charts/";
 pub(crate) const PPTX_EMBEDDINGS_PREFIX: &str = "ppt/embeddings/";
@@ -101,6 +111,10 @@ pub(crate) const REL_NOTES_SLIDE: &str = "/notesSlide";
 pub(crate) const REL_COMMENT_AUTHORS: &str = "/commentAuthors";
 pub(crate) const REL_THREADED_COMMENT: &str = "/threadedComment";
 pub(crate) const REL_AUTHORS: &str = "/authors";
+pub(crate) const REL_VML_DRAWING: &str = "/vmlDrawing";
+pub(crate) const REL_COMMENTS_EXTENDED: &str = "/commentsExtended";
+pub(crate) const REL_COMMENTS_IDS: &str = "/commentsIds";
+pub(crate) const REL_PEOPLE: &str = "/people";
 pub(crate) const REL_OLE_OBJECT: &str = "/oleObject";
 pub(crate) const REL_PACKAGE: &str = "/package";
 pub(crate) const REL_FOOTNOTES: &str = "/footnotes";
@@ -124,6 +138,20 @@ pub(crate) const XLSX_WORKSHEET_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
 pub(crate) const DRAWING_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
+pub(crate) const XLSX_COMMENTS_REL_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+pub(crate) const XLSX_THREADED_COMMENT_REL_TYPE: &str =
+    "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
+pub(crate) const XLSX_PERSON_REL_TYPE: &str =
+    "http://schemas.microsoft.com/office/2017/10/relationships/person";
+pub(crate) const VML_DRAWING_REL_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing";
+pub(crate) const DOCX_COMMENTS_EXTENDED_REL_TYPE: &str =
+    "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
+pub(crate) const DOCX_COMMENTS_IDS_REL_TYPE: &str =
+    "http://schemas.microsoft.com/office/2016/09/relationships/commentsIds";
+pub(crate) const DOCX_PEOPLE_REL_TYPE: &str =
+    "http://schemas.microsoft.com/office/2011/relationships/people";
 
 pub(crate) const OFFICE_DOCUMENT_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
@@ -175,6 +203,10 @@ pub(crate) const DOCX_FOOTNOTES_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
 pub(crate) const DOCX_COMMENTS_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
+pub(crate) const DOCX_COMMENTS_EXTENDED_CONTENT_TYPE: &str =
+    "application/vnd.ms-word.commentsExtended+xml";
+pub(crate) const DOCX_COMMENTS_IDS_CONTENT_TYPE: &str = "application/vnd.ms-word.commentsIds+xml";
+pub(crate) const DOCX_PEOPLE_CONTENT_TYPE: &str = "application/vnd.ms-word.people+xml";
 pub(crate) const DOCX_NUMBERING_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
 pub(crate) const DOCX_SETTINGS_CONTENT_TYPE: &str =
@@ -190,6 +222,11 @@ pub(crate) const XLSX_STYLES_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
 pub(crate) const DRAWING_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.drawing+xml";
+pub(crate) const XLSX_COMMENTS_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
+pub(crate) const XLSX_THREADED_COMMENTS_CONTENT_TYPE: &str =
+    "application/vnd.ms-excel.threadedcomments+xml";
+pub(crate) const XLSX_PERSON_CONTENT_TYPE: &str = "application/vnd.ms-excel.person+xml";
 
 pub(crate) const PPTX_PRESENTATION_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
@@ -209,6 +246,20 @@ pub(crate) const PPTX_NOTES_MASTER_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml";
 pub(crate) const PPTX_TABLE_STYLES_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml";
+pub(crate) const PPTX_LEGACY_COMMENTS_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.comments+xml";
+pub(crate) const PPTX_MODERN_COMMENTS_CONTENT_TYPE: &str =
+    "application/vnd.ms-powerpoint.comments+xml";
+pub(crate) const PPTX_COMMENT_AUTHORS_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml";
+pub(crate) const PPTX_MODERN_AUTHORS_CONTENT_TYPE: &str =
+    "application/vnd.ms-powerpoint.authors+xml";
+pub(crate) const PPTX_MODERN_COMMENTS_REL_TYPE: &str =
+    "http://schemas.microsoft.com/office/2018/10/relationships/comments";
+pub(crate) const PPTX_MODERN_AUTHORS_REL_TYPE: &str =
+    "http://schemas.microsoft.com/office/2018/10/relationships/authors";
+pub(crate) const PPTX_COMMENT_AUTHORS_REL_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors";
 pub(crate) const DIAGRAM_DATA_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml";
 pub(crate) const DIAGRAM_DRAWING_CONTENT_TYPE: &str =

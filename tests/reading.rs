@@ -2138,3 +2138,80 @@ fn the_crop_decode_cap_names_its_skip_reason() {
     );
     assert!(notes.iter().any(|note| note == &expected), "{notes:?}");
 }
+
+#[test]
+fn a_document_delivers_its_own_description_leading_the_reading() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::DESCRIBED_DOCX);
+    let Reading::Text {
+        text, page_text, ..
+    } = read(&path, "described.docx", dir.path())
+    else {
+        panic!("the described document reads");
+    };
+    assert!(text.starts_with("Description:\n"), "{text}");
+    for entry in [
+        "title: Described title",
+        "subject: Described subject",
+        "author: Anna Petrova",
+        "keywords: one, two",
+        "category: Report",
+        "comment: A note about the document",
+        "last_modified_by: Ivan Petrov",
+        "created: 2024-01-02T03:04:05Z",
+        "modified: 2024-01-03T04:05:06Z",
+    ] {
+        assert!(text.contains(entry), "{entry} missing from {text}");
+    }
+    assert!(text.contains("Described body"), "{text}");
+    assert!(page_text);
+}
+
+#[test]
+fn a_description_is_not_page_text() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::DESCRIPTION_ONLY_DOCX);
+    let Reading::Text {
+        text, page_text, ..
+    } = read(&path, "description-only.docx", dir.path())
+    else {
+        panic!("the description-only document reads");
+    };
+    assert!(text.starts_with("Description:\n"), "{text}");
+    assert!(!page_text, "a description is not page text: {text}");
+}
+
+#[test]
+fn a_workbook_delivers_threaded_replies_under_their_comment() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::COMMENT_CELL_XLSX);
+    let Reading::Text { text, .. } = read(&path, "comment-cell.xlsx", dir.path()) else {
+        panic!("the commented workbook reads");
+    };
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let root = lines
+        .iter()
+        .position(|line| *line == "B3 comment (Ivan Petrov): Threaded comment on B3")
+        .unwrap_or_else(|| panic!("the root comment is printed: {text}"));
+    assert_eq!(
+        lines[root + 1],
+        "B3 reply to comment 1 (Anna Petrova): A reply on B3"
+    );
+    assert_eq!(lines[root + 2], "B3 reply to comment 1: An anonymous reply");
+}
+
+#[test]
+fn a_deck_delivers_modern_replies_under_their_comment() {
+    let dir = scratch();
+    let path = document_in(dir.path(), documents::COMMENT_SLIDE_PPTX);
+    let Reading::Text { text, .. } = read(&path, "comment-slide.pptx", dir.path()) else {
+        panic!("the commented deck reads");
+    };
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let root = lines
+        .iter()
+        .position(|line| *line == "Anna Petrova: Modern comment")
+        .unwrap_or_else(|| panic!("the modern comment is printed: {text}"));
+    assert_eq!(lines[root + 1], "Ivan Petrov: Agreed (reply to comment 2)");
+    assert_eq!(lines[root + 2], "No author reply (reply to comment 2)");
+}
