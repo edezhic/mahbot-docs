@@ -569,9 +569,8 @@ fn placeholders(xml_text: &str) -> Vec<Placeholder> {
 /// One shape as a placeholder, or `None` when it carries no `p:ph`.
 fn placeholder(shape: &str) -> Option<Placeholder> {
     let ph = xml::first_element(shape, "p:ph")?;
-    let name = xml::first_element(shape, "p:cNvPr").and_then(|shape| {
-        xml::attribute_value_any_quote(&shape.text, "name").map(xml::escaped_text)
-    });
+    let name = xml::first_element(shape, "p:cNvPr")
+        .and_then(|shape| xml::attribute_value(&shape.text, "name").map(xml::escaped_text));
     let framed = xml::first_element(shape, "p:spPr")
         .and_then(|properties| xml::first_element(&properties.text, "a:xfrm"))
         .is_some();
@@ -599,7 +598,7 @@ fn placeholder(shape: &str) -> Option<Placeholder> {
 /// quote, whitespace around the `=` — with its entities resolved and flattened to one line, so a
 /// sentence that prints it stays one line.
 fn placeholder_attribute(ph: &str, name: &str) -> Option<String> {
-    xml::attribute_value_any_quote(ph, name).map(|value| one_line(xml::xml_unescape(value)))
+    xml::attribute_value(ph, name).map(|value| one_line(xml::xml_unescape(value)))
 }
 
 /// The `p:ph` element a produced slide states: the schema's own attributes, their values escaped, and
@@ -609,7 +608,7 @@ fn placeholder_attribute(ph: &str, name: &str) -> Option<String> {
 fn placeholder_element(ph: &str) -> String {
     let mut element = String::from("<p:ph");
     for name in PLACEHOLDER_ATTRIBUTES {
-        if let Some(value) = xml::attribute_value_any_quote(ph, name) {
+        if let Some(value) = xml::attribute_value(ph, name) {
             let _ = write!(element, " {name}=\"{}\"", xml::escaped_text(value));
         }
     }
@@ -645,7 +644,7 @@ fn states_run_properties(style: &str) -> bool {
             !parts.body.trim().is_empty()
                 || TYPOGRAPHY
                     .iter()
-                    .any(|name| xml::attribute_value_any_quote(&parts.open, name).is_some())
+                    .any(|name| xml::attribute_value(&parts.open, name).is_some())
         })
 }
 

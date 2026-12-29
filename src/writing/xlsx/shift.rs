@@ -498,7 +498,7 @@ fn shift_sqrefs(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i6
             position = start.saturating_add(1);
             continue;
         };
-        let Some(value) = xml::attribute_value_any_quote(middle, "sqref") else {
+        let Some(value) = xml::attribute_value(middle, "sqref") else {
             position = start.saturating_add(1);
             continue;
         };
@@ -533,7 +533,7 @@ fn shift_sqrefs(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i6
                 let block = captures.get(0).map_or("", |found| found.as_str());
                 xml::counted_container(block, &xml::element_pattern(child), |entry| {
                     let open = xml::open_tag_of(entry, child);
-                    let Some(value) = xml::attribute_value_any_quote(open, "sqref") else {
+                    let Some(value) = xml::attribute_value(open, "sqref") else {
                         return Some(entry.to_string());
                     };
                     shifted_sqref(editor, entry, child, value, kind, at, delta)
@@ -550,7 +550,7 @@ fn shift_sqrefs(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i6
 fn column_entry(tag: &str, at: u64, delta: i64) -> Option<String> {
     let open = xml::element_edges(tag, "col").map_or(tag, |edges| edges.open);
     let number = |name: &str| {
-        xml::attribute_value_any_quote(open, name)
+        xml::attribute_value(open, name)
             .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|value| value.parse::<u64>().ok())
     };
@@ -583,7 +583,7 @@ fn shift_breaks(block: &str, at: u64, delta: i64, max: u64) -> String {
     BREAK
         .replace_all(block, |captures: &regex::Captures<'_>| {
             let tag = captures.get(0).map_or("", |found| found.as_str());
-            let Some(raw) = xml::attribute_value_any_quote(tag, "id") else {
+            let Some(raw) = xml::attribute_value(tag, "id") else {
                 return tag.to_string();
             };
             let Ok(value) = raw.parse::<u64>() else {
@@ -739,7 +739,7 @@ fn holds_rule_container(block: &str) -> bool {
 /// the delete covered whole takes the element with it rather than leaving an empty `ref`.
 fn ref_element(element: &str, name: &str, kind: &str, at: u64, delta: i64) -> Option<String> {
     let open = xml::open_tag_of(element, name);
-    let Some(reference) = xml::attribute_value_any_quote(open, "ref") else {
+    let Some(reference) = xml::attribute_value(open, "ref") else {
         return Some(element.to_string());
     };
     let next = delete_range_ref(reference, kind, at, delta, false)?;
@@ -783,7 +783,7 @@ fn shift_sheet(
             &xml::element_pattern("mergeCell"),
             |cell| {
                 let open = xml::open_tag_of(cell, "mergeCell");
-                let Some(reference) = xml::attribute_value_any_quote(open, "ref") else {
+                let Some(reference) = xml::attribute_value(open, "ref") else {
                     return Some(cell.to_string());
                 };
                 let next = delete_range_ref(reference, kind, at, delta, true)?;
@@ -821,7 +821,7 @@ fn shift_sheet(
             &xml::element_pattern("hyperlink"),
             |link| {
                 let open = xml::open_tag_of(link, "hyperlink");
-                let Some(reference) = xml::attribute_value_any_quote(open, "ref") else {
+                let Some(reference) = xml::attribute_value(open, "ref") else {
                     return Some(link.to_string());
                 };
                 let next = delete_range_ref(reference, kind, at, delta, false)?;
@@ -887,7 +887,7 @@ fn replace_elements(
 
 /// `tag` with the value of its first `name` attribute passed through `change`.
 fn replace_attribute_value(tag: &str, name: &str, change: impl Fn(&str) -> String) -> String {
-    let Some(value) = xml::attribute_value_any_quote(tag, name) else {
+    let Some(value) = xml::attribute_value(tag, name) else {
         return tag.to_string();
     };
     let next = change(value);
@@ -1226,14 +1226,14 @@ mod tests {
         assert_eq!(name, "conditionalFormatting");
         assert!(!self_closing);
         assert_eq!(&element[tag_end..], "<cfRule/></conditionalFormatting>");
-        assert_eq!(xml::attribute_value_any_quote(middle, "sqref"), Some("A2"));
+        assert_eq!(xml::attribute_value(middle, "sqref"), Some("A2"));
         let tag = r#"<cfRule note="a > b" sqref="A2"/>"#;
         let Some((tag_end, _, self_closing, middle)) = open_tag_at(tag, 0) else {
             panic!("the tag starts with an open tag");
         };
         assert!(self_closing);
         assert_eq!(tag_end, tag.len());
-        assert_eq!(xml::attribute_value_any_quote(middle, "sqref"), Some("A2"));
+        assert_eq!(xml::attribute_value(middle, "sqref"), Some("A2"));
     }
 
     #[test]

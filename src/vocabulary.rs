@@ -379,6 +379,14 @@ pub struct Limits {
     pub merge_bytes_max: u64,
     /// The most parts one split may produce.
     pub split_parts_max: usize,
+    /// The smallest percentage a sheet's `pageSetup` scale may state.
+    pub sheet_scale_percent_min: f64,
+    /// The largest percentage a sheet's `pageSetup` scale may state.
+    pub sheet_scale_percent_max: f64,
+    /// The widest margin a sheet's page setup may state, in inches.
+    pub sheet_margin_max_in: f64,
+    /// The largest fit-to-page count a sheet's `pageSetup` may state.
+    pub sheet_fit_max: u64,
 }
 
 /// The bounds the engine states for itself.
@@ -885,11 +893,11 @@ pub struct RenderBounds {
 
 /// The page a document that states none is drawn on, and the paper sizes a page setup names.
 ///
-/// The rendering half's canvas: a rendered page of a document stating no page setup is drawn on
-/// this page, and nothing in the writing half reads it. A created PDF states its own page in the
-/// `create` section, so a change to one canvas cannot move the other. A spreadsheet's column width
-/// and row height are stated in twips, the sub-point unit a worksheet's own lengths are counted in;
-/// a page is drawn in points.
+/// The shared page canvas: a rendered page of a document stating no page setup is drawn on this
+/// page, and the writing half reads its paper sizes and workbook page defaults. A created PDF
+/// states its own page in the `create` section, so a change to one canvas cannot move the other. A
+/// spreadsheet's column width and row height are stated in twips, the sub-point unit a worksheet's
+/// own lengths are counted in; a page is drawn in points.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageCanvas {
@@ -935,6 +943,9 @@ pub struct PageCanvas {
     /// The other paper sizes a `pageSetup`'s `paperSize` code names, as its code, width and height
     /// in points: the ISO and ANSI sizes a spreadsheet is usually printed on.
     pub sizes: Vec<(u32, f64, f64)>,
+    /// The paper names the engine accepts, in the order a refusal lists them, each with the
+    /// `paperSize` code that names it.
+    pub paper_names: Vec<(String, u32)>,
 }
 
 /// The layout a created PDF lays its content out with, and the fragments its Word-only refusal is
@@ -1370,6 +1381,144 @@ pub struct Span {
     pub min_exclusive: bool,
 }
 
+/// One unit a page margin may be stated in.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct MarginUnit {
+    /// The unit's request word.
+    pub name: String,
+    /// How many twips one of the unit is worth.
+    pub twips: f64,
+    /// Whether a sheet's page setup accepts the unit.
+    pub sheet: bool,
+}
+
+/// The default margin unit of each page-setup surface.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct MarginUnitDefaults {
+    /// The unit a Word section takes when a request names none.
+    pub docx: String,
+    /// The unit a sheet page setup takes when a request names none.
+    pub sheet: String,
+}
+
+/// One page orientation: its request word and whether it is landscape.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct PageOrientation {
+    /// The orientation's request word.
+    pub word: String,
+    /// Whether the orientation is landscape.
+    pub landscape: bool,
+}
+
+/// One way text may wrap around a floating picture: its request word and what it writes.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct AnchorWrap {
+    /// The wrap's request word.
+    pub word: String,
+    /// The `wp:` element the wrap writes.
+    pub element: String,
+    /// Whether the wrap states which side text stands on.
+    pub side: bool,
+    /// Whether the wrap carries a contour polygon.
+    pub contour: bool,
+    /// Whether the wrap requires an explicit behind-or-front choice.
+    pub requires_behind: bool,
+}
+
+/// One side a picture's wrap lets text stand on: its request word and its `wrapText` value.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct AnchorSide {
+    /// The side's request word.
+    pub word: String,
+    /// The `wrapText` value the side writes.
+    pub wrap_text: String,
+}
+
+/// One insertion position: its request word and whether it inserts before its anchor.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct InsertPosition {
+    /// The position's request word.
+    pub word: String,
+    /// Whether the position inserts before its anchor.
+    pub before: bool,
+}
+
+/// The kind of story a Word edit applies to, named by the vocabulary's request word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, strum::Display, strum::IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum StoryKind {
+    Body,
+    Header,
+    Footer,
+    Footnote,
+    Endnote,
+    Comment,
+}
+
+impl StoryKind {
+    /// The story kind's request word, as the vocabulary states it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+}
+
+/// One story kind a Word edit may name: its request word, the local name of the root element of
+/// the part it addresses, and the article its refusal sentence uses.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct StoryKindRule {
+    /// The story kind's request word.
+    pub word: StoryKind,
+    /// The local name of the root element of the part the story addresses.
+    pub part: String,
+    /// The article the story's refusal sentence states before its word.
+    pub article: String,
+}
+
+/// The unit a Word edit's change note counts: the occurrence a find selected, the cell a cell
+/// selector named, or the story the edit applied to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, strum::Display, strum::IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum SelectorUnit {
+    Occurrence,
+    Cell,
+    Story,
+}
+
+impl SelectorUnit {
+    /// The unit's request word, as the vocabulary states it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    /// The unit as a sentence prints it after `count`: the vocabulary's singular word for one and
+    /// its plural otherwise.
+    #[must_use]
+    pub(crate) fn label(self, count: usize) -> &'static str {
+        let rule = selector_units()
+            .iter()
+            .find(|rule| rule.word == self)
+            .expect("the vocabulary states every selector unit");
+        if count == 1 {
+            rule.word.as_str()
+        } else {
+            rule.plural.as_str()
+        }
+    }
+}
+
+/// One unit a Word edit's change note counts: its request word and its plural.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct SelectorUnitRule {
+    /// The unit's request word.
+    pub word: SelectorUnit,
+    /// The unit's plural, as a sentence prints it after a count other than one.
+    pub plural: String,
+}
+
 /// A typed view of one `rules` entry, parsed once.
 macro_rules! rule_view {
     ($vis:vis $name:ident, $ty:ty, $key:literal, $doc:literal) => {
@@ -1677,6 +1826,96 @@ rule_view!(
     Vec<u64>,
     "heading_levels",
     "The heading levels a table of contents covers."
+);
+rule_view!(
+    pub(crate) margin_units,
+    Vec<MarginUnit>,
+    "margin_units",
+    "The units a page margin may be stated in, with the twips each unit is worth and whether a sheet's page setup accepts it."
+);
+rule_view!(
+    pub(crate) margin_unit_defaults,
+    MarginUnitDefaults,
+    "margin_unit_defaults",
+    "The unit a Word section and a sheet page setup take when a request names none."
+);
+rule_view!(
+    pub(crate) anchor_horizontal,
+    Vec<String>,
+    "anchor_horizontal",
+    "The things a horizontal anchor may be measured from."
+);
+rule_view!(
+    pub(crate) anchor_vertical,
+    Vec<String>,
+    "anchor_vertical",
+    "The things a vertical anchor may be measured from."
+);
+rule_view!(
+    pub(crate) anchor_wraps,
+    Vec<AnchorWrap>,
+    "anchor_wraps",
+    "The ways text may wrap around a floating picture."
+);
+rule_view!(
+    pub(crate) anchor_wrap_default,
+    String,
+    "anchor_wrap_default",
+    "The wrap a floating picture takes when a request names none."
+);
+rule_view!(
+    pub(crate) anchor_sides,
+    Vec<AnchorSide>,
+    "anchor_sides",
+    "The sides a picture's wrap lets text stand on."
+);
+rule_view!(
+    pub(crate) anchor_side_default,
+    String,
+    "anchor_side_default",
+    "The wrap side a floating picture takes when a request names none."
+);
+rule_view!(
+    pub(crate) anchor_distance_default,
+    f64,
+    "anchor_distance_default",
+    "The distance a floating picture keeps from text on every side when a request names none."
+);
+rule_view!(
+    pub(crate) page_orientations,
+    Vec<PageOrientation>,
+    "page_orientations",
+    "The orientations a page setup may state, with whether each is landscape."
+);
+rule_view!(
+    pub(crate) section_starts,
+    Vec<[String; 2]>,
+    "section_starts",
+    "The words a section's start may name, and the `w:type` value each writes."
+);
+rule_view!(
+    pub(crate) insert_positions,
+    Vec<InsertPosition>,
+    "insert_positions",
+    "The positions an insertion may name relative to its anchor."
+);
+rule_view!(
+    pub(crate) insert_position_default,
+    String,
+    "insert_position_default",
+    "The position an insertion takes when a request names none."
+);
+rule_view!(
+    pub(crate) story_kinds,
+    Vec<StoryKindRule>,
+    "story_kinds",
+    "The words a story selector may name, the part kind each addresses and the article each takes."
+);
+rule_view!(
+    pub(crate) selector_units,
+    Vec<SelectorUnitRule>,
+    "selector_units",
+    "The units a Word edit's change note counts, with each unit's plural."
 );
 
 /// Every peripheral part a Word document may carry, in the rules' order.

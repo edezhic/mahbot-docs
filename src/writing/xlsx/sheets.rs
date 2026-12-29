@@ -120,7 +120,7 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
         let parts = xml::element_parts(&block.text, "mergeCells").ok_or_else(|| {
             Failure::internal(marks.format("edit_worksheet_no_close", &[("name", "mergeCells")]))
         })?;
-        let count = xml::attribute_value_any_quote(&parts.open, "count")
+        let count = xml::attribute_value(&parts.open, "count")
             .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|value| value.parse::<u64>().ok());
         let next_open = count.map_or_else(
@@ -237,7 +237,7 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
     editor.part_edit(CONTENT_TYPES, |types| {
         with_override(types, &part, WORKSHEET_CONTENT_TYPE)
     })?;
-    let id = add_relationship(editor, WORKBOOK, WORKSHEET_REL_TYPE, &part)?;
+    let id = add_relationship(editor, WORKBOOK, WORKSHEET_REL_TYPE, &part)?.id;
     let sheet_id = sheets
         .iter()
         .map(|entry| entry.sheet_id.unwrap_or(0))
@@ -329,7 +329,7 @@ fn remap_workbook_indices(
     name_index: &dyn Fn(u64) -> Option<u64>,
 ) -> Remapped {
     let attribute = |tag: &str, name: &str, remap: &dyn Fn(u64) -> Option<u64>| -> String {
-        let Some(value) = xml::attribute_value_any_quote(tag, name) else {
+        let Some(value) = xml::attribute_value(tag, name) else {
             return tag.to_string();
         };
         if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -636,7 +636,7 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         editor.part_edit(CONTENT_TYPES, |types| {
             with_override(types, &part, DRAWING_CONTENT_TYPE)
         })?;
-        let drawing_id = add_relationship(editor, &sheet.part, DRAWING_REL_TYPE, &part)?;
+        let drawing_id = add_relationship(editor, &sheet.part, DRAWING_REL_TYPE, &part)?.id;
         let namespaced = with_relationship_namespace(&sheet_xml, "worksheet");
         let with_element = insert_worksheet_child(
             &namespaced,
@@ -651,7 +651,8 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         &drawing_part,
         &format!("{REL_BASE}{REL_IMAGE}"),
         &media,
-    )?;
+    )?
+    .id;
     let existing = editor.read(&drawing_part)?;
     // One past the highest picture id the drawing already numbers, so the picture never renames one
     // the part holds.

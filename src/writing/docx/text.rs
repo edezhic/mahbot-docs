@@ -13,17 +13,10 @@ use regex::Regex;
 
 use super::super::quoted;
 pub(super) use super::super::text::{
-    Markup, Run, Runs, Slot, TagSpan, joined, locate_slot, occurrences, replace_occurrences,
-    require_no_bridged_markup, tag_spans,
+    Markup, Run, Runs, Slot, TagSpan, elements_with_attribute, joined, locate_slot, occurrences,
+    replace_occurrences, require_no_bridged_markup, tag_spans,
 };
 use super::super::xml;
-use super::DOCX_CELL;
-use super::DOCX_FIELD;
-use super::DOCX_PARAGRAPH;
-use super::DOCX_RUN;
-use super::DOCX_TABLE;
-use super::DOCX_TEXT;
-use super::DOCX_TXBX;
 use crate::operation::Failure;
 use crate::vocabulary::vocabulary;
 
@@ -36,7 +29,9 @@ pub(super) type ParagraphChange<'a> =
 /// The `[start, end]` span of every complete `<w:p>` of a fragment, in the order the scan reaches
 /// their closing tags (a nested one before the one that holds it).
 pub(super) fn docx_paragraphs(xml_text: &str) -> Vec<(usize, usize)> {
-    complete_spans(&tag_spans(xml_text, &DOCX_PARAGRAPH))
+    let prefix = super::fragment_prefix(xml_text);
+    let pattern = super::prefixed_tag_pattern(&prefix, "p");
+    complete_spans(&tag_spans(xml_text, &pattern))
         .map(|span| (span.start, span.end))
         .collect()
 }
@@ -54,7 +49,8 @@ fn is_root(span: &TagSpan) -> bool {
 /// The spans of the paragraphs nested in `fragment`, i.e. every complete `<w:p>` that is not the
 /// fragment's own element (the only one at depth 1).
 pub(super) fn nested_paragraph_spans(fragment: &str) -> Vec<(usize, usize)> {
-    let spans = tag_spans(fragment, &DOCX_PARAGRAPH);
+    let prefix = super::fragment_prefix(fragment);
+    let spans = tag_spans(fragment, &super::prefixed_tag_pattern(&prefix, "p"));
     complete_spans(&spans)
         .filter(|span| span.depth > 1)
         .map(|span| (span.start, span.end))
@@ -79,7 +75,8 @@ pub(super) fn child_paragraph_spans(fragment: &str) -> Vec<(usize, usize)> {
 /// The spans of the `<w:fldSimple>` elements of a fragment: everything inside one is a field, which
 /// a text edit does not address.
 pub(super) fn field_simple_spans(fragment: &str) -> Vec<(usize, usize)> {
-    tag_spans(fragment, &DOCX_FIELD)
+    let prefix = super::fragment_prefix(fragment);
+    tag_spans(fragment, &super::prefixed_tag_pattern(&prefix, "fldSimple"))
         .into_iter()
         .map(|span| (span.start, span.end))
         .collect()
@@ -89,11 +86,12 @@ pub(super) fn field_simple_spans(fragment: &str) -> Vec<(usize, usize)> {
 /// from a `<w:fldChar begin>` to its `<w:fldChar end>`. Computed over the part rather than per
 /// paragraph, because a field's begin and end may sit in different paragraphs.
 pub(super) fn field_regions(xml_text: &str) -> Vec<(usize, usize)> {
-    static FLD_CHAR: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::tag_pattern("w:fldChar"));
+    let prefix = super::fragment_prefix(xml_text);
+    let fld_char = super::prefixed_tag_pattern(&prefix, "fldChar");
     let mut regions = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
-    for found in FLD_CHAR.find_iter(xml_text) {
-        let kind = xml::attribute_value(found.as_str(), "w:fldCharType").unwrap_or_default();
+    for found in fld_char.find_iter(xml_text) {
+        let kind = xml::local_attribute_value(found.as_str(), "fldCharType").unwrap_or_default();
         if kind == "begin" {
             stack.push(found.start());
         } else if kind == "end"
@@ -144,7 +142,8 @@ pub(super) struct ParagraphText {
 /// The part holds more paragraphs open at once than the engine walks: every nested paragraph's own
 /// bytes are read again, so the scan costs more the deeper the part goes.
 pub(super) fn docx_paragraph_texts(xml_text: &str) -> Result<Vec<ParagraphText>, Failure> {
-    let spans = tag_spans(xml_text, &DOCX_PARAGRAPH);
+    let prefix = super::fragment_prefix(xml_text);
+    let spans = tag_spans(xml_text, &super::prefixed_tag_pattern(&prefix, "p"));
     refuse_depth(&spans)?;
     let regions = field_regions(xml_text);
     let mut paragraphs: Vec<(usize, usize, bool)> = complete_spans(&spans)
@@ -165,32 +164,30 @@ pub(super) fn docx_paragraph_texts(xml_text: &str) -> Result<Vec<ParagraphText>,
 /// The text a tracked deletion holds, one entry per paragraph — the `w:delText` runs a reading
 /// prints as deleted.
 pub(super) fn docx_deleted_texts(xml_text: &str) -> Vec<String> {
-    static DELETED: LazyLock<Arc<Regex>> = LazyLock::new(|| {
-        xml::pattern(format!(
-            "{}([\\s\\S]*?){}",
-            xml::open_tag("w:delText"),
-            xml::close_tag("w:delText")
-        ))
-    });
+    let prefix = super::fragment_prefix(xml_text);
+    let deleted = super::prefixed_text_pattern(&prefix, "delText");
     docx_paragraphs(xml_text)
         .into_iter()
-        .map(|(start, end)| run_text(&xml_text[start..end], &DELETED))
+        .map(|(start, end)| run_text(&xml_text[start..end], &deleted))
         .collect()
 }
 
 /// Whether a field's cached result in `xml_text` holds `needle`: the `<w:t>` runs inside a
 /// `<w:fldSimple>` or a complex field's region, which an edit does not address.
 pub(super) fn docx_field_holds(xml_text: &str, needle: &str) -> bool {
+    let prefix = super::fragment_prefix(xml_text);
+    let text = super::prefixed_text_pattern(&prefix, "t");
     field_regions(xml_text).into_iter().any(|(start, end)| {
         let region = xml_text.get(start..end).unwrap_or_default();
-        run_text(region, &DOCX_TEXT).contains(needle)
+        run_text(region, &text).contains(needle)
     })
 }
 
 /// Every run's text of a part, joined — what the part's own markup spells, whether or not an edit
 /// addresses it.
 pub(super) fn spelled_text(xml_text: &str) -> String {
-    run_text(xml_text, &DOCX_TEXT)
+    let prefix = super::fragment_prefix(xml_text);
+    run_text(xml_text, &super::prefixed_text_pattern(&prefix, "t"))
 }
 
 /// The joined, unescaped text of every run of `element` matching `runs`.
@@ -220,7 +217,8 @@ fn roots(spans: &[TagSpan]) -> Vec<(usize, usize)> {
 ///
 /// The body holds more paragraphs open at once than the vocabulary's engine bound allows.
 pub(super) fn walk_roots(xml_text: &str) -> Result<Vec<(usize, usize)>, Failure> {
-    let spans = tag_spans(xml_text, &DOCX_PARAGRAPH);
+    let prefix = super::fragment_prefix(xml_text);
+    let spans = tag_spans(xml_text, &super::prefixed_tag_pattern(&prefix, "p"));
     refuse_depth(&spans)?;
     Ok(roots(&spans))
 }
@@ -247,28 +245,34 @@ fn refuse_depth(spans: &[TagSpan]) -> Result<(), Failure> {
 
 /// A run's own `<w:rPr>`, in either shape it starts in.
 pub(super) static RUN_PROPERTIES_TAG: LazyLock<Arc<Regex>> =
-    LazyLock::new(|| xml::pattern(xml::tag_shapes("w:rPr")));
+    LazyLock::new(|| xml::pattern(xml::local_tag_shapes("rPr")));
 
 /// A run's own `<w:rPr>` as its own first child, or `None` when it has none. The properties element
 /// a Word run opens with is its own — `CT_R` puts `<w:rPr>` first — and one anywhere else in the run
 /// is not read as this run's.
 pub(super) fn run_properties(run_xml: &str) -> Option<String> {
-    let open = xml::pattern(xml::open_tag("w:r")).find(run_xml)?;
-    let rest = &run_xml[open.end()..];
+    let open = xml::element_edges_local(run_xml, "r")?.open;
+    let rest = &run_xml[open.len()..];
     let lead = rest.len().saturating_sub(rest.trim_start().len());
     if !RUN_PROPERTIES_TAG.is_match(rest.trim_start()) {
         return None;
     }
-    let at = open.end().saturating_add(lead);
-    xml::element_span(run_xml, at, "w:rPr").map(|(start, end)| run_xml[start..end].to_string())
+    let at = open.len().saturating_add(lead);
+    xml::local_element_span(run_xml, at, "rPr").map(|(start, end)| run_xml[start..end].to_string())
 }
 
 /// A paragraph's own runs and text slots. A run is skipped when it carries the paragraph-mark
 /// property (a `<w:rPr>` with a `<w:sectPr>`, where a Word section break sits), when it is not a
 /// depth-1 run, or when it lies inside a nested paragraph or a field.
 pub(super) fn docx_runs(fragment: &str, extra: &[(usize, usize)]) -> Runs {
-    static SECTION_IN_PROPERTIES: LazyLock<Arc<Regex>> =
-        LazyLock::new(|| xml::pattern(format!("{}[\\s\\S]*?<w:sectPr\\b", xml::open_tag("w:rPr"))));
+    let prefix = super::fragment_prefix(fragment);
+    let run_pattern = super::prefixed_tag_pattern(&prefix, "r");
+    let text_pattern = super::prefixed_text_pattern(&prefix, "t");
+    let section_in_properties = super::prefixed_regex(&format!(
+        "{}[\\s\\S]*?{}",
+        xml::open_tag(&super::prefixed_name(&prefix, "rPr")),
+        xml::open_tag(&super::prefixed_name(&prefix, "sectPr"))
+    ));
     let mut excluded = nested_paragraph_spans(fragment);
     excluded.extend(field_simple_spans(fragment));
     excluded.extend_from_slice(extra);
@@ -279,12 +283,12 @@ pub(super) fn docx_runs(fragment: &str, extra: &[(usize, usize)]) -> Runs {
     };
     let mut runs = Vec::new();
     let mut slots = Vec::new();
-    for span in tag_spans(fragment, &DOCX_RUN) {
+    for span in tag_spans(fragment, &run_pattern) {
         if span.depth != 1 || in_excluded(span.start) {
             continue;
         }
         let run_xml = &fragment[span.start..span.end];
-        if SECTION_IN_PROPERTIES.is_match(run_xml) {
+        if section_in_properties.is_match(run_xml) {
             continue;
         }
         let index = runs.len();
@@ -293,7 +297,7 @@ pub(super) fn docx_runs(fragment: &str, extra: &[(usize, usize)]) -> Runs {
             end: span.end,
             rpr: run_properties(run_xml),
         });
-        for captures in DOCX_TEXT.captures_iter(run_xml) {
+        for captures in text_pattern.captures_iter(run_xml) {
             let at = span
                 .start
                 .saturating_add(captures.get(0).map_or(0, |found| found.start()));
@@ -392,17 +396,24 @@ pub(super) fn map_paragraphs(
 /// paragraphs, each once, so its cost does not grow with the number of paragraphs open at once. The
 /// cap belongs to the whole-part entry points, [`walk_roots`] and [`docx_paragraph_texts`].
 fn own_paragraph_spans(container: &str) -> Vec<(usize, usize)> {
-    let tables: Vec<(usize, usize)> = complete_spans(&tag_spans(container, &DOCX_TABLE))
-        .map(|span| (span.start, span.end))
-        .collect();
-    roots(&tag_spans(container, &DOCX_PARAGRAPH))
-        .into_iter()
-        .filter(|(start, end)| {
-            !tables
-                .iter()
-                .any(|(outer_start, outer_end)| outer_start < start && end <= outer_end)
-        })
-        .collect()
+    let prefix = super::fragment_prefix(container);
+    let tables: Vec<(usize, usize)> = complete_spans(&tag_spans(
+        container,
+        &super::prefixed_tag_pattern(&prefix, "tbl"),
+    ))
+    .map(|span| (span.start, span.end))
+    .collect();
+    roots(&tag_spans(
+        container,
+        &super::prefixed_tag_pattern(&prefix, "p"),
+    ))
+    .into_iter()
+    .filter(|(start, end)| {
+        !tables
+            .iter()
+            .any(|(outer_start, outer_end)| outer_start < start && end <= outer_end)
+    })
+    .collect()
 }
 
 /// Refuse a removal that would leave a container ECMA-376 requires a paragraph in with none of its
@@ -412,9 +423,11 @@ fn own_paragraph_spans(container: &str) -> Vec<(usize, usize)> {
 ///
 /// Every paragraph of a table cell or a text box holds `find`, so removing them all would empty it.
 pub(super) fn require_paragraph_left(xml_text: &str, find: &str) -> Result<(), Failure> {
+    let prefix = super::fragment_prefix(xml_text);
     let regions = field_regions(xml_text);
-    for (pattern, name) in [(&*DOCX_CELL, "table cell"), (&*DOCX_TXBX, "text box")] {
-        let spans = tag_spans(xml_text, pattern);
+    for (local, name) in [("tc", "table cell"), ("txbxContent", "text box")] {
+        let pattern = super::prefixed_tag_pattern(&prefix, local);
+        let spans = tag_spans(xml_text, &pattern);
         for span in complete_spans(&spans) {
             let own = own_paragraph_spans(&xml_text[span.start..span.end]);
             if own.is_empty() {
@@ -439,13 +452,19 @@ pub(super) fn require_paragraph_left(xml_text: &str, find: &str) -> Result<(), F
 
 /// `element` with every paragraph — itself or a nested one — whose joined text holds `find`
 /// removed, `None` when the whole element goes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the removal carries its scope and selection beside its fragment"
+)]
 pub(super) fn remove_paragraph(
     element: &str,
     excluded: &[(usize, usize)],
     find: &str,
-    found: &mut bool,
+    matched: &mut u64,
     note: &mut dyn FnMut(String, bool),
     listed: bool,
+    base: usize,
+    selected: Option<usize>,
 ) -> Result<Option<String>, Failure> {
     let children = child_paragraph_spans(element);
     let mut out = element.to_string();
@@ -456,9 +475,11 @@ pub(super) fn remove_paragraph(
             &before,
             &clip_spans(&regions, start, end),
             find,
-            found,
+            matched,
             note,
             listed,
+            base.saturating_add(start),
+            selected,
         )?;
         out = match &removed {
             None => format!("{}{}", &out[..start], &out[end..]),
@@ -482,14 +503,18 @@ pub(super) fn remove_paragraph(
                 .collect();
         }
     }
-    if !addressed_text(&out, &regions).contains(find) {
+    let addressed = addressed_text(&out, &regions);
+    if !addressed.contains(find) {
+        return Ok(Some(out));
+    }
+    if selected.is_some_and(|start| start != base) {
         return Ok(Some(out));
     }
     if listed && super::contents::toc_listed(&out) {
         return Err(super::contents::refuse_listed_heading(find));
     }
     if let Some(own) = super::format::paragraph_properties(&out)
-        && xml::first_element(&own, "w:sectPr").is_some()
+        && xml::first_local_element(&own, "sectPr").is_some()
     {
         return Err(Failure::usage(
             vocabulary()
@@ -497,14 +522,15 @@ pub(super) fn remove_paragraph(
                 .format("edit_docx_section_break", &[("find", &quoted(find))]),
         ));
     }
-    if xml::element_with_attribute("w:br", "w:type", "page").is_match(&out) {
+    if !elements_with_attribute(&out, "br", "type", "page").is_empty() {
         return Err(Failure::usage(
             vocabulary()
                 .marks
                 .format("edit_docx_page_break", &[("find", &quoted(find))]),
         ));
     }
-    *found = true;
+    *matched = matched
+        .saturating_add(u64::try_from(occurrences(&addressed, find).len()).unwrap_or(u64::MAX));
     // The whole element goes, so everything drawn inside it goes too — and the note is raised
     // here, where the paragraph really removed is known.
     super::marks::note_unnamed(element, &[(0, element.len())], note);
@@ -515,13 +541,14 @@ pub(super) fn remove_paragraph(
 pub(super) fn remove_paragraphs(
     xml_text: &str,
     find: &str,
-    found: &mut bool,
     note: &mut dyn FnMut(String, bool),
     listed: bool,
-) -> Result<String, Failure> {
+    selected: Option<usize>,
+) -> Result<(String, u64), Failure> {
     require_paragraph_left(xml_text, find)?;
     let regions = field_regions(xml_text);
     let tops = walk_roots(xml_text)?;
+    let mut matched = 0u64;
     let mut pieces: Vec<String> = Vec::new();
     let mut end = xml_text.len();
     for (start, stop) in tops.into_iter().rev() {
@@ -530,9 +557,11 @@ pub(super) fn remove_paragraphs(
             element,
             &clip_spans(&regions, start, stop),
             find,
-            found,
+            &mut matched,
             note,
             listed,
+            start,
+            selected,
         )?;
         pieces.push(xml_text[stop..end].to_string());
         if let Some(removed) = removed {
@@ -542,5 +571,5 @@ pub(super) fn remove_paragraphs(
     }
     pieces.push(xml_text[..end].to_string());
     pieces.reverse();
-    Ok(pieces.concat())
+    Ok((pieces.concat(), matched))
 }

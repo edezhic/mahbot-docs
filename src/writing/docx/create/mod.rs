@@ -114,7 +114,8 @@ pub(crate) mod parts;
 mod serialise;
 mod xml;
 
-pub(crate) use xml::{cell_properties, cell_properties_xml};
+pub(crate) use serialise::{Row, table_xml};
+pub(crate) use xml::cell_properties;
 
 use std::path::Path;
 
@@ -176,32 +177,40 @@ struct Packed {
     parts: Vec<(String, Vec<u8>)>,
     page_references_missing: usize,
     page_counts_missing: usize,
+    sections_without_layout: bool,
 }
 
 /// Build the document, lay it out when it asks for numbers, and write it.
 fn run(request: &Request, output: &Path) -> Result<Answer, Failure> {
+    crate::writing::refuse_unknown_properties(
+        &request.values,
+        &[
+            "format", "formula", "metadata", "content", "header", "footer", "page",
+        ],
+        "the create request",
+    )?;
     let mut document = Document::build(request)?;
     let numbered = document.contents || document.counted;
     // The first pack writes the document the request asked for: a table of contents filled in from
     // the headings, and every number a layout pass owns left blank and dirty.
-    let first = document.pack(None, true);
+    let first = document.pack(None, true)?;
     let mut packed = if numbered {
         // The pass measures the parts the first pack produced, not the request's blocks.
         match crate::writing::docx::layout::estimate(&first.parts) {
             // The same body is written again with the numbers, and keeps the bookmark ids it was
             // first given: the ids are cached on the formatted body.
             crate::writing::docx::layout::Layout::Numbers(estimate) => {
-                document.pack(Some(&estimate), false)
+                document.pack(Some(&estimate), false)?
             }
             // A pass that worked nothing out leaves every number blank and written clean.
             crate::writing::docx::layout::Layout::Blank => document.pack(
                 Some(&crate::writing::docx::layout::Estimate::default()),
                 false,
-            ),
+            )?,
             // A pass that failed writes the document again without it: a body written again is
             // numbered from where the counter stands, and its fields stay dirty — the mark a stop does
             // not leave — and are counted as gaps below, the blank fields of the packed document.
-            crate::writing::docx::layout::Layout::Failed => document.pack(None, true),
+            crate::writing::docx::layout::Layout::Failed => document.pack(None, true)?,
         }
     } else {
         first
@@ -270,6 +279,9 @@ impl Document {
         if self.counted && packed.page_counts_missing > 0 {
             self.note(vocabulary().marks.get("note_page_count_gap"), true);
         }
+        if packed.sections_without_layout {
+            self.note(vocabulary().marks.get("note_docx_layout_sections"), false);
+        }
     }
 
     fn note(&mut self, message: impl Into<String>, loss: bool) {
@@ -289,7 +301,7 @@ impl Document {
         &mut self,
         estimate: Option<&crate::writing::docx::layout::Estimate>,
         fresh: bool,
-    ) -> Packed {
+    ) -> Result<Packed, Failure> {
         let body = self.blocks.assemble(&mut self.bookmarks, estimate, fresh);
         let header = self.header.as_ref().map(|lines| lines.assemble(estimate));
         let footer = self.footer.as_ref().map(|lines| lines.assemble(estimate));
@@ -301,9 +313,11 @@ impl Document {
             ordered: self.blocks.ordered,
             media: &self.blocks.media,
             links: &self.blocks.links,
+            sections: &self.blocks.sections,
+            section_breaks: &self.blocks.section_breaks,
         };
-        let parts = Package::build(&build);
-        Packed {
+        let parts = Package::build(&build)?;
+        Ok(Packed {
             parts,
             page_references_missing: body.page_references_missing,
             page_counts_missing: header
@@ -311,7 +325,8 @@ impl Document {
                 .chain(footer.iter())
                 .map(|lines| lines.page_counts_missing)
                 .sum(),
-        }
+            sections_without_layout: estimate.is_some_and(|estimate| estimate.unsupported_sections),
+        })
     }
 }
 
@@ -323,7 +338,7 @@ impl Document {
 /// The request faults or is refused, as it would be through the public surface.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn written_parts(request: &Request) -> Result<Parts, Failure> {
-    Ok(Document::build(request)?.pack(None, true).parts)
+    Ok(Document::build(request)?.pack(None, true)?.parts)
 }
 
 /// The document packed once and then written again without a layout estimate — the re-write path a
@@ -338,9 +353,22 @@ pub(crate) fn written_parts(request: &Request) -> Result<Parts, Failure> {
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn rewritten_parts(request: &Request) -> Result<(Parts, Parts), Failure> {
     let mut document = Document::build(request)?;
-    let first = document.pack(None, true).parts;
-    let again = document.pack(None, true).parts;
+    let first = document.pack(None, true)?.parts;
+    let again = document.pack(None, true)?.parts;
     Ok((first, again))
+}
+
+/// A `create` request whose values are exactly `values`, written into `directory`.
+#[cfg(test)]
+fn request(directory: &Path, values: &serde_json::Value) -> Request {
+    Request {
+        operation: "create".to_string(),
+        values: values.as_object().expect("an object").clone(),
+        destination: crate::operation::Destination {
+            directory: directory.to_path_buf(),
+            base_name: "created".to_string(),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -349,16 +377,13 @@ mod tests {
 
     use super::*;
 
-    /// A `create` request whose values are exactly `values`, written into `directory`.
-    fn request(directory: &Path, values: &serde_json::Value) -> Request {
-        Request {
-            operation: "create".to_string(),
-            values: values.as_object().expect("an object").clone(),
-            destination: crate::operation::Destination {
-                directory: directory.to_path_buf(),
-                base_name: "created".to_string(),
-            },
-        }
+    /// The body part's text.
+    fn document_text(parts: &Parts) -> String {
+        let (_, bytes) = parts
+            .iter()
+            .find(|(name, _)| name == "word/document.xml")
+            .expect("the body part");
+        String::from_utf8_lossy(bytes).into_owned()
     }
 
     #[test]
@@ -392,9 +417,8 @@ mod tests {
         // the platform's message, not the engine's generic failure.
         let directory = crate::testing::scratch();
         let base_name = "x".repeat(300);
-        let mut values =
+        let values =
             json!({ "format": "docx", "content": [{ "type": "paragraph", "text": "Body." }] });
-        values["output"] = json!("$out/created.docx");
         let request = Request {
             operation: "create".to_string(),
             values: values.as_object().expect("an object").clone(),
@@ -431,7 +455,7 @@ mod tests {
         });
         let mut document =
             Document::build(&request(directory.path(), &values)).expect("a document");
-        let packed = document.pack(None, true);
+        let packed = document.pack(None, true).expect("a pack");
         assert_eq!(packed.page_references_missing, 1);
         assert_eq!(packed.page_counts_missing, 1);
         document.report(&packed);
@@ -443,5 +467,303 @@ mod tests {
             ]
         );
         assert_eq!(document.answer.losses, document.answer.notes);
+    }
+
+    #[test]
+    fn a_created_section_break_inherits_the_stated_page() {
+        let directory = crate::testing::scratch();
+        let values = json!({
+            "format": "docx",
+            "content": [
+                { "type": "paragraph", "text": "One" },
+                { "type": "section_break", "start": "even_page", "orientation": "landscape" },
+                { "type": "paragraph", "text": "Two" },
+            ],
+            "page": { "size": "Letter", "margins": { "unit": "in", "left": 0.5 } },
+        });
+        let parts = written_parts(&request(directory.path(), &values)).expect("the parts");
+        let text = document_text(&parts);
+        let sections = super::super::blocks::document_sections(&text);
+        assert_eq!(sections.len(), 2);
+        let first =
+            super::super::page::read_section(&text[sections[0].section.0..sections[0].section.1]);
+        let second =
+            super::super::page::read_section(&text[sections[1].section.0..sections[1].section.1]);
+        assert_eq!(
+            (first.width, first.height, first.orientation),
+            (Some(12_240.0), Some(15_840.0), Some(false))
+        );
+        assert_eq!(
+            (second.width, second.height, second.orientation),
+            (Some(15_840.0), Some(12_240.0), Some(true))
+        );
+        for section in [&first, &second] {
+            assert_eq!(section.left, Some(720.0));
+            assert_eq!(section.right, Some(1440.0));
+        }
+        let following = &text[sections[1].section.0..sections[1].section.1];
+        let parts = crate::writing::xml::element_parts(following, "w:sectPr")
+            .expect("the following section");
+        let kind =
+            crate::writing::xml::direct_child(&parts.body, "w:type").expect("the section's start");
+        assert_eq!(
+            crate::writing::xml::attribute_value(&kind.text, "w:val"),
+            Some("evenPage")
+        );
+    }
+
+    #[test]
+    fn a_created_header_takes_an_added_picture() {
+        let directory = crate::testing::scratch();
+        let values = json!({
+            "format": "docx",
+            "header": "Running header",
+            "content": [{ "type": "paragraph", "text": "Body." }],
+        });
+        let output = directory.path().join("created.docx");
+        let outcome = create(&request(directory.path(), &values), &output);
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let image = crate::testing::fixture(
+            directory.path(),
+            "pic.png",
+            crate::test_support::build::png(),
+        );
+        let mut editor = crate::writing::Editor::open(&output, crate::vocabulary::Family::Docx)
+            .expect("an opened document");
+        super::super::edit(
+            &mut editor,
+            &[json!({
+                "op": "add_image",
+                "story": { "kind": "header" },
+                "after": "Running header",
+                "image": image.display().to_string(),
+            })],
+        )
+        .expect("an added header picture");
+        let header = editor
+            .peek(crate::package::family::DOCX_HEADER_PART)
+            .expect("the header part");
+        assert!(
+            crate::writing::xml::first_element(&header, "w:drawing").is_some(),
+            "{header}"
+        );
+    }
+
+    #[test]
+    fn a_created_picture_fits_the_stated_page_column_and_reports_its_margin() {
+        let directory = crate::testing::scratch();
+        let picture = crate::testing::fixture(
+            directory.path(),
+            "oversize.png",
+            crate::test_support::build::oversize_png(),
+        );
+        let values = json!({
+            "format": "docx",
+            "content": [{
+                "type": "image",
+                "image": picture.display().to_string(),
+                "anchor": {
+                    "horizontal": { "relative": "margin", "offset": 0 },
+                    "vertical": { "relative": "margin", "offset": 0 },
+                    "wrap": "none",
+                    "behind": false,
+                },
+            }],
+            "page": {
+                "size": "Letter",
+                "margins": {
+                    "unit": "in",
+                    "left": 0.5,
+                    "right": 0.5,
+                    "top": 0.5,
+                    "bottom": 0.5,
+                },
+            },
+        });
+        let req = request(directory.path(), &values);
+        let parts = written_parts(&req).expect("the parts");
+        let text = document_text(&parts);
+        let extent =
+            crate::writing::xml::first_element(&text, "wp:extent").expect("the picture's extent");
+        assert_eq!(
+            crate::writing::xml::attribute_value(&extent.text, "cx"),
+            Some("6858000")
+        );
+        assert_eq!(
+            crate::writing::xml::attribute_value(&extent.text, "cy"),
+            Some("5143500")
+        );
+        let mut document = Document::build(&req).expect("a document");
+        let packed = document.pack(None, true).expect("a pack");
+        document.report(&packed);
+        assert!(
+            document.answer.notes.iter().any(|note| {
+                note.contains("(36, 36) points from the page's top-left corner, 540 by 405 points")
+            }),
+            "{:?}",
+            document.answer.notes
+        );
+    }
+
+    #[test]
+    fn a_created_anchored_picture_uses_the_shared_anchor_shape() {
+        let directory = crate::testing::scratch();
+        let picture = crate::testing::fixture(
+            directory.path(),
+            "picture.png",
+            crate::test_support::build::png(),
+        );
+        let values = json!({
+            "format": "docx",
+            "content": [{
+                "type": "image",
+                "image": picture.display().to_string(),
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 10 },
+                    "vertical": { "relative": "page", "offset": -20 },
+                    "wrap": "tight",
+                    "behind": false,
+                },
+            }],
+        });
+        let req = request(directory.path(), &values);
+        let parts = written_parts(&req).expect("the parts");
+        let text = document_text(&parts);
+        let anchor =
+            crate::writing::xml::first_element(&text, "wp:anchor").expect("the anchored picture");
+        assert_eq!(
+            crate::writing::xml::attribute_value(&anchor.text, "simplePos"),
+            Some("0")
+        );
+        let body = crate::writing::xml::element_parts(&anchor.text, "wp:anchor")
+            .expect("the anchor body")
+            .body;
+        let names: Vec<String> = crate::writing::xml::any_element_spans(&body)
+            .into_iter()
+            .map(|(_, _, name)| name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "wp:simplePos",
+                "wp:positionH",
+                "wp:positionV",
+                "wp:extent",
+                "wp:effectExtent",
+                "wp:wrapTight",
+                "wp:docPr",
+                "wp:cNvGraphicFramePr",
+                "a:graphic"
+            ]
+        );
+        let tight =
+            crate::writing::xml::first_element(&body, "wp:wrapTight").expect("a tight wrap");
+        assert_eq!(
+            crate::writing::xml::attribute_value(&tight.text, "wrapText"),
+            Some("bothSides")
+        );
+        let offsets: Vec<String> = crate::writing::xml::any_element_spans(&body)
+            .into_iter()
+            .filter(|(_, _, name)| matches!(name.as_str(), "wp:positionH" | "wp:positionV"))
+            .filter_map(|(start, end, _)| {
+                let element = &body[start..end];
+                let offset = crate::writing::xml::first_element(element, "wp:posOffset")?;
+                let parts = crate::writing::xml::element_parts(&offset.text, "wp:posOffset")?;
+                Some(crate::writing::xml::element_text(&parts.body).into_owned())
+            })
+            .collect();
+        assert_eq!(offsets, ["127000", "-254000"]);
+    }
+
+    #[test]
+    fn a_picture_that_fits_the_stated_page_is_not_named_past_its_edge() {
+        let directory = crate::testing::scratch();
+        let picture = crate::testing::fixture(
+            directory.path(),
+            "picture.png",
+            crate::test_support::build::png(),
+        );
+        let values = json!({
+            "format": "docx",
+            "content": [{
+                "type": "image",
+                "image": picture.display().to_string(),
+                "width": 550,
+                "height": 20,
+            }],
+            "page": {
+                "size": "Letter",
+                "margins": {
+                    "unit": "in",
+                    "left": 0.5,
+                    "right": 0.5,
+                    "top": 0.5,
+                    "bottom": 0.5,
+                },
+            },
+        });
+        let outcome = create(
+            &request(directory.path(), &values),
+            &directory.path().join("created.docx"),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        assert!(
+            !outcome
+                .notes
+                .iter()
+                .any(|note| note.contains("reaches past the page")),
+            "{:?}",
+            outcome.notes
+        );
+    }
+
+    #[test]
+    fn contents_page_numbers_follow_the_stated_sections() {
+        let directory = crate::testing::scratch();
+        let values = json!({
+            "format": "docx",
+            "content": [
+                { "type": "contents" },
+                { "type": "heading", "level": 1, "text": "One" },
+                { "type": "section_break", "start": "odd_page" },
+                { "type": "heading", "level": 1, "text": "Two" },
+            ],
+        });
+        let parts = written_parts(&request(directory.path(), &values)).expect("the parts");
+        let crate::writing::docx::layout::Layout::Numbers(estimate) =
+            crate::writing::docx::layout::estimate(&parts)
+        else {
+            panic!("the layout settles");
+        };
+        assert!(!estimate.unsupported_sections);
+        assert_eq!(estimate.bookmark_numbers.get("_Toc1"), Some(&1));
+        assert_eq!(estimate.bookmark_numbers.get("_Toc2"), Some(&3));
+    }
+
+    #[test]
+    fn a_created_document_with_columns_says_what_the_layout_ignored() {
+        let directory = crate::testing::scratch();
+        let values = json!({
+            "format": "docx",
+            "content": [
+                { "type": "paragraph", "text": "One" },
+                { "type": "section_break", "columns": 2 },
+                { "type": "paragraph", "text": "Two" },
+            ],
+            "footer": "{pages}",
+        });
+        let outcome = create(
+            &request(directory.path(), &values),
+            &directory.path().join("created.docx"),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        assert!(
+            outcome
+                .notes
+                .iter()
+                .any(|note| note.contains("computed without some of the document's sections")),
+            "{:?}",
+            outcome.notes
+        );
     }
 }

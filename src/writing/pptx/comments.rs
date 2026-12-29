@@ -9,8 +9,9 @@ use quick_xml::events::{BytesStart, Event};
 use regex::Regex;
 use serde_json::Value;
 
-use super::super::comments::{self, UsedIds, guid, positive_integer, remove_relationships};
+use super::super::comments::{self, UsedIds, guid, remove_relationships};
 use super::super::opc;
+use super::super::positive_integer;
 use super::super::xml;
 use super::super::{Editor, in_span, js_number, js_round, span_bounds, stringified};
 use super::{addressed_slide, slide_parts, slide_size};
@@ -1503,7 +1504,8 @@ fn write_modern_authors(editor: &mut Editor, state: &mut SlideState) -> Result<(
         content,
         PPTX_MODERN_AUTHORS_CONTENT_TYPE,
         |kind| kind.contains("2018/10") && kind.ends_with(REL_AUTHORS),
-    )
+    )?;
+    Ok(())
 }
 
 fn write_modern_authors_if_needed(
@@ -1538,7 +1540,8 @@ fn write_legacy_authors(editor: &mut Editor, state: &mut SlideState) -> Result<(
         content,
         PPTX_COMMENT_AUTHORS_CONTENT_TYPE,
         |kind| kind.ends_with(REL_COMMENT_AUTHORS),
-    )
+    )?;
+    Ok(())
 }
 
 fn modern_part_index(state: &SlideState) -> Option<usize> {
@@ -1563,7 +1566,8 @@ fn ensure_modern_part(editor: &mut Editor, state: &mut SlideState) -> Result<usi
         &state.slide_part,
         PPTX_MODERN_COMMENTS_REL_TYPE,
         &part,
-    )?;
+    )?
+    .id;
     state.parts.push(CommentsPart::Modern {
         rel_id: Some(rel_id),
         part,
@@ -1752,7 +1756,8 @@ fn upgrade_to_modern(editor: &mut Editor, state: &mut SlideState) -> Result<(), 
         &state.slide_part,
         PPTX_MODERN_COMMENTS_REL_TYPE,
         &part,
-    )?;
+    )?
+    .id;
     state.parts = vec![CommentsPart::Modern {
         rel_id: Some(rel_id),
         part,

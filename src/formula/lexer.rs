@@ -127,9 +127,9 @@ pub(crate) fn lex(text: &str) -> Option<Vec<Spanned>> {
 /// reference, whose `#` and `@` are the table's own rather than the operators they spell outside
 /// one, and an error literal, whose `#` starts it.
 ///
-/// The writer that stores a formula ([`stored_formula`](crate::writing::xlsx::stored_formula))
-/// asks here rather than deciding for itself which characters are operators, so the two cannot
-/// disagree. `None` when the text holds something the scanner cannot read.
+/// The writer that stores a formula (`stored_formula`) asks here rather than deciding for itself
+/// which characters are operators, so the two cannot disagree. `None` when the text holds something
+/// the scanner cannot read.
 #[must_use]
 pub(crate) fn verbatim(text: &str) -> Option<Vec<(usize, usize)>> {
     Some(

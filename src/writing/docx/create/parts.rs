@@ -45,9 +45,8 @@ use crate::package::family::{
 };
 use crate::support::{part_directory, rels_part_for};
 use crate::vocabulary::vocabulary;
-use crate::writing::js_number;
 
-use super::super::blocks::{CREATED_HEADER_TWIPS, CREATED_LINE_PITCH_TWIPS, CREATED_PAGE};
+use super::super::page::{PageSetup, sectpr_xml};
 use super::body::{Link, Media};
 use super::xml::{Element, Node, escape_into};
 
@@ -148,6 +147,8 @@ pub(super) struct Build<'a> {
     pub(super) ordered: bool,
     pub(super) media: &'a [Media],
     pub(super) links: &'a [Link],
+    pub(super) sections: &'a [PageSetup],
+    pub(super) section_breaks: &'a [usize],
 }
 
 /// The package a build describes.
@@ -156,7 +157,7 @@ pub(super) struct Package;
 impl Package {
     /// The archive entries: each folder entry first, then the parts it holds, in the order the
     /// archive library writes them.
-    pub(super) fn build(build: &Build<'_>) -> Vec<(String, Vec<u8>)> {
+    pub(super) fn build(build: &Build<'_>) -> Result<Vec<(String, Vec<u8>)>, Failure> {
         let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
         let folder = |entries: &mut Vec<(String, Vec<u8>)>, name: &str| {
             entries.push((name.to_string(), Vec::new()));
@@ -167,7 +168,7 @@ impl Package {
             DOCX_RELS_PART.to_string(),
             relationships(build).into_bytes(),
         ));
-        entries.push((DOCX_BODY_PART.to_string(), document(build).into_bytes()));
+        entries.push((DOCX_BODY_PART.to_string(), document(build)?.into_bytes()));
         entries.push((
             DOCX_STYLES_PART.to_string(),
             captured(DOCX_STYLES_PART).to_vec(),
@@ -245,7 +246,7 @@ impl Package {
         for media in build.media {
             entries.push((media.part.clone(), media.bytes.clone()));
         }
-        entries
+        Ok(entries)
     }
 }
 
@@ -273,54 +274,37 @@ fn part(open: &str, nodes: &[Node], close: &str) -> String {
     out
 }
 
-/// The body part: the blocks, then the section's own properties.
-fn document(build: &Build<'_>) -> String {
+/// The body part: the blocks, then each section's own properties.
+fn document(build: &Build<'_>) -> Result<String, Failure> {
     let mut out = String::from(DOCUMENT_OPEN);
-    for node in build.body {
-        node.write(&mut out);
+    let header = build.header.map(|_| HEADER_ID);
+    let footer = build.footer.map(|_| FOOTER_ID);
+    let mut section_index = 0usize;
+    for (index, node) in build.body.iter().enumerate() {
+        if build.section_breaks.contains(&index) {
+            let setup = build
+                .sections
+                .get(section_index)
+                .copied()
+                .unwrap_or_else(PageSetup::created);
+            let sect = sectpr_xml(&setup, header, footer, section_index == 0)?;
+            out.push_str("<w:p><w:pPr>");
+            out.push_str(&sect);
+            out.push_str("</w:pPr></w:p>");
+            section_index = section_index.saturating_add(1);
+        } else {
+            node.write(&mut out);
+        }
     }
-    section(build, &mut out);
+    let setup = build
+        .sections
+        .get(section_index)
+        .copied()
+        .unwrap_or_else(PageSetup::created);
+    let sect = sectpr_xml(&setup, header, footer, section_index == 0)?;
+    out.push_str(&sect);
     out.push_str(DOCUMENT_CLOSE);
-    out
-}
-
-/// The section's properties, which is where a header's and a footer's own references stand.
-fn section(build: &Build<'_>, out: &mut String) {
-    let mut section = Element::new("w:sectPr");
-    if build.header.is_some() {
-        section = section.child(
-            Element::new("w:headerReference")
-                .attr("w:type", "default")
-                .attr("r:id", HEADER_ID),
-        );
-    }
-    if build.footer.is_some() {
-        section = section.child(
-            Element::new("w:footerReference")
-                .attr("w:type", "default")
-                .attr("r:id", FOOTER_ID),
-        );
-    }
-    section
-        .child(
-            Element::new("w:pgSz")
-                .attr("w:w", js_number(CREATED_PAGE.width))
-                .attr("w:h", js_number(CREATED_PAGE.height))
-                .attr("w:orient", "portrait"),
-        )
-        .child(
-            Element::new("w:pgMar")
-                .attr("w:top", js_number(CREATED_PAGE.top))
-                .attr("w:right", js_number(CREATED_PAGE.right))
-                .attr("w:bottom", js_number(CREATED_PAGE.bottom))
-                .attr("w:left", js_number(CREATED_PAGE.left))
-                .attr("w:header", js_number(CREATED_HEADER_TWIPS))
-                .attr("w:footer", js_number(CREATED_HEADER_TWIPS))
-                .attr("w:gutter", "0"),
-        )
-        .child(Element::new("w:pgNumType"))
-        .child(Element::new("w:docGrid").attr("w:linePitch", js_number(CREATED_LINE_PITCH_TWIPS)))
-        .write(out);
+    Ok(out)
 }
 
 /// The footnotes part: the two separator notes every created document carries, then one entry per

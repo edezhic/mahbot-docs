@@ -6,10 +6,9 @@ use std::fmt::Write as _;
 use quick_xml::events::{BytesStart, Event};
 use serde_json::Value;
 
-use super::super::comments::{
-    self, CommentFields, HEADER, UsedIds, hex_id, positive_integer, remove_relationships,
-};
+use super::super::comments::{self, CommentFields, HEADER, UsedIds, hex_id};
 use super::super::opc;
+use super::super::positive_integer;
 use super::super::xml;
 use super::super::{Editor, edit_text, interpolated};
 use super::{Dialect, find, text};
@@ -18,16 +17,24 @@ use crate::package::family::{
     DOCX_BODY_PART, DOCX_COMMENTS_CONTENT_TYPE, DOCX_COMMENTS_EXTENDED_CONTENT_TYPE,
     DOCX_COMMENTS_EXTENDED_PART, DOCX_COMMENTS_EXTENDED_REL_TYPE, DOCX_COMMENTS_IDS_CONTENT_TYPE,
     DOCX_COMMENTS_IDS_PART, DOCX_COMMENTS_IDS_REL_TYPE, DOCX_COMMENTS_PART,
-    DOCX_PEOPLE_CONTENT_TYPE, DOCX_PEOPLE_PART, DOCX_PEOPLE_REL_TYPE, DOCX_RELS_PART, REL_COMMENTS,
+    DOCX_PEOPLE_CONTENT_TYPE, DOCX_PEOPLE_PART, DOCX_PEOPLE_REL_TYPE, REL_COMMENTS,
     REL_COMMENTS_EXTENDED, REL_COMMENTS_IDS, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER,
     REL_PEOPLE,
 };
 use crate::package::rels::Relationship;
 use crate::reading::ooxml::{ContainerKind, PartAddresses};
-use crate::support::{Step, part_directory, reader_position, resolve_part, step, tag_start};
+use crate::support::{
+    Step, part_directory, reader_position, rels_part_for, resolve_part, step, tag_start,
+    too_deep_note,
+};
 use crate::vocabulary::vocabulary;
 
 const W16CID_NS: &str = "http://schemas.microsoft.com/office/word/2016/wordml/cid";
+
+/// The root element name of the extended comments part.
+pub(super) const COMMENTS_EXTENDED_ROOT: &str = "commentsEx";
+/// The root element name of the comments ids part.
+const COMMENTS_IDS_ROOT: &str = "commentsIds";
 
 fn w14_ns() -> &'static str {
     vocabulary().namespaces.uri("w14", 0)
@@ -225,14 +232,30 @@ fn parse_comments(xml_text: &str) -> Vec<ParsedComment> {
 
 fn parse_comments_in(
     editor: &mut Editor,
-    session: &mut super::revisions::SessionSlot,
+    working: &mut super::target::Working,
     xml_text: &str,
     part: &str,
 ) -> Result<Vec<ParsedComment>, Failure> {
-    let session = super::revisions::begin_session(editor, session)?;
-    let addresses = session
-        .comment_definitions(xml_text.as_bytes())
-        .ok_or_else(|| super::super::package::unreadable_failure(part))?;
+    if !xml_text.trim().is_empty() && !super::word_root_is(xml_text, "comments") {
+        return Err(super::super::package::unreadable_failure(part));
+    }
+    let mut session = working.take_session(editor)?;
+    let (addresses, notes, finished) = {
+        let mut archive = super::archive::EditorArchive::with_working(editor, working);
+        let addresses =
+            session
+                .addresses
+                .comment_definitions_in(&mut archive, xml_text.as_bytes(), part);
+        let notes = session.addresses.take_notes();
+        let addresses = (!session.addresses.walk_faulted()).then_some(addresses);
+        (addresses, notes, archive.finish())
+    };
+    working.put_session(session);
+    for note in notes {
+        editor.note(note, false);
+    }
+    finished?;
+    let addresses = addresses.ok_or_else(|| super::super::package::unreadable_failure(part))?;
     Ok(parse_comment_addresses(xml_text, &addresses))
 }
 
@@ -293,7 +316,7 @@ fn attr_in_namespace(
 fn parse_extended_checked(xml_text: &str) -> Option<CompanionPart<ExtendedEntry>> {
     let (entries, nested) = scan_entries(
         xml_text,
-        "commentsEx",
+        COMMENTS_EXTENDED_ROOT,
         w15_ns(),
         "commentEx",
         |scopes, event| {
@@ -314,7 +337,8 @@ fn parse_extended_checked(xml_text: &str) -> Option<CompanionPart<ExtendedEntry>
             })
         },
     )?;
-    let root = comments::PartRoot::capture(xml_text, "commentsEx", w15_ns(), &["commentEx"])?;
+    let root =
+        comments::PartRoot::capture(xml_text, COMMENTS_EXTENDED_ROOT, w15_ns(), &["commentEx"])?;
     Some(CompanionPart {
         root,
         entries,
@@ -329,8 +353,8 @@ fn parse_extended(xml_text: &str) -> Vec<ExtendedEntry> {
 
 fn fresh_extended_root() -> comments::PartRoot {
     comments::PartRoot::fresh(
-        &format!("<w15:commentsEx xmlns:w15=\"{}\">", w15_ns()),
-        "w15:commentsEx",
+        &format!("<w15:{COMMENTS_EXTENDED_ROOT} xmlns:w15=\"{}\">", w15_ns()),
+        &format!("w15:{COMMENTS_EXTENDED_ROOT}"),
     )
 }
 
@@ -359,7 +383,7 @@ fn extended_xml(root: &mut comments::PartRoot, entries: &[ExtendedEntry]) -> Str
 fn parse_ids_checked(xml_text: &str) -> Option<CompanionPart<IdEntry>> {
     let (entries, nested) = scan_entries(
         xml_text,
-        "commentsIds",
+        COMMENTS_IDS_ROOT,
         W16CID_NS,
         "commentId",
         |scopes, event| {
@@ -377,7 +401,7 @@ fn parse_ids_checked(xml_text: &str) -> Option<CompanionPart<IdEntry>> {
             })
         },
     )?;
-    let root = comments::PartRoot::capture(xml_text, "commentsIds", W16CID_NS, &["commentId"])?;
+    let root = comments::PartRoot::capture(xml_text, COMMENTS_IDS_ROOT, W16CID_NS, &["commentId"])?;
     Some(CompanionPart {
         root,
         entries,
@@ -392,8 +416,8 @@ fn parse_ids(xml_text: &str) -> Vec<IdEntry> {
 
 fn fresh_ids_root() -> comments::PartRoot {
     comments::PartRoot::fresh(
-        &format!("<w16cid:commentsIds xmlns:w16cid=\"{W16CID_NS}\">"),
-        "w16cid:commentsIds",
+        &format!("<w16cid:{COMMENTS_IDS_ROOT} xmlns:w16cid=\"{W16CID_NS}\">"),
+        &format!("w16cid:{COMMENTS_IDS_ROOT}"),
     )
 }
 
@@ -422,11 +446,6 @@ fn parse_people_checked(xml_text: &str) -> Option<Vec<String>> {
     Some(authors)
 }
 
-#[cfg(test)]
-fn parse_people(xml_text: &str) -> Vec<String> {
-    parse_people_checked(xml_text).unwrap_or_default()
-}
-
 fn person_element(author: &str, prefix: &str) -> String {
     let escaped = xml::xml_escape(author);
     format!(
@@ -448,8 +467,9 @@ fn people_xml(authors: &[String]) -> String {
 }
 
 fn append_people(existing: &str, missing: &[String]) -> Option<String> {
-    let (with_prefix, prefix) = ensure_prefix_for(existing, "people", "w15", w15_ns());
-    let (open_start, open_end, qname, self_closing) = root_bounds(&with_prefix, "people")?;
+    let (with_prefix, prefix) = ensure_prefix_for(existing, "people", w15_ns(), "w15", w15_ns());
+    let (open_start, open_end, qname, self_closing) =
+        root_bounds(&with_prefix, "people", w15_ns())?;
     let mut elements = String::new();
     for author in missing {
         elements.push_str(&person_element(author, &prefix));
@@ -465,7 +485,7 @@ fn append_people(existing: &str, missing: &[String]) -> Option<String> {
         out.push_str(&with_prefix[open_end..]);
         return Some(out);
     }
-    let close = root_close_start(&with_prefix, "people")?;
+    let close = root_close_start(&with_prefix, "people", w15_ns())?;
     let mut out = String::with_capacity(with_prefix.len().saturating_add(elements.len()));
     out.push_str(&with_prefix[..close]);
     out.push_str(&elements);
@@ -473,9 +493,35 @@ fn append_people(existing: &str, missing: &[String]) -> Option<String> {
     Some(out)
 }
 
-fn docx_rels(editor: &mut Editor) -> Result<Vec<Relationship>, Failure> {
-    let text = editor.read(DOCX_RELS_PART)?.unwrap_or_default();
-    Ok(opc::relationships(&text))
+fn docx_rels(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+) -> Result<Vec<Relationship>, Failure> {
+    working.relationship_list(editor, DOCX_BODY_PART)
+}
+
+/// Write `part`, declare its relationship to the body when none matches, and declare its content
+/// type, keeping the relationship cache in step without re-reading the relationship part.
+fn write_part_added(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    rel_type: &str,
+    part: &str,
+    content: String,
+    content_type: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Result<(), Failure> {
+    editor.write_text(part, content)?;
+    let rels = working.relationship_list(editor, DOCX_BODY_PART)?;
+    if !rels.iter().any(|rel| !rel.external && matches(&rel.kind)) {
+        working.add_relationship(editor, DOCX_BODY_PART, rel_type, part)?;
+    }
+    comments::ensure_override(editor, part, content_type)?;
+    Ok(())
+}
+
+fn comments_relationship_type(dialect: Dialect) -> String {
+    format!("{}{REL_COMMENTS}", dialect.relationship_ns())
 }
 
 fn related(rels: &[Relationship], suffix: &str, conventional: &str) -> String {
@@ -515,9 +561,8 @@ fn comment_element(
 ) -> String {
     let prefix = prefixes.word;
     let mut open = format!("<{prefix}comment {prefix}id=\"{}\"", xml::xml_escape(id));
-    if let Some(author) = fields.author.as_deref().filter(|value| !value.is_empty()) {
-        let _ = write!(open, " {prefix}author=\"{}\"", xml::xml_escape(author));
-    }
+    let author = fields.author.as_deref().unwrap_or_default();
+    let _ = write!(open, " {prefix}author=\"{}\"", xml::xml_escape(author));
     if let Some(initials) = fields.initials.as_deref().filter(|value| !value.is_empty()) {
         let _ = write!(open, " {prefix}initials=\"{}\"", xml::xml_escape(initials));
     }
@@ -605,11 +650,16 @@ fn marker_removed(
     crate::numbering::keeps_comment_id(&id) && ids.contains(&id)
 }
 
+struct MarkerRemoval {
+    text: Option<String>,
+    too_deep: bool,
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one walk resolves and deletes comment markers and empty runs"
 )]
-fn remove_markers(xml_text: &str, ids: &HashSet<String>) -> Option<String> {
+fn remove_markers(xml_text: &str, ids: &HashSet<String>) -> MarkerRemoval {
     let mut reader = quick_xml::Reader::from_reader(xml_text.as_bytes());
     let mut buffer = Vec::new();
     let mut scopes = crate::names::Scopes::new();
@@ -617,15 +667,54 @@ fn remove_markers(xml_text: &str, ids: &HashSet<String>) -> Option<String> {
     let mut open: Vec<MarkerFrame> = Vec::new();
     let mut runs: Vec<RunRecord> = Vec::new();
     let mut markers: Vec<(usize, usize)> = Vec::new();
+    let mut too_deep = false;
+    let mut skip: Option<usize> = None;
     loop {
-        let crate::support::Step::Event(event) = crate::support::step(&mut reader, &mut buffer)
-        else {
-            return None;
+        let Step::Event(event) = step(&mut reader, &mut buffer) else {
+            return MarkerRemoval {
+                text: None,
+                too_deep,
+            };
         };
-        let end_pos = crate::support::reader_position(&reader);
-        let start_pos = crate::support::tag_start(xml_text, previous, end_pos);
-        if scopes.advance(&event).is_err() {
-            return None;
+        let end_pos = reader_position(&reader);
+        let start_pos = tag_start(xml_text, previous, end_pos);
+        let fault = scopes.advance(&event).err();
+        if let Some(depth) = skip.as_mut() {
+            if matches!(fault.as_ref(), Some(crate::names::Fault::Malformed(_))) {
+                return MarkerRemoval {
+                    text: None,
+                    too_deep,
+                };
+            }
+            match &event {
+                Event::Start(_) => *depth += 1,
+                Event::End(_) if *depth == 0 => skip = None,
+                Event::End(_) => *depth -= 1,
+                Event::Eof => break,
+                _ => {}
+            }
+            buffer.clear();
+            previous = end_pos;
+            continue;
+        }
+        if let Some(fault) = fault {
+            match fault {
+                crate::names::Fault::TooDeep => {
+                    too_deep = true;
+                    if matches!(event, Event::Start(_)) {
+                        skip = Some(0);
+                    }
+                    buffer.clear();
+                    previous = end_pos;
+                    continue;
+                }
+                crate::names::Fault::Malformed(_) => {
+                    return MarkerRemoval {
+                        text: None,
+                        too_deep,
+                    };
+                }
+            }
         }
         match &event {
             Event::Start(start) => {
@@ -677,7 +766,12 @@ fn remove_markers(xml_text: &str, ids: &HashSet<String>) -> Option<String> {
                 }
             }
             Event::End(_) => {
-                let frame = open.pop()?;
+                let Some(frame) = open.pop() else {
+                    return MarkerRemoval {
+                        text: None,
+                        too_deep,
+                    };
+                };
                 if frame.w && frame.matched {
                     let span = (frame.start, end_pos);
                     markers.push(span);
@@ -745,7 +839,10 @@ fn remove_markers(xml_text: &str, ids: &HashSet<String>) -> Option<String> {
         cursor = cursor.max(end);
     }
     out.push_str(xml_text.get(cursor..).unwrap_or_default());
-    Some(out)
+    MarkerRemoval {
+        text: Some(out),
+        too_deep,
+    }
 }
 
 fn first_free_id(comments: &[ParsedComment]) -> String {
@@ -764,7 +861,18 @@ fn all_para_ids(comments: &[ParsedComment]) -> Vec<String> {
         .collect()
 }
 
-fn root_bounds(xml_text: &str, local: &str) -> Option<(usize, usize, String, bool)> {
+/// Whether a root namespace, when the text declares one, is `namespace`: a fragment that declares
+/// none inherits its enclosing part's.
+fn root_namespace_ok(root_ns: Option<&str>, namespace: &str) -> bool {
+    root_ns.is_none_or(|uri| uri == namespace)
+}
+
+fn root_bounds(
+    xml_text: &str,
+    local: &str,
+    namespace: &str,
+) -> Option<(usize, usize, String, bool)> {
+    let root_ns = crate::names::root_uri(xml_text);
     let mut reader = quick_xml::Reader::from_reader(xml_text.as_bytes());
     let mut buffer = Vec::new();
     let mut previous = 0usize;
@@ -775,13 +883,16 @@ fn root_bounds(xml_text: &str, local: &str) -> Option<(usize, usize, String, boo
         };
         let end_pos = reader_position(&reader);
         let start_pos = tag_start(xml_text, previous, end_pos);
+        let matches = |start: &BytesStart<'_>| {
+            start.local_name().as_ref() == local && root_namespace_ok(root_ns.as_deref(), namespace)
+        };
         match &event {
             Event::Start(start) => {
-                return (start.local_name().as_ref() == local)
+                return matches(start)
                     .then(|| (start_pos, end_pos, start.name().as_ref().to_string(), false));
             }
             Event::Empty(start) => {
-                return (start.local_name().as_ref() == local)
+                return matches(start)
                     .then(|| (start_pos, end_pos, start.name().as_ref().to_string(), true));
             }
             Event::Eof => return None,
@@ -792,7 +903,8 @@ fn root_bounds(xml_text: &str, local: &str) -> Option<(usize, usize, String, boo
     }
 }
 
-fn root_close_start(xml_text: &str, local: &str) -> Option<usize> {
+fn root_close_start(xml_text: &str, local: &str, namespace: &str) -> Option<usize> {
+    let root_ns = crate::names::root_uri(xml_text);
     let mut reader = quick_xml::Reader::from_reader(xml_text.as_bytes());
     let mut buffer = Vec::new();
     let mut previous = 0usize;
@@ -806,7 +918,10 @@ fn root_close_start(xml_text: &str, local: &str) -> Option<usize> {
         let start_pos = tag_start(xml_text, previous, end_pos);
         match &event {
             Event::Start(start) => {
-                if depth == 0 && start.local_name().as_ref() != local {
+                if depth == 0
+                    && (start.local_name().as_ref() != local
+                        || !root_namespace_ok(root_ns.as_deref(), namespace))
+                {
                     return None;
                 }
                 depth = depth.saturating_add(1);
@@ -828,52 +943,25 @@ fn root_close_start(xml_text: &str, local: &str) -> Option<usize> {
     }
 }
 
-fn comments_root(xml_text: &str) -> Option<(usize, usize, String, bool)> {
-    root_bounds(xml_text, "comments")
-}
-
-fn declared_prefix(xml_text: &str, uri: &str) -> Option<String> {
-    let mut reader = quick_xml::Reader::from_str(xml_text);
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(start) | Event::Empty(start)) => {
-                for attribute in start.attributes().with_checks(false).flatten() {
-                    let key = attribute.key.as_ref();
-                    let Some(prefix) = key.strip_prefix("xmlns:") else {
-                        continue;
-                    };
-                    if !prefix.is_empty()
-                        && crate::support::value(&attribute).as_deref() == Some(uri)
-                    {
-                        return Some(format!("{prefix}:"));
-                    }
-                }
-                return None;
-            }
-            Ok(Event::Eof) | Err(_) => return None,
-            Ok(_) => {}
-        }
-    }
-}
-
 /// Ensure `xml_text` declares a non-empty prefix for `uri`, adding one to its root when it binds
 /// only the default namespace or binds none.
 fn ensure_prefix_for(
     xml_text: &str,
     root_local: &str,
+    root_ns: &str,
     preferred: &str,
     uri: &str,
 ) -> (String, String) {
-    if let Some(prefix) = declared_prefix(xml_text, uri) {
+    if let Some(prefix) = super::declared_prefix(xml_text, uri) {
         return (xml_text.to_string(), prefix);
     }
-    let Some((open_start, open_end, _, _)) = root_bounds(xml_text, root_local) else {
+    let Some((open_start, open_end, _, _)) = root_bounds(xml_text, root_local, root_ns) else {
         return (xml_text.to_string(), format!("{preferred}:"));
     };
     let open = &xml_text[open_start..open_end];
     let mut prefix = preferred.to_string();
     let mut suffix = 0u32;
-    while xml::attribute_value_any_quote(open, &format!("xmlns:{prefix}")).is_some() {
+    while xml::attribute_value(open, &format!("xmlns:{prefix}")).is_some() {
         suffix = suffix.saturating_add(1);
         prefix = format!("{preferred}x{suffix}");
     }
@@ -886,22 +974,18 @@ fn ensure_prefix_for(
     (out, format!("{prefix}:"))
 }
 
-fn ensure_prefix(xml_text: &str, preferred: &str, uri: &str) -> (String, String) {
-    ensure_prefix_for(xml_text, "comments", preferred, uri)
-}
-
 fn ensure_comment_prefixes(xml_text: &str, word_ns: &str) -> String {
-    let (xml_text, _) = ensure_prefix(xml_text, "w", word_ns);
-    let (xml_text, _) = ensure_prefix(&xml_text, "w14", w14_ns());
+    let (xml_text, _) = ensure_prefix_for(xml_text, "comments", word_ns, "w", word_ns);
+    let (xml_text, _) = ensure_prefix_for(&xml_text, "comments", word_ns, "w14", w14_ns());
     xml_text
 }
 
 fn comment_prefixes(comments_xml: Option<&str>, word_ns: &str) -> (String, String) {
     let word = comments_xml
-        .and_then(|text| declared_prefix(text, word_ns))
+        .and_then(|text| super::declared_prefix(text, word_ns))
         .unwrap_or_else(|| "w:".to_string());
     let w14 = comments_xml
-        .and_then(|text| declared_prefix(text, w14_ns()))
+        .and_then(|text| super::declared_prefix(text, w14_ns()))
         .unwrap_or_else(|| "w14:".to_string());
     (word, w14)
 }
@@ -924,8 +1008,8 @@ fn update_comments_xml(
         out.push_str("</w:comments>");
         return Some(out);
     };
-    let (out, _) = ensure_prefix(existing, "w14", w14_ns());
-    let (open_start, open_end, qname, self_closing) = comments_root(&out)?;
+    let (out, _) = ensure_prefix_for(existing, "comments", word_ns, "w14", w14_ns());
+    let (open_start, open_end, qname, self_closing) = root_bounds(&out, "comments", word_ns)?;
     if self_closing {
         let paired = xml::open_to_paired(&out[open_start..open_end]);
         let mut result = String::with_capacity(out.len().saturating_add(128));
@@ -940,7 +1024,7 @@ fn update_comments_xml(
         result.push_str(&out[open_end..]);
         return Some(result);
     }
-    let close = root_close_start(&out, "comments")?;
+    let close = root_close_start(&out, "comments", word_ns)?;
     let mut result = String::with_capacity(out.len().saturating_add(128));
     result.push_str(&out[..close]);
     if let Some(element) = new_element {
@@ -1122,11 +1206,12 @@ impl CommentParts {
     fn write(
         &self,
         editor: &mut Editor,
+        working: &mut super::target::Working,
         contents: [String; 4],
-        dialect: Dialect,
+        document_dialect: Dialect,
     ) -> Result<(), Failure> {
         let [comments, extended, ids, people] = contents;
-        let comments_rel_type = format!("{}/comments", dialect.relationship_ns());
+        let comments_rel_type = comments_relationship_type(document_dialect);
         for (part, content, rel_type, suffix, content_type) in [
             (
                 &self.comments,
@@ -1157,9 +1242,9 @@ impl CommentParts {
                 DOCX_PEOPLE_CONTENT_TYPE,
             ),
         ] {
-            comments::write_part(
+            write_part_added(
                 editor,
-                DOCX_BODY_PART,
+                working,
                 rel_type,
                 part,
                 content,
@@ -1296,31 +1381,49 @@ fn ensure_parent_para(
     clippy::too_many_lines,
     reason = "adding a comment resolves its parent, anchors it and writes its companions in one arm"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "adding a comment carries its part, scope and the document it belongs to"
+)]
 pub(super) fn add_comment(
     editor: &mut Editor,
-    session: &mut super::revisions::SessionSlot,
+    working: &mut super::target::Working,
+    part: &str,
+    part_text: &str,
     body: &str,
+    scope: Option<(usize, usize)>,
+    document: &str,
+    miss: &str,
     edit: &Value,
 ) -> Result<String, Failure> {
-    let dialect = Dialect::of(body);
+    let dialect = Dialect::of(part_text);
+    let document_dialect = Dialect::of(document);
     let fields = comments::add_fields(edit)?;
     let reply = edit.get("reply_to").is_some_and(|value| !value.is_null());
     let find_text = add_find_text(edit, reply)?;
-    let rels = docx_rels(editor)?;
+    let rels = docx_rels(editor, working)?;
     let parts = CommentParts::of(&rels);
-    let comments_xml = editor
-        .read(&parts.comments)?
-        .map(|text| ensure_comment_prefixes(&text, dialect.word_ns()));
-    let (prefix, w14) = comment_prefixes(comments_xml.as_deref(), dialect.word_ns());
+    let comments_raw = if part == parts.comments {
+        Some(part_text.to_string())
+    } else {
+        working.load_clone(editor, &parts.comments)?
+    };
+    let comments_dialect = comments_raw
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .map_or(document_dialect, Dialect::of);
+    let comments_xml =
+        comments_raw.map(|text| ensure_comment_prefixes(&text, comments_dialect.word_ns()));
+    let (prefix, w14) = comment_prefixes(comments_xml.as_deref(), comments_dialect.word_ns());
     let prefixes = Prefixes {
         word: &prefix,
         w14: &w14,
     };
     let parsed = match comments_xml.as_deref() {
-        Some(text) => parse_comments_in(editor, session, text, &parts.comments)?,
+        Some(text) => parse_comments_in(editor, working, text, &parts.comments)?,
         None => Vec::new(),
     };
-    let numbers = super::revisions::comment_numbers_in(editor, session, body)?;
+    let numbers = super::revisions::comment_numbers_in(editor, working, document)?;
     let count = numbers.len();
     let parent_id = reply_parent_id(edit, &numbers, count)?;
     let id = first_free_id(&parsed);
@@ -1357,7 +1460,7 @@ pub(super) fn add_comment(
         if local.is_empty() {
             (body.to_string(), "w:".to_string())
         } else {
-            ensure_prefix_for(body, &local, "w", dialect.word_ns())
+            ensure_prefix_for(body, &local, dialect.word_ns(), "w", dialect.word_ns())
         }
     } else {
         (body.to_string(), String::new())
@@ -1367,17 +1470,34 @@ pub(super) fn add_comment(
         Some(find_text) => {
             let Some(anchored) = anchor_comment(&body, find_text, &id, &body_prefix)? else {
                 return Err(Failure::usage(find::docx_find_refusal(
-                    editor, &body, find_text, false,
+                    &body,
+                    find_text,
+                    false,
+                    miss,
+                    &body_prefix,
                 )?));
             };
             anchored
         }
     };
     let element = comment_element(&id, &fields, &para_id, &text_value, prefixes);
-    let comments_out =
-        update_comments_xml(comments_xml.as_deref(), Some(&element), dialect.word_ns())
-            .ok_or_else(|| super::super::package::unreadable_failure(&parts.comments))?;
-    let parsed_after = parse_comments_in(editor, session, &comments_out, &parts.comments)?;
+    let base_for_out = if part == parts.comments {
+        let (start, end) = scope.unwrap_or((0, part_text.len()));
+        let spliced = format!("{}{}{}", &part_text[..start], anchored, &part_text[end..]);
+        Some(ensure_comment_prefixes(
+            &spliced,
+            comments_dialect.word_ns(),
+        ))
+    } else {
+        comments_xml.clone()
+    };
+    let comments_out = update_comments_xml(
+        base_for_out.as_deref(),
+        Some(&element),
+        comments_dialect.word_ns(),
+    )
+    .ok_or_else(|| super::super::package::unreadable_failure(&parts.comments))?;
+    let parsed_after = parse_comments_in(editor, working, &comments_out, &parts.comments)?;
     let extended_xml_out = {
         let existing = editor.read(&parts.extended)?;
         let mut parent_of = HashMap::new();
@@ -1397,10 +1517,18 @@ pub(super) fn add_comment(
         update_people(existing.as_deref(), &parsed_after)
             .ok_or_else(|| super::super::package::unreadable_failure(&parts.people))?
     };
+    let result = if part == parts.comments {
+        comments_out.clone()
+    } else {
+        anchored
+    };
+    working.refresh_address_definitions(crate::reading::ooxml::NoteKind::Comment, &comments_out);
+    working.refresh_address_comment_parents(editor, Some(&extended_xml_out));
     parts.write(
         editor,
+        working,
         [comments_out, extended_xml_out, ids_out, people_out],
-        dialect,
+        document_dialect,
     )?;
     if parent_upgraded {
         editor.note(
@@ -1408,7 +1536,7 @@ pub(super) fn add_comment(
             false,
         );
     }
-    Ok(anchored)
+    Ok(result)
 }
 
 fn attribute_prefix(open: &str, local: &str) -> Option<String> {
@@ -1443,13 +1571,8 @@ fn edited_open(comment: &ParsedComment, fields: &CommentFields, fallback: &str) 
     let mut open = comment.open.clone();
     if let Some(author) = fields.author.as_deref() {
         let prefix = element_attribute_prefix(&open, "author", fallback);
-        open = xml::set_xml_attribute(
-            &open,
-            &format!("{prefix}author"),
-            (!author.is_empty())
-                .then(|| xml::xml_escape(author))
-                .as_deref(),
-        );
+        let escaped = xml::xml_escape(author);
+        open = xml::set_xml_attribute(&open, &format!("{prefix}author"), Some(&escaped));
     }
     if let Some(initials) = fields.initials.as_deref() {
         let prefix = element_attribute_prefix(&open, "initials", fallback);
@@ -1509,6 +1632,7 @@ fn edited_inner(comment: &ParsedComment, fields: &CommentFields, w14: &str) -> S
 
 fn write_edited_companions(
     editor: &mut Editor,
+    working: &mut super::target::Working,
     parts: &CommentParts,
     parsed_after: &[ParsedComment],
 ) -> Result<(), Failure> {
@@ -1548,15 +1672,9 @@ fn write_edited_companions(
         ));
     }
     for (part, rel_type, suffix, content_type, out) in companions {
-        comments::write_part(
-            editor,
-            DOCX_BODY_PART,
-            rel_type,
-            part,
-            out,
-            content_type,
-            |kind| kind.ends_with(suffix),
-        )?;
+        write_part_added(editor, working, rel_type, part, out, content_type, |kind| {
+            kind.ends_with(suffix)
+        })?;
     }
     Ok(())
 }
@@ -1568,28 +1686,35 @@ fn write_edited_companions(
 /// The fields are invalid, the comment does not exist, or a part cannot be written.
 pub(super) fn edit_comment(
     editor: &mut Editor,
-    session: &mut super::revisions::SessionSlot,
+    working: &mut super::target::Working,
     body: &str,
+    document: &str,
     edit: &Value,
 ) -> Result<String, Failure> {
-    let dialect = Dialect::of(body);
     let fields = comments::edit_fields(edit)?;
-    let rels = docx_rels(editor)?;
+    let rels = docx_rels(editor, working)?;
     let parts = CommentParts::of(&rels);
-    let Some(comments_xml) = editor.read(&parts.comments)? else {
+    let Some(comments_xml) = working.load_clone(editor, &parts.comments)? else {
         return Err(missing_comment(edit, 0));
     };
+    let comments_dialect = Dialect::of(&comments_xml);
     let needs_word_attrs =
         fields.author.is_some() || fields.initials.is_some() || fields.date_stated;
     let (comments_xml, word_prefix) = if needs_word_attrs {
-        ensure_prefix(&comments_xml, "w", dialect.word_ns())
+        ensure_prefix_for(
+            &comments_xml,
+            "comments",
+            comments_dialect.word_ns(),
+            "w",
+            comments_dialect.word_ns(),
+        )
     } else {
-        let prefix =
-            declared_prefix(&comments_xml, dialect.word_ns()).unwrap_or_else(|| "w:".to_string());
+        let prefix = super::declared_prefix(&comments_xml, comments_dialect.word_ns())
+            .unwrap_or_else(|| "w:".to_string());
         (comments_xml, prefix)
     };
-    let parsed = parse_comments_in(editor, session, &comments_xml, &parts.comments)?;
-    let numbers = super::revisions::comment_numbers_in(editor, session, body)?;
+    let parsed = parse_comments_in(editor, working, &comments_xml, &parts.comments)?;
+    let numbers = super::revisions::comment_numbers_in(editor, working, document)?;
     let count = numbers.len();
     let Some(number) = positive_integer(edit.get("comment")) else {
         return Err(missing_comment(edit, count));
@@ -1604,13 +1729,20 @@ pub(super) fn edit_comment(
         fields.text.is_some() && found.para_id.is_some()
     };
     let (comments_xml, w14) = if needs_w14 {
-        ensure_prefix(&comments_xml, "w14", w14_ns())
+        ensure_prefix_for(
+            &comments_xml,
+            "comments",
+            comments_dialect.word_ns(),
+            "w14",
+            w14_ns(),
+        )
     } else {
-        let w14 = declared_prefix(&comments_xml, w14_ns()).unwrap_or_else(|| "w14:".to_string());
+        let w14 =
+            super::declared_prefix(&comments_xml, w14_ns()).unwrap_or_else(|| "w14:".to_string());
         (comments_xml, w14)
     };
     let parsed = if needs_w14 {
-        parse_comments_in(editor, session, &comments_xml, &parts.comments)?
+        parse_comments_in(editor, working, &comments_xml, &parts.comments)?
     } else {
         parsed
     };
@@ -1621,12 +1753,12 @@ pub(super) fn edit_comment(
     let inner = edited_inner(comment, &fields, &w14);
     let rebuilt = rebuild_comment(&open, &inner, comment.self_closing);
     let comments_out = replace_comment(&comments_xml, comment, &rebuilt);
-    let parsed_after = parse_comments_in(editor, session, &comments_out, &parts.comments)?;
-    write_edited_companions(editor, &parts, &parsed_after)?;
-    let comments_rel_type = format!("{}/comments", dialect.relationship_ns());
-    comments::write_part(
+    let parsed_after = parse_comments_in(editor, working, &comments_out, &parts.comments)?;
+    write_edited_companions(editor, working, &parts, &parsed_after)?;
+    let comments_rel_type = comments_relationship_type(Dialect::of(document));
+    write_part_added(
         editor,
-        DOCX_BODY_PART,
+        working,
         &comments_rel_type,
         &parts.comments,
         comments_out,
@@ -1648,8 +1780,24 @@ fn extended_parents(xml_text: &str) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
+/// A companion part's text when the package holds one with the expected root, otherwise `None`;
+/// a malformed part is noted and skipped.
+fn companion_existing(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    part: &str,
+    local: &str,
+    namespace: &str,
+) -> Result<Option<String>, Failure> {
+    let Some(text) = working.scan_text(editor, part)? else {
+        return Ok(None);
+    };
+    Ok(super::root_is(&text, local, |uri| uri == namespace).then_some(text))
+}
+
 fn remove_markers_from_peripheral(
     editor: &mut Editor,
+    working: &mut super::target::Working,
     rels: &[Relationship],
     removed_ids: &HashSet<String>,
 ) -> Result<(), Failure> {
@@ -1660,28 +1808,191 @@ fn remove_markers_from_peripheral(
             .map(|rel| resolve_part(part_directory(DOCX_BODY_PART), &rel.target))
             .collect();
         for part in parts {
-            if editor.holds(&part) {
-                editor.part_edit(&part, |xml_text| {
-                    remove_markers(xml_text, removed_ids)
-                        .ok_or_else(|| super::super::package::unreadable_failure(&part))
-                })?;
+            let mut too_deep = false;
+            let result = working.edit_part(editor, &part, |xml_text| {
+                let removed = remove_markers(xml_text, removed_ids);
+                too_deep = removed.too_deep;
+                removed
+                    .text
+                    .ok_or_else(|| super::super::package::unreadable_failure(&part))
+            });
+            if too_deep {
+                editor.note(too_deep_note(&part), false);
             }
+            result?;
         }
     }
     Ok(())
 }
 
-fn remove_comment_parts(editor: &mut Editor, parts: &CommentParts) -> Result<(), Failure> {
-    for part in [&parts.comments, &parts.extended, &parts.ids, &parts.people] {
-        editor.remove(part);
-        opc::remove_override(editor, part)?;
+fn comment_relationship(relationship: &Relationship) -> bool {
+    relationship.kind.ends_with(REL_COMMENTS)
+        || relationship.kind.ends_with(REL_COMMENTS_EXTENDED)
+        || relationship.kind.ends_with(REL_COMMENTS_IDS)
+        || relationship.kind.ends_with(REL_PEOPLE)
+}
+
+/// Remove a comment part that carries the expected root, recording the parts removed and
+/// answering the package targets its own relationships named.
+fn remove_comment_part(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    part: &str,
+    root_is: impl FnOnce(&str) -> bool,
+    removed: &mut Vec<String>,
+) -> Result<Option<Vec<String>>, Failure> {
+    let Some(text) = working.scan_text(editor, part)? else {
+        return Ok(None);
+    };
+    if !root_is(&text) {
+        return Ok(None);
     }
-    remove_relationships(editor, DOCX_RELS_PART, |rel| {
-        rel.kind.ends_with(REL_COMMENTS)
-            || rel.kind.ends_with(REL_COMMENTS_EXTENDED)
-            || rel.kind.ends_with(REL_COMMENTS_IDS)
-            || rel.kind.ends_with(REL_PEOPLE)
-    })
+    let targets = working
+        .relationship_list(editor, part)?
+        .into_iter()
+        .filter(|rel| !rel.external)
+        .map(|rel| resolve_part(part_directory(part), &rel.target))
+        .collect();
+    let rels = rels_part_for(part);
+    let had_rels = editor.holds(&rels) || working.holds(&rels);
+    working.remove(editor, part);
+    working.remove(editor, &rels);
+    removed.push(part.to_string());
+    if had_rels {
+        removed.push(rels);
+    }
+    Ok(Some(targets))
+}
+
+/// Remove the targets the removed comment parts named when no surviving part reaches them, and the
+/// targets of anything removed with them.
+fn remove_orphaned_targets(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    targets: Vec<String>,
+) -> Result<Vec<String>, Failure> {
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut candidates: HashSet<String> = targets.iter().cloned().collect();
+    let mut pending: Vec<String> = targets.clone();
+    while let Some(part) = pending.pop() {
+        if !editor.holds(&part) {
+            continue;
+        }
+        for rel in working.relationship_list(editor, &part)? {
+            if rel.external {
+                continue;
+            }
+            let target = resolve_part(part_directory(&part), &rel.target);
+            if editor.holds(&target) && candidates.insert(target.clone()) {
+                pending.push(target);
+            }
+        }
+    }
+    let mut reached: HashSet<String> = HashSet::new();
+    let mut queue: Vec<String> = Vec::new();
+    let mut roots: Vec<String> = Vec::new();
+    for name in editor.part_names() {
+        if let Some(owner) = crate::support::rels_owner(&name)
+            && !candidates.contains(&owner)
+        {
+            roots.push(owner);
+        }
+    }
+    for owner in roots {
+        reach_targets(editor, working, &owner, &mut reached, &mut queue)?;
+    }
+    while let Some(part) = queue.pop() {
+        reach_targets(editor, working, &part, &mut reached, &mut queue)?;
+    }
+    let mut removed = Vec::new();
+    let mut pending = targets;
+    while let Some(target) = pending.pop() {
+        if reached.contains(&target) || !editor.holds(&target) {
+            continue;
+        }
+        let nested = working.relationship_list(editor, &target)?;
+        let base = part_directory(&target);
+        for rel in nested.into_iter().filter(|rel| !rel.external) {
+            pending.push(resolve_part(base, &rel.target));
+        }
+        let rels = rels_part_for(&target);
+        let had_rels = editor.holds(&rels) || working.holds(&rels);
+        working.remove(editor, &target);
+        working.remove(editor, &rels);
+        removed.push(target);
+        if had_rels {
+            removed.push(rels);
+        }
+    }
+    Ok(removed)
+}
+
+/// Mark every existing part the relationships of `owner` name as reached, queuing each one once.
+fn reach_targets(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    owner: &str,
+    reached: &mut HashSet<String>,
+    queue: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let base = part_directory(owner);
+    for rel in working.relationship_list(editor, owner)? {
+        if rel.external {
+            continue;
+        }
+        let target = resolve_part(base, &rel.target);
+        if editor.holds(&target) && reached.insert(target.clone()) {
+            queue.push(target);
+        }
+    }
+    Ok(())
+}
+
+fn remove_comment_parts(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    parts: &CommentParts,
+) -> Result<(), Failure> {
+    let mut removed = Vec::new();
+    let mut targets = Vec::new();
+    let mut take = |found: Option<Vec<String>>| {
+        if let Some(found) = found {
+            targets.extend(found);
+        }
+    };
+    take(remove_comment_part(
+        editor,
+        working,
+        &parts.comments,
+        |text| super::word_root_is(text, "comments"),
+        &mut removed,
+    )?);
+    take(remove_comment_part(
+        editor,
+        working,
+        &parts.extended,
+        |text| super::root_is(text, COMMENTS_EXTENDED_ROOT, |uri| uri == w15_ns()),
+        &mut removed,
+    )?);
+    take(remove_comment_part(
+        editor,
+        working,
+        &parts.ids,
+        |text| super::root_is(text, COMMENTS_IDS_ROOT, |uri| uri == W16CID_NS),
+        &mut removed,
+    )?);
+    take(remove_comment_part(
+        editor,
+        working,
+        &parts.people,
+        |text| super::root_is(text, "people", |uri| uri == w15_ns()),
+        &mut removed,
+    )?);
+    working.remove_relationships(editor, DOCX_BODY_PART, comment_relationship)?;
+    removed.extend(remove_orphaned_targets(editor, working, targets)?);
+    opc::remove_overrides(editor, &removed)
 }
 
 #[expect(
@@ -1728,7 +2039,7 @@ fn retain_extended_after_removal(
 ) -> Option<String> {
     retain_companion_after_removal(
         existing,
-        "commentsEx",
+        COMMENTS_EXTENDED_ROOT,
         w15_ns(),
         &["commentEx"],
         |scopes, start| crate::support::attr(scopes, start, "w15:paraId"),
@@ -1747,7 +2058,7 @@ fn retain_extended_after_removal(
 fn retain_ids_after_removal(existing: &str, removed_paras: &HashSet<String>) -> Option<String> {
     retain_companion_after_removal(
         existing,
-        "commentsIds",
+        COMMENTS_IDS_ROOT,
         W16CID_NS,
         &["commentId"],
         |scopes, start| attr_in_namespace(scopes, start, "paraId", W16CID_NS),
@@ -1757,48 +2068,14 @@ fn retain_ids_after_removal(existing: &str, removed_paras: &HashSet<String>) -> 
     )
 }
 
-/// Remove one comment and every reply that answers it.
-///
-/// # Errors
-///
-/// The comment does not exist, or a part cannot be written.
-pub(super) fn remove_comment(
-    editor: &mut Editor,
-    session: &mut super::revisions::SessionSlot,
-    body: &str,
-    edit: &Value,
-) -> Result<String, Failure> {
-    let rels = docx_rels(editor)?;
-    let parts = CommentParts::of(&rels);
-    let Some(comments_xml) = editor.read(&parts.comments)? else {
-        return Err(missing_comment(edit, 0));
-    };
-    let parsed = parse_comments_in(editor, session, &comments_xml, &parts.comments)?;
-    let numbers = super::revisions::comment_numbers_in(editor, session, body)?;
-    let count = numbers.len();
-    let Some(number) = positive_integer(edit.get("comment")) else {
-        return Err(missing_comment(edit, count));
-    };
-    let Some(target_id) = id_for_number(number, &numbers) else {
-        return Err(missing_comment(edit, count));
-    };
-    let Some(target) = parsed.iter().find(|comment| comment.id == target_id) else {
-        return Err(missing_comment(edit, count));
-    };
-    let all_ids: HashSet<String> = parsed.iter().map(|comment| comment.id.clone()).collect();
-    let other_shown = parsed
-        .iter()
-        .any(|comment| comment.id != target.id && numbers.contains_key(&comment.id));
-    let extended_existing = if other_shown {
-        editor.read(&parts.extended)?
-    } else {
-        None
-    };
-    let parents = extended_existing
-        .as_deref()
-        .map_or_else(HashMap::new, extended_parents);
+/// The comment ids and paragraph ids one removal takes: the target and every reply answering it.
+fn removed_comment_sets(
+    parsed: &[ParsedComment],
+    parents: &HashMap<String, String>,
+    target: &ParsedComment,
+) -> (HashSet<String>, HashSet<String>) {
     let mut para_to_id: HashMap<String, String> = HashMap::new();
-    for comment in &parsed {
+    for comment in parsed {
         if let Some(para) = &comment.para_id {
             para_to_id.insert(para.clone(), comment.id.clone());
         }
@@ -1809,7 +2086,7 @@ pub(super) fn remove_comment(
         removed_paras.insert(para.clone());
     }
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (child_para, parent) in &parents {
+    for (child_para, parent) in parents {
         children
             .entry(parent.as_str())
             .or_default()
@@ -1826,15 +2103,93 @@ pub(super) fn remove_comment(
             }
         }
     }
+    (removed_ids, removed_paras)
+}
+
+/// Remove every comment marker from the body, naming the body when it nests past the depth bound.
+fn remove_body_markers(
+    editor: &mut Editor,
+    body: &str,
+    ids: &HashSet<String>,
+) -> Result<String, Failure> {
+    let removed = remove_markers(body, ids);
+    if removed.too_deep {
+        editor.note(too_deep_note(DOCX_BODY_PART), false);
+    }
+    removed
+        .text
+        .ok_or_else(|| super::super::package::unreadable_failure(DOCX_BODY_PART))
+}
+
+fn remove_all_comments(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    body: &str,
+    rels: &[Relationship],
+    parts: &CommentParts,
+    all_ids: &HashSet<String>,
+) -> Result<String, Failure> {
+    let body_out = remove_body_markers(editor, body, all_ids)?;
+    remove_markers_from_peripheral(editor, working, rels, all_ids)?;
+    remove_comment_parts(editor, working, parts)?;
+    working.refresh_address_definitions(crate::reading::ooxml::NoteKind::Comment, "");
+    working.refresh_address_comment_parents(editor, None);
+    Ok(body_out)
+}
+
+/// Remove one comment and every reply that answers it.
+///
+/// # Errors
+///
+/// The comment does not exist, or a part cannot be written.
+pub(super) fn remove_comment(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    body: &str,
+    document: &str,
+    edit: &Value,
+) -> Result<String, Failure> {
+    let rels = docx_rels(editor, working)?;
+    let parts = CommentParts::of(&rels);
+    let Some(comments_xml) = working.load_clone(editor, &parts.comments)? else {
+        return Err(missing_comment(edit, 0));
+    };
+    let parsed = parse_comments_in(editor, working, &comments_xml, &parts.comments)?;
+    let numbers = super::revisions::comment_numbers_in(editor, working, document)?;
+    let count = numbers.len();
+    let Some(number) = positive_integer(edit.get("comment")) else {
+        return Err(missing_comment(edit, count));
+    };
+    let Some(target_id) = id_for_number(number, &numbers) else {
+        return Err(missing_comment(edit, count));
+    };
+    let Some(target) = parsed.iter().find(|comment| comment.id == target_id) else {
+        return Err(missing_comment(edit, count));
+    };
+    let all_ids: HashSet<String> = parsed.iter().map(|comment| comment.id.clone()).collect();
+    let other_shown = parsed
+        .iter()
+        .any(|comment| comment.id != target.id && numbers.contains_key(&comment.id));
+    let extended_existing = if other_shown {
+        companion_existing(
+            editor,
+            working,
+            &parts.extended,
+            COMMENTS_EXTENDED_ROOT,
+            w15_ns(),
+        )?
+    } else {
+        None
+    };
+    let parents = extended_existing
+        .as_deref()
+        .map_or_else(HashMap::new, extended_parents);
+    let (removed_ids, removed_paras) = removed_comment_sets(&parsed, &parents, target);
     let any_shown = parsed
         .iter()
         .any(|comment| !removed_ids.contains(&comment.id) && numbers.contains_key(&comment.id));
     if !any_shown {
-        let body_out = remove_markers(body, &all_ids)
-            .ok_or_else(|| super::super::package::unreadable_failure(DOCX_BODY_PART))?;
-        remove_markers_from_peripheral(editor, &rels, &all_ids)?;
-        remove_comment_parts(editor, &parts)?;
-        return Ok(body_out);
+        return remove_all_comments(editor, working, body, &rels, &parts, &all_ids);
     }
     let comments_out = remove_comments_xml(&comments_xml, &parsed, &removed_ids);
     let extended_out = match extended_existing.as_deref() {
@@ -1844,7 +2199,8 @@ pub(super) fn remove_comment(
         ),
         None => None,
     };
-    let ids_existing = editor.read(&parts.ids)?;
+    let ids_existing =
+        companion_existing(editor, working, &parts.ids, COMMENTS_IDS_ROOT, W16CID_NS)?;
     let ids_out = match ids_existing.as_deref() {
         Some(existing) => Some(
             retain_ids_after_removal(existing, &removed_paras)
@@ -1852,16 +2208,17 @@ pub(super) fn remove_comment(
         ),
         None => None,
     };
-    let body_out = remove_markers(body, &removed_ids)
-        .ok_or_else(|| super::super::package::unreadable_failure(DOCX_BODY_PART))?;
-    remove_markers_from_peripheral(editor, &rels, &removed_ids)?;
+    let body_out = remove_body_markers(editor, body, &removed_ids)?;
+    remove_markers_from_peripheral(editor, working, &rels, &removed_ids)?;
     editor.rewrite(&parts.comments, &comments_xml, &comments_out);
-    if let (Some(existing), Some(out)) = (extended_existing.as_deref(), extended_out) {
-        editor.rewrite(&parts.extended, existing, &out);
+    if let (Some(existing), Some(out)) = (extended_existing.as_deref(), extended_out.as_deref()) {
+        editor.rewrite(&parts.extended, existing, out);
     }
-    if let (Some(existing), Some(out)) = (ids_existing.as_deref(), ids_out) {
-        editor.rewrite(&parts.ids, existing, &out);
+    if let (Some(existing), Some(out)) = (ids_existing.as_deref(), ids_out.as_deref()) {
+        editor.rewrite(&parts.ids, existing, out);
     }
+    working.refresh_address_definitions(crate::reading::ooxml::NoteKind::Comment, &comments_out);
+    working.refresh_address_comment_parents(editor, extended_out.as_deref());
     Ok(body_out)
 }
 
@@ -1871,7 +2228,7 @@ mod tests {
 
     use crate::operation::{Destination, Request, execute};
     use crate::test_support::build;
-    use crate::testing::{fixture, scratch};
+    use crate::testing::{edited_package, fixture, scratch};
     use serde_json::json;
 
     #[expect(
@@ -1893,6 +2250,601 @@ mod tests {
             },
         });
         (outcome, directory)
+    }
+
+    #[test]
+    fn editing_comment_text_keeps_the_addressing_session() {
+        let (mut editor, _directory) = crate::testing::opened_edit_docx();
+        let mut working = super::super::target::Working::default();
+        working.ensure_session(&mut editor).expect("a session");
+        let body = editor.peek(DOCX_BODY_PART).expect("the body");
+        edit_comment(
+            &mut editor,
+            &mut working,
+            &body,
+            &body,
+            &json!({ "comment": 1, "text": "Changed comment text" }),
+        )
+        .expect("an edited comment");
+        assert!(working.session_is_open(), "comment text keeps the session");
+    }
+
+    #[test]
+    fn a_comment_edit_reads_the_comments_part_once() {
+        let parts = crate::writing::read_package(&build::docx_comment_thread()).expect("a package");
+        let comments = parts
+            .iter()
+            .find(|(name, _)| name == DOCX_COMMENTS_PART)
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+            .expect("the comments part");
+        let edit = |comments: &str| -> u64 {
+            let bytes = edited_package(&build::docx_comment_thread(), |parts| {
+                let part = parts
+                    .iter_mut()
+                    .find(|(name, _)| name == DOCX_COMMENTS_PART)
+                    .expect("the comments part");
+                part.1 = comments.as_bytes().to_vec();
+            });
+            let (mut editor, _directory) = crate::testing::opened_docx(bytes);
+            let mut working = super::super::target::Working::default();
+            working.ensure_session(&mut editor).expect("a session");
+            let charged = editor.work();
+            let body = editor.peek(DOCX_BODY_PART).expect("the body");
+            edit_comment(
+                &mut editor,
+                &mut working,
+                &body,
+                &body,
+                &json!({ "comment": 1, "text": "Changed comment text" }),
+            )
+            .expect("an edited comment");
+            editor.work() - charged
+        };
+        let padded = comments.replace(
+            "Unanchored note",
+            &format!("Unanchored note{}", "x".repeat(1000)),
+        );
+        assert_eq!(
+            edit(&comments),
+            edit(&padded),
+            "the loaded comments part is not read again"
+        );
+    }
+
+    #[test]
+    fn removing_markers_from_peripheral_reuses_the_loaded_story_parts() {
+        let bytes = edited_package(&build::docx_edit(), |parts| {
+            let header = parts
+                .iter_mut()
+                .find(|(name, _)| name == "word/header1.xml")
+                .expect("the header");
+            let text = String::from_utf8(header.1.clone()).expect("header markup");
+            header.1 = text
+                .replace("<w:p>", r#"<w:p><w:commentRangeStart w:id="1"/>"#)
+                .into_bytes();
+        });
+        let (mut editor, _directory) = crate::testing::opened_docx(bytes);
+        let mut working = super::super::target::Working::default();
+        working.ensure_session(&mut editor).expect("a session");
+        let rels = working
+            .relationship_list(&mut editor, DOCX_BODY_PART)
+            .expect("the relationships");
+        for part in [
+            "word/header1.xml",
+            "word/footer1.xml",
+            "word/footnotes.xml",
+            "word/endnotes.xml",
+        ] {
+            let _ = working
+                .scan_text(&mut editor, part)
+                .expect("a story part")
+                .expect("the part text");
+        }
+        let charged = editor.work();
+        let removed = HashSet::from(["1".to_string()]);
+        remove_markers_from_peripheral(&mut editor, &mut working, &rels, &removed)
+            .expect("markers removed");
+        assert_eq!(
+            editor.work(),
+            charged,
+            "loaded story parts are not read again"
+        );
+        let header = working.current("word/header1.xml").expect("the header");
+        assert!(!header.contains("commentRangeStart"), "{header}");
+        assert!(header.contains("Header text here"), "{header}");
+    }
+
+    #[test]
+    fn removing_the_last_comment_removes_comment_relationship_parts() {
+        let bytes = edited_package(&build::docx_comment_thread(), |parts| {
+            let empty_rels = concat!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#,
+            );
+            for part in [
+                "word/_rels/comments.xml.rels",
+                "word/_rels/commentsExtended.xml.rels",
+            ] {
+                parts.push((part.to_owned(), empty_rels.as_bytes().to_vec()));
+            }
+        });
+        let (outcome, directory) = produced(
+            bytes,
+            json!([
+                { "op": "remove_comment", "comment": 1 },
+                { "op": "remove_comment", "comment": 1 },
+            ]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        for part in [
+            "word/_rels/comments.xml.rels",
+            "word/_rels/commentsExtended.xml.rels",
+        ] {
+            assert!(
+                crate::test_support::try_part(&path, part).is_none(),
+                "{part} left behind"
+            );
+        }
+    }
+
+    #[test]
+    fn removing_the_last_comment_keeps_a_part_a_crafted_relationship_points_at() {
+        let bytes = edited_package(&build::docx_comment_thread(), |parts| {
+            for (name, bytes) in parts.iter_mut() {
+                if name == "word/_rels/document.xml.rels" {
+                    let rels = String::from_utf8(bytes.clone()).expect("relationships");
+                    *bytes = rels
+                        .replace(
+                            r#"Target="commentsExtended.xml""#,
+                            r#"Target="document.xml""#,
+                        )
+                        .into_bytes();
+                }
+            }
+        });
+        let (outcome, directory) = produced(
+            bytes,
+            json!([
+                { "op": "remove_comment", "comment": 1 },
+                { "op": "remove_comment", "comment": 1 },
+                { "op": "remove_comment", "comment": 1 },
+            ]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        let document = crate::test_support::try_part(&path, "word/document.xml")
+            .expect("a crafted relationship does not remove the body");
+        assert!(document.contains("The sentence under review"), "{document}");
+        assert!(
+            crate::test_support::try_part(&path, "word/_rels/document.xml.rels").is_some(),
+            "the body relationships survive"
+        );
+        assert!(
+            crate::test_support::try_part(&path, "word/comments.xml").is_none(),
+            "the comments part is removed"
+        );
+    }
+
+    #[test]
+    fn removing_a_comment_notes_malformed_sibling_parts() {
+        let bytes = edited_package(&build::docx_comment_thread(), |parts| {
+            for (name, bytes) in parts.iter_mut() {
+                if name == "word/_rels/document.xml.rels" {
+                    let rels = String::from_utf8(bytes.clone()).expect("relationships");
+                    *bytes = rels
+                        .replace(
+                            "</Relationships>",
+                            concat!(
+                                r#"<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+                                "</Relationships>",
+                            ),
+                        )
+                        .into_bytes();
+                }
+                if name == DOCX_COMMENTS_EXTENDED_PART {
+                    *bytes = br#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx"#.to_vec();
+                }
+            }
+            parts.push((
+                "word/header1.xml".to_owned(),
+                concat!(
+                    r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+                    "<w:p></w:hdr>",
+                )
+                .as_bytes()
+                .to_vec(),
+            ));
+        });
+        let (outcome, _) = produced(bytes, json!([{ "op": "remove_comment", "comment": 1 }]));
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        for part in ["word/header1.xml", DOCX_COMMENTS_EXTENDED_PART] {
+            assert!(
+                outcome
+                    .notes
+                    .iter()
+                    .any(|note| note.contains(part) && note.contains("not readable XML")),
+                "{part} not noted in {:?}",
+                outcome.notes
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_peripheral_part_keeps_earlier_depth_notes() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let max = vocabulary().limits.xml_element_depth_max;
+        let deep = format!(
+            r#"<w:hdr xmlns:w="{w}"><w:p><w:r><w:t>Header text</w:t></w:r></w:p>{}{}</w:hdr>"#,
+            "<w:p>".repeat(max),
+            "</w:p>".repeat(max),
+        );
+        let bytes = edited_package(&build::docx_edit(), |parts| {
+            let header = parts
+                .iter_mut()
+                .find(|(name, _)| name == "word/header1.xml")
+                .expect("the header part");
+            header.1 = deep.as_bytes().to_vec();
+        });
+        let (mut editor, _directory) = crate::testing::opened_docx(bytes);
+        let mut working = super::super::target::Working::default();
+        let rels = working
+            .relationship_list(&mut editor, DOCX_BODY_PART)
+            .expect("the body relationships");
+        let header_len = editor
+            .peek("word/header1.xml")
+            .expect("the header")
+            .encode_utf16()
+            .count();
+        let limit = vocabulary().limits.edit_work_max_code_units;
+        let remaining = limit - editor.work() - header_len as u64 - 1;
+        editor
+            .charge(usize::try_from(remaining).expect("the budget fits"))
+            .expect("charged up to the budget");
+        let ids = HashSet::from(["1".to_string()]);
+        let failure = remove_markers_from_peripheral(&mut editor, &mut working, &rels, &ids)
+            .expect_err("the footer read passes the work budget");
+        assert!(failure.is_usage(), "{failure:?}");
+        assert!(
+            editor
+                .notes
+                .iter()
+                .any(|note| note.contains("word/header1.xml") && note.contains("nests past")),
+            "{:?}",
+            editor.notes
+        );
+    }
+
+    #[test]
+    fn removing_a_comment_skips_and_names_deep_or_unsafe_sibling_parts() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let max = vocabulary().limits.xml_element_depth_max;
+        let deep = format!(
+            r#"<w:hdr xmlns:w="{w}"><w:p><w:r><w:t>Header text</w:t></w:r></w:p>{}{}</w:hdr>"#,
+            "<w:p>".repeat(max),
+            "</w:p>".repeat(max),
+        );
+        let unsafe_header =
+            r#"<w:hdr xmlns:w="urn:other"><w:p><w:r><w:t>Header text</w:t></w:r></w:p></w:hdr>"#
+                .to_string();
+        for (label, header, expected) in [
+            ("deep", deep, "nests past"),
+            ("unsafe", unsafe_header, "cannot be rewritten"),
+        ] {
+            let bytes = edited_package(&build::docx_edit(), |parts| {
+                let part = parts
+                    .iter_mut()
+                    .find(|(name, _)| name == "word/header1.xml")
+                    .expect("the header part");
+                part.1 = header.as_bytes().to_vec();
+            });
+            let (outcome, _) = produced(bytes, json!([{ "op": "remove_comment", "comment": 1 }]));
+            assert!(outcome.failure.is_none(), "{label}: {:?}", outcome.failure);
+            assert!(
+                outcome
+                    .notes
+                    .iter()
+                    .any(|note| note.contains("word/header1.xml") && note.contains(expected)),
+                "{label}: {:?}",
+                outcome.notes
+            );
+        }
+    }
+
+    #[test]
+    fn removing_the_last_comment_succeeds_in_a_deep_body() {
+        let max = vocabulary().limits.xml_element_depth_max;
+        let bytes = edited_package(&build::docx_edit(), |parts| {
+            let body = parts
+                .iter_mut()
+                .find(|(name, _)| name == "word/document.xml")
+                .expect("the body");
+            let text = String::from_utf8(body.1.clone()).expect("body markup");
+            let start = text.find("<w:body>").expect("the body open") + "<w:body>".len();
+            let deep = format!("{}{}", "<w:p>".repeat(max), "</w:p>".repeat(max));
+            body.1 = format!("{}{deep}{}", &text[..start], &text[start..]).into_bytes();
+        });
+        let (outcome, _) = produced(bytes, json!([{ "op": "remove_comment", "comment": 1 }]));
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        assert!(
+            outcome
+                .notes
+                .iter()
+                .any(|note| note.contains("word/document.xml") && note.contains("nests past")),
+            "{:?}",
+            outcome.notes
+        );
+    }
+
+    #[test]
+    fn removing_the_last_comment_removes_media_only_its_relationships_named() {
+        let bytes = edited_package(&build::docx_edit(), |parts| {
+            parts.push((
+                "word/media/comment.png".to_owned(),
+                b"comment media".to_vec(),
+            ));
+            parts.push((
+                "word/_rels/comments.xml.rels".to_owned(),
+                concat!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+                    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/comment.png"/>"#,
+                    r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>"#,
+                    r#"</Relationships>"#,
+                )
+                .as_bytes()
+                .to_vec(),
+            ));
+        });
+        let (outcome, directory) =
+            produced(bytes, json!([{ "op": "remove_comment", "comment": 1 }]));
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        assert!(
+            crate::test_support::try_part(&path, "word/media/comment.png").is_none(),
+            "the comment-only media is removed"
+        );
+        assert!(
+            crate::test_support::try_part(&path, "word/media/image1.png").is_some(),
+            "media the document still names survives"
+        );
+    }
+
+    #[test]
+    fn removing_the_last_comment_sweeps_every_comment_only_target() {
+        let bytes = edited_package(&build::docx_edit(), |parts| {
+            parts.push(("word/embeddings/oleObject1.bin".to_owned(), b"ole".to_vec()));
+            parts.push((
+                "word/charts/chart1.xml".to_owned(),
+                b"<c:chartSpace/>".to_vec(),
+            ));
+            parts.push((
+                "word/charts/_rels/chart1.xml.rels".to_owned(),
+                concat!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+                    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/chartData.xlsx"/>"#,
+                    r#"</Relationships>"#,
+                )
+                .as_bytes()
+                .to_vec(),
+            ));
+            parts.push((
+                "word/embeddings/chartData.xlsx".to_owned(),
+                b"book".to_vec(),
+            ));
+            parts.push((
+                "word/_rels/comments.xml.rels".to_owned(),
+                concat!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+                    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>"#,
+                    r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>"#,
+                    r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>"#,
+                    r#"</Relationships>"#,
+                )
+                .as_bytes()
+                .to_vec(),
+            ));
+            parts.push((
+                "word/_rels/sibling.xml.rels".to_owned(),
+                b"<not xml".to_vec(),
+            ));
+            let types = parts
+                .iter_mut()
+                .find(|(name, _)| name == "[Content_Types].xml")
+                .expect("content types");
+            let text = String::from_utf8(types.1.clone()).expect("content types text");
+            types.1 = text
+                .replace(
+                    "</Types>",
+                    concat!(
+                        r#"<Override PartName="/word/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>"#,
+                        r#"<Override PartName="/word/embeddings/oleObject1.bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>"#,
+                        r#"<Override PartName="/word/charts/_rels/chart1.xml.rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+                        r#"<Override PartName="/word/_rels/comments.xml.rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+                        r#"</Types>"#,
+                    ),
+                )
+                .into_bytes();
+        });
+        let (outcome, directory) =
+            produced(bytes, json!([{ "op": "remove_comment", "comment": 1 }]));
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        for gone in [
+            "word/embeddings/oleObject1.bin",
+            "word/charts/chart1.xml",
+            "word/charts/_rels/chart1.xml.rels",
+            "word/embeddings/chartData.xlsx",
+            "word/_rels/comments.xml.rels",
+        ] {
+            assert!(
+                crate::test_support::try_part(&path, gone).is_none(),
+                "{gone} is comment-only and is removed"
+            );
+        }
+        assert!(
+            crate::test_support::try_part(&path, "word/media/image1.png").is_some(),
+            "media the document still names survives"
+        );
+        let types = crate::test_support::part(&path, "[Content_Types].xml");
+        assert!(!types.contains("chart1.xml"), "{types}");
+        assert!(!types.contains("oleObject1.bin"), "{types}");
+        assert!(!types.contains("comments.xml.rels"), "{types}");
+        assert!(
+            outcome
+                .notes
+                .iter()
+                .any(|note| note.contains("word/_rels/sibling.xml.rels")),
+            "{:?}",
+            outcome.notes
+        );
+    }
+
+    #[test]
+    fn removing_the_last_comment_sweeps_targets_that_only_reference_each_other() {
+        let bytes = edited_package(&build::docx_edit(), |parts| {
+            parts.push(("word/embeddings/one.bin".to_owned(), b"one".to_vec()));
+            parts.push(("word/embeddings/two.bin".to_owned(), b"two".to_vec()));
+            for (name, target) in [
+                ("word/embeddings/_rels/one.bin.rels", "two.bin"),
+                ("word/embeddings/_rels/two.bin.rels", "one.bin"),
+            ] {
+                parts.push((
+                    name.to_owned(),
+                    format!(
+                        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="{target}"/></Relationships>"#
+                    )
+                    .into_bytes(),
+                ));
+            }
+            parts.push((
+                "word/_rels/comments.xml.rels".to_owned(),
+                concat!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+                    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/one.bin"/>"#,
+                    r#"</Relationships>"#,
+                )
+                .as_bytes()
+                .to_vec(),
+            ));
+            let types = parts
+                .iter_mut()
+                .find(|(name, _)| name == "[Content_Types].xml")
+                .expect("content types");
+            let text = String::from_utf8(types.1.clone()).expect("content types text");
+            types.1 = text
+                .replace(
+                    "</Types>",
+                    concat!(
+                        r#"<Override PartName="/word/embeddings/one.bin" ContentType="application/octet-stream"/>"#,
+                        r#"</Types>"#,
+                    ),
+                )
+                .into_bytes();
+        });
+        let (outcome, directory) =
+            produced(bytes, json!([{ "op": "remove_comment", "comment": 1 }]));
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        for gone in [
+            "word/embeddings/one.bin",
+            "word/embeddings/two.bin",
+            "word/embeddings/_rels/one.bin.rels",
+            "word/embeddings/_rels/two.bin.rels",
+        ] {
+            assert!(
+                crate::test_support::try_part(&path, gone).is_none(),
+                "{gone} is comment-only and is removed"
+            );
+        }
+        let types = crate::test_support::part(&path, "[Content_Types].xml");
+        assert!(!types.contains("one.bin"), "{types}");
+    }
+
+    #[test]
+    fn removing_the_last_comment_charges_shared_parts_once() {
+        let mut types = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>"#,
+        );
+        let mut relationships = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        );
+        for n in 1..=10 {
+            let _ = write!(
+                types,
+                r#"<Override PartName="/word/embeddings/ole{n}.bin" ContentType="application/octet-stream"/>"#
+            );
+            let _ = write!(
+                relationships,
+                r#"<Relationship Id="rId{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/ole{n}.bin"/>"#
+            );
+        }
+        types.push_str(&" ".repeat(10_000));
+        types.push_str("</Types>");
+        relationships.push_str("</Relationships>");
+        let types_len = types.len() as u64;
+        let bytes = edited_package(&build::docx_edit(), |parts| {
+            let types_part = parts
+                .iter_mut()
+                .find(|(name, _)| name == "[Content_Types].xml")
+                .expect("content types");
+            types_part.1 = types.into_bytes();
+            parts.push((
+                "word/_rels/comments.xml.rels".to_owned(),
+                relationships.into_bytes(),
+            ));
+            for n in 1..=10 {
+                parts.push((format!("word/embeddings/ole{n}.bin"), b"ole".to_vec()));
+            }
+        });
+        let (mut editor, _directory) = crate::testing::opened_docx(bytes);
+        let mut working = super::super::target::Working::default();
+        working.ensure_session(&mut editor).expect("a session");
+        let body = editor.peek(DOCX_BODY_PART).expect("the body");
+        let charged = editor.work();
+        remove_comment(
+            &mut editor,
+            &mut working,
+            &body,
+            &body,
+            &json!({ "comment": 1 }),
+        )
+        .expect("the last comment is removed");
+        let used = editor.work() - charged;
+        assert!(
+            used < 2 * types_len,
+            "the content types part is charged once: {used} for a {types_len}-byte list"
+        );
+    }
+
+    #[test]
+    fn a_malformed_comments_relationship_list_is_named_during_a_comment_edit() {
+        let bytes = edited_package(&build::docx_comment_thread(), |parts| {
+            parts.push((
+                "word/_rels/comments.xml.rels".to_owned(),
+                b"<not xml".to_vec(),
+            ));
+        });
+        let (outcome, directory) = produced(
+            bytes,
+            json!([{ "op": "edit_comment", "comment": 1, "text": "Changed" }]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let note = outcome
+            .notes
+            .iter()
+            .find(|note| note.contains("word/_rels/comments.xml.rels"))
+            .expect("the malformed relationship list is named");
+        let path = directory.path().join("edited.docx");
+        let crate::reading::Reading::Text { notes, .. } =
+            crate::reading::read(&path, "edited.docx", directory.path())
+        else {
+            panic!("the produced document reads as text");
+        };
+        assert!(notes.contains(note), "{note:?} not in {notes:?}");
     }
 
     fn read_text(directory: &tempfile::TempDir) -> String {
@@ -2287,15 +3239,9 @@ mod tests {
             ),
             ("word/comments.xml".to_owned(), comments.as_bytes().to_vec()),
         ];
-        let directory = scratch();
-        let path = directory.path().join("peripheral.docx");
-        std::fs::write(
-            &path,
+        let (mut editor, _directory) = crate::testing::opened_docx(
             crate::writing::package::write_package(&parts).expect("a package"),
-        )
-        .expect("a written package");
-        let mut editor =
-            Editor::open(&path, crate::vocabulary::Family::Docx).expect("an opened document");
+        );
         let numbers =
             super::super::revisions::comment_numbers(&mut editor, &document).expect("numbers");
         assert_eq!(numbers.get("3"), Some(&1));
@@ -2465,7 +3411,10 @@ mod tests {
         assert_eq!(entries[0].para_id, "AAAA");
         assert_eq!(entries[0].durable_id, "DDDD");
         let people = format!(r#"<q:people xmlns:q="{w15}"><q:person q:author="Anna"/></q:people>"#);
-        assert_eq!(parse_people(&people), vec!["Anna".to_string()]);
+        assert_eq!(
+            parse_people_checked(&people).expect("people"),
+            vec!["Anna".to_string()]
+        );
     }
 
     #[test]
@@ -2600,7 +3549,7 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_part_nested_past_the_depth_bound_is_refused() {
+    fn a_comment_part_nested_past_the_depth_bound_is_read_and_noted() {
         let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         let max = vocabulary().limits.xml_element_depth_max;
         let comments = format!(
@@ -2613,13 +3562,52 @@ mod tests {
             comment_package(body, &comments),
             json!([{ "op": "add_comment", "find": "Body", "text": "New" }]),
         );
-        let failure = outcome
-            .failure
-            .expect("an unreadable comments part is refused");
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         assert!(
-            failure.reason.contains("word/comments.xml"),
-            "{}",
-            failure.reason
+            outcome
+                .notes
+                .iter()
+                .any(|note| note.contains("word/comments.xml") && note.contains("nests past")),
+            "{:?}",
+            outcome.notes
+        );
+    }
+
+    #[test]
+    fn a_malformed_comments_part_past_the_depth_bound_is_refused_and_its_notes_kept() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let max = vocabulary().limits.xml_element_depth_max;
+        let comments = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="{w}"><w:comment w:id="1" w:author="Anna"><w:p><w:r><w:t>Note</w:t></w:r></w:p></w:comment>{}<!x</w:comments>"#,
+            "<w:wrap>".repeat(max),
+        );
+        let body = r#"<w:p><w:commentRangeStart w:id="1"/><w:r><w:t>Body</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p>"#;
+        let bytes = edited_package(&comment_package(body, &comments), |parts| {
+            parts.push((
+                "word/_rels/comments.xml.rels".to_owned(),
+                b"<not xml".to_vec(),
+            ));
+        });
+        let (mut editor, _directory) = crate::testing::opened_docx(bytes);
+        let mut working = super::super::target::Working::default();
+        working.ensure_session(&mut editor).expect("a session");
+        let document = editor.peek(DOCX_BODY_PART).expect("the body");
+        let failure = edit_comment(
+            &mut editor,
+            &mut working,
+            &document,
+            &document,
+            &json!({ "comment": 1, "text": "Changed" }),
+        )
+        .expect_err("the malformed comments part is refused");
+        assert!(failure.reason.contains("word/comments.xml"), "{failure:?}");
+        assert!(
+            editor
+                .notes
+                .iter()
+                .any(|note| note.contains("word/_rels/comments.xml.rels")),
+            "{:?}",
+            editor.notes
         );
     }
 
@@ -2781,7 +3769,7 @@ mod tests {
         let body = format!(
             r#"<document xmlns="{w}" xmlns:w="{w}" xmlns:x="urn:other"><body><x:commentRangeStart x:id="1"/><commentRangeStart id="1"/><commentRangeStart w:id="1"/><w:r><w:t>Body</w:t></w:r><w:r><w:commentReference w:id="1"/></w:r></body></document>"#
         );
-        let out = remove_markers(&body, &ids).expect("a readable body");
+        let out = remove_markers(&body, &ids).text.expect("a readable body");
         assert!(out.contains(r#"<x:commentRangeStart x:id="1"/>"#), "{out}");
         assert!(out.contains(r#"<commentRangeStart id="1"/>"#), "{out}");
         assert!(!out.contains(r#"<commentRangeStart w:id="1"/>"#), "{out}");
@@ -2789,8 +3777,26 @@ mod tests {
         let default_part = format!(
             r#"<document xmlns="{w}" xmlns:w="{w}"><body><commentRangeStart w:id="1"/></body></document>"#
         );
-        let out = remove_markers(&default_part, &ids).expect("a readable body");
+        let out = remove_markers(&default_part, &ids)
+            .text
+            .expect("a readable body");
         assert!(!out.contains("commentRangeStart"), "{out}");
+    }
+
+    #[test]
+    fn a_comment_created_without_an_author_states_an_empty_author() {
+        let fields = comments::add_fields(&json!({ "text": "Note" })).expect("fields");
+        let element = comment_element(
+            "1",
+            &fields,
+            "AAAA",
+            "Note",
+            Prefixes {
+                word: "w:",
+                w14: "w14:",
+            },
+        );
+        assert!(element.contains(r#"w:author="""#), "{element}");
     }
 
     #[test]
@@ -2851,6 +3857,21 @@ mod tests {
     }
 
     #[test]
+    fn a_comments_part_with_a_foreign_root_is_refused() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let foreign = r#"<x:comments xmlns:x="urn:other"><x:comment x:id="1"/></x:comments>"#;
+        let document = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>"#
+        );
+        let (outcome, _) = produced(
+            document_package(&document, foreign),
+            json!([{ "op": "add_comment", "find": "Body", "text": "New" }]),
+        );
+        let failure = outcome.failure.expect("a foreign comments root is refused");
+        assert!(failure.reason.contains("comments.xml"), "{failure:?}");
+    }
+
+    #[test]
     fn replacing_a_comments_text_takes_properties_from_the_first_paragraph() {
         let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         let w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
@@ -2871,7 +3892,7 @@ mod tests {
         let body = format!(
             r#"<w:document xmlns:w="{strict}"><w:body><w:commentRangeStart w:id="1"/><w:r><w:t>Body</w:t></w:r><w:commentReference w:id="1"/></w:body></w:document>"#
         );
-        let out = remove_markers(&body, &ids).expect("a readable body");
+        let out = remove_markers(&body, &ids).text.expect("a readable body");
         assert!(!out.contains("commentRangeStart"), "{out}");
         assert!(!out.contains("commentReference"), "{out}");
     }
@@ -2915,11 +3936,59 @@ mod tests {
     }
 
     #[test]
+    fn comment_edits_use_the_comments_part_s_own_dialect() {
+        let transitional = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let strict = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+        let document = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{transitional}"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>"#
+        );
+        let comments = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="{strict}"></w:comments>"#
+        );
+        let rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/></Relationships>"#;
+        let types = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/></Types>"#;
+        let parts: Vec<(String, Vec<u8>)> = vec![
+            ("[Content_Types].xml".to_owned(), types.as_bytes().to_vec()),
+            ("word/document.xml".to_owned(), document.as_bytes().to_vec()),
+            ("word/comments.xml".to_owned(), comments.as_bytes().to_vec()),
+            (
+                "word/_rels/document.xml.rels".to_owned(),
+                rels.as_bytes().to_vec(),
+            ),
+        ];
+        let bytes = crate::writing::package::write_package(&parts).expect("a package");
+        let (outcome, directory) = produced(
+            bytes,
+            json!([
+                { "op": "add_comment", "find": "Body", "text": "Cross note", "author": "Anna" },
+                { "op": "edit_comment", "comment": 1, "text": "Rewritten" },
+            ]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        let comments = crate::test_support::part(&path, "word/comments.xml");
+        assert!(
+            comments.contains(&format!("xmlns:w=\"{strict}\"")),
+            "{comments}"
+        );
+        assert!(comments.contains("Rewritten"), "{comments}");
+    }
+
+    #[test]
+    fn a_namespace_less_fragment_takes_the_prefix_declaration() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let fragment = r"<w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>";
+        let (out, prefix) = ensure_prefix_for(fragment, "tc", w, "w", w);
+        assert_eq!(prefix, "w:");
+        assert!(out.contains(&format!("<w:tc xmlns:w=\"{w}\">")), "{out}");
+    }
+
+    #[test]
     fn a_tag_like_comment_before_the_root_does_not_hide_it() {
         let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         let w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
         let xml = format!("<!-- <comments> --><comments xmlns=\"{w}\"><comment/></comments>");
-        let (out, prefix) = ensure_prefix_for(&xml, "comments", "w14", w14_ns());
+        let (out, prefix) = ensure_prefix_for(&xml, "comments", w, "w14", w14_ns());
         assert_eq!(prefix, "w14:");
         assert!(
             out.contains(&format!(
@@ -3012,5 +4081,147 @@ mod tests {
         assert!(out.contains(r#"xmlns:z="urn:z""#), "{out}");
         assert_eq!(out.matches("z:paraId").count(), 1, "{out}");
         assert!(out.contains(r#"z:paraId="FOREIGN""#), "{out}");
+    }
+
+    #[test]
+    fn a_comment_added_in_a_mixed_dialect_package_uses_the_document_dialect() {
+        let transitional = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let transitional_rel =
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let strict = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+        let document = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{transitional}" xmlns:r="{transitional_rel}"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/></w:sectPr></w:body></w:document>"#
+        );
+        let header = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="{strict}"><w:p><w:r><w:t>Header text</w:t></w:r></w:p></w:hdr>"#
+        );
+        let rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdH" Type="{transitional_rel}/header" Target="header1.xml"/></Relationships>"#
+        );
+        let types = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>"#;
+        let parts: Vec<(String, Vec<u8>)> = vec![
+            ("[Content_Types].xml".to_owned(), types.as_bytes().to_vec()),
+            ("word/document.xml".to_owned(), document.as_bytes().to_vec()),
+            ("word/header1.xml".to_owned(), header.as_bytes().to_vec()),
+            (
+                "word/_rels/document.xml.rels".to_owned(),
+                rels.as_bytes().to_vec(),
+            ),
+        ];
+        let bytes = crate::writing::package::write_package(&parts).expect("a package");
+        let (outcome, directory) = produced(
+            bytes,
+            json!([{
+                "op": "add_comment",
+                "story": { "kind": "header" },
+                "find": "Header text",
+                "text": "Note",
+                "author": "Anna",
+            }]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        let comments = crate::test_support::part(&path, "word/comments.xml");
+        assert!(
+            comments.contains(&format!("xmlns:w=\"{transitional}\"")),
+            "{comments}"
+        );
+        let rels = crate::test_support::part(&path, "word/_rels/document.xml.rels");
+        assert!(
+            rels.contains(&format!("Type=\"{transitional_rel}/comments\"")),
+            "{rels}"
+        );
+    }
+
+    #[test]
+    fn a_zero_byte_strict_comments_part_is_regenerated_in_its_dialect() {
+        let strict = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+        let strict_rel = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+        let document = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{strict}" xmlns:r="{strict_rel}"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>"#
+        );
+        let rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdC" Type="{strict_rel}/comments" Target="comments.xml"/></Relationships>"#
+        );
+        let types = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/></Types>"#;
+        let parts: Vec<(String, Vec<u8>)> = vec![
+            ("[Content_Types].xml".to_owned(), types.as_bytes().to_vec()),
+            ("word/document.xml".to_owned(), document.as_bytes().to_vec()),
+            ("word/comments.xml".to_owned(), Vec::new()),
+            (
+                "word/_rels/document.xml.rels".to_owned(),
+                rels.as_bytes().to_vec(),
+            ),
+        ];
+        let bytes = crate::writing::package::write_package(&parts).expect("a package");
+        let (outcome, directory) = produced(
+            bytes,
+            json!([{
+                "op": "add_comment",
+                "find": "Body",
+                "text": "Note",
+                "author": "Anna",
+            }]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        let comments = crate::test_support::part(&path, "word/comments.xml");
+        assert!(
+            comments.contains(&format!("xmlns:w=\"{strict}\"")),
+            "{comments}"
+        );
+        assert!(comments.contains("<w:comment"), "{comments}");
+    }
+
+    #[test]
+    fn threaded_comment_numbers_match_the_story_selector() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
+        let w15 = "http://schemas.microsoft.com/office/word/2012/wordml";
+        let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let document = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}" xmlns:r="{r}"><w:body><w:p><w:commentRangeStart w:id="2"/><w:r><w:t>Body</w:t></w:r><w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r><w:r><w:commentReference w:id="1"/></w:r></w:p></w:body></w:document>"#
+        );
+        let comments = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="{w}" xmlns:w14="{w14}"><w:comment w:id="2" w:author="Ivan"><w:p w14:paraId="22222222"><w:r><w:t>Reply</w:t></w:r></w:p></w:comment><w:comment w:id="1" w:author="Anna"><w:p w14:paraId="11111111"><w:r><w:t>Parent</w:t></w:r></w:p></w:comment></w:comments>"#
+        );
+        let extended = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w15:commentsEx xmlns:w15="{w15}"><w15:commentEx w15:paraId="22222222" w15:paraIdParent="11111111"/><w15:commentEx w15:paraId="11111111"/></w15:commentsEx>"#
+        );
+        let rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdC" Type="{r}/comments" Target="comments.xml"/><Relationship Id="rIdE" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/></Relationships>"#
+        );
+        let types = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/><Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml"/></Types>"#;
+        let parts: Vec<(String, Vec<u8>)> = vec![
+            ("[Content_Types].xml".to_owned(), types.as_bytes().to_vec()),
+            ("word/document.xml".to_owned(), document.as_bytes().to_vec()),
+            ("word/comments.xml".to_owned(), comments.as_bytes().to_vec()),
+            (
+                "word/commentsExtended.xml".to_owned(),
+                extended.as_bytes().to_vec(),
+            ),
+            (
+                "word/_rels/document.xml.rels".to_owned(),
+                rels.as_bytes().to_vec(),
+            ),
+        ];
+        let bytes = crate::writing::package::write_package(&parts).expect("a package");
+        let (outcome, directory) = produced(
+            bytes,
+            json!([
+                { "op": "edit_comment", "comment": 1, "text": "Parent edited" },
+                {
+                    "op": "replace_text",
+                    "story": { "kind": "comment", "number": 2 },
+                    "find": "Reply",
+                    "replace": "Reply edited",
+                },
+            ]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.docx");
+        let comments = crate::test_support::part(&path, "word/comments.xml");
+        assert!(comments.contains("Parent edited"), "{comments}");
+        assert!(comments.contains("Reply edited"), "{comments}");
     }
 }

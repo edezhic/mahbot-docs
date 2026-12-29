@@ -816,13 +816,35 @@ const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\
 
 /// The namespaces a Word part is written with: the body's own, the relationship one, and the four
 /// a `w:drawing` names so a picture is written in the dialect a reader resolves.
-const DOCX_NAMESPACES: &str = concat!(
-    r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
-    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-    r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
-    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
-    r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#,
-);
+#[macro_export]
+#[doc(hidden)]
+macro_rules! docx_base_namespaces {
+    () => {
+        concat!(
+            r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+            r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#
+        )
+    };
+}
+const DOCX_NAMESPACES: &str = docx_base_namespaces!();
+
+/// The namespaces the Word test fixtures write: the shared base plus VML, office and
+/// markup-compatibility.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! docx_test_namespaces {
+    () => {
+        concat!(
+            $crate::docx_base_namespaces!(),
+            r#" xmlns:v="urn:schemas-microsoft-com:vml" "#,
+            r#"xmlns:o="urn:schemas-microsoft-com:office:office" "#,
+            r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006""#
+        )
+    };
+}
 
 /// The four body paragraphs every Word builder carries, each a paragraph of its own so a `find`
 /// matches one of them and a block edit has a distinct anchor per position. The first is styled
@@ -1143,6 +1165,8 @@ const DOCX_COMMENTS_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
 const DOCX_NUMBERING_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
+const DOCX_FONT_TABLE_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml";
 const DOCX_CHART_TYPE: &str = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
 
 /// A Word package around `body`, written with `namespaces`, whose document relationships are
@@ -1918,7 +1942,7 @@ pub fn docx_conditional_hidden_geometry() -> Vec<u8> {
             r#"<w:tr/><w:tr>{empty_row}</w:tr></w:tbl>"#,
             r#"<w:tbl><w:tblPr><w:tblStyle w:val="FirstCol"/><w:tblLook w:firstColumn="1"/></w:tblPr>"#,
             r#"<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>"#,
-            r#"<w:tr><w:tc/>{empty_cell_hidden}{empty_cell_visible}</w:tr></w:tbl>"#,
+            r#"<w:tr>{empty_cell_hidden}<w:tc/>{empty_cell_visible}</w:tr></w:tbl>"#,
             r#"<w:tbl><w:tblPr><w:tblStyle w:val="FirstCol"/><w:tblLook w:firstColumn="1"/></w:tblPr>"#,
             r#"<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>"#,
             r#"<w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/><w:gridSpan w:val="2"/></w:tcPr>"#,
@@ -5141,7 +5165,7 @@ pub fn xlsx_formulas_witnesses() -> Vec<u8> {
         let _ = write!(
             witnesses,
             r#"<c r="B{first}"><f>{}</f></c>"#,
-            escape(&crate::writing::xlsx::stored_formula(witness.call))
+            escape(&crate::writing::stored_formula(witness.call))
         );
         for shape in witness.shapes {
             // The column is the shape's kind, so the sheet states what each call is for.
@@ -5149,7 +5173,7 @@ pub fn xlsx_formulas_witnesses() -> Vec<u8> {
             let _ = write!(
                 witnesses,
                 r#"<c r="{column}{first}"><f>{}</f></c>"#,
-                escape(&crate::writing::xlsx::stored_formula(shape.call))
+                escape(&crate::writing::stored_formula(shape.call))
             );
         }
         if let Some(array) = &witness.array {
@@ -5161,7 +5185,7 @@ pub fn xlsx_formulas_witnesses() -> Vec<u8> {
             let _ = write!(
                 witnesses,
                 r#"<c r="{start}{first}"><f t="array" ref="{start}{first}:{end_column}{last}">{}</f></c>"#,
-                escape(&crate::writing::xlsx::stored_formula(array.call))
+                escape(&crate::writing::stored_formula(array.call))
             );
         }
         witnesses.push_str("</row>");
@@ -16652,6 +16676,80 @@ pub fn docx_edit_macro() -> Vec<u8> {
     docx_edit_package(&docx_edit_body(), &[], false, true)
 }
 
+/// The tables a structural edit's edges are refused on: a spanning cell, a vertical merge, a cell
+/// holding a table of contents, a listed heading, a note reference, a single row and a single column.
+fn docx_table_edges_body() -> String {
+    concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Edges anchor</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4675"/><w:gridCol w:w="4675"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="9350" w:type="dxa"/><w:gridSpan w:val="2"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Wide cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4675"/><w:gridCol w:w="4675"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/><w:vMerge w:val="restart"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Tall top</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Side top</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Side bottom</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4675"/><w:gridCol w:w="4675"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> TOC \h \o "1-3" </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve">Contents entry</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Contents beside</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Contents row two</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Contents corner</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4675"/><w:gridCol w:w="4675"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:bookmarkStart w:id="50" w:name="_Toc1001"/>"#,
+        r#"<w:r><w:t xml:space="preserve">Listed heading</w:t></w:r><w:bookmarkEnd w:id="50"/></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Listed beside</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Listed row two</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Listed corner</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4675"/><w:gridCol w:w="4675"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Noted cell</w:t></w:r>"#,
+        r#"<w:r><w:footnoteReference w:id="1"/></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Noted beside</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Noted row two</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Noted corner</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4675"/><w:gridCol w:w="4675"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Single row left</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Single row right</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="9350"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="9350" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Only column</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    )
+    .to_string()
+}
+
+/// The combined edit input whose tables carry the structural edges an edit refuses.
+#[must_use]
+pub fn docx_table_edges() -> Vec<u8> {
+    docx_edit_package(&docx_table_edges_body(), &[], false, false)
+}
+
 /// A document written in the strict WordprocessingML dialect: the strict namespace on every part,
 /// a strict relationship list, and an indent already stated with the strict edge attributes.
 #[must_use]
@@ -16850,6 +16948,49 @@ pub fn docx_numbering_root_missing() -> Vec<u8> {
         &rels,
         &content_types,
         &[("word/numbering.xml", numbering.as_bytes())],
+    )
+}
+
+/// A Word document whose font table part is well-formed XML but carries no root element.
+#[must_use]
+pub fn docx_font_table_no_root() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Alpha</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+    );
+    let table = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+    let rels = docx_rels(&[("rId1", "fontTable", "fontTable.xml")]);
+    let content_types = docx_content_types(&[], &[("/word/fontTable.xml", DOCX_FONT_TABLE_TYPE)]);
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &rels,
+        &content_types,
+        &[("word/fontTable.xml", table.as_bytes())],
+    )
+}
+
+/// A Word document whose font table part has a root that is not `<fonts>`.
+#[must_use]
+pub fn docx_font_table_bad_root() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Alpha</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+    );
+    let table = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:other xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#,
+    );
+    let rels = docx_rels(&[("rId1", "fontTable", "fontTable.xml")]);
+    let content_types = docx_content_types(&[], &[("/word/fontTable.xml", DOCX_FONT_TABLE_TYPE)]);
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &rels,
+        &content_types,
+        &[("word/fontTable.xml", table.as_bytes())],
     )
 }
 
@@ -17558,6 +17699,36 @@ pub fn docx_malformed_header() -> Vec<u8> {
         )
         .as_bytes()
         .to_vec()
+    })
+}
+
+/// A Word document whose drawing holds two pictures in one inner picture element, a carrier shape
+/// the splitter refuses rather than duplicating or unbalancing its markup.
+#[must_use]
+pub fn docx_unsplittable_carrier() -> Vec<u8> {
+    map_parts(docx_edit(), |part, bytes| {
+        if part != "word/document.xml" {
+            return bytes;
+        }
+        let text = String::from_utf8(bytes).expect("a part is markup");
+        text.replace(
+            r#"<a:blip r:embed="rId7"/><a:stretch>"#,
+            r#"<a:blip r:embed="rId7"/><a:blip r:embed="rId7"/><a:stretch>"#,
+        )
+        .into_bytes()
+    })
+}
+
+/// A Word document whose footnotes part is well-formed XML but carries no root element.
+#[must_use]
+pub fn docx_notes_no_root() -> Vec<u8> {
+    map_parts(docx_basic(), |part, bytes| {
+        if part != "word/footnotes.xml" {
+            return bytes;
+        }
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#
+            .as_bytes()
+            .to_vec()
     })
 }
 

@@ -128,6 +128,7 @@ use crate::support::{
 };
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
+use crate::writing::page::FIT;
 
 use super::page::{self, Canvas, Colour, EMU_PER_POINT, POINTS_PER_PIXEL, ROTATION_UNITS, Size};
 use super::{Item, Laid, Page, Rule, Text, parsed};
@@ -179,11 +180,6 @@ const DEFAULT_FACE: &str = "Calibri";
 /// One percent as a fraction: the unit a `pageSetup` scale states its percentage in.
 const PERCENT: f64 = 0.01;
 
-/// The smallest and largest percentage a `pageSetup` scale may state: the format's own range, so a
-/// percentage no page could be drawn at is drawn at the nearest one it could.
-const SCALE_PERCENT_MIN: f64 = 10.0;
-const SCALE_PERCENT_MAX: f64 = 400.0;
-
 /// The resolution `pageSetup` assumes when it states none, the format's own 600 dpi.
 const DEFAULT_PRINT_DPI: f64 = 600.0;
 
@@ -192,20 +188,7 @@ const DEFAULT_PRINT_DPI: f64 = 600.0;
 /// rather than a second statement of it, and a code the table does not hold is stated as unknown and
 /// drawn on that page.
 fn paper_size(code: u32) -> Option<Size> {
-    let page = &vocabulary().page;
-    if page.a4_codes.contains(&code) {
-        return Some(Size {
-            width: page.width_pt,
-            height: page.height_pt,
-        });
-    }
-    page.sizes
-        .iter()
-        .find(|(known, _, _)| *known == code)
-        .map(|(_, width, height)| Size {
-            width: *width,
-            height: *height,
-        })
+    crate::writing::page::size_pt(code).map(|(width, height)| Size { width, height })
 }
 
 /// The width of a spreadsheet column that states none, in points: the vocabulary's twips over the
@@ -3241,7 +3224,11 @@ impl Settings {
         {
             // The format's own range, so a percentage no page could be drawn at is drawn at the
             // nearest one it could.
-            self.scale = percent.clamp(SCALE_PERCENT_MIN, SCALE_PERCENT_MAX) * PERCENT;
+            let limits = &crate::vocabulary::vocabulary().limits;
+            self.scale = percent.clamp(
+                limits.sheet_scale_percent_min,
+                limits.sheet_scale_percent_max,
+            ) * PERCENT;
         }
         self.fit.0 = attribute("fitToWidth").and_then(|value| value.trim().parse().ok());
         self.fit.1 = attribute("fitToHeight").and_then(|value| value.trim().parse().ok());
@@ -3674,7 +3661,7 @@ fn sparkline_values(data: &str, sheet_name: &str, numeric: &[(u32, u32, f64)]) -
 /// The vertical position of a sparkline value within `top..bottom`, held finite.
 fn sparkline_y(top: f64, bottom: f64, min: f64, max: f64, value: f64) -> f64 {
     let span = max - min;
-    if span.is_finite() && span.abs() > page::FIT {
+    if span.is_finite() && span.abs() > FIT {
         let fraction = (value - min) / span;
         if fraction.is_finite() {
             return bottom - (bottom - top) * fraction.clamp(0.0, 1.0);
@@ -6369,10 +6356,10 @@ impl SheetMetrics {
             _ => (anchor.width, anchor.height),
         };
         page::Frame {
-            x: super::shape::held(left * self.scale),
-            y: super::shape::held(top * self.scale),
-            width: super::shape::held(width * self.scale),
-            height: super::shape::held(height * self.scale),
+            x: crate::writing::page::held(left * self.scale),
+            y: crate::writing::page::held(top * self.scale),
+            width: crate::writing::page::held(width * self.scale),
+            height: crate::writing::page::held(height * self.scale),
         }
     }
 }
@@ -6487,10 +6474,10 @@ impl<'a> PageFrames<'a> {
         let content_left = block_left + self.heading_width * self.scale;
         let content_top = block_top + self.heading_height * self.scale;
         Some(page::Frame {
-            x: super::shape::held(content_left + left * self.scale),
-            y: super::shape::held(content_top + top * self.scale),
-            width: super::shape::held(width * self.scale),
-            height: super::shape::held(height * self.scale),
+            x: crate::writing::page::held(content_left + left * self.scale),
+            y: crate::writing::page::held(content_top + top * self.scale),
+            width: crate::writing::page::held(width * self.scale),
+            height: crate::writing::page::held(height * self.scale),
         })
     }
 }
@@ -7924,8 +7911,7 @@ fn has_text(node: &Node) -> bool {
 ///
 /// The package holds no readable `xl/workbook.xml`: one that is absent or carries no workbook
 /// element is refused with the vocabulary's own sentence, and one whose bytes are not readable XML
-/// is named with its part and the fault the reader found. A page past the size bound is refused by
-/// the finishing pass every family shares.
+/// is named with its part and the fault the reader found.
 #[expect(
     clippy::too_many_lines,
     reason = "one workbook's whole layout: the formula pass, every sheet's pages and the census of \
@@ -9534,7 +9520,7 @@ fn wrap_ranges(
         }
         let mut best = None;
         for &at in opportunities.range(start + 1..=characters.len()) {
-            if width_of(start, at) <= room + page::FIT {
+            if width_of(start, at) <= room + FIT {
                 best = Some(at);
             } else {
                 break;
@@ -9543,7 +9529,7 @@ fn wrap_ranges(
         let cut = best.unwrap_or_else(|| {
             let mut fit = start + 1;
             for at in start + 2..=characters.len() {
-                if width_of(start, at) <= room + page::FIT {
+                if width_of(start, at) <= room + FIT {
                     fit = at;
                 } else {
                     break;
@@ -9719,7 +9705,7 @@ impl<'a> BandAxis<'a> {
                     .is_ok();
                 if !broken
                     && self.extent > 0.0
-                    && self.extent + cell > self.limit + page::FIT
+                    && self.extent + cell > self.limit + FIT
                     && !self.close(&mut emit)
                 {
                     return false;
@@ -10031,7 +10017,7 @@ fn scale_colour(thresholds: &[f64], colours: &[Colour], value: f64) -> Option<Co
     let low = thresholds[segment];
     let high = thresholds[segment + 1];
     let span = high - low;
-    let t = if !span.is_finite() || span.abs() <= page::FIT {
+    let t = if !span.is_finite() || span.abs() <= FIT {
         0.0
     } else {
         let t = (value - low) / span;
@@ -10214,8 +10200,8 @@ impl Axis {
             let page_end = self.offsets[base + (last - first) as usize];
             if sheet > start && sheet < end {
                 inside = Some(page_start + (sheet - start));
-            } else if (sheet - end).abs() <= page::FIT || (sheet - start).abs() <= page::FIT {
-                let position = if (sheet - end).abs() <= page::FIT {
+            } else if (sheet - end).abs() <= FIT || (sheet - start).abs() <= FIT {
+                let position = if (sheet - end).abs() <= FIT {
                     page_end
                 } else {
                     page_start
@@ -10521,10 +10507,10 @@ impl Band<'_> {
         let scale = self.sheet.scale;
         let (left, top, width, height) = self.anchored_box(anchor);
         page::Frame {
-            x: super::shape::held(self.x(left)),
-            y: super::shape::held(self.y(top)),
-            width: super::shape::held(width * scale),
-            height: super::shape::held(height * scale),
+            x: crate::writing::page::held(self.x(left)),
+            y: crate::writing::page::held(self.y(top)),
+            width: crate::writing::page::held(width * scale),
+            height: crate::writing::page::held(height * scale),
         }
     }
 
@@ -10546,10 +10532,10 @@ impl Band<'_> {
             plan.properties.as_ref(),
         );
         let frame = page::Frame {
-            x: super::shape::held(self.x(boxed.x)),
-            y: super::shape::held(self.y(boxed.y)),
-            width: super::shape::held(boxed.width * scale),
-            height: super::shape::held(boxed.height * scale),
+            x: crate::writing::page::held(self.x(boxed.x)),
+            y: crate::writing::page::held(self.y(boxed.y)),
+            width: crate::writing::page::held(boxed.width * scale),
+            height: crate::writing::page::held(boxed.height * scale),
         };
         (frame, placement, lost)
     }
@@ -10565,10 +10551,10 @@ impl Band<'_> {
         let (boxed, placement, lost) = if plan.groups.is_empty() {
             (
                 page::Frame {
-                    x: super::shape::held(left),
-                    y: super::shape::held(top),
-                    width: super::shape::held(width),
-                    height: super::shape::held(height),
+                    x: crate::writing::page::held(left),
+                    y: crate::writing::page::held(top),
+                    width: crate::writing::page::held(width),
+                    height: crate::writing::page::held(height),
                 },
                 GroupPlacement::identity(),
                 false,
@@ -10586,10 +10572,10 @@ impl Band<'_> {
             (frame, placement, lost)
         };
         let frame = page::Frame {
-            x: super::shape::held(self.x(boxed.x)),
-            y: super::shape::held(self.y(boxed.y)),
-            width: super::shape::held(boxed.width * scale),
-            height: super::shape::held(boxed.height * scale),
+            x: crate::writing::page::held(self.x(boxed.x)),
+            y: crate::writing::page::held(self.y(boxed.y)),
+            width: crate::writing::page::held(boxed.width * scale),
+            height: crate::writing::page::held(boxed.height * scale),
         };
         (frame, placement, lost)
     }
@@ -11134,7 +11120,7 @@ impl Band<'_> {
                     };
                     let satisfied = thresholds
                         .iter()
-                        .filter(|threshold| value >= **threshold - page::FIT)
+                        .filter(|threshold| value >= **threshold - FIT)
                         .count();
                     let rank = satisfied.saturating_sub(1);
                     let set = rule
@@ -11214,7 +11200,7 @@ impl Band<'_> {
                 let bar_right = full_left + inner * fraction;
                 let left = cell_box.left.max(full_left);
                 let right = cell_box.right.min(bar_right);
-                if right > left + page::FIT {
+                if right > left + FIT {
                     page.push(Item::Rule(Rule {
                         x_pt: self.x(left),
                         y_pt: self.y(cell_box.top),
@@ -11461,7 +11447,7 @@ impl Band<'_> {
         } else {
             page.measure(self.faces, &text_run, face.size_pt)
         };
-        if cell.numeric && !format.stacked && advance > inner_width + page::FIT {
+        if cell.numeric && !format.stacked && advance > inner_width + FIT {
             let hash_run = Run {
                 text: "#",
                 named: &named,
@@ -11475,7 +11461,7 @@ impl Band<'_> {
             };
             let hash_advance = page.measure(self.faces, &hash_run, face.size_pt);
             let count = if hash_advance > 0.0 && inner_width > 0.0 {
-                ((inner_width + page::FIT) / hash_advance)
+                ((inner_width + FIT) / hash_advance)
                     .floor()
                     .clamp(1.0, vocabulary().render.hash_chars_max as f64) as usize
             } else {
@@ -11491,7 +11477,7 @@ impl Band<'_> {
                 .cloned()
                 .unwrap_or_default();
         } else {
-            if !cell.numeric && advance > inner_width + page::FIT {
+            if !cell.numeric && advance > inner_width + FIT {
                 let (left, right) = match alignment {
                     Horizontal::Left => (None, self.clip_right(cell, &cell_box)),
                     Horizontal::Right => (self.clip_left(cell), None),
@@ -11508,7 +11494,7 @@ impl Band<'_> {
             }];
         }
         let fit = if line_height > 0.0 {
-            ((inner_height + page::FIT) / line_height).floor().max(0.0) as usize
+            ((inner_height + FIT) / line_height).floor().max(0.0) as usize
         } else {
             lines.len()
         };
@@ -11532,7 +11518,7 @@ impl Band<'_> {
             lines.truncate(fit);
         }
         let block_height = lines.len() as f64 * line_height;
-        let rotated = format.rotation.filter(|degrees| degrees.abs() > page::FIT);
+        let rotated = format.rotation.filter(|degrees| degrees.abs() > FIT);
         let vertical = format.vertical.unwrap_or(VerticalAlign::Bottom);
         let block_offset = if rotated.is_some() {
             ((inner_height - block_height) / 2.0).max(0.0)
@@ -11672,7 +11658,7 @@ impl Band<'_> {
                 inner_top + block_offset + index as f64 * (line_height + line_gap) + ascent;
             let line_clip = if let Some((left, right)) = clip {
                 Some((left.unwrap_or(x), right.unwrap_or(x + advance)))
-            } else if format.wrap && advance > inner_width + page::FIT {
+            } else if format.wrap && advance > inner_width + FIT {
                 Some((inner_left, inner_right))
             } else {
                 None
@@ -12076,10 +12062,10 @@ impl Band<'_> {
                 }
                 let (left, top, width, height) = self.anchored_box(anchor);
                 let frame = page::Frame {
-                    x: super::shape::held(self.x(left)),
-                    y: super::shape::held(self.y(top)),
-                    width: super::shape::held(width * scale),
-                    height: super::shape::held(height * scale),
+                    x: crate::writing::page::held(self.x(left)),
+                    y: crate::writing::page::held(self.y(top)),
+                    width: crate::writing::page::held(width * scale),
+                    height: crate::writing::page::held(height * scale),
                 };
                 self.picture(
                     page,
@@ -12451,10 +12437,10 @@ fn shape_box_of<'n>(
 ) -> ShapeBox {
     let (base_x, base_y, base_width, base_height) = base;
     let anchor = page::Frame {
-        x: super::shape::held(base_x),
-        y: super::shape::held(base_y),
-        width: super::shape::held(base_width),
-        height: super::shape::held(base_height),
+        x: crate::writing::page::held(base_x),
+        y: crate::writing::page::held(base_y),
+        width: crate::writing::page::held(base_width),
+        height: crate::writing::page::held(base_height),
     };
     let mut placement = GroupPlacement::identity();
     let mut fallback = anchor;
@@ -12497,10 +12483,10 @@ fn shape_box_of<'n>(
     };
     ShapeBox {
         frame: page::Frame {
-            x: super::shape::held(mapped.x),
-            y: super::shape::held(mapped.y),
-            width: super::shape::held(mapped.width),
-            height: super::shape::held(mapped.height),
+            x: crate::writing::page::held(mapped.x),
+            y: crate::writing::page::held(mapped.y),
+            width: crate::writing::page::held(mapped.width),
+            height: crate::writing::page::held(mapped.height),
         },
         placement,
         lost,

@@ -160,6 +160,24 @@ fn an_unknown_format_is_refused_before_a_word_only_block() {
 }
 
 #[test]
+fn a_section_break_block_is_word_only() {
+    let (class, reason) = answer(
+        json!({
+            "format": "pptx",
+            "content": [{ "type": "section_break" }],
+        })
+        .as_object()
+        .expect("a request object")
+        .clone(),
+    );
+    assert_eq!(class, "usage");
+    assert_eq!(
+        reason,
+        "a section_break block is a Word document's own, and pptx holds none"
+    );
+}
+
+#[test]
 fn a_missing_format_is_refused_before_a_word_only_block() {
     // The same order for an absent format: the surface refuses the missing value before the
     // Word-only block is read, exactly as it refuses an unknown one.

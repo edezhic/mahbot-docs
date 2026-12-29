@@ -415,7 +415,7 @@ fn anchored(cell: &str, spill: Option<&Spill>) -> String {
     let Some(formula) = xml::first_element(cell, "f") else {
         return cell.to_string();
     };
-    let stated = xml::attribute_value_any_quote(xml::open_tag_of(&formula.text, "f"), "ref");
+    let stated = xml::attribute_value(xml::open_tag_of(&formula.text, "f"), "ref");
     if names(stated, &range) {
         return cell.to_string();
     }
@@ -530,12 +530,12 @@ fn without_value(cell: &str) -> String {
 
 /// The `t` attribute the cell's own open tag states, if it states one.
 fn cell_kind(cell: &str) -> Option<&str> {
-    xml::attribute_value_any_quote(xml::open_tag_of(cell, "c"), "t")
+    xml::attribute_value(xml::open_tag_of(cell, "c"), "t")
 }
 
 /// Whether an `<f>` element already states that its formula is an array.
 fn states_array(formula: &str) -> bool {
-    xml::attribute_value_any_quote(xml::open_tag_of(formula, "f"), "t") == Some("array")
+    xml::attribute_value(xml::open_tag_of(formula, "f"), "t") == Some("array")
 }
 
 /// A value as a cell's `<v>` states it: the `t` attribute its kind needs, and the text itself.
@@ -662,8 +662,7 @@ fn insert_spills(
             );
             stated.insert(address);
             if computed.spill(address.0, address.1).is_some()
-                && let Some(style) =
-                    xml::attribute_value_any_quote(xml::open_tag_of(&cell.xml, "c"), "s")
+                && let Some(style) = xml::attribute_value(xml::open_tag_of(&cell.xml, "c"), "s")
             {
                 styles.insert(address, style.to_string());
             }
@@ -790,9 +789,7 @@ fn with_recalculation(workbook: &str) -> Option<String> {
     };
     let mut element = xml::set_xml_attribute(&found.text, "fullCalcOnLoad", Some("1"));
     // A manual mode suppresses the flag, so the mode changes with it.
-    if xml::attribute_value_any_quote(xml::open_tag_of(&found.text, "calcPr"), "calcMode")
-        == Some("manual")
-    {
+    if xml::attribute_value(xml::open_tag_of(&found.text, "calcPr"), "calcMode") == Some("manual") {
         element = xml::set_xml_attribute(&element, "calcMode", Some("auto"));
     }
     (element != found.text).then(|| {

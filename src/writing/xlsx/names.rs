@@ -33,7 +33,7 @@ pub(super) struct Entry {
 
 /// The sheet scope a `<definedName>` open tag states.
 pub(super) fn defined_name_scope(open: &str) -> Option<usize> {
-    xml::attribute_value_any_quote(open, "localSheetId")
+    xml::attribute_value(open, "localSheetId")
         .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|value| value.parse().ok())
 }
@@ -509,6 +509,30 @@ fn insert_name(workbook: &str, element: &str) -> Result<String, Failure> {
     ))
 }
 
+/// The workbook with the sheet's `_xlnm.Print_Area` defined name set to `formula`, replacing the
+/// name that sheet already states and writing the container at its schema place when it has none.
+pub(super) fn set_print_area_name(
+    workbook: &str,
+    local: usize,
+    formula: &str,
+) -> Result<String, Failure> {
+    let max = vocabulary().engine.formula_text_chars_max;
+    if formula.chars().count() > max {
+        return Err(Failure::usage(vocabulary().marks.format(
+            "edit_text_too_long",
+            &[("what", "a print area"), ("max", &max.to_string())],
+        )));
+    }
+    ensure_defined_names_closed(workbook)?;
+    let entries = entries(workbook);
+    let name = "_xlnm.Print_Area";
+    if let Some(index) = find(&entries, name, Some(local)) {
+        let updated = with_body(&entries[index].element, formula);
+        return Ok(replace_element(workbook, &entries[index], &updated));
+    }
+    insert_name(workbook, &element_for(name, formula, Some(local)))
+}
+
 /// The workbook with the matching `<definedName>` element removed, and its container when empty.
 fn remove_name(workbook: &str, entry: &Entry) -> Result<String, Failure> {
     let removed = format!("{}{}", &workbook[..entry.start], &workbook[entry.end..]);
@@ -902,7 +926,7 @@ pub(super) fn delete_name(editor: &mut Editor, edit: &Value) -> Result<(), Failu
         return Err(missing_name(&name, scope, &entries, &sheet_names));
     };
     let entry = entries[target].clone();
-    let force = match edit.get("force") {
+    let force = match edit.get("force").filter(|value| !value.is_null()) {
         None => false,
         Some(value) => value.as_bool().ok_or_else(|| {
             Failure::usage(marks.format("edit_toggle_boolean", &[("toggle", "force")]))
@@ -1012,6 +1036,11 @@ pub(super) fn create_names(
                 ],
             )));
         };
+        super::super::refuse_unknown_properties(
+            object,
+            &["name", "reference", "sheet"],
+            &format!("name {number}"),
+        )?;
         let name = checked_name(object.get("name"))?;
         let reference = checked_reference(object.get("reference"))?;
         let scope = scope_from(object.get("sheet"), sheet_names)?;
@@ -1176,11 +1205,8 @@ mod tests {
 
     #[test]
     fn creating_and_defining_a_name_refuse_the_same_bad_field_first() {
-        let directory = tempfile::tempdir().expect("a temporary directory");
-        let path = directory.path().join("book.xlsx");
-        std::fs::write(&path, crate::test_support::build::xlsx_edit()).expect("a workbook file");
-        let mut editor =
-            Editor::open(&path, crate::vocabulary::Family::Xlsx).expect("a workbook editor");
+        let (mut editor, _directory) =
+            crate::testing::opened_workbook_bytes(crate::test_support::build::xlsx_edit());
         for (edit, expected) in [
             (
                 serde_json::json!({
@@ -1262,11 +1288,7 @@ mod tests {
             .finish()
             .expect("a ZIP writer closes its archive")
             .into_inner();
-        let directory = tempfile::tempdir().expect("a temporary directory");
-        let path = directory.path().join("book.xlsx");
-        std::fs::write(&path, bytes).expect("a workbook file");
-        let mut editor =
-            Editor::open(&path, crate::vocabulary::Family::Xlsx).expect("a workbook editor");
+        let (mut editor, _directory) = crate::testing::opened_workbook_bytes(bytes);
         let failure = define_name(
             &mut editor,
             &serde_json::json!({ "name": "First", "reference": "$A$1" }),
@@ -1281,5 +1303,38 @@ mod tests {
         .expect_err("a function collision");
         assert!(failure.is_usage());
         assert!(failure.reason.contains("a function name"), "{failure:?}");
+    }
+
+    #[test]
+    fn a_print_area_is_written_into_a_self_closing_or_existing_names_block() {
+        fn print_areas(workbook: &str) -> Vec<(String, String)> {
+            xml::element_pattern("definedName")
+                .find_iter(workbook)
+                .filter(|found| {
+                    xml::attribute_value(found.as_str(), "name") == Some("_xlnm.Print_Area")
+                })
+                .filter_map(|found| {
+                    let parts = xml::element_parts(found.as_str(), "definedName")?;
+                    Some((
+                        xml::attribute_value(found.as_str(), "localSheetId")
+                            .unwrap_or_default()
+                            .to_string(),
+                        xml::element_text(&parts.body).into_owned(),
+                    ))
+                })
+                .collect()
+        }
+        let written =
+            set_print_area_name("<workbook><definedNames/></workbook>", 0, "First!$A$1:$B$2")
+                .expect("a print area");
+        assert_eq!(
+            print_areas(&written),
+            [("0".to_string(), "First!$A$1:$B$2".to_string())]
+        );
+        let replaced = set_print_area_name(&written, 0, "First!$C$3:$D$4").expect("a replacement");
+        assert_eq!(
+            print_areas(&replaced),
+            [("0".to_string(), "First!$C$3:$D$4".to_string())]
+        );
     }
 }

@@ -58,10 +58,13 @@ mod fill;
 pub(crate) mod image;
 pub(crate) mod opc;
 pub(crate) mod package;
+pub(crate) mod page;
 pub(crate) mod pdf;
 pub(crate) mod pptx;
 mod text;
-pub(crate) mod xlsx;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use xlsx::stored_formula;
+mod xlsx;
 mod xml;
 
 /// The package reader, for the test scaffolding that reads a produced part the way the engine does.
@@ -383,6 +386,12 @@ pub(super) fn quoted(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
+/// A JSON value as a positive whole number, as an edit address reads one: an integer in range, not
+/// a fractional value or one written as a float.
+pub(super) fn positive_integer(value: Option<&Value>) -> Option<u64> {
+    value?.as_u64().filter(|number| *number >= 1)
+}
+
 /// One value a caller must have spelled as text, refused in the shared sentence.
 ///
 /// # Errors
@@ -413,6 +422,55 @@ pub(super) fn edit_text(value: Option<&Value>, what: &str) -> Result<String, Fai
         )));
     }
     Ok(text.to_string())
+}
+
+/// Refuse a property an object states that the engine does not apply. A property whose value is
+/// `null` counts as not stated.
+///
+/// # Errors
+///
+/// The object names a key outside `allowed` whose value is not `null`.
+pub(super) fn refuse_unknown_properties(
+    object: &serde_json::Map<String, Value>,
+    allowed: &[&str],
+    what: &str,
+) -> Result<(), Failure> {
+    for (key, value) in object {
+        if value.is_null() || allowed.contains(&key.as_str()) {
+            continue;
+        }
+        return Err(Failure::usage(
+            vocabulary()
+                .marks
+                .format("edit_property_unknown", &[("what", what), ("name", key)]),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a property an edit states that the operation does not apply. `keys` is `None` when the
+/// operation is not one this family knows, and then the operation's own check answers; `extra`
+/// names keys a particular operation accepts beside its own.
+///
+/// # Errors
+///
+/// The edit names a key outside `keys` and `extra` whose value is not `null`.
+pub(super) fn refuse_edit_properties(
+    edit: &Value,
+    keys: Option<&[&'static str]>,
+    extra: &[&'static str],
+) -> Result<(), Failure> {
+    let Some(object) = edit.as_object() else {
+        return Ok(());
+    };
+    let Some(keys) = keys else {
+        return Ok(());
+    };
+    let allowed: Vec<&str> = std::iter::once("op")
+        .chain(keys.iter().copied())
+        .chain(extra.iter().copied())
+        .collect();
+    refuse_unknown_properties(object, &allowed, "the edit")
 }
 
 /// One value an edit names, as JavaScript's `String()` renders it: text as it stands, a number as
@@ -507,9 +565,10 @@ pub(super) fn table_cell(value: &Value, what: &str) -> Result<TableCell, Failure
                 .format("edit_table_cell_kind", &[("what", what)]),
         ));
     }
+    refuse_unknown_properties(object, &["text", "fill", "vertical"], what)?;
     let text = match object.get("text") {
+        None | Some(Value::Null) => String::new(),
         Some(value) => scalar_text(value, &format!("{what}'s text"))?,
-        None => String::new(),
     };
     let fill = match object.get("fill") {
         None | Some(Value::Null | Value::Bool(false)) => None,
@@ -583,6 +642,15 @@ struct HeldPart {
     name: String,
     digest: [u8; 32],
     reason: package::HeldReason,
+}
+
+/// What reading one part's text found: no part, its text, or the refusal naming a part the package
+/// holds malformed or unsafe to rewrite, which a package-wide scan skips and a direct read
+/// propagates.
+enum PartText {
+    Missing,
+    Text(String),
+    Held(Failure),
 }
 
 /// A package opened for editing, with the edits' notes and the call's work budget.
@@ -691,10 +759,10 @@ impl Editor {
         self.source.clone()
     }
 
-    /// A part's bytes without charging the walk over them: what [`Editor::peek`] reads, for the one
-    /// caller that scans a part as the package holds it rather than as text. A part an edit rewrites
-    /// is read and refused by [`Editor::read`]; a part only looked at to address the operation is
-    /// answered as the package holds it.
+    /// A part's bytes without charging the walk over them: what [`Editor::peek`] reads, and the raw
+    /// source the addressing walk's archive and the presentation layout copy while charging their
+    /// own work. A part an edit rewrites is read and refused by [`Editor::read`]; a part only looked
+    /// at to address the operation is answered as the package holds it.
     #[must_use]
     pub(crate) fn peek_bytes(&self, part: &str) -> Option<&[u8]> {
         let (_, bytes) = self.parts.iter().find(|(name, _)| name == part)?;
@@ -761,17 +829,60 @@ impl Editor {
         Ok(Some(text))
     }
 
+    /// Read a part's text for a package-wide scan: a part the package cannot read as text (held as
+    /// malformed or unsafe to rewrite, or not valid UTF-8) is noted and skipped, while a work-budget
+    /// refusal still stops the call.
+    ///
+    /// # Errors
+    ///
+    /// The walk takes the call past its work budget.
+    pub(crate) fn read_skippable(&mut self, part: &str) -> Result<Option<String>, Failure> {
+        match self.part_text(part) {
+            PartText::Missing => Ok(None),
+            PartText::Text(text) => {
+                self.charge(code_units(&text))?;
+                Ok(Some(text))
+            }
+            PartText::Held(failure) => {
+                self.note(failure.reason, false);
+                Ok(None)
+            }
+        }
+    }
+
+    /// The refusal naming `part` when the package holds it in a state it cannot read back safely.
+    #[must_use]
+    pub(crate) fn held_failure(&self, part: &str) -> Option<Failure> {
+        self.held.get(part).map(|reason| reason.failure(part))
+    }
+
+    /// Whether the package holds `part` as malformed XML rather than unsafe to rewrite.
+    #[must_use]
+    pub(crate) fn held_malformed(&self, part: &str) -> bool {
+        matches!(self.held.get(part), Some(package::HeldReason::Malformed(_)))
+    }
+
     /// The part's text after the shared held-part and UTF-8 checks.
     fn text_of(&self, part: &str) -> Result<Option<String>, Failure> {
+        match self.part_text(part) {
+            PartText::Missing => Ok(None),
+            PartText::Text(text) => Ok(Some(text)),
+            PartText::Held(failure) => Err(failure),
+        }
+    }
+
+    /// One part's text, and why it has none: missing, held malformed or unsafe, or its bytes are
+    /// not valid UTF-8.
+    fn part_text(&self, part: &str) -> PartText {
         if let Some(reason) = self.held.get(part) {
-            return Err(reason.failure(part));
+            return PartText::Held(reason.failure(part));
         }
         let Some((_, bytes)) = self.parts.iter().find(|(name, _)| name == part) else {
-            return Ok(None);
+            return PartText::Missing;
         };
         match std::str::from_utf8(bytes) {
-            Ok(text) => Ok(Some(text.to_owned())),
-            Err(error) => Err(package::malformed_failure(
+            Ok(text) => PartText::Text(text.to_owned()),
+            Err(error) => PartText::Held(package::malformed_failure(
                 part,
                 &crate::support::utf8_fault(error),
             )),
@@ -1168,6 +1279,11 @@ fn run_edit(
     formula: &crate::FormulaInput,
 ) -> Result<Finished, Failure> {
     let marks = &vocabulary().marks;
+    refuse_unknown_properties(
+        &request.values,
+        &["input", "edits", "metadata", "formula"],
+        "the edit request",
+    )?;
     let Some(edits) = request.values.get("edits").and_then(Value::as_array) else {
         // The operation surface refuses a request without an "edits" array before dispatch, so
         // reaching this is an engine defect.

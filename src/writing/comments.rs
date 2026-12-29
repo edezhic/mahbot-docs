@@ -693,24 +693,6 @@ pub(super) fn edit_fields(edit: &Value) -> Result<CommentFields, Failure> {
     })
 }
 
-/// A JSON value as a positive whole number, as a comment address reads one.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "the value is compared against u64::MAX as f64"
-)]
-pub(super) fn positive_integer(value: Option<&Value>) -> Option<u64> {
-    let number = value?.as_f64()?;
-    if !number.is_finite() || number.fract() != 0.0 || number < 1.0 || number >= u64::MAX as f64 {
-        return None;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "the value is a whole number the bound above keeps in range"
-    )]
-    Some(number as u64)
-}
-
 fn salted_digest(seed: &str, salt: u64) -> [u8; 32] {
     let input = if salt == 0 {
         seed.to_string()
@@ -819,13 +801,17 @@ pub(super) fn ensure_relationship(
     matches: impl Fn(&str) -> bool,
 ) -> Result<(), Failure> {
     let rels_part = crate::support::rels_part_for(owner);
-    let text = editor.read(&rels_part)?.unwrap_or_default();
-    if !opc::relationships(&text)
+    let Some(text) = editor.read(&rels_part)? else {
+        opc::add_relationship(editor, owner, rel_type, part)?;
+        return Ok(());
+    };
+    if opc::relationships(&text)
         .iter()
         .any(|rel| !rel.external && matches(&rel.kind))
     {
-        opc::add_relationship(editor, owner, rel_type, part)?;
+        return Ok(());
     }
+    opc::add_relationship_to(editor, owner, &rels_part, &text, rel_type, part)?;
     Ok(())
 }
 

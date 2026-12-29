@@ -22,9 +22,9 @@
 //! records the winner. The sequence:
 //!
 //! 1. The Word-only scan over the content list, which runs before any sheet is read: a header, a
-//!    footer, a link, a page-break or contents block, or a footnote that is not null. An absent or
-//!    null content list is no list at all, a value that is not a list is a fault, and a null block
-//!    is a fault before the header is read.
+//!    footer, a link, a page-break, a section-break or contents block, or a footnote that is not
+//!    null. An absent or null content list is no list at all, a value that is not a list is a
+//!    fault, and a null block is a fault before the header is read.
 //! 2. The sheet list, one sheet at a time: a sheet that is not an object is refused, then its
 //!    `merges` container when that is not a list. A sheet given as a list is an object and states
 //!    none of a sheet's fields, so it produces an empty sheet.
@@ -139,6 +139,11 @@ fn run(
 ) -> Result<Refreshed, Failure> {
     // A Word-only shape is refused before the sheet list is read.
     shared::refuse_word_only(request, Family::Xlsx)?;
+    super::super::refuse_unknown_properties(
+        &request.values,
+        &["format", "formula", "metadata", "sheets", "names"],
+        "the create request",
+    )?;
     let sheets = sheets(request)?;
     let sheet_names: Vec<String> = sheets.iter().map(|sheet| sheet.name.clone()).collect();
     let names = super::names::create_names(request, &sheet_names)?;
@@ -220,6 +225,13 @@ fn mapped(request: &Request) -> Result<Vec<Mapped<'_>>, Failure> {
                 )));
             }
         };
+        if let Some(object) = object {
+            super::super::refuse_unknown_properties(
+                object,
+                &["name", "rows", "merges"],
+                &format!("sheet {number}"),
+            )?;
+        }
         // `sheet.merges !== undefined && !Array.isArray(sheet.merges)`: a null or any other value
         // that is not a list is refused, and only an absent one is no list at all.
         let merges = match object.and_then(|object| object.get("merges")) {

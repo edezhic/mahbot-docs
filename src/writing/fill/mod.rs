@@ -17,7 +17,8 @@
 //! Every name the answer prints is one line, flattened where it becomes answer text, so no name a
 //! document holds can add a line the engine did not write.
 //! What the port deliberately does not carry is the reference's own module surface and its
-//! asynchronous scope resolution.
+//! asynchronous scope resolution. The reference names no endnote part type at all; this port fills
+//! endnotes too, a stated divergence.
 //!
 //! A list makes the answer's size the values' to choose, so two bounds keep one request's work
 //! bounded: the copies a list multiplies (a section that renders once costs nothing, because the

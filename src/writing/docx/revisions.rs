@@ -6,10 +6,10 @@ use quick_xml::events::Event;
 use serde_json::Value;
 
 use super::super::{Editor, stringified, xml};
+use super::archive::EditorArchive;
 use super::text::{TagSpan, tag_spans};
 use crate::operation::Failure;
 use crate::package::PartSource;
-use crate::package::{Entry, Head};
 use crate::reading::ooxml::{
     AddressSession, ContainerAddress, ContainerKind, MoveHalf, MoveRangeAddress, NoteKind,
     PartAddresses, RevisionKind as Kind, property_change_props,
@@ -77,17 +77,25 @@ enum Selection {
 /// The request names a bad or missing revision, or a story part cannot be read.
 #[cfg(test)]
 pub(super) fn accept(editor: &mut Editor, body: &str, edit: &Value) -> Result<String, Failure> {
-    let mut slot = None;
-    accept_in(editor, &mut slot, body, edit)
+    let mut working = super::target::Working::default();
+    let result = accept_in(editor, &mut working, body, edit, None, "the body")?;
+    working.commit(editor)?;
+    Ok(result)
 }
+
+/// The story a revision resolution applies to: a non-body story's part, its scope inside that
+/// part, and the fragment the edit addressed.
+pub(super) type StoryScope<'a> = (&'a str, Option<(usize, usize)>, &'a str);
 
 pub(super) fn accept_in(
     editor: &mut Editor,
-    slot: &mut SessionSlot,
+    working: &mut super::target::Working,
     body: &str,
     edit: &Value,
+    only: Option<StoryScope<'_>>,
+    story: &str,
 ) -> Result<String, Failure> {
-    resolve(editor, slot, body, edit, true)
+    resolve(editor, working, body, edit, true, only, story)
 }
 
 /// Resolve the selected revisions as rejected, returning the rewritten body.
@@ -97,17 +105,21 @@ pub(super) fn accept_in(
 /// The request names a bad or missing revision, or a story part cannot be read.
 #[cfg(test)]
 pub(super) fn reject(editor: &mut Editor, body: &str, edit: &Value) -> Result<String, Failure> {
-    let mut slot = None;
-    reject_in(editor, &mut slot, body, edit)
+    let mut working = super::target::Working::default();
+    let result = reject_in(editor, &mut working, body, edit, None, "the body")?;
+    working.commit(editor)?;
+    Ok(result)
 }
 
 pub(super) fn reject_in(
     editor: &mut Editor,
-    slot: &mut SessionSlot,
+    working: &mut super::target::Working,
     body: &str,
     edit: &Value,
+    only: Option<StoryScope<'_>>,
+    story: &str,
 ) -> Result<String, Failure> {
-    resolve(editor, slot, body, edit, false)
+    resolve(editor, working, body, edit, false, only, story)
 }
 
 /// One part's analyzed revisions, reused for every overlap question asked about it.
@@ -163,23 +175,46 @@ impl Analysis {
         Self::from_addresses(xml_text, &addresses)
     }
 
-    /// Analyze one body part with the package's styles and notes in hand, so the reading walk
+    /// Analyze one story part with the package's styles and notes in hand, so the reading walk
     /// decides duplicate copies, definitions and depth exactly as it does for a reading.
     ///
     /// # Errors
     ///
-    /// The addressing setup or the body walk takes the call past its work budget, or the body
+    /// The addressing setup or the part's walk takes the call past its work budget, or the part
     /// cannot be read as the reading reads it.
     pub(super) fn new_with(
         editor: &mut Editor,
-        slot: &mut SessionSlot,
+        working: &mut super::target::Working,
+        part: &str,
         xml_text: &str,
     ) -> Result<Self, Failure> {
-        let session = begin_session(editor, slot)?;
-        let addresses = session
-            .addresses
-            .walk_body(xml_text.as_bytes())
-            .ok_or_else(|| body_failure(session))?;
+        let mut session = working.take_session(editor)?;
+        let kind = super::story_kind_of_root(xml::root_local(xml_text).as_deref());
+        let result = {
+            let mut archive = EditorArchive::with_working(editor, working);
+            let addresses = match kind.and_then(PartKind::of_story) {
+                Some(part_kind) => Some(walk_part_addresses(
+                    &mut session.addresses,
+                    &mut archive,
+                    part,
+                    xml_text,
+                    part_kind,
+                )),
+                None => session.addresses.walk_body(xml_text.as_bytes()),
+            };
+            let finished = archive.finish();
+            match (addresses, finished) {
+                (_, Err(failure)) => Err(failure),
+                (Some(addresses), Ok(())) => Ok(addresses),
+                (None, Ok(())) => Err(body_failure(&session)),
+            }
+        };
+        let notes = session.addresses.take_notes();
+        working.put_session(session);
+        for note in notes {
+            editor.note(note, false);
+        }
+        let addresses = result?;
         Ok(Self::from_addresses(xml_text, &addresses))
     }
 
@@ -243,180 +278,64 @@ enum PartKind {
     Notes(NoteKind),
 }
 
-/// The reading's addressing session over one package, with the note part names it resolved.
-pub(super) struct Session {
-    addresses: AddressSession,
-    footnotes: String,
-    endnotes: String,
-    comments: String,
-    generation: u64,
+impl PartKind {
+    /// The story part kind a story selector addresses, or `None` for the body.
+    fn of_story(kind: super::target::StoryKind) -> Option<Self> {
+        match kind {
+            super::target::StoryKind::Body => None,
+            super::target::StoryKind::Header => Some(Self::Header),
+            super::target::StoryKind::Footer => Some(Self::Footer),
+            super::target::StoryKind::Footnote => Some(Self::Notes(NoteKind::Footnote)),
+            super::target::StoryKind::Endnote => Some(Self::Notes(NoteKind::Endnote)),
+            super::target::StoryKind::Comment => Some(Self::Notes(NoteKind::Comment)),
+        }
+    }
 }
 
-/// One docx call's addressing session, opened once and reset for each walk.
-pub(super) type SessionSlot = Option<Session>;
+/// The reading's addressing session over one package.
+pub(super) struct Session {
+    pub(super) addresses: AddressSession,
+}
 
 impl Session {
-    /// Parse one comments part through the reading walk's definitions pass using this session's
-    /// already-loaded package state, answering `None` when the walk stopped on a fault or the
-    /// depth bound.
-    pub(super) fn comment_definitions(&mut self, xml: &[u8]) -> Option<PartAddresses> {
-        let addresses = self.addresses.comment_definitions_in(xml);
-        (!self.addresses.walk_faulted()).then_some(addresses)
+    /// Open an addressing session over the package through the working set and its relationship
+    /// cache.
+    pub(super) fn open(
+        editor: &mut Editor,
+        working: &mut super::target::Working,
+    ) -> Result<Self, Failure> {
+        let relationships = working.relationship_list(editor, super::DOCX_DOCUMENT)?;
+        let mut archive = EditorArchive::with_working(editor, working);
+        let addresses = AddressSession::new(&mut archive, &relationships);
+        archive.finish()?;
+        Ok(Self { addresses })
     }
 }
 
-/// Open the call's addressing session when it has none, then reset it for the next walk.
-pub(super) fn begin_session<'a>(
-    editor: &mut Editor,
-    slot: &'a mut SessionSlot,
-) -> Result<&'a mut Session, Failure> {
-    if slot
-        .as_ref()
-        .is_none_or(|session| session.generation != editor.generation())
-    {
-        *slot = Some(open_session(editor)?);
-    }
-    let session = slot.as_mut().expect("a session was just opened");
-    session.addresses.reset();
-    Ok(session)
-}
-
-/// The writing half's package as the reading walk sees it, charging every part it reads against
-/// the edit work budget.
-struct EditorArchive<'a> {
-    editor: &'a mut Editor,
-    error: Option<Failure>,
-}
-
-impl<'a> EditorArchive<'a> {
-    fn new(editor: &'a mut Editor) -> Self {
-        Self {
-            editor,
-            error: None,
-        }
-    }
-
-    fn charge(&mut self, bytes: usize) {
-        if self.error.is_none()
-            && let Err(failure) = self.editor.charge(bytes)
-        {
-            self.error = Some(failure);
-        }
-    }
-
-    fn finish(&mut self) -> Result<(), Failure> {
-        self.error.take().map_or(Ok(()), Err)
-    }
-}
-
-impl PartSource for EditorArchive<'_> {
-    fn names(&self) -> Vec<String> {
-        self.editor.part_names()
-    }
-
-    fn read(&mut self, name: &str) -> Entry {
-        if self.error.is_some() {
-            return Entry::Unreadable;
-        }
-        let Some(bytes) = self.editor.peek_bytes(name).map(<[u8]>::to_vec) else {
-            return Entry::Missing;
-        };
-        self.charge(code_units_of(&bytes));
-        if self.error.is_some() {
-            Entry::Unreadable
-        } else {
-            Entry::Bytes(bytes)
-        }
-    }
-
-    fn read_head(&mut self, name: &str, head: usize, accept: impl FnOnce(&[u8]) -> bool) -> Head {
-        if self.error.is_some() {
-            return Head::Unreadable;
-        }
-        let (accepted, bytes) = {
-            let Some(part) = self.editor.peek_bytes(name) else {
-                return Head::Missing;
-            };
-            let head_len = head.min(part.len());
-            if accept(&part[..head_len]) {
-                (true, part.to_vec())
-            } else {
-                (false, part[..head_len].to_vec())
-            }
-        };
-        let length = code_units_of(&bytes);
-        self.charge(length);
-        if self.error.is_some() {
-            Head::Unreadable
-        } else if accepted {
-            Head::Bytes(bytes)
-        } else {
-            Head::Declined(bytes)
-        }
-    }
-}
-
-fn code_units_of(bytes: &[u8]) -> usize {
-    std::str::from_utf8(bytes).map_or(bytes.len(), super::super::code_units)
-}
-
-fn body_failure(session: &Session) -> Failure {
+pub(super) fn body_failure(session: &Session) -> Failure {
     match session.addresses.fault() {
         Some(reason) => super::super::package::malformed_failure(super::DOCX_DOCUMENT, reason),
         None => super::super::package::unreadable_failure(super::DOCX_DOCUMENT),
     }
 }
 
-fn open_session(editor: &mut Editor) -> Result<Session, Failure> {
-    let rels_part = crate::support::rels_part_for(super::DOCX_DOCUMENT);
-    let rels_xml = editor.peek_bytes(&rels_part).map(<[u8]>::to_vec);
-    if let Some(bytes) = &rels_xml {
-        editor.charge(code_units_of(bytes))?;
-    }
-    let relationships = rels_xml.as_deref().map_or_else(Vec::new, |bytes| {
-        super::super::opc::relationships(&String::from_utf8_lossy(bytes))
-    });
-    let generation = editor.generation();
-    let mut archive = EditorArchive::new(editor);
-    let addresses = AddressSession::new(&mut archive, &relationships);
-    archive.finish()?;
-    let footnotes = addresses.note_part(NoteKind::Footnote);
-    let endnotes = addresses.note_part(NoteKind::Endnote);
-    let comments = addresses.note_part(NoteKind::Comment);
-    Ok(Session {
-        addresses,
-        footnotes,
-        endnotes,
-        comments,
-        generation,
-    })
-}
-
 fn story_parts(session: &Session) -> Vec<(String, PartKind)> {
-    session
-        .addresses
-        .header_parts()
+    let parts = session.addresses.current_story_parts();
+    parts
+        .headers
         .into_iter()
         .map(|part| (part, PartKind::Header))
         .chain(
-            session
-                .addresses
-                .footer_parts()
+            parts
+                .footers
                 .into_iter()
                 .map(|part| (part, PartKind::Footer)),
         )
-        .chain(std::iter::once((
-            session.footnotes.clone(),
-            PartKind::Notes(NoteKind::Footnote),
-        )))
-        .chain(std::iter::once((
-            session.endnotes.clone(),
-            PartKind::Notes(NoteKind::Endnote),
-        )))
-        .chain(std::iter::once((
-            session.comments.clone(),
-            PartKind::Notes(NoteKind::Comment),
-        )))
+        .chain([
+            (parts.footnotes, PartKind::Notes(NoteKind::Footnote)),
+            (parts.endnotes, PartKind::Notes(NoteKind::Endnote)),
+            (parts.comments, PartKind::Notes(NoteKind::Comment)),
+        ])
         .collect()
 }
 
@@ -436,22 +355,31 @@ fn walk_part_addresses<A: PartSource>(
 
 fn resolve(
     editor: &mut Editor,
-    slot: &mut SessionSlot,
+    working: &mut super::target::Working,
     body: &str,
     edit: &Value,
     accept: bool,
+    only: Option<StoryScope<'_>>,
+    story: &str,
 ) -> Result<String, Failure> {
     let selection = selection(edit)?;
-    let session = begin_session(editor, slot)?;
-    let body_addresses = session
-        .addresses
-        .walk_body(body.as_bytes())
-        .ok_or_else(|| body_failure(session))?;
+    let body_scoped = matches!(only, Some((part, _, _)) if part == super::DOCX_DOCUMENT);
+    let mut session = working.take_session(editor)?;
+    let Some(body_addresses) = session.addresses.walk_body(body.as_bytes()) else {
+        let failure = body_failure(&session);
+        working.put_session(session);
+        return Err(failure);
+    };
     let analyzed_body = analyze_part(body, &body_addresses);
     let mut stored: Vec<(String, String, AnalyzedPart)> = Vec::new();
-    for (part, kind) in story_parts(session) {
-        if let Some(text) = editor.read(&part)? {
-            let mut archive = EditorArchive::new(editor);
+    let body_total = session.addresses.revision_total();
+    let need_stories = !body_scoped;
+    if need_stories {
+        for (part, kind) in story_parts(&session) {
+            let Some(text) = working.scan_text(editor, &part)? else {
+                continue;
+            };
+            let mut archive = EditorArchive::with_working(editor, working);
             let addresses =
                 walk_part_addresses(&mut session.addresses, &mut archive, &part, &text, kind);
             archive.finish()?;
@@ -464,7 +392,17 @@ fn resolve(
             }
         }
     }
-    let total = session.addresses.revision_total();
+    let total = if body_scoped {
+        body_total
+    } else {
+        session.addresses.revision_total()
+    };
+    let story = if body_scoped { story } else { "the document" };
+    let notes = session.addresses.take_notes();
+    working.put_session(session);
+    for note in notes {
+        editor.note(note, false);
+    }
     let selected = match selection {
         Selection::All => None,
         Selection::Only(set) => {
@@ -475,6 +413,7 @@ fn resolve(
                         "edit_revision_missing",
                         &[
                             ("n", &n.to_string()),
+                            ("story", story),
                             ("count", &total.to_string()),
                             ("s", plural(total)),
                         ],
@@ -484,17 +423,39 @@ fn resolve(
             Some(set)
         }
     };
+    if let Some((target_part, scope, original)) = only {
+        if target_part == super::DOCX_DOCUMENT {
+            return Ok(match scope {
+                Some(scope) => {
+                    resolve_part_in_scope(body, &analyzed_body, scope, selected.as_ref(), accept)
+                }
+                None => resolve_part(body, &analyzed_body, selected.as_ref(), accept),
+            });
+        }
+        let Some((_, text, analyzed)) = stored.iter().find(|(part, _, _)| part == target_part)
+        else {
+            return Ok(original.to_string());
+        };
+        let new_text = match scope {
+            Some(scope) => resolve_part_in_scope(text, analyzed, scope, selected.as_ref(), accept),
+            None => resolve_part(text, analyzed, selected.as_ref(), accept),
+        };
+        return Ok(new_text);
+    }
     let new_body = resolve_part(body, &analyzed_body, selected.as_ref(), accept);
     for (part, text, analyzed) in stored {
         let new_text = resolve_part(&text, &analyzed, selected.as_ref(), accept);
-        if new_text != text {
-            editor.rewrite(&part, &text, &new_text);
+        if new_text != text
+            && let Some(current) = working.load(editor, &part)?
+        {
+            *current = new_text;
         }
     }
     Ok(new_body)
 }
 
-/// The number each comment id is displayed under, as the reading prints it.
+/// Each comment id's one-based position among the comments in the story selector's ordered block
+/// order.
 ///
 /// # Errors
 ///
@@ -504,33 +465,41 @@ pub(super) fn comment_numbers(
     editor: &mut Editor,
     body: &str,
 ) -> Result<HashMap<String, usize>, Failure> {
-    let mut slot = None;
-    comment_numbers_in(editor, &mut slot, body)
+    let mut working = super::target::Working::default();
+    comment_numbers_in(editor, &mut working, body)
 }
 
 pub(super) fn comment_numbers_in(
     editor: &mut Editor,
-    slot: &mut SessionSlot,
+    working: &mut super::target::Working,
     body: &str,
 ) -> Result<HashMap<String, usize>, Failure> {
-    let session = begin_session(editor, slot)?;
-    session
-        .addresses
-        .walk_body(body.as_bytes())
-        .ok_or_else(|| body_failure(session))?;
-    for (part, kind) in story_parts(session) {
-        if let Some(text) = editor.read(&part)? {
-            let mut archive = EditorArchive::new(editor);
-            let _ = walk_part_addresses(&mut session.addresses, &mut archive, &part, &text, kind);
-            archive.finish()?;
-        }
+    let mut session = working.take_session(editor)?;
+    if session.addresses.walk_body(body.as_bytes()).is_none() {
+        let failure = body_failure(&session);
+        working.put_session(session);
+        return Err(failure);
     }
-    Ok(session.addresses.comment_numbers())
+    for (part, kind) in story_parts(&session) {
+        let Some(text) = working.scan_text(editor, &part)? else {
+            continue;
+        };
+        let mut archive = EditorArchive::with_working(editor, working);
+        let _ = walk_part_addresses(&mut session.addresses, &mut archive, &part, &text, kind);
+        archive.finish()?;
+    }
+    let numbers = session.addresses.comment_numbers();
+    let notes = session.addresses.take_notes();
+    working.put_session(session);
+    for note in notes {
+        editor.note(note, false);
+    }
+    Ok(numbers)
 }
 
 fn selection(edit: &Value) -> Result<Selection, Failure> {
     let marks = &vocabulary().marks;
-    let Some(value) = edit.get("revisions") else {
+    let Some(value) = edit.get("revisions").filter(|value| !value.is_null()) else {
         return Ok(Selection::All);
     };
     let bad = || {
@@ -897,15 +866,22 @@ fn selected(selection: Option<&HashSet<usize>>, identity: usize) -> bool {
     selection.is_none_or(|set| set.contains(&identity))
 }
 
-fn resolve_part(
+fn collect_edits(
     xml_text: &str,
     analyzed: &AnalyzedPart,
     selection: Option<&HashSet<usize>>,
     accept: bool,
-) -> String {
+    scope: Option<(usize, usize)>,
+) -> Vec<Edit> {
+    let within = |start: usize, end: usize| {
+        scope.is_none_or(|(scope_start, scope_end)| start >= scope_start && end <= scope_end)
+    };
     let mut edits = Vec::new();
     for occ in &analyzed.occurrences {
-        if !selected(selection, occ.identity) {
+        if !selected(selection, occ.identity)
+            || !within(occ.start, occ.end)
+            || !within(occ.overlap.0, occ.overlap.1)
+        {
             continue;
         }
         match occ.kind {
@@ -916,7 +892,13 @@ fn resolve_part(
         }
     }
     for range in &analyzed.moves {
-        if !selected(selection, range.identity) {
+        let range_end = range
+            .end_span
+            .map_or(range.content_end, |(_, range_end)| range_end);
+        if !selected(selection, range.identity)
+            || !within(range.start_span.0, range_end)
+            || !within(range.content_start, range.content_end)
+        {
             continue;
         }
         push_delete(&mut edits, range.start_span.0, range.start_span.1);
@@ -940,7 +922,39 @@ fn resolve_part(
             }
         }
     }
+    edits
+}
+
+fn resolve_part(
+    xml_text: &str,
+    analyzed: &AnalyzedPart,
+    selection: Option<&HashSet<usize>>,
+    accept: bool,
+) -> String {
+    let edits = collect_edits(xml_text, analyzed, selection, accept, None);
     apply_edits(xml_text, edits)
+}
+
+fn resolve_part_in_scope(
+    xml_text: &str,
+    analyzed: &AnalyzedPart,
+    scope: (usize, usize),
+    selection: Option<&HashSet<usize>>,
+    accept: bool,
+) -> String {
+    if scope.0 > scope.1 || scope.1 > xml_text.len() {
+        return xml_text.to_string();
+    }
+    let edits: Vec<Edit> = collect_edits(xml_text, analyzed, selection, accept, Some(scope))
+        .into_iter()
+        .filter(|edit| edit.start >= scope.0 && edit.end <= scope.1)
+        .map(|edit| Edit {
+            start: edit.start.saturating_sub(scope.0),
+            end: edit.end.saturating_sub(scope.0),
+            text: edit.text,
+        })
+        .collect();
+    apply_edits(&xml_text[scope.0..scope.1], edits)
 }
 
 /// Replace everything after a never-closed move range's start to the root's close, closing the
@@ -2137,7 +2151,10 @@ mod tests {
             .read(crate::package::family::DOCX_BODY_PART)
             .expect("the body reads")
             .expect("the body exists");
-        let mut session = open_session(&mut editor).expect("the session opens");
+        let mut working = super::super::target::Working::default();
+        let mut session = working
+            .take_session(&mut editor)
+            .expect("the session opens");
         let body_addresses = session
             .addresses
             .walk_body(body.as_bytes())
@@ -2147,8 +2164,11 @@ mod tests {
         let analyzed_body = analyze_part(&body, &body_addresses);
         collect_writer(&analyzed_body, &mut writer, &mut counts);
         for (part, kind) in story_parts(&session) {
-            if let Some(xml_text) = editor.read(&part).expect("the part reads") {
-                let mut archive = EditorArchive::new(&mut editor);
+            if let Some(xml_text) = working
+                .load_clone(&mut editor, &part)
+                .expect("the part reads")
+            {
+                let mut archive = EditorArchive::with_working(&mut editor, &mut working);
                 let addresses = walk_part_addresses(
                     &mut session.addresses,
                     &mut archive,
@@ -2161,6 +2181,7 @@ mod tests {
                 collect_writer(&analyzed, &mut writer, &mut counts);
             }
         }
+        working.put_session(session);
         assert_eq!(writer, reading_identities(&text), "{label}");
         assert_eq!(counts.tallies(), reading_tallies(&text), "{label}");
     }
@@ -2497,5 +2518,35 @@ mod tests {
             assert!(out.contains("</w:body>"), "{out}");
             assert!(!out.contains("</w:moveFromRangeStart>"), "{out}");
         }
+    }
+
+    #[test]
+    fn resolving_revisions_in_a_story_part_keeps_the_addressing_session() {
+        let body = concat!(
+            r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p>"#,
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rId1"/></w:sectPr>"#,
+        );
+        let header = format!(
+            r#"<w:hdr xmlns:w="{DOC_NS}"><w:p><w:ins w:id="1" w:author="A"><w:r><w:t>Head</w:t></w:r></w:ins></w:p></w:hdr>"#
+        );
+        let relationships = rels(&[("rId1", "header", "header1.xml")]);
+        let (document, mut editor, _directory) =
+            package(body, &[("word/header1.xml", &header)], &relationships);
+        let mut working = super::super::target::Working::default();
+        working.ensure_session(&mut editor).expect("a session");
+        accept_in(
+            &mut editor,
+            &mut working,
+            &document,
+            &json!({}),
+            None,
+            "the body",
+        )
+        .expect("accepted");
+        working.commit(&mut editor).expect("the commit");
+        assert!(
+            working.session_is_open(),
+            "a story rewrite keeps the session"
+        );
     }
 }

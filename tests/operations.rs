@@ -284,12 +284,17 @@ fn a_find_aimed_at_an_equation_s_own_text_outside_the_body_is_refused_as_one() {
     // two carriers outside the body, and neither part's own text holds the character found.
     let (_directory, inputs, out) = workspace();
     let input = fixture(&inputs, DOCX_MATH_STORY);
-    for find in ["h", "b"] {
+    for (find, story, label) in [("h", "header", "header 1"), ("b", "footnote", "footnote 1")] {
         let request = request_with(
             "docx_edit",
             json!({
                 "input": input,
-                "edits": [{ "op": "replace_text", "find": find, "replace": "x" }],
+                "edits": [{
+                    "op": "replace_text",
+                    "story": { "kind": story },
+                    "find": find,
+                    "replace": "x",
+                }],
             }),
             &out,
             &format!("produced-{find}"),
@@ -299,9 +304,10 @@ fn a_find_aimed_at_an_equation_s_own_text_outside_the_body_is_refused_as_one() {
         let quoted = serde_json::to_string(find).expect("a quoted find");
         assert_eq!(
             failure.reason,
-            vocabulary()
-                .marks
-                .format("edit_docx_find_equation", &[("find", &quoted)]),
+            vocabulary().marks.format(
+                "edit_docx_find_equation",
+                &[("find", &quoted), ("story", label)],
+            ),
             "`{find}` is refused as the equation's own text"
         );
     }
@@ -655,7 +661,7 @@ fn a_miss_is_not_reworded_by_an_untouched_malformed_or_unsafe_header() {
         let failure = execute(&request).failure.expect("a refusal");
         assert_eq!(failure.class, "usage", "{name}: {failure:?}");
         assert!(
-            failure.reason.contains("not in the document's body"),
+            failure.reason.contains("not in the body"),
             "{name}: {}",
             failure.reason
         );

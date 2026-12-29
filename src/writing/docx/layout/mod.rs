@@ -51,6 +51,7 @@ pub(crate) mod constants;
 pub mod disposition;
 pub(crate) mod paginate;
 pub(crate) mod read;
+pub(crate) mod row_split;
 pub(crate) mod text;
 
 use std::collections::BTreeMap;
@@ -63,6 +64,9 @@ pub struct Estimate {
     pub bookmark_numbers: BTreeMap<String, u32>,
     /// How many pages the document has, when the whole of it was laid out.
     pub page_count: Option<u32>,
+    /// Whether a section stated columns the layout pass did not lay out, so the numbers were
+    /// computed without them.
+    pub unsupported_sections: bool,
 }
 
 /// What one layout pass answered.
@@ -114,6 +118,7 @@ pub fn summary(parts: &[(String, Vec<u8>)]) -> Option<Summary> {
                     }
                 }
                 read::Block::Table(_) => tables += 1,
+                read::Block::SectionBreak => {}
             }
         }
     };

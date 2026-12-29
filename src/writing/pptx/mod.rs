@@ -152,11 +152,71 @@ impl ReadingText {
     }
 }
 
+/// The keys one presentation edit operation reads, beside `op`.
+fn allowed_keys(op: &str) -> Option<&'static [&'static str]> {
+    Some(match op {
+        "replace_text" => &["slide", "find", "replace", "table", "row", "cell"],
+        "remove_text" | "remove_paragraph" => &["slide", "find", "table", "row", "cell"],
+        "format_text" => &[
+            "slide",
+            "find",
+            "bold",
+            "italic",
+            "underline",
+            "strike",
+            "size",
+            "color",
+            "align",
+            "table",
+            "row",
+            "cell",
+        ],
+        "add_paragraph" => &["slide", "text", "level", "table", "row", "cell", "after"],
+        "add_image" => &[
+            "slide",
+            "image",
+            "x_fraction",
+            "y_fraction",
+            "width_fraction",
+            "height_fraction",
+        ],
+        "add_table" => &[
+            "slide",
+            "headers",
+            "rows",
+            "x_fraction",
+            "y_fraction",
+            "width_fraction",
+            "height_fraction",
+        ],
+        "add_slide" => &["title", "bullets", "after", "layout"],
+        "delete_slide" | "duplicate_slide" => &["slide"],
+        "move_slide" => &["slide", "to"],
+        "replace_notes" => &["slide", "find", "replace"],
+        "remove_notes" => &["slide", "find"],
+        "add_notes" => &["slide", "text"],
+        "add_comment" => &[
+            "slide",
+            "text",
+            "author",
+            "initials",
+            "date",
+            "x_fraction",
+            "y_fraction",
+            "reply_to",
+        ],
+        "edit_comment" => &["slide", "comment", "text", "author", "initials", "date"],
+        "remove_comment" => &["slide", "comment"],
+        _ => return None,
+    })
+}
+
 /// Carry out a presentation edit's sub-operations, in the order the call states them.
 pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> {
     let reading = ReadingText::of(editor);
     for edit in edits {
         let operation = edit.get("op").and_then(Value::as_str).unwrap_or_default();
+        super::refuse_edit_properties(edit, allowed_keys(operation), &[])?;
         match operation {
             "replace_text" | "remove_text" => {
                 text::edit_slide_text(editor, edit, operation == "replace_text", &reading)?;
@@ -474,7 +534,8 @@ fn add_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         PRESENTATION,
         &format!("{REL_BASE}{REL_SLIDE}"),
         &part,
-    )?;
+    )?
+    .id;
     let sld_id = format!("<p:sldId id=\"{}\" r:id=\"{id}\"/>", next_sld_id(editor));
     editor.part_edit(PRESENTATION, |xml_text| {
         with_sld_id(xml_text, &sld_id, after)
@@ -487,7 +548,7 @@ fn add_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
 
 /// The title `add_slide` was given, as text.
 fn slide_title(edit: &Value) -> Result<Option<String>, Failure> {
-    match edit.get("title") {
+    match edit.get("title").filter(|value| !value.is_null()) {
         None => Ok(None),
         Some(value) => Ok(Some(edit_text(Some(value), "title")?)),
     }
@@ -496,7 +557,7 @@ fn slide_title(edit: &Value) -> Result<Option<String>, Failure> {
 /// The bullets `add_slide` was given, each as text, refused past the bound.
 fn slide_bullets(edit: &Value) -> Result<Vec<String>, Failure> {
     let marks = &vocabulary().marks;
-    let Some(value) = edit.get("bullets") else {
+    let Some(value) = edit.get("bullets").filter(|value| !value.is_null()) else {
         return Ok(Vec::new());
     };
     let Some(list) = value.as_array() else {
@@ -521,7 +582,7 @@ fn slide_bullets(edit: &Value) -> Result<Vec<String>, Failure> {
 
 /// The position `add_slide` inserts before, checked against the slide list it must agree with.
 fn slide_after(editor: &Editor, edit: &Value, count: usize) -> Result<Option<u64>, Failure> {
-    let Some(value) = edit.get("after") else {
+    let Some(value) = edit.get("after").filter(|value| !value.is_null()) else {
         return Ok(None);
     };
     let after = slide_number(Some(value))
@@ -809,7 +870,8 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         PRESENTATION,
         &format!("{REL_BASE}{REL_SLIDE}"),
         &part,
-    )?;
+    )?
+    .id;
     let sld_id = format!("<p:sldId id=\"{}\" r:id=\"{id}\"/>", next_sld_id(editor));
     editor.part_edit(PRESENTATION, |xml_text| {
         with_sld_id(xml_text, &sld_id, u64::try_from(at + 1).ok())

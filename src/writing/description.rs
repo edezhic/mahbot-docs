@@ -1,7 +1,7 @@
 //! A document's own description: the `metadata` value every Office create, edit and fill accepts.
 //!
 //! The fields are the vocabulary's `office_metadata_fields`; a field the vocabulary does not name
-//! is ignored, `creator` and `producer` are refused, a value that is not text is refused, a date
+//! is refused, `creator` and `producer` are refused, a value that is not text is refused, a date
 //! must be in the format's own form and is written verbatim, and an empty value removes the entry.
 //! A created document states only what the caller stated: the engine invents no title or author,
 //! and the producing application is stated as the producer. An edit that changes a document
@@ -28,17 +28,25 @@ pub(crate) type Entries = Vec<(String, String)>;
 
 /// The description a request states, validated, or `None` when it states none.
 ///
-/// A `null` value is the engine's own fault on a fresh-document path, as it is for a PDF; an edit
-/// normalises it away.
-pub(crate) fn parse(metadata: Option<&Value>, fresh: bool) -> Result<Option<Entries>, Failure> {
+/// A `null` value counts as not stated on both paths.
+pub(crate) fn parse(metadata: Option<&Value>) -> Result<Option<Entries>, Failure> {
     let marks = &vocabulary().marks;
     let max = vocabulary().engine.description_chars_max;
     let form = office_date_format();
     match metadata {
-        Some(Value::Null) if fresh => Err(Failure::engine()),
+        None | Some(Value::Null) => Ok(None),
         Some(Value::Object(entries)) => {
+            let mut allowed: Vec<&str> = office_metadata_fields()
+                .iter()
+                .map(|field| field.key.as_str())
+                .collect();
+            allowed.extend(office_metadata_refused().iter().map(String::as_str));
+            super::refuse_unknown_properties(entries, &allowed, "the metadata")?;
             let mut stated = Vec::new();
             for (key, value) in entries {
+                if value.is_null() {
+                    continue;
+                }
                 if office_metadata_refused()
                     .iter()
                     .any(|refused| refused == key)
@@ -47,12 +55,10 @@ pub(crate) fn parse(metadata: Option<&Value>, fresh: bool) -> Result<Option<Entr
                         marks.format("office_metadata_refused", &[("key", key)]),
                     ));
                 }
-                let Some(field) = office_metadata_fields()
+                let field = office_metadata_fields()
                     .iter()
                     .find(|field| field.key == *key)
-                else {
-                    continue;
-                };
+                    .ok_or_else(Failure::engine)?;
                 let Some(text) = value.as_str() else {
                     return Err(Failure::usage(
                         marks.format("office_metadata_text", &[("key", key)]),
@@ -74,7 +80,10 @@ pub(crate) fn parse(metadata: Option<&Value>, fresh: bool) -> Result<Option<Entr
             }
             Ok(Some(stated))
         }
-        _ => Ok(None),
+        Some(other) => Err(Failure::usage(marks.format(
+            "office_metadata_shape",
+            &[("value", &super::stringified(Some(other)))],
+        ))),
     }
 }
 
@@ -168,7 +177,7 @@ pub(crate) fn apply_create(
     parts: &mut Vec<(String, Vec<u8>)>,
     metadata: Option<&Value>,
 ) -> Result<(), Failure> {
-    let stated = parse(metadata, true)?.unwrap_or_default();
+    let stated = parse(metadata)?.unwrap_or_default();
     let changes = changes(&stated);
     if let Some((_, bytes)) = parts.iter_mut().find(|(name, _)| name == CORE_PART) {
         if !changes.is_empty() {
@@ -235,7 +244,7 @@ fn ensure_core_override(editor: &mut Editor, part: &str) -> Result<(), Failure> 
 /// The description is refused, the core part cannot be read or written, or a part the new core part
 /// needs cannot be declared.
 pub(crate) fn apply_edit(editor: &mut Editor, metadata: Option<&Value>) -> Result<(), Failure> {
-    let stated = parse(metadata, false)?;
+    let stated = parse(metadata)?;
     let core_part = core_part_in_editor(editor)?;
     let modified = office_metadata_fields()
         .iter()
@@ -311,7 +320,7 @@ pub(crate) fn apply_fill(
     metadata: Option<&Value>,
     notes: &mut Vec<String>,
 ) -> Result<(), Failure> {
-    let Some(stated) = parse(metadata, false)? else {
+    let Some(stated) = parse(metadata)? else {
         return Ok(());
     };
     let core_part = core_part_in_parts(parts);
@@ -1144,6 +1153,100 @@ mod tests {
         let failure = filled.failure.expect("a refusal");
         assert!(failure.is_usage(), "{failure:?}");
         assert!(failure.reason.contains("docProps/core.xml"), "{failure:?}");
+    }
+
+    #[test]
+    fn a_non_object_metadata_is_refused_and_null_is_unstated() {
+        assert!(parse(None).expect("unstated").is_none());
+        assert!(
+            parse(Some(&Value::Null))
+                .expect("null is unstated")
+                .is_none()
+        );
+        for value in [json!("text"), json!([1]), json!(5), json!(true)] {
+            let failure = parse(Some(&value)).expect_err("a non-object metadata value");
+            assert!(
+                failure
+                    .reason
+                    .contains("metadata must be an object of document properties"),
+                "{failure:?}"
+            );
+        }
+        let directory = crate::testing::scratch();
+        let out = directory.path();
+        for (format, content) in [
+            (
+                "docx",
+                json!({ "format": "docx", "content": [{ "type": "paragraph", "text": "Body" }] }),
+            ),
+            (
+                "xlsx",
+                json!({ "format": "xlsx", "sheets": [{ "name": "S", "rows": [[1]] }] }),
+            ),
+            (
+                "pptx",
+                json!({ "format": "pptx", "content": [{ "type": "paragraph", "text": "Body" }] }),
+            ),
+        ] {
+            let mut create = content.clone();
+            create["metadata"] = json!("not an object");
+            let failure = execute(&request("create", create, out, "refused"))
+                .failure
+                .expect("a refusal");
+            assert!(
+                failure
+                    .reason
+                    .contains("metadata must be an object of document properties"),
+                "{format}: {failure:?}"
+            );
+            let source = execute(&request("create", content, out, "source"));
+            assert!(source.failure.is_none(), "{format}: {:?}", source.failure);
+            let op = match format {
+                "docx" => "docx_edit",
+                "xlsx" => "xlsx_edit",
+                _ => "pptx_edit",
+            };
+            let failure = execute(&request(
+                op,
+                json!({
+                    "input": out.join(format!("source.{format}")).to_string_lossy(),
+                    "edits": [],
+                    "metadata": "not an object",
+                }),
+                out,
+                "edited",
+            ))
+            .failure
+            .expect("a refusal");
+            assert!(
+                failure
+                    .reason
+                    .contains("metadata must be an object of document properties"),
+                "{format}: {failure:?}"
+            );
+        }
+        let template = out.join("template.docx");
+        std::fs::write(&template, crate::test_support::build::docx_fill_parts())
+            .expect("a template");
+        let failure = execute(&request(
+            "fill_template",
+            json!({
+                "template": template.to_string_lossy(),
+                "format": "docx",
+                "values": {},
+                "metadata": "not an object",
+            }),
+            out,
+            "filled",
+        ))
+        .failure
+        .expect("a refusal");
+        assert!(
+            failure
+                .reason
+                .contains("metadata must be an object of document properties"),
+            "{failure:?}"
+        );
     }
 
     #[test]

@@ -16,12 +16,12 @@
 //! The checks are not the obvious ones, and every adjacent pair of them a caller can violate at
 //! once is pinned by a recorded case that records the winner. The sequence this arm runs:
 //!
-//! 1. `refuse_word_only` over the content list — a header, a footer, a link, a page-break or
-//!    contents block, or a footnote that is not null. An absent or null list is no list at all,
-//!    while a value that is not a list is a fault of this arm's own; a null *block* is a fault too
-//!    (its `type` is read). The scan stops at the first offending block, so a null block before
-//!    that point faults and one after it is never read; the refusal names the header first, then
-//!    the footer, then the offending block.
+//! 1. `refuse_word_only` over the content list — a header, a footer, a link, a page-break, a
+//!    section-break or contents block, or a footnote that is not null. An absent or null list is
+//!    no list at all, while a value that is not a list is a fault of this arm's own; a null
+//!    *block* is a fault too (its `type` is read). The scan stops at the first offending block, so
+//!    a null block before that point faults and one after it is never read; the refusal names the
+//!    header first, then the footer, then the offending block.
 //! 2. The requested size, refused when the rules do not name it.
 //! 3. The walk over the blocks, in list order, each block's own fields read in the order its branch
 //!    reads them: a heading's level before its text, a list's length before its items, a table's
@@ -321,12 +321,54 @@ fn build(request: &Request) -> Result<Deck, Failure> {
             continue;
         };
         match object.get("type").and_then(Value::as_str) {
-            Some("heading") => walk.heading(object)?,
-            Some("paragraph") => walk.paragraph(object)?,
-            Some("list") => walk.list(object)?,
-            Some("table") => walk.table(object)?,
-            Some("image") => walk.image(object)?,
-            Some("notes") => walk.notes(object)?,
+            Some("heading") => {
+                crate::writing::refuse_unknown_properties(
+                    object,
+                    &["type", "text", "level"],
+                    "a heading block",
+                )?;
+                walk.heading(object)?;
+            }
+            Some("paragraph") => {
+                crate::writing::refuse_unknown_properties(
+                    object,
+                    &["type", "text"],
+                    "a paragraph block",
+                )?;
+                walk.paragraph(object)?;
+            }
+            Some("list") => {
+                crate::writing::refuse_unknown_properties(
+                    object,
+                    &["type", "items", "ordered"],
+                    "a list block",
+                )?;
+                walk.list(object)?;
+            }
+            Some("table") => {
+                crate::writing::refuse_unknown_properties(
+                    object,
+                    &["type", "headers", "rows"],
+                    "a table block",
+                )?;
+                walk.table(object)?;
+            }
+            Some("image") => {
+                crate::writing::refuse_unknown_properties(
+                    object,
+                    &["type", "image", "width", "height"],
+                    "an image block",
+                )?;
+                walk.image(object)?;
+            }
+            Some("notes") => {
+                crate::writing::refuse_unknown_properties(
+                    object,
+                    &["type", "text"],
+                    "a notes block",
+                )?;
+                walk.notes(object)?;
+            }
             _ => {}
         }
     }
@@ -655,6 +697,11 @@ pub(crate) fn create(request: &Request, output: &Path) -> Outcome {
 fn run(request: &Request, output: &Path) -> Result<(), Failure> {
     // A Word-only shape is refused before the size or a block's fields are read.
     create::refuse_word_only(request, Family::Pptx)?;
+    crate::writing::refuse_unknown_properties(
+        &request.values,
+        &["format", "formula", "metadata", "content", "size"],
+        "the create request",
+    )?;
     let mut parts = assemble(build(request)?);
     crate::writing::description::apply_create(&mut parts, request.values.get("metadata"))?;
     create::write_parts(output, &parts)

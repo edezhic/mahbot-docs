@@ -6,6 +6,7 @@ use super::{
     Styles, VecDeque, expand_comments, numbering, page, read_blocks, related_part, rgb, vocabulary,
 };
 use crate::numbering::note_id;
+use crate::writing::page::FIT;
 
 /// Whether a separator entry states anything beyond its separator rule: text, a picture or a
 /// drawing the renderer does not draw.
@@ -633,6 +634,7 @@ fn lay_note_flow(
     );
     flow.notes = std::mem::take(state);
     flow.note_flow = true;
+    flow.anchors_unresolved = crate::writing::page::anchor_unresolved(true, false);
     flow.collect_line_revisions = true;
     flow.flow_section = section_index;
     flow.number = page.number;
@@ -685,9 +687,9 @@ fn lay_note_flow(
             .and_then(|id| boxes.iter().position(|(held, _, _)| *held == id))
             .or_else(|| {
                 let y = item_y(&item);
-                boxes.iter().position(|(_, top, height)| {
-                    y >= *top - page::FIT && y <= top + height + page::FIT
-                })
+                boxes
+                    .iter()
+                    .position(|(_, top, height)| y >= *top - FIT && y <= top + height + FIT)
             });
         if let Some(index) = index {
             lines[index].items.push(item);
@@ -762,18 +764,18 @@ fn lay_note_flow(
 /// `force` says the page is a fresh story page, so a note taller than a page still makes progress
 /// without a body page ever letting a note overrun its reservation.
 fn take_note_chunk(note: &mut LaidNote, available: f64, force: bool) -> Option<NoteChunk> {
-    if note.lines.is_empty() || available <= page::FIT {
+    if note.lines.is_empty() || available <= FIT {
         return None;
     }
     let first_top = note.lines[0].top;
     let first_height = (note.lines[0].bottom - first_top).max(0.0);
-    if !force && first_height > available + page::FIT {
+    if !force && first_height > available + FIT {
         return None;
     }
     let mut count = 0;
     let mut end = first_top;
     for (index, line) in note.lines.iter().enumerate() {
-        if line.bottom - first_top <= available + page::FIT {
+        if line.bottom - first_top <= available + FIT {
             count = index + 1;
             end = line.bottom;
         } else {
@@ -817,7 +819,7 @@ fn take_note_chunk(note: &mut LaidNote, available: f64, force: bool) -> Option<N
             word = Some(leftover);
         }
     }
-    let on_chunk = |y: f64| lines.iter().any(|line| (y - line.top).abs() <= page::FIT);
+    let on_chunk = |y: f64| lines.iter().any(|line| (y - line.top).abs() <= FIT);
     let (chunk_revisions, rest_revisions): (Vec<_>, Vec<_>) = std::mem::take(&mut note.revisions)
         .into_iter()
         .partition(|(y, _)| on_chunk(*y));
@@ -1101,10 +1103,10 @@ pub(super) struct NoteInputs<'a> {
 
 /// Whether a note laid at `origin`'s width and left edge can stand on a page of `target`.
 fn compatible(origin: &Section, target: &Section) -> bool {
-    (origin.page.width - target.page.width).abs() <= page::FIT
-        && (origin.page.height - target.page.height).abs() <= page::FIT
-        && (origin.page.left - target.page.left).abs() <= page::FIT
-        && (origin.column() - target.column()).abs() <= page::FIT
+    (origin.page.width - target.page.width).abs() <= FIT
+        && (origin.page.height - target.page.height).abs() <= FIT
+        && (origin.page.left - target.page.left).abs() <= FIT
+        && (origin.column() - target.column()).abs() <= FIT
 }
 
 /// The per-page lists one note-layout pass fills.
@@ -1297,7 +1299,7 @@ pub(super) fn layout_notes(inputs: &NoteInputs<'_>) -> NotePass {
             .get(page_index)
             .copied()
             .unwrap_or(0.0)
-            .max(page::FIT);
+            .max(FIT);
         let Some((notes, rule_item, reserved_total)) = place_body_notes(
             &mut queue,
             section,
@@ -1425,7 +1427,7 @@ pub(super) fn layout_notes(inputs: &NoteInputs<'_>) -> NotePass {
                     .get(last)
                     .copied()
                     .unwrap_or(0.0)
-                    .max(page::FIT);
+                    .max(FIT);
                 let body_bottom = body_bottoms.get(last).copied().unwrap_or(body_top);
                 if let Some((notes, rule_item, reserved_total)) = place_body_notes(
                     &mut queue,

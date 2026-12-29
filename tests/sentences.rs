@@ -66,7 +66,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "create_unknown_type",
-        "a content block of unknown type {type} — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break or a table of contents",
+        "a content block of unknown type {type} — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break, a section break or a table of contents",
     ),
     (
         "create_word_only",
@@ -140,17 +140,17 @@ const SENTENCES: &[(&str, &str)] = &[
         "column {column} is past the sheet's used range (A-{last})",
     ),
     (
+        "edit_comment_fields_empty",
+        "a comment edit must state text, author, initials or date",
+    ),
+    (
         "edit_comment_many",
         "one call may state at most {max} comments, got: {count}",
     ),
+    ("edit_comment_text_empty", "comment text must not be empty"),
     (
         "edit_comment_text_long",
         "a comment's text is longer than {max} characters",
-    ),
-    ("edit_comment_text_empty", "comment text must not be empty"),
-    (
-        "edit_comment_fields_empty",
-        "a comment edit must state text, author, initials or date",
     ),
     (
         "edit_comment_upgraded",
@@ -170,16 +170,93 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("edit_docx_after_empty", "after must not be empty"),
     (
+        "edit_docx_anchor_after",
+        "an anchored picture needs an after paragraph to stand in",
+    ),
+    (
+        "edit_docx_anchor_axis",
+        "the {axis} anchor must be an object carrying relative and offset",
+    ),
+    (
+        "edit_docx_anchor_behind",
+        "wrap none needs behind stated as true or false",
+    ),
+    (
+        "edit_docx_anchor_behind_kind",
+        "behind must be true or false, got: {value}",
+    ),
+    (
+        "edit_docx_anchor_distance",
+        "text distance {side} must be a number of points between 0 and {max}, got: {value}",
+    ),
+    (
+        "edit_docx_anchor_distance_shape",
+        "distances must be an object naming left, right, top or bottom",
+    ),
+    (
+        "edit_docx_anchor_offset",
+        "the {axis} anchor offset must be a number of points between {min} and {max}, got: {value}",
+    ),
+    (
+        "edit_docx_anchor_relative",
+        "the {axis} anchor must be relative to {values}, got: {value}",
+    ),
+    ("edit_docx_anchor_shape", "anchor must be an object"),
+    (
+        "edit_docx_anchor_side",
+        "wrap side must be one of {values}, got: {value}",
+    ),
+    (
+        "edit_docx_anchor_side_unused",
+        "wrap {wrap} takes no side, got: {value}",
+    ),
+    (
         "edit_docx_anchor_text_box",
         "the text {after} is inside a text box: an {op} after anchors in the document's own paragraphs (a table cell's counts), and a text box's paragraph is a nested one",
+    ),
+    (
+        "edit_docx_anchor_wrap",
+        "wrap must be one of {values}, got: {value}",
+    ),
+    (
+        "edit_docx_body_number",
+        "the body story has no number other than 1",
     ),
     (
         "edit_docx_bridged",
         "the text {find} reaches across a {markup} in the file: a {markup} is markup of its own, not text an edit addresses, so writing across it would leave it with nothing to belong to — name a fragment on one side of it",
     ),
     (
+        "edit_docx_cell_number",
+        "{what} must be a whole number of at least 1, got: {value}",
+    ),
+    (
+        "edit_docx_cell_outside",
+        "table {table} has no cell at row {row}, column {column}",
+    ),
+    (
+        "edit_docx_cell_scope",
+        "{story}, table {table}, row {row}, column {column}",
+    ),
+    (
+        "edit_docx_cell_shape",
+        "cell must be an object carrying table, row and column",
+    ),
+    (
+        "edit_docx_cell_story",
+        "the named cell is not in the named story — name a cell of the story the edit targets",
+    ),
+    (
+        "edit_docx_column_width",
+        "column width must be {bounds} points, got: {value}",
+    ),
+    (
         "edit_docx_comment_missing",
         "no comment {n}: the document has {count} comment{s}",
+    ),
+    (
+        "edit_docx_comment_story",
+        "{op} addresses comments across the whole document, not {story}",
     ),
     (
         "edit_docx_container_last",
@@ -195,48 +272,56 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_docx_find_absent",
-        "the text {find} is not in the document's body, its headers, its footers, its footnotes, its endnotes or its comments — {addressed}",
+        "the text {find} is not in {story} — {addressed}",
     ),
     (
         "edit_docx_find_across",
-        "the text {find} is not in the document's body: the fragment reaches across a paragraph boundary, and an edit addresses one paragraph at a time",
+        "the text {find} is not in {story}: the fragment reaches across a paragraph boundary, and an edit addresses one paragraph at a time",
     ),
     (
         "edit_docx_find_break",
-        "the text {find} is not in the document's body: {reason}",
+        "the text {find} is not in {story}: {reason}",
     ),
     (
         "edit_docx_find_contents",
-        "the text {find} is in this document's table of contents, which an edit does not change — its entries and their page numbers are the table's own field result, and an edit addresses {edited}",
+        "the text {find} is not in {story}: it is in this document's table of contents, which an edit does not change — its entries and their page numbers are the table's own field result, and an edit addresses {edited}",
     ),
     ("edit_docx_find_empty", "find must not be empty"),
     (
         "edit_docx_find_equation",
-        "the text {find} is not in the document's body: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
+        "the text {find} is not in {story}: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
     ),
     (
         "edit_docx_find_indent",
-        "the text {find} is not in the document's body: the fragment's leading whitespace is either the indentation the reader prints under a block or whitespace the file's text does not hold — search for {trimmed}",
+        "the text {find} is not in {story}: the fragment's leading whitespace is either the indentation the reader prints under a block or whitespace the file's text does not hold — search for {trimmed}",
     ),
     (
         "edit_docx_find_label",
-        "the text {find} is not in the document's body: {mark} is a label the reader prints, not text in the file",
-    ),
-    (
-        "edit_docx_find_peripheral",
-        "the text {find} is in {parts} of this document, which a docx edit does not change — it edits {edited}, and not that part",
-    ),
-    (
-        "edit_docx_find_peripheral_revised",
-        "the text {find} is not in the document's body: it is text a tracked revision holds in {parts} of this document, which the reading prints as revised rather than as live text, and an edit addresses the text the body's runs hold today",
+        "the text {find} is not in {story}: {mark} is a label the reader prints, not text in the file",
     ),
     (
         "edit_docx_find_revised",
-        "the text {find} is not in the document's body: it is text a tracked revision holds, which the reading prints as revised rather than as live text, and an edit addresses the text the body's runs hold today",
+        "the text {find} is not in {story}: it is text a tracked revision holds, which the reading prints as revised rather than as live text, and an edit addresses the runs it holds today",
+    ),
+    (
+        "edit_docx_font_control",
+        "a font name must not contain control characters, got: {value}",
+    ),
+    (
+        "edit_docx_font_table_root",
+        "the document's font table cannot be written into: it has no <fonts> root element",
+    ),
+    (
+        "edit_docx_font_theme",
+        "a theme reference is not a font name: {value}",
     ),
     (
         "edit_docx_format_no_property",
-        "format_text needs at least one of bold, italic, underline, strike, size or color",
+        "format_text needs at least one of bold, italic, underline, strike, size, color or font",
+    ),
+    (
+        "edit_docx_headers_shape",
+        "table headers must be a list of cells",
     ),
     ("edit_docx_insert_empty", "insert must not be empty"),
     (
@@ -261,11 +346,11 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_docx_no_body",
-        "the document has no body to add a paragraph to",
+        "{story} has no root element to add a paragraph to",
     ),
     (
         "edit_docx_no_body_anchor",
-        "the document has no body, so there is nothing to place an {op} after",
+        "{story} has no root element, so there is nothing to place an {op} after",
     ),
     (
         "edit_docx_no_property",
@@ -284,8 +369,81 @@ const SENTENCES: &[(&str, &str)] = &[
         "the document's numbering part cannot be written into: its <w:numbering> root is missing or never closed",
     ),
     (
+        "edit_docx_occurrence_absent",
+        "{find} occurs {count} time{s}, so occurrence {number} does not exist",
+    ),
+    (
+        "edit_docx_occurrence_outside_cell",
+        "{find} occurrence {number} is in {story}, outside the selected cell",
+    ),
+    (
+        "edit_docx_occurrence_shape",
+        "occurrence must be a whole number of at least 1 or \"all\", got: {value}",
+    ),
+    (
         "edit_docx_page_break",
         "the paragraph holding {find} holds a page break, and removing it would delete the page break — remove its text instead, with remove_text",
+    ),
+    (
+        "edit_docx_page_cell",
+        "{op} addresses the document's sections, not a table cell",
+    ),
+    (
+        "edit_docx_page_columns",
+        "columns must be a whole number of at least 1, got: {value}",
+    ),
+    (
+        "edit_docx_page_columns_max",
+        "a section may state at most {max} columns, got: {count}",
+    ),
+    (
+        "edit_docx_page_dimensions",
+        "page width and height must be positive numbers of points",
+    ),
+    (
+        "edit_docx_page_margin",
+        "{side} margin must be a number between 0 and {max} {unit}, got: {value}",
+    ),
+    (
+        "edit_docx_page_no_area",
+        "the page size and margins leave no text area",
+    ),
+    (
+        "edit_docx_page_orientation",
+        "orientation must be portrait or landscape, got: {value}",
+    ),
+    ("edit_docx_page_shape", "{what} must be an object"),
+    (
+        "edit_docx_page_size",
+        "unknown paper size {value} — hint: use {names}",
+    ),
+    (
+        "edit_docx_page_size_shape",
+        "size must be a paper name or an object carrying width and height",
+    ),
+    (
+        "edit_docx_page_start",
+        "section start must be one of {values}, got: {value}",
+    ),
+    (
+        "edit_docx_page_story",
+        "{op} addresses the document's body, not {story}",
+    ),
+    (
+        "edit_docx_page_unit",
+        "margin unit must be one of {units}, got: {value}",
+    ),
+    (
+        "edit_docx_picture_carrier",
+        "picture {number} sits in a {carrier} whose markup cannot be rewritten safely",
+    ),
+    (
+        "edit_docx_picture_missing",
+        "there is no picture {number} in {story}: it has {count} picture{s} ({list})",
+    ),
+    (
+        "edit_docx_picture_outside",
+        "picture {number} is not inside {story}",
     ),
     (
         "edit_docx_points",
@@ -304,12 +462,117 @@ const SENTENCES: &[(&str, &str)] = &[
         "the paragraph holding {find} ends a section, and removing it would delete the section break — remove its text instead, with remove_text",
     ),
     (
+        "edit_docx_section_break_after",
+        "a section break needs an after anchor in the document",
+    ),
+    (
+        "edit_docx_section_break_table",
+        "the text {after} is inside a table: a section break after anchors in the document's own paragraphs, not a table cell",
+    ),
+    (
+        "edit_docx_section_missing",
+        "there is no section {number}: the document has {count}",
+    ),
+    (
+        "edit_docx_selector_cell",
+        "{op} does not take a cell selector",
+    ),
+    (
+        "edit_docx_selector_occurrence",
+        "{op} does not take an occurrence selector",
+    ),
+    (
+        "edit_docx_story_kind",
+        "story kind must be one of {kinds}, got: {value}",
+    ),
+    (
+        "edit_docx_story_missing",
+        "there is no {kind} story {number}: the document has {count}",
+    ),
+    (
+        "edit_docx_story_no_body",
+        "the document has no body to attach {kind} to",
+    ),
+    (
+        "edit_docx_story_number",
+        "story number must be a whole number of at least 1, got: {value}",
+    ),
+    (
+        "edit_docx_story_root",
+        "the story part cannot be written into: it has no <{name}> root element",
+    ),
+    (
+        "edit_docx_story_shape",
+        "story must be an object carrying kind and, optionally, number",
+    ),
+    (
         "edit_docx_style_not_paragraph",
         "{name} is the document's {kind} style, and paragraph formatting needs a paragraph style",
     ),
     (
+        "edit_docx_table_column_merged",
+        "column {column} is inside a merged cell",
+    ),
+    (
+        "edit_docx_table_column_missing",
+        "table {table} has no column {column}: it has {count}",
+    ),
+    (
+        "edit_docx_table_column_span",
+        "column {column} is inside a cell that spans more than one column",
+    ),
+    (
+        "edit_docx_table_contents",
+        "that would remove the document's table of contents",
+    ),
+    (
+        "edit_docx_table_dangling",
+        "that would remove {what} the document still references: {names}",
+    ),
+    (
         "edit_docx_table_empty",
         "a table needs at least one row or one heading",
+    ),
+    (
+        "edit_docx_table_empty_result",
+        "that would leave the table with no {what}",
+    ),
+    (
+        "edit_docx_table_last_column",
+        "the table already has {count} columns, so adding one would pass the cap of {max}",
+    ),
+    (
+        "edit_docx_table_merge_overlap",
+        "the merge overlaps a merge the table already states",
+    ),
+    (
+        "edit_docx_table_merge_reversed",
+        "the merge's first cell comes after its last",
+    ),
+    (
+        "edit_docx_table_merge_single",
+        "a merge needs at least two cells",
+    ),
+    (
+        "edit_docx_table_missing",
+        "there is no table {number}: the document has {count} table{s}",
+    ),
+    (
+        "edit_docx_table_range_shape",
+        "the merge must name from and to as {row, column} objects",
+    ),
+    (
+        "edit_docx_table_row_missing",
+        "table {table} has no row {row}: it has {count}",
+    ),
+    (
+        "edit_docx_table_split_unmerged",
+        "the cell at row {row}, column {column} is not merged",
+    ),
+    ("edit_docx_table_story", "table {table} is not in {story}"),
+    (
+        "edit_docx_table_toc_heading",
+        "that would remove a heading the table of contents lists: {find}",
     ),
     ("edit_docx_unknown", "unknown docx edit: {op}"),
     (
@@ -324,7 +587,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ("edit_find_layout", "layout or master text"),
     (
         "edit_find_unaddressed",
-        "the text {find} is {what}, which an edit does not address",
+        "the text {find} is not in {story}: it is {what}, which an edit does not address",
     ),
     ("edit_font_empty", "font must not be empty"),
     (
@@ -332,16 +595,16 @@ const SENTENCES: &[(&str, &str)] = &[
         "font must be at most {max} characters, got: {length}",
     ),
     (
-        "edit_format_no_height",
-        "a format_cells row target names no height_points — hint: name height_points",
+        "edit_format_column_no_property",
+        "a format_cells column target names no width_chars or style property — hint: name width_chars or at least one of {properties}",
     ),
     (
         "edit_format_no_property",
         "a format_cells range target names no property — hint: name at least one of font, size, bold, italic, underline, strike, color, fill, border, align, vertical, wrap or number_format",
     ),
     (
-        "edit_format_no_width",
-        "a format_cells column target names no width_chars — hint: name width_chars",
+        "edit_format_row_no_property",
+        "a format_cells row target names no height_points or style property — hint: name height_points or at least one of {properties}",
     ),
     (
         "edit_format_target_many",
@@ -419,10 +682,6 @@ const SENTENCES: &[(&str, &str)] = &[
     ("edit_kind_defined_names", "the workbook's defined names"),
     ("edit_kind_external", "the external-workbook references"),
     ("edit_kind_formulas", "the workbook's {count} formula{s}"),
-    (
-        "edit_kind_unreadable_formulas",
-        "the formulas it cannot read",
-    ),
     ("edit_kind_links", "the sheets' links"),
     (
         "edit_kind_other_sheets",
@@ -440,6 +699,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_kind_three_dimensional",
         "the three-dimensional references",
+    ),
+    (
+        "edit_kind_unreadable_formulas",
+        "the formulas it cannot read",
     ),
     (
         "edit_left_note",
@@ -499,12 +762,12 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("edit_name_none", "none"),
     (
-        "edit_name_reference",
-        "a defined name's reference must be formula text, got: {reference}",
-    ),
-    (
         "edit_name_ref_error",
         "[the defined name{s} {names} became #REF!]",
+    ),
+    (
+        "edit_name_reference",
+        "a defined name's reference must be formula text, got: {reference}",
     ),
     ("edit_name_same_scope", "a defined name in the same scope"),
     ("edit_name_scope", "another scope's name"),
@@ -615,12 +878,12 @@ const SENTENCES: &[(&str, &str)] = &[
         "the text {find} is not {where}: {reason}",
     ),
     (
-        "edit_pptx_find_equation",
-        "the text {find} is not {where}: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
-    ),
-    (
         "edit_pptx_find_diagram",
         "the text {find} is inside a diagram on slide {slide}, whose text a presentation edit does not change",
+    ),
+    (
+        "edit_pptx_find_equation",
+        "the text {find} is not {where}: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
     ),
     (
         "edit_pptx_find_indent",
@@ -777,6 +1040,23 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("edit_pptx_unknown", "unknown pptx edit: {op}"),
     (
+        "edit_print_area_empty",
+        "print_area must name at least one A1:B2 range, got: {value}",
+    ),
+    (
+        "edit_print_area_range",
+        "print_area range must be an A1:B2 range on sheet {sheet}, got: {value}",
+    ),
+    (
+        "edit_print_area_shape",
+        "print_area must be an A1:B2 range or a list of them",
+    ),
+    (
+        "edit_print_area_sheet",
+        "print_area must name cells on sheet {sheet}, got: {value}",
+    ),
+    ("edit_property_unknown", "{what} has no property {name}"),
+    (
         "edit_range_cap",
         "the range {label} covers {cells} cells, more than the {max} one format may name",
     ),
@@ -830,7 +1110,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_revision_missing",
-        "no revision {n}: the document has {count} unaccepted tracked change{s}",
+        "no revision {n}: {story} has {count} unaccepted tracked change{s}",
     ),
     ("edit_row_address", "the row {number}"),
     (
@@ -853,6 +1133,7 @@ const SENTENCES: &[(&str, &str)] = &[
         "edit_scoped_names_gone",
         "[the workbook's sheet-scoped names for {sheet} went with the sheet]",
     ),
+    ("edit_selector_changed", "[changed {count} {unit}]"),
     (
         "edit_set_cell_no_value",
         "set_cell needs a value — hint: use the format_cells op to change only a cell's formatting",
@@ -860,6 +1141,18 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_sheet_exists",
         "a sheet named {name} already exists — hint: pick a name no sheet uses, ignoring case",
+    ),
+    (
+        "edit_sheet_fit",
+        "fit_to_width and fit_to_height must be whole numbers between 1 and {max}, got: {value}",
+    ),
+    (
+        "edit_sheet_fit_boolean",
+        "fit_to_page must be true or false, got: {value}",
+    ),
+    (
+        "edit_sheet_fit_combination",
+        "fit_to_width and fit_to_height need fit_to_page on: leave fit_to_page out or state it as true",
     ),
     (
         "edit_sheet_is_chart",
@@ -876,6 +1169,14 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_sheet_list_missing",
         "the workbook has no sheet list to add a sheet to",
+    ),
+    (
+        "edit_sheet_margin",
+        "{side} margin must be a number between {min} and {max} {unit}, got: {value}",
+    ),
+    (
+        "edit_sheet_margins_shape",
+        "margins must be an object naming sides",
     ),
     (
         "edit_sheet_missing",
@@ -913,6 +1214,22 @@ const SENTENCES: &[(&str, &str)] = &[
         "the sheet {name} is not a worksheet, and this tool edits worksheets only",
     ),
     (
+        "edit_sheet_page_no_area",
+        "the page size and margins leave no text area",
+    ),
+    (
+        "edit_sheet_page_orientation",
+        "orientation must be portrait or landscape, got: {value}",
+    ),
+    (
+        "edit_sheet_page_size",
+        "unknown paper size {value} — hint: use {names}",
+    ),
+    (
+        "edit_sheet_page_unit",
+        "margin unit must be one of {units}, got: {value}",
+    ),
+    (
         "edit_sheet_part_missing",
         "the sheet {name} names the part {part}, which the package does not have",
     ),
@@ -923,6 +1240,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_sheet_rows_outside",
         "the sheet part states a <row> outside its <sheetData>, or a second <sheetData>: a worksheet holds its rows in one body, which this tool does not edit around",
+    ),
+    (
+        "edit_sheet_scale",
+        "scale must be a whole percentage between {min} and {max}, got: {value}",
     ),
     (
         "edit_shift_cut",
@@ -963,6 +1284,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "the workbook's styles part cannot be written into: its <styleSheet> root is missing or never closed",
     ),
     (
+        "edit_table_cell_kind",
+        "{what} must be text, a number, a boolean, or an object carrying text, fill or vertical",
+    ),
+    (
         "edit_table_columns",
         "a table may hold at most {max} columns, got: {count}",
     ),
@@ -975,10 +1300,6 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_unmerge_not_merge",
         "the range {label} is not a merge in sheet {sheet}: it has {refs}",
-    ),
-    (
-        "edit_table_cell_kind",
-        "{what} must be text, a number, a boolean, or an object carrying text, fill or vertical",
     ),
     (
         "edit_value_kind",
@@ -1152,8 +1473,24 @@ const SENTENCES: &[(&str, &str)] = &[
         "[the paragraph the new one follows ends a section, so the new one does not carry its section break]",
     ),
     (
+        "note_docx_anchor_flow",
+        "[the page view cannot place an anchored picture at its anchor in a note, comment, footer or table cell]",
+    ),
+    (
+        "note_docx_anchor_unresolved",
+        "[the picture's {axis} anchor is relative to {relative}, which this answer cannot place without the page view]",
+    ),
+    (
+        "note_docx_contents_stale",
+        "[the document's cached table of contents and page references were left as they hold them — an edit does not recompute them]",
+    ),
+    (
         "note_docx_heading_unlisted",
         "[the paragraph is a heading this document's table of contents does not list]",
+    ),
+    (
+        "note_docx_layout_sections",
+        "[the page numbers were computed without some of the document's sections — the layout pass does not lay out columns]",
     ),
     (
         "note_docx_matched_paragraphs",
@@ -1166,6 +1503,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "note_docx_partial_run",
         "[the fragment covers only part of a run, and a run is the smallest unit formatting is stated on — the rest of that run's text took the formatting too]",
+    ),
+    (
+        "note_docx_picture_rect",
+        "[picture {n} lands at ({x}, {y}) points from the page's top-left corner, {width} by {height} points]",
     ),
     (
         "note_docx_reached",
@@ -1226,6 +1567,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "office_metadata_refused",
         "\"{key}\" is not a property an Office document states",
     ),
+    (
+        "office_metadata_shape",
+        "metadata must be an object of document properties, got: {value}",
+    ),
     ("office_metadata_text", "\"{key}\" must be text"),
     (
         "office_metadata_too_long",
@@ -1241,8 +1586,20 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("package_unreadable", "the archive could not be read"),
     (
+        "part_cut",
+        "the part {name} is cut short, so what it states after that point is not read",
+    ),
+    (
+        "part_lost_chunk",
+        "the part {name} holds a chunk that is not valid UTF-8, so what it states around it is delivered without it",
+    ),
+    (
         "part_malformed",
         "the part {name} is not readable XML: {reason}",
+    ),
+    (
+        "part_too_deep",
+        "the part {name} nests past the {max} levels a part may hold",
     ),
     ("part_unreadable", "the part {name} could not be read"),
     ("pdf_form_catalogue_field", "{name} ({kind})"),
@@ -1483,10 +1840,6 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("write_face_drawn", "the produced file draws text in {face}"),
     (
-        "write_faces_more",
-        "{count} more face{s} the produced file states",
-    ),
-    (
         "write_face_no_subset",
         "the produced file does not draw {face}'s text: the face's licence forbids embedding a subset of it",
     ),
@@ -1501,6 +1854,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "write_face_unembedded",
         "the produced file does not draw {face}'s text: {reason}",
+    ),
+    (
+        "write_faces_more",
+        "{count} more face{s} the produced file states",
     ),
     (
         "write_leftover",
@@ -1534,6 +1891,26 @@ const SHARED: &[(&str, &str, &str)] = &[
         "office_metadata_text",
         "pdf_page_metadata_text",
         "both refuse a description value that is not text — the PDF and Office description surfaces state the same sentence",
+    ),
+    (
+        "edit_docx_page_size",
+        "edit_sheet_page_size",
+        "a Word page and a sheet page refuse the same unknown paper name",
+    ),
+    (
+        "edit_docx_page_orientation",
+        "edit_sheet_page_orientation",
+        "a Word page and a sheet page refuse the same unknown orientation",
+    ),
+    (
+        "edit_docx_page_unit",
+        "edit_sheet_page_unit",
+        "a Word page and a sheet page refuse the same unknown margin unit",
+    ),
+    (
+        "edit_docx_page_no_area",
+        "edit_sheet_page_no_area",
+        "a Word page and a sheet page refuse the same empty text area",
     ),
 ];
 

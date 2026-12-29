@@ -22,7 +22,7 @@
 //!
 //! | Operation | Values |
 //! |---|---|
-//! | `create` | `format`, `content` or `sheets`, `names` (Excel), `size` (`PowerPoint`), `header`/`footer` (Word), `metadata` |
+//! | `create` | `format`, `content` or `sheets`, `names` (Excel), `size` (`PowerPoint`), `page` (Word), `header`/`footer` (Word), `metadata` |
 //! | `fill_template` | `template`, `format`, `values`, `metadata` |
 //! | `docx_edit`, `xlsx_edit`, `pptx_edit` | `input`, `edits`, `metadata` |
 //! | `pdf_merge` | `inputs`, `metadata` |
@@ -35,7 +35,9 @@
 //! | `pdf_form_fill` | `input`, `values`, `flatten`, `metadata` |
 //!
 //! An edit is one object in `edits` whose `op` is one of its family's sub-operations; a path a
-//! sub-operation takes (an `add_image`'s `image`) travels inside that object.
+//! sub-operation takes (an `add_image`'s `image`) travels inside that object. A workbook's page
+//! setup and print area are stated by `xlsx_edit`'s `set_page_setup` and `set_print_area`, not by
+//! `create`.
 //!
 //! A `formula` value — the moment and the seed a workbook's formulas are evaluated with — is read
 //! by every operation, whatever its family: a request that states a malformed one is refused, so a
@@ -536,6 +538,15 @@ const DOCX_EDITS: &[&str] = &[
     "add_paragraph",
     "add_image",
     "add_table",
+    "insert_table_row",
+    "delete_table_row",
+    "insert_table_column",
+    "delete_table_column",
+    "merge_table_cells",
+    "split_table_cell",
+    "page_setup",
+    "section_break",
+    "anchor_image",
     "add_comment",
     "edit_comment",
     "remove_comment",
@@ -565,6 +576,8 @@ const XLSX_EDITS: &[&str] = &[
     "add_comment",
     "edit_comment",
     "remove_comment",
+    "set_page_setup",
+    "set_print_area",
 ];
 
 /// Every `pptx_edit` sub-operation.

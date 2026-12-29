@@ -680,6 +680,7 @@ fn baseline_bands(mut runs: Vec<Run<'_>>, band: f64) -> Vec<Vec<Run<'_>>> {
 
 /// One unknown-symbol mark a line carries: its byte span in the line's text and the face and printed
 /// code it names.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug)]
 pub(crate) struct LineSymbolMark {
     pub(crate) start: usize,
@@ -687,6 +688,28 @@ pub(crate) struct LineSymbolMark {
     pub(crate) face: String,
     pub(crate) code: String,
 }
+
+/// The symbol marks a line carries: collected for the test-support surface, and no value in
+/// production so no symbol-mark work is compiled there.
+#[cfg(any(test, feature = "test-support"))]
+type LineMarks = Vec<LineSymbolMark>;
+#[cfg(not(any(test, feature = "test-support")))]
+type LineMarks = ();
+
+#[cfg(any(test, feature = "test-support"))]
+fn record_symbol_mark(marks: &mut LineMarks, text: &Text, start: usize, end: usize) {
+    if let Some((face, code)) = text.symbol_mark() {
+        marks.push(LineSymbolMark {
+            start,
+            end,
+            face: face.to_owned(),
+            code: code.to_owned(),
+        });
+    }
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn record_symbol_mark(_: &mut LineMarks, _: &Text, _: usize, _: usize) {}
 
 /// Group a page's text items into visual lines and hand each band and its placed line to `finish`.
 ///
@@ -716,7 +739,7 @@ pub(crate) struct LineSymbolMark {
 )]
 fn banded<T>(
     items: &[Item],
-    mut finish: impl FnMut(&[Run<'_>], &Run<'_>, PlacedLine, Vec<LineSymbolMark>) -> T,
+    mut finish: impl FnMut(&[Run<'_>], &Run<'_>, PlacedLine, LineMarks) -> T,
 ) -> Vec<T> {
     let runs: Vec<Run<'_>> = items
         .iter()
@@ -817,7 +840,7 @@ fn banded<T>(
         } else {
             band.iter().collect()
         };
-        let mut symbol_marks = Vec::new();
+        let mut symbol_marks = LineMarks::default();
         for run in ordered {
             if !line.text.is_empty() {
                 let space = if right_to_left {
@@ -832,14 +855,7 @@ fn banded<T>(
             let start = line.text.len();
             line.text
                 .push_str(run.text.reported.as_deref().unwrap_or(&run.text.text));
-            if let Some((face, code)) = run.text.symbol_mark() {
-                symbol_marks.push(LineSymbolMark {
-                    start,
-                    end: line.text.len(),
-                    face: face.to_owned(),
-                    code: code.to_owned(),
-                });
-            }
+            record_symbol_mark(&mut symbol_marks, run.text, start, line.text.len());
             line.size_pt = line.size_pt.max(run.text.geometry.size_pt);
             end = if right_to_left {
                 run.text.geometry.x_pt

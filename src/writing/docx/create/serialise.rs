@@ -5,33 +5,29 @@
 //! created table states its width as a percentage and its own six border sides, its header row's runs
 //! are bold and its body rows' state `w:val="false"`; a cell may state its own shading and vertical
 //! alignment, which are written into its `w:tcPr` only when stated; a picture is a `wp:inline`
-//! drawing whose namespaces it declares itself, so it does not rely on what the part's root carries;
-//! a link's run carries its own colour and underline. The comparison parser compares these as written,
-//! which is why they are reproduced element for element.
+//! drawing that relies on the namespaces the part's root declares; a link's run carries its own
+//! colour and underline. The comparison parser compares these as written, which is why they are
+//! reproduced element for element.
 
 use crate::package::family::DOCX_MEDIA_PREFIX;
 use crate::vocabulary::vocabulary;
+use crate::writing::docx::anchor::AnchorPayload;
 use crate::writing::image::{PX_TO_EMU, Picture, Pixels};
 use crate::writing::{TableCell, js_number, js_round};
 
-use super::super::blocks::CREATED_PAGE;
 use super::{
     cell_properties,
     xml::{Element, Node},
 };
-
-/// The twips a created page's text column is wide: the page's own width less its two margins. The
-/// table's grid and the table of contents' tab stop are both stated against it.
-pub(super) const COLUMN_TWIPS: f64 = CREATED_PAGE.width - CREATED_PAGE.left - CREATED_PAGE.right;
 
 /// The spacing a created picture's paragraph states after it, in twips: `IMAGE_PARAGRAPH_SPACING`,
 /// which the box a picture is fitted into also subtracts from the column.
 pub(super) const IMAGE_PARAGRAPH_SPACING: f64 = 200.0;
 
 /// One row of a table, and whether it is the heading.
-pub(super) struct Row {
-    pub(super) cells: Vec<TableCell>,
-    pub(super) header: bool,
+pub(crate) struct Row {
+    pub(crate) cells: Vec<TableCell>,
+    pub(crate) header: bool,
 }
 
 /// A heading's paragraph: its style, and one run of its text. An empty heading's text is no run at
@@ -68,7 +64,7 @@ pub(super) fn list_item(text: &str, ordered: bool) -> Node {
 /// A created table: its width as a percentage, its own border set, the grid its columns share, and
 /// one row per row of cells. A body cell states its own non-bold formatting, which is what the
 /// library writes for a cell given `bold: false`.
-pub(super) fn table(rows: &[Row], columns: usize) -> Node {
+pub(super) fn table(rows: &[Row], columns: usize, column_twips: f64) -> Node {
     let mut borders = Element::new("w:tblBorders");
     for side in [
         "w:top",
@@ -93,7 +89,7 @@ pub(super) fn table(rows: &[Row], columns: usize) -> Node {
             clippy::cast_precision_loss,
             reason = "a column count is a small whole number, exactly representable"
         )]
-        let width = js_round(COLUMN_TWIPS / columns as f64);
+        let width = js_round(column_twips / columns as f64);
         for _ in 0..columns {
             grid = grid.child(Element::new("w:gridCol").attr("w:w", js_number(width)));
         }
@@ -136,117 +132,45 @@ pub(super) fn table(rows: &[Row], columns: usize) -> Node {
     table.into()
 }
 
-/// A picture's paragraph: the drawing, and the spacing its paragraph states after it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the library's own long function: one drawing, element for element"
-)]
-pub(super) fn image(size: Pixels, rel_id: &str, id: &str) -> Node {
+/// A created table serialised as XML, for the edit path, spelling its `w:` prefix as `prefix`.
+pub(crate) fn table_xml(rows: &[Row], columns: usize, column_twips: f64, prefix: &str) -> String {
+    let mut out = String::new();
+    table(rows, columns, column_twips).write_with_prefix(&mut out, prefix);
+    out
+}
+
+/// The payload of a created picture, through the shared builder an added or anchored picture uses.
+pub(super) fn picture_payload(size: Pixels, rel_id: &str, id: &str) -> AnchorPayload {
     let cx = js_number(js_round(size.width * PX_TO_EMU));
     let cy = js_number(js_round(size.height * PX_TO_EMU));
-    let drawing = Element::new("w:drawing").child(
-        Element::new("wp:inline")
-            .attr("distT", "0")
-            .attr("distB", "0")
-            .attr("distL", "0")
-            .attr("distR", "0")
-            .child(
-                Element::new("wp:extent")
-                    .attr("cx", cx.clone())
-                    .attr("cy", cy.clone()),
-            )
-            .child(
-                Element::new("wp:effectExtent")
-                    .attr("t", "0")
-                    .attr("r", "0")
-                    .attr("b", "0")
-                    .attr("l", "0"),
-            )
-            .child(
-                Element::new("wp:docPr")
-                    .attr("id", id)
-                    .attr("name", "")
-                    .attr("descr", "")
-                    .attr("title", ""),
-            )
-            .child(
-                Element::new("wp:cNvGraphicFramePr").child(
-                    Element::new("a:graphicFrameLocks")
-                        .attr("xmlns:a", vocabulary().namespaces.uri("a", 0))
-                        .attr("noChangeAspect", "1"),
-                ),
-            )
-            .child(
-                Element::new("a:graphic")
-                    .attr("xmlns:a", vocabulary().namespaces.uri("a", 0))
-                    .child(
-                        Element::new("a:graphicData")
-                            .attr("uri", vocabulary().namespaces.uri("pic", 0))
-                            .child(
-                                Element::new("pic:pic")
-                                    .attr("xmlns:pic", vocabulary().namespaces.uri("pic", 0))
-                                    .child(
-                                        Element::new("pic:nvPicPr")
-                                            .child(
-                                                Element::new("pic:cNvPr")
-                                                    .attr("id", "0")
-                                                    .attr("name", "")
-                                                    .attr("descr", ""),
-                                            )
-                                            .child(
-                                                Element::new("pic:cNvPicPr").child(
-                                                    Element::new("a:picLocks")
-                                                        .attr("noChangeAspect", "1")
-                                                        .attr("noChangeArrowheads", "1"),
-                                                ),
-                                            ),
-                                    )
-                                    .child(
-                                        Element::new("pic:blipFill")
-                                            .child(
-                                                Element::new("a:blip")
-                                                    .attr("r:embed", rel_id)
-                                                    .attr("cstate", "none"),
-                                            )
-                                            .child(Element::new("a:srcRect"))
-                                            .child(
-                                                Element::new("a:stretch")
-                                                    .child(Element::new("a:fillRect")),
-                                            ),
-                                    )
-                                    .child(
-                                        Element::new("pic:spPr")
-                                            .attr("bwMode", "auto")
-                                            .child(
-                                                Element::new("a:xfrm")
-                                                    .child(
-                                                        Element::new("a:off")
-                                                            .attr("x", "0")
-                                                            .attr("y", "0"),
-                                                    )
-                                                    .child(
-                                                        Element::new("a:ext")
-                                                            .attr("cx", cx)
-                                                            .attr("cy", cy),
-                                                    ),
-                                            )
-                                            .child(
-                                                Element::new("a:prstGeom")
-                                                    .attr("prst", "rect")
-                                                    .child(Element::new("a:avLst")),
-                                            ),
-                                    ),
-                            ),
-                    ),
-            ),
-    );
+    let namespaces = &vocabulary().namespaces;
+    super::super::anchor::new_payload(&super::super::anchor::PictureFields {
+        cx: &cx,
+        cy: &cy,
+        id,
+        relationship: rel_id,
+        name: "",
+        description: None,
+        title: Some(""),
+        src_rect: None,
+        cstate: Some("none"),
+        pic_id: "0",
+        pic_ns: namespaces.uri("pic", 0),
+        a_ns: namespaces.uri("a", 0),
+    })
+}
+
+/// A picture's paragraph: the drawing, and the spacing its paragraph states after it.
+pub(super) fn image(size: Pixels, rel_id: &str, id: &str) -> Node {
+    let payload = picture_payload(size, rel_id, id);
+    let drawing = super::super::anchor::inline_drawing("w:", &payload, None);
     Element::new("w:p")
         .child(
             Element::new("w:pPr").child(
                 Element::new("w:spacing").attr("w:after", js_number(IMAGE_PARAGRAPH_SPACING)),
             ),
         )
-        .child(Element::new("w:r").child(drawing))
+        .child(Element::new("w:r").child(Node::Raw(drawing)))
         .into()
 }
 

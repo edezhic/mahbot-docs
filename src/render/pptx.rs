@@ -116,6 +116,7 @@ use crate::support::local_name;
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::on;
+use crate::writing::page::FIT;
 
 use super::frame::{Content as FrameContent, Holds, Media, Stated};
 use super::graphic;
@@ -172,7 +173,7 @@ const THOUSANDTH_PERCENT: f64 = 1e-5;
 ///
 /// The package holds no readable `ppt/presentation.xml`, or the presentation states more slides than
 /// a render may produce. Both are the caller's to fix and are refused with the vocabulary's own
-/// sentence; a page past the size bound is refused by the finishing pass every family shares.
+/// sentence.
 #[expect(
     clippy::too_many_lines,
     reason = "one deck's pages: its size, faces, slides, comments and losses laid out together"
@@ -3207,9 +3208,7 @@ impl Line {
         }
         match self.segments.last_mut() {
             Some(last)
-                if last.style == style
-                    && last.clip == clip
-                    && (last.end - x).abs() <= page::FIT =>
+                if last.style == style && last.clip == clip && (last.end - x).abs() <= FIT =>
             {
                 last.text.push_str(&text);
                 last.end = x + advance;
@@ -3257,7 +3256,7 @@ fn wrap_math(
     // been moved to a line of its own.
     let mut spaced = !line.empty();
     let gap = if spaced { space.unwrap_or(0.0) } else { 0.0 };
-    if spaced && line.width + gap + boxed.width > width + page::FIT {
+    if spaced && line.width + gap + boxed.width > width + FIT {
         next_line(lines, line, paragraph.style.mark_size());
         spaced = false;
     }
@@ -3640,7 +3639,7 @@ fn wrap(
 
 /// A length scaled by an enclosing group, held to the largest page a render draws.
 fn scaled(value: f64, scale: f64) -> f64 {
-    super::shape::held(value * scale)
+    crate::writing::page::held(value * scale)
 }
 
 /// How far a line reaches above its baseline and below it, in points: as far above as its text or its
@@ -3722,7 +3721,7 @@ fn draw_body(
     let first = page.items.len();
     let left = layout.x + scaled(insets.0, scale);
     let top = layout.y + scaled(insets.1, scale);
-    let across = (layout.width - scaled(insets.0 + insets.2, scale)).max(page::FIT);
+    let across = (layout.width - scaled(insets.0 + insets.2, scale)).max(FIT);
     let down = (layout.height - scaled(insets.1 + insets.3, scale)).max(0.0);
     let width = if body.wrap { across } else { f64::INFINITY };
     let laid: Vec<(&Paragraph, Direction, Vec<Line>)> = body
@@ -4107,7 +4106,7 @@ fn draw_decoration(
     scale: f64,
     clip: Option<(f64, f64)>,
 ) {
-    if width <= page::FIT {
+    if width <= FIT {
         return;
     }
     let baseline = baseline - style.rise_pt(scale);
@@ -6879,7 +6878,7 @@ fn draw_table(
             .iter()
             .sum::<f64>()
             - scaled(cell.margins.left + cell.margins.right, scale))
-        .max(page::FIT);
+        .max(FIT);
         let tallest = body_height(&*page, &cell.body, across, scale, faces, deck.theme)
             + scaled(cell.margins.top + cell.margins.bottom, scale);
         let start_row = cell.row;
@@ -10901,8 +10900,8 @@ mod tests {
         let line = &lines_of(&page.items)[0];
         assert!((line.x_pt - x_pt).abs() < 0.01 && (line.y_pt - y_pt).abs() < 0.01);
         assert!(
-            (line.x_pt - text.geometry.x_pt).abs() > page::FIT
-                || (line.y_pt - text.geometry.baseline_pt).abs() > page::FIT
+            (line.x_pt - text.geometry.x_pt).abs() > FIT
+                || (line.y_pt - text.geometry.baseline_pt).abs() > FIT
         );
     }
 

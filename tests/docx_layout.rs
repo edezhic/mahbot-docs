@@ -721,3 +721,19 @@ fn the_re_write_numbers_bookmarks_from_where_the_first_pass_left_them() {
     assert!(again_body.contains("wp:docPr id=\"1\""), "{again_body}");
     assert!(again_body.contains("w:dirty=\"true\""), "{again_body}");
 }
+
+#[test]
+fn a_section_break_starts_its_heading_on_the_next_stated_page() {
+    let body = parts(json!({
+        "format": "docx",
+        "content": [
+            { "type": "contents" },
+            { "type": "heading", "level": 1, "text": "One" },
+            { "type": "section_break", "start": "odd_page" },
+            { "type": "heading", "level": 1, "text": "Two" },
+        ],
+    }));
+    let estimate = settled(docx_layout(&body));
+    assert_eq!(estimate.bookmark_numbers.get("_Toc1"), Some(&1));
+    assert_eq!(estimate.bookmark_numbers.get("_Toc2"), Some(&3));
+}

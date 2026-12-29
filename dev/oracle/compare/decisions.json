@@ -305,6 +305,41 @@
       "reason": "the engine does not draw a hidden run, whether hidden directly, through a character style or through a paragraph style, and the reading marks it hidden; the reference export draws the hidden text"
     },
     {
+      "key": "docx/multi-section/3/text/extra",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "LibreOffice's PDF export omits the blank page an even-page section start demands, so the recorded pages after it sit one page earlier than the engine's; the engine's page view keeps the blank page the format states"
+    },
+    {
+      "key": "docx/multi-section/3/text/missing",
+      "count": 3,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "LibreOffice's PDF export omits the blank page an even-page section start demands, so the recorded pages after it sit one page earlier than the engine's; the engine's page view keeps the blank page the format states"
+    },
+    {
+      "key": "docx/multi-section/4/text/extra",
+      "count": 3,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "LibreOffice's PDF export omits the blank page an even-page section start demands, so the recorded pages after it sit one page earlier than the engine's; the engine's page view keeps the blank page the format states"
+    },
+    {
+      "key": "docx/multi-section/4/text/missing",
+      "count": 3,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "LibreOffice's PDF export omits the blank page an even-page section start demands, so the recorded pages after it sit one page earlier than the engine's; the engine's page view keeps the blank page the format states"
+    },
+    {
+      "key": "docx/multi-section/document/page-count",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "LibreOffice's PDF export omits the blank page an even-page section start demands, so the recorded pages after it sit one page earlier than the engine's; the engine's page view keeps the blank page the format states"
+    },
+    {
       "key": "docx/numbering-fallback/1/text/extra",
       "count": 1,
       "cause": "declared-departure",

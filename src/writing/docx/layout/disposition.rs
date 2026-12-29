@@ -235,7 +235,7 @@ pub const TABLE: &[Row] = &[
         module: "src/layout/read-document.ts",
         disposition: Disposition::Partly,
         note: Some(
-            "The reader is ported for the shapes a created document carries — paragraphs, runs, fields, tables, inline pictures, lists, footnotes, one section, a header and a footer. A shape a created document does not write is not read at all: a text box, an equation, a VML drawing, a floating drawing and an imported document are skipped rather than carried as markers, so the pass lays out the shapes it knows and nothing else. A `w:sdt` is descended into rather than skipped, which is how the table of contents' entries are read. The probe reports the part names a created package holds, that its body carries a `w:sdt` and no text box or equation, and that the control binds nothing.",
+            "The reader is ported for the shapes a created document carries — paragraphs, runs, fields, tables, inline pictures, lists, footnotes, sections stated by paragraph and body section properties, a header and a footer. A shape a created document does not write is not read at all: a text box, an equation, a VML drawing, a floating drawing and an imported document are skipped rather than carried as markers, so the pass lays out the shapes it knows and nothing else. A `w:sdt` is descended into rather than skipped, which is how the table of contents' entries are read. The probe reports the part names a created package holds, that its body carries a `w:sdt` and no text box or equation, and that the control binds nothing.",
         ),
         probe: Some("parts.mjs"),
     },
@@ -243,7 +243,7 @@ pub const TABLE: &[Row] = &[
         module: "src/layout/paginate.ts",
         disposition: Disposition::Partly,
         note: Some(
-            "The layout is ported for a document of one section, one column, inline pictures, tables whose rows break across pages, footnotes at the page's bottom and a header and a footer. What a created document cannot reach is not ported: more than one section, more than one column, balanced columns before a continuous section break, text flowing around a drawing, a text box or frame, an equation, a footnote that continues past the page it is referred to on, widow and orphan control and a table row that may not split — the created styles state no `w:widowControl` and the created tables no `w:cantSplit` — and every compatibility mode older than the one a created document states. The probe reports one section, no column element and compatibility mode 15.",
+            "The layout is ported for a document of sections with their page geometry and start types, one column, inline pictures, tables whose rows break across pages, footnotes at the page's bottom and a header and a footer. What a created document cannot reach is not ported: more than one column (the answer says the numbers were computed without it), balanced columns before a continuous section break, text flowing around a drawing, a text box or frame, an equation, a footnote that continues past the page it is referred to on, widow and orphan control and every compatibility mode older than the one a created document states. A table row that may not split follows the rule shared with the page view, though the created tables state no `w:cantSplit`. The probe reports one section, no column element and compatibility mode 15.",
         ),
         probe: Some("sections.mjs"),
     },

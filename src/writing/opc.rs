@@ -104,7 +104,7 @@ pub(super) fn without_relationships(rels: &str, matches: impl Fn(&Relationship) 
     let mut out = String::with_capacity(rels.len());
     let mut cursor = 0usize;
     for found in RELATIONSHIP_ELEMENT.find_iter(rels) {
-        if xml::attribute_value_any_quote(found.as_str(), "Id").is_some_and(|id| ids.contains(id)) {
+        if xml::attribute_value(found.as_str(), "Id").is_some_and(|id| ids.contains(id)) {
             out.push_str(&rels[cursor..found.start()]);
             cursor = found.end();
         }
@@ -130,23 +130,23 @@ pub(super) fn relative_target(from: &str, to: &str) -> String {
 }
 
 /// Whether a `.rels` part is one a relationship can be written into: a part with no close of its
-/// own has nowhere to insert one.
+/// own and no self-closing root has nowhere to insert one.
 pub(super) fn rels_writable(rels: Option<&str>) -> bool {
-    rels.is_some_and(|rels| RELATIONSHIPS_CLOSE.is_match(rels))
+    rels.is_some_and(|rels| RELATIONSHIPS_CLOSE.is_match(rels) || xml::paired_root(rels).is_some())
 }
 
 /// The relationship id of an element that refers to a part (`r:id="rId1"`): the prefixed `id`,
-/// never the element's own unprefixed one.
+/// never the element's own unprefixed one, read with either quote style and whitespace around `=`.
 #[must_use]
 pub(super) fn relationship_id(tag: &str) -> Option<&str> {
-    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\b[A-Za-z0-9_]+:id="([^"]*)""#)
-            .expect("a relationship reference must be a pattern")
-    });
-    REFERENCE
-        .captures(tag)
-        .and_then(|captures| captures.get(1))
-        .map(|found| found.as_str())
+    crate::support::attribute_any_quote_matching(tag, |attribute| {
+        attribute != "xmlns"
+            && !attribute.starts_with("xmlns:")
+            && attribute
+                .rsplit_once(':')
+                .is_some_and(|(prefix, local)| !prefix.is_empty() && local == "id")
+    })
+    .map(|attribute| attribute.value)
 }
 
 /// The name of the numerically first `<base>N.xml` part a package holds, or `None` when it holds
@@ -172,7 +172,7 @@ pub(super) fn with_relationship_target(
     rewrite_relationship_targets(
         rels,
         |element| {
-            let rel_type = xml::attribute_value_any_quote(element, "Type").unwrap_or_default();
+            let rel_type = xml::attribute_value(element, "Type").unwrap_or_default();
             matches(rel_type)
         },
         target,
@@ -185,7 +185,7 @@ pub(super) fn with_relationship_target(
 pub(super) fn with_relationship_target_id(rels: &str, id: &str, target: &str) -> String {
     rewrite_relationship_targets(
         rels,
-        |element| xml::attribute_value_any_quote(element, "Id") == Some(id),
+        |element| xml::attribute_value(element, "Id") == Some(id),
         target,
     )
 }
@@ -238,17 +238,53 @@ fn replace_attribute(element: &str, name: &str, value: &str) -> String {
     )
 }
 
-/// The next free `rIdN` identifier for the relationship entries `rels` states.
-pub(super) fn next_relationship_id(rels: &str) -> String {
-    let used: HashSet<u64> = relationships(rels)
+/// The numbers of the `rIdN` ids the relationship entries `rels` states.
+pub(super) fn relationship_id_numbers(rels: &str) -> HashSet<u64> {
+    relationships(rels)
         .iter()
         .filter_map(|rel| rel.id.strip_prefix("rId"))
         .filter_map(|number| number.parse::<u64>().ok())
-        .collect();
+        .collect()
+}
+
+/// The next free `rIdN` identifier for the relationship entries `rels` states.
+pub(super) fn next_relationship_id(rels: &str) -> String {
     format!(
         "rId{}",
-        crate::support::next_free_number(&used, u64::MAX, 1)
+        crate::support::next_free_number(&relationship_id_numbers(rels), u64::MAX, 1)
     )
+}
+
+/// The numbers of the `rIdN` ids a part's own prefixed relationship references state, read with
+/// either quote style and whitespace around `=`.
+pub(super) fn prefixed_relationship_id_numbers(xml_text: &str) -> HashSet<u64> {
+    let mut used = HashSet::new();
+    let mut reader = quick_xml::Reader::from_str(xml_text);
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Start(event) | quick_xml::events::Event::Empty(event)) => {
+                for attribute in event.attributes().with_checks(false).flatten() {
+                    let key = attribute.key.as_ref();
+                    let Some(at) = key.rfind(':') else {
+                        continue;
+                    };
+                    if at == 0 || &key[..at] == "xmlns" || &key[at + 1..] != "id" {
+                        continue;
+                    }
+                    if let Some(value) = crate::support::value(&attribute)
+                        && let Some(number) = value
+                            .strip_prefix("rId")
+                            .and_then(|number| number.parse::<u64>().ok())
+                    {
+                        used.insert(number);
+                    }
+                }
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    used
 }
 
 /// One `<Relationship>` element as this writer spells it.
@@ -256,9 +292,11 @@ pub(super) fn relationship_element(id: &str, rel_type: &str, target: &str) -> St
     format!("<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{target}\"/>")
 }
 
-/// `rels` with `element` written before its closing `</Relationships>`, or `None` when the list
-/// has no close of its own.
+/// `rels` with `element` written before its closing `</Relationships>`, opening a self-closing
+/// list first, or `None` when the list has no close of its own.
 pub(super) fn with_relationship_element(rels: &str, element: &str) -> Option<String> {
+    let expanded = xml::paired_root(rels);
+    let rels = expanded.as_deref().unwrap_or(rels);
     let close = RELATIONSHIPS_CLOSE.find(rels)?;
     Some(format!(
         "{}{element}{}",
@@ -275,8 +313,87 @@ pub(super) fn fresh_rels(relationships: &str) -> String {
     )
 }
 
+/// The fresh `<Relationship>` element and its parsed entry for an id not in `used`.
+pub(super) fn fresh_relationship(
+    part: &str,
+    rel_type: &str,
+    target: &str,
+    used: &HashSet<u64>,
+) -> (String, Relationship) {
+    let id = format!("rId{}", crate::support::next_free_number(used, u64::MAX, 1));
+    let target = relative_target(part_directory(part), target);
+    let element = relationship_element(&id, rel_type, &target);
+    (
+        element,
+        Relationship {
+            id,
+            kind: rel_type.to_string(),
+            target,
+            external: false,
+        },
+    )
+}
+
+/// `rels` with a fresh relationship of `rel_type` to `target` added, and the relationship added.
+///
+/// # Errors
+///
+/// The relationship list has no close to hold the entry.
+pub(super) fn with_added_relationship(
+    part: &str,
+    rels: &str,
+    rel_type: &str,
+    target: &str,
+) -> Result<(String, Relationship), Failure> {
+    let used = relationship_id_numbers(rels);
+    let (element, relationship) = fresh_relationship(part, rel_type, target, &used);
+    let refused = || {
+        Failure::usage(
+            vocabulary()
+                .marks
+                .format("edit_relationships_unreadable", &[("part", part)]),
+        )
+    };
+    let updated = with_relationship_element(rels, &element).ok_or_else(refused)?;
+    Ok((updated, relationship))
+}
+
+/// A fresh `.rels` part holding one relationship of `rel_type` to `target`, and the relationship
+/// it took. Every id `holder` already holds is stepped over: a package with no `.rels` part still
+/// spells `r:id="rIdN"` references of its own, and an id one of those took must not be handed to
+/// the new relationship.
+pub(super) fn fresh_relationship_part(
+    holder: &str,
+    part: &str,
+    rel_type: &str,
+    target: &str,
+) -> (String, Relationship) {
+    let used = prefixed_relationship_id_numbers(holder);
+    let (element, relationship) = fresh_relationship(part, rel_type, target, &used);
+    (fresh_rels(&element), relationship)
+}
+
+/// Add a relationship of `rel_type` to `part`'s own relationship list `rels`, already read for
+/// `rels_part`, and answer with the relationship it took.
+///
+/// # Errors
+///
+/// The relationship list has no close to hold the entry.
+pub(super) fn add_relationship_to(
+    editor: &mut Editor,
+    part: &str,
+    rels_part: &str,
+    rels: &str,
+    rel_type: &str,
+    target: &str,
+) -> Result<Relationship, Failure> {
+    let (updated, relationship) = with_added_relationship(part, rels, rel_type, target)?;
+    editor.rewrite(rels_part, rels, &updated);
+    Ok(relationship)
+}
+
 /// Add a relationship of `rel_type` to `part`'s own relationships, naming the package path
-/// `target`, and answer with the fresh id it took. The relationship part is created when the
+/// `target`, and answer with the relationship it took. The relationship part is created when the
 /// package has none.
 ///
 /// # Errors
@@ -287,67 +404,26 @@ pub(super) fn add_relationship(
     part: &str,
     rel_type: &str,
     target: &str,
-) -> Result<String, Failure> {
+) -> Result<Relationship, Failure> {
     let rels = rels_part_for(part);
-    let held = editor.holds(&rels);
-    // Every id the owning part already holds is stepped over: the `.rels` part's own `Id="rIdN"`
-    // when the package has one, else the part's own `r:id="rIdN"` references — a package with no
-    // `.rels` part still spells references of its own, and an id one of those took must not be
-    // handed to the new relationship.
-    let holder = if held {
-        editor.read(&rels)?.unwrap_or_default()
-    } else {
-        editor.read(part)?.unwrap_or_default()
-    };
-    let pattern = if held {
-        xml::pattern(r#"\bId="rId(\d+)""#.to_string())
-    } else {
-        xml::pattern(r#"\br:id="rId(\d+)""#.to_string())
-    };
-    let used: HashSet<u64> = pattern
-        .captures_iter(&holder)
-        .filter_map(|captures| captures.get(1))
-        .filter_map(|found| found.as_str().parse::<u64>().ok())
-        .collect();
-    let id = format!(
-        "rId{}",
-        crate::support::next_free_number(&used, u64::MAX, 1)
-    );
-    let element = relationship_element(
-        &id,
-        rel_type,
-        &relative_target(part_directory(part), target),
-    );
-    if !held {
-        editor.add(
-            &rels,
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"{}\">{element}</Relationships>",
-                package_rel_ns()
-            ),
-        )?;
-        return Ok(id);
+    if !editor.holds(&rels) {
+        let holder = editor.read(part)?.unwrap_or_default();
+        let (content, relationship) = fresh_relationship_part(&holder, part, rel_type, target);
+        editor.add(&rels, content)?;
+        return Ok(relationship);
     }
-    let refused = || {
-        Failure::usage(
-            vocabulary()
-                .marks
-                .format("edit_relationships_unreadable", &[("part", part)]),
-        )
-    };
-    editor.part_edit(&rels, |xml_text| {
-        with_relationship_element(xml_text, &element).ok_or_else(refused)
-    })?;
-    Ok(id)
+    let holder = editor.read(&rels)?.unwrap_or_default();
+    add_relationship_to(editor, part, &rels, &holder, rel_type, target)
 }
 
 /// The `<Override>` a package already declares for `part`, as the span it sits at: OPC gives a
 /// part one content type, so this is the declaration no caller may add a second of.
 pub(super) use crate::package::content_types::override_span as override_for;
+use crate::package::content_types::override_spans;
 
 /// `[Content_Types].xml` declaring `part`'s `content_type`, through the `<Override>` written
-/// before the closing `</Types>`. A package that already declares the part has that declaration
-/// given the type instead of a second one added beside it.
+/// before the closing `</Types>`, opening a self-closing list first. A package that already
+/// declares the part has that declaration given the type instead of a second one added beside it.
 ///
 /// # Errors
 ///
@@ -357,6 +433,8 @@ pub(super) fn with_override(
     part: &str,
     content_type: &str,
 ) -> Result<String, Failure> {
+    let expanded = xml::paired_root(xml_text);
+    let xml_text = expanded.as_deref().unwrap_or(xml_text);
     let Some(close) = TYPES_CLOSE.find(xml_text) else {
         return Err(Failure::usage(
             vocabulary()
@@ -392,9 +470,37 @@ pub(super) fn without_override(xml_text: &str, part: &str) -> String {
 ///
 /// The walk over the list takes the call past its work budget.
 pub(super) fn remove_override(editor: &mut Editor, part: &str) -> Result<(), Failure> {
-    editor.part_edit(CONTENT_TYPES, |xml_text| {
-        Ok(without_override(xml_text, part))
-    })
+    remove_overrides(editor, &[part])
+}
+
+/// `[Content_Types].xml` with the `<Override>` of every part in `parts` removed, read once.
+///
+/// # Errors
+///
+/// The walk over the list takes the call past its work budget.
+pub(super) fn remove_overrides(
+    editor: &mut Editor,
+    parts: &[impl AsRef<str>],
+) -> Result<(), Failure> {
+    if parts.is_empty() {
+        return Ok(());
+    }
+    let Some(xml_text) = editor.read(CONTENT_TYPES)? else {
+        return Ok(());
+    };
+    let spans = override_spans(&xml_text, parts);
+    if spans.is_empty() {
+        return Ok(());
+    }
+    let mut updated = String::with_capacity(xml_text.len());
+    let mut last = 0;
+    for (start, end) in spans {
+        updated.push_str(&xml_text[last..start]);
+        last = end;
+    }
+    updated.push_str(&xml_text[last..]);
+    editor.rewrite(CONTENT_TYPES, &xml_text, &updated);
+    Ok(())
 }
 
 /// A free `<directory>imageN.ext` name: one past the largest number the package uses in that
@@ -429,7 +535,7 @@ pub(super) fn with_namespace(xml_text: &str, root: &str, prefix: &str, uri: &str
         return xml_text.to_string();
     };
     let tag = found.as_str();
-    if xml::attribute_value_any_quote(tag, &format!("xmlns:{prefix}")).is_some() {
+    if xml::attribute_value(tag, &format!("xmlns:{prefix}")).is_some() {
         return xml_text.to_string();
     }
     let written = xml::set_xml_attribute(tag, &format!("xmlns:{prefix}"), Some(uri));
@@ -488,12 +594,49 @@ mod tests {
             "<Relationships xmlns=\"urn:x\"><Relationship Id=\"rId2\" Target=\"b.xml\"/></Relationships>"
         );
     }
+    #[test]
+    fn a_prefixed_relationship_reference_with_single_quotes_is_stepped_over() {
+        assert_eq!(
+            relationship_id(r"<x:headerReference r:id = 'rId1'/>"),
+            Some("rId1")
+        );
+        let numbers = prefixed_relationship_id_numbers(
+            r#"<x:document><x:p r:id='rId4'/><x:q x:id="rId7"/></x:document>"#,
+        );
+        assert_eq!(numbers, HashSet::from([4, 7]));
+        let rels =
+            "<Relationships xmlns='urn:x'><Relationship Id='rId3' Target='a.xml'/></Relationships>";
+        assert_eq!(next_relationship_id(rels), "rId4");
+    }
+
+    #[test]
+    fn a_self_closing_relationship_list_takes_an_element() {
+        let rels = r#"<?xml version="1.0"?><Relationships xmlns="urn:x"/>"#;
+        let element = relationship_element("rId1", "urn:type", "a.xml");
+        assert!(rels_writable(Some(rels)));
+        let out = with_relationship_element(rels, &element).expect("a writable list");
+        assert_eq!(
+            relationship_map(&out).get("rId1").map(String::as_str),
+            Some("a.xml")
+        );
+    }
 
     #[test]
     fn with_namespace_finds_a_root_spelled_with_another_prefix() {
         let xml = r#"<x:comments xmlns:x="urn:x"><x:comment/></x:comments>"#;
         let out = with_namespace(xml, "w:comments", "w14", "urn:w14");
         assert!(out.contains(r#"xmlns:w14="urn:w14""#), "{out}");
+    }
+
+    #[test]
+    fn a_self_closing_content_types_list_takes_an_override() {
+        let types = r#"<?xml version="1.0"?><Types xmlns="urn:x"/>"#;
+        let out = with_override(types, "word/header1.xml", "urn:header").expect("a list");
+        assert!(
+            out.contains("<Override PartName=\"/word/header1.xml\""),
+            "{out}"
+        );
+        assert!(out.contains("</Types>"), "{out}");
     }
 
     #[test]

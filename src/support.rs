@@ -73,6 +73,15 @@ pub(crate) fn reader_position(reader: &Reader<&[u8]>) -> usize {
     usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX)
 }
 
+/// Whether an OOXML on/off attribute value states on.
+#[must_use]
+pub(crate) fn truthy(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "on" | "t"
+    )
+}
+
 /// The start of the tag `xml_text[from..to]` ends inside, for a reader's byte offset.
 #[must_use]
 pub(crate) fn tag_start(xml_text: &str, from: usize, to: usize) -> usize {
@@ -115,18 +124,6 @@ pub(crate) fn pattern(text: String) -> Arc<Regex> {
         .entry(text)
         .or_insert_with(|| Arc::clone(&compiled));
     compiled
-}
-
-/// The first capture group of `text`'s match of `expression`, whichever alternative took part.
-#[must_use]
-pub(crate) fn first_capture<'a>(text: &'a str, expression: &Regex) -> Option<&'a str> {
-    expression
-        .captures(text)?
-        .iter()
-        .skip(1)
-        .flatten()
-        .next()
-        .map(|group| group.as_str())
 }
 
 /// Percent-decode a URL segment, leaving invalid escapes and non-UTF-8 bytes as written.
@@ -172,6 +169,33 @@ pub(crate) struct TagAttribute<'a> {
 /// attribute-like text inside another attribute's quoted value is not read.
 #[must_use]
 pub(crate) fn attribute_any_quote<'a>(tag: &'a str, name: &str) -> Option<TagAttribute<'a>> {
+    attribute_any_quote_matching(tag, |attribute| attribute == name)
+}
+
+/// The value of the attribute `name` on a tag, read by [`attribute_any_quote`].
+#[must_use]
+pub(crate) fn attribute_value_any_quote<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    attribute_any_quote(tag, name).map(|attribute| attribute.value)
+}
+
+/// [`attribute_any_quote`] for the attribute whose local name is `local`, under any namespace
+/// prefix. Namespace declarations (`xmlns` and `xmlns:*`) are not attributes of the element.
+#[must_use]
+pub(crate) fn attribute_any_quote_local<'a>(tag: &'a str, local: &str) -> Option<TagAttribute<'a>> {
+    attribute_any_quote_matching(tag, |attribute| {
+        attribute != "xmlns"
+            && !attribute.starts_with("xmlns:")
+            && attribute
+                .rsplit_once(':')
+                .map_or(attribute, |(_, name)| name)
+                == local
+    })
+}
+
+pub(crate) fn attribute_any_quote_matching(
+    tag: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Option<TagAttribute<'_>> {
     let bytes = tag.as_bytes();
     let mut index = if let Some(open) = tag.find('<') {
         let mut index = open + 1;
@@ -227,7 +251,7 @@ pub(crate) fn attribute_any_quote<'a>(tag: &'a str, name: &str) -> Option<TagAtt
         }
         let value_start = index + 1;
         let value_end = value_start + tag[value_start..].find(quote as char)?;
-        if attribute == name {
+        if matches(attribute) {
             return Some(TagAttribute {
                 start: attribute_start,
                 end: value_end + 1,
@@ -236,12 +260,6 @@ pub(crate) fn attribute_any_quote<'a>(tag: &'a str, name: &str) -> Option<TagAtt
         }
         index = value_end + 1;
     }
-}
-
-/// The value of the attribute `name` on a tag, read by [`attribute_any_quote`].
-#[must_use]
-pub(crate) fn attribute_value_any_quote<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    attribute_any_quote(tag, name).map(|attribute| attribute.value)
 }
 
 /// The attributes and whitespace between an element's name and its tag's close, stopping at the
@@ -291,6 +309,12 @@ pub(crate) fn close_tag(name: &str) -> String {
 #[must_use]
 pub(crate) fn tag_shapes(name: &str) -> String {
     format!("^(?:{}|{})", self_closing_tag(name), open_tag(name))
+}
+
+/// A local name with any namespace prefix (or none) in front of it.
+#[must_use]
+pub(crate) fn any_prefix(local: &str) -> String {
+    format!(r"(?:[A-Za-z_][\w.-]*:)?{}", regex::escape(local))
 }
 
 /// The pattern of an element of `name` in both shapes a part may write it: self-closing, or opened
@@ -403,6 +427,25 @@ pub(crate) fn rels_part_for(part: &str) -> String {
             )
         },
     )
+}
+
+/// Whether `name` is a relationships part: a part under a `_rels` directory.
+pub(crate) fn is_rels_part(name: &str) -> bool {
+    name.starts_with("_rels/") || name.contains("/_rels/")
+}
+
+/// The part a relationships part belongs to: the inverse of [`rels_part_for`], with the empty
+/// string for the package's own `_rels/.rels`.
+pub(crate) fn rels_owner(rels_part: &str) -> Option<String> {
+    let (directory, file) = match rels_part.rsplit_once("/_rels/") {
+        Some((directory, file)) => (Some(directory), file),
+        None => (None, rels_part.strip_prefix("_rels/")?),
+    };
+    let owner = file.strip_suffix(".rels")?;
+    Some(match directory {
+        Some(directory) => format!("{directory}/{owner}"),
+        None => owner.to_string(),
+    })
 }
 
 /// The directory a part's own relationships resolve their targets against.
@@ -1429,6 +1472,46 @@ pub(crate) fn decode_html_entities(s: &str) -> String {
         result = result.replace(entity, replacement);
     }
     result
+}
+
+/// A VML shape's stated extent in points from its `style` attribute (`width:72pt;height:36pt`).
+pub(crate) fn vml_extent(style: &str) -> Option<(f64, f64)> {
+    let mut width = None;
+    let mut height = None;
+    for part in style.split(';') {
+        let Some((name, value)) = part.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        let points = |text: &str| -> Option<f64> {
+            let text = text.trim();
+            let parse = |number: &str| number.trim().parse::<f64>().ok();
+            let value = if let Some(number) = text.strip_suffix("pt") {
+                parse(number)
+            } else if let Some(number) = text.strip_suffix("in") {
+                parse(number).map(|value| value * 72.0)
+            } else if let Some(number) = text.strip_suffix("cm") {
+                parse(number).map(|value| value * 72.0 / 2.54)
+            } else if let Some(number) = text.strip_suffix("mm") {
+                parse(number).map(|value| value * 72.0 / 25.4)
+            } else if let Some(number) = text.strip_suffix("pc") {
+                parse(number).map(|value| value * 12.0)
+            } else if let Some(number) = text.strip_suffix("emu") {
+                parse(number).map(|value| value / 12_700.0)
+            } else if let Some(number) = text.strip_suffix("px") {
+                parse(number).map(|value| value * 0.75)
+            } else {
+                parse(text)
+            };
+            value.filter(|value| value.is_finite() && *value >= 0.0)
+        };
+        match name.trim() {
+            "width" => width = points(value),
+            "height" => height = points(value),
+            _ => {}
+        }
+    }
+    Some((width?, height?))
 }
 
 #[cfg(test)]

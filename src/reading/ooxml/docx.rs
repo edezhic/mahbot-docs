@@ -163,6 +163,33 @@ impl Elem {
     }
 }
 
+/// One picture element the walk met, with the spans the writer addresses and splits around.
+#[derive(Clone, Debug)]
+pub(crate) struct PictureSpan {
+    /// The enclosing drawing, pict or object.
+    pub(crate) carrier: (usize, usize),
+    /// The closed inner `pic` or `shape` element, when the picture sits in one.
+    pub(crate) inner: Option<(usize, usize)>,
+    /// The picture's own markup: its inner element when closed, else its blip or imagedata tag.
+    pub(crate) own: (usize, usize),
+    /// The media part the picture resolves to, or `None` when its relationship does not resolve.
+    pub(crate) part: Option<String>,
+    /// The innermost open inner element's start while the walk is in progress.
+    inner_start: Option<usize>,
+}
+
+struct OpenPictureCarrier {
+    start: usize,
+    open_end: usize,
+    first_picture: usize,
+    inners: Vec<OpenPictureInner>,
+}
+
+struct OpenPictureInner {
+    start: usize,
+    first_picture: usize,
+}
+
 /// One XML event with every borrow resolved.
 enum Ev {
     Start(Elem),
@@ -271,6 +298,15 @@ struct Sink {
     hidden_close: Option<usize>,
 }
 
+/// One header or footer story part as the reading reads it: what it rendered, whether it shows
+/// anything (rendered text or a picture), and the picture count before it was read.
+struct StoryRead {
+    rendered: Result<Sink, Fault>,
+    picture_start: usize,
+    has_text: bool,
+    shown: bool,
+}
+
 /// One open `w:p`: the markers printed at its end and the heading it is given.
 #[derive(Default)]
 struct Para {
@@ -294,46 +330,6 @@ enum RunSymbol {
     #[default]
     Unknown,
     Known(Option<CachedSymbol>),
-}
-
-/// A VML shape's stated extent in points from its `style` attribute (`width:72pt;height:36pt`).
-fn vml_extent(style: &str) -> Option<(f64, f64)> {
-    let mut width = None;
-    let mut height = None;
-    for part in style.split(';') {
-        let Some((name, value)) = part.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        let points = |text: &str| -> Option<f64> {
-            let text = text.trim();
-            let parse = |number: &str| number.trim().parse::<f64>().ok();
-            let value = if let Some(number) = text.strip_suffix("pt") {
-                parse(number)
-            } else if let Some(number) = text.strip_suffix("in") {
-                parse(number).map(|value| value * 72.0)
-            } else if let Some(number) = text.strip_suffix("cm") {
-                parse(number).map(|value| value * 72.0 / 2.54)
-            } else if let Some(number) = text.strip_suffix("mm") {
-                parse(number).map(|value| value * 72.0 / 25.4)
-            } else if let Some(number) = text.strip_suffix("pc") {
-                parse(number).map(|value| value * 12.0)
-            } else if let Some(number) = text.strip_suffix("emu") {
-                parse(number).map(|value| value / 12_700.0)
-            } else if let Some(number) = text.strip_suffix("px") {
-                parse(number).map(|value| value * 0.75)
-            } else {
-                parse(text)
-            };
-            value.filter(|value| value.is_finite() && *value >= 0.0)
-        };
-        match name.trim() {
-            "width" => width = points(value),
-            "height" => height = points(value),
-            _ => {}
-        }
-    }
-    Some((width?, height?))
 }
 
 /// A VML shape's stated rotation and flips from its `style` attribute (`rotation:90;flip:x`).
@@ -373,6 +369,17 @@ fn object_picture_container(elem: &Elem) -> bool {
     matches!(
         (elem.namespace, elem.name.as_str()),
         (Some("w"), "drawing" | "pict") | (Some("v"), "shape")
+    )
+}
+
+/// Whether the walk treats the element as a picture carrier: a drawing, a VML pict or an embedded
+/// object.
+fn is_picture_carrier(elem: &Elem) -> bool {
+    matches!(
+        (elem.namespace, elem.name.as_str()),
+        (Some("w"), "drawing" | "pict" | "object")
+            | (Some("o"), "OLEObject")
+            | (Some("p"), "oleObj")
     )
 }
 
@@ -473,9 +480,6 @@ struct Word {
     /// The fault the part's reader found, when it stopped on one: what a reading names a part it
     /// cannot parse by.
     fault: Option<String>,
-    /// How many elements the walk has entered: a cell that enters none is an empty cell element
-    /// and holds no cell.
-    elements_seen: usize,
     /// How the part being walked is ending, and what it lost on the way: one cut short delivers what
     /// it states, one holding a chunk that is not valid UTF-8 delivers what stands around it, and the
     /// caller names either with the part.
@@ -496,6 +500,12 @@ struct Word {
     pictures: Vec<Placement>,
     /// The open drawing anchors' picture captures, innermost last.
     picture_captures: Vec<PictureCapture>,
+    /// The picture spans the walk met, in walk order.
+    picture_spans: Vec<PictureSpan>,
+    /// The picture carriers currently open, innermost last.
+    picture_carriers: Vec<OpenPictureCarrier>,
+    /// The kept note and comment definitions the walk met, with their byte spans.
+    kept_definitions: Vec<(usize, usize)>,
     /// The story being walked: the body, a header, a footer, a note or a comment.
     story: String,
     /// How many pictures the current story has met, for a picture's order inside it.
@@ -510,12 +520,20 @@ struct Word {
     part_len: usize,
     /// The comment definitions the walk accepted, with their byte spans.
     comment_spans: Vec<CommentSpan>,
+    /// The note and comment definitions the reading shows, with their byte spans, while addressing.
+    definition_spans: Vec<DefinitionSpan>,
     /// The collected containers currently open, innermost last.
     container_stack: Vec<usize>,
     /// The elements currently open, innermost last, by opening-tag offset.
     element_stack: Vec<usize>,
     /// Whether the walk records every complete comment definition, not only the ones the reading shows.
     collect_all_comments: bool,
+    /// Whether the walk records the `mc:AlternateContent` branches it does not select.
+    collect_alternate: bool,
+    /// The spans of the `mc:AlternateContent` branches the walk did not select.
+    alternate_excluded: Vec<(usize, usize)>,
+    /// The spans of the `mc:AlternateContent` branches the walk discarded without walking.
+    alternate_discarded: Vec<(usize, usize)>,
 }
 
 impl Word {
@@ -621,7 +639,6 @@ impl Word {
             collect_addressing: false,
             revisions: Revisions::default(),
             fault: None,
-            elements_seen: 0,
             walk: Ending::default(),
             scopes: Scopes::new(),
             notes,
@@ -630,6 +647,9 @@ impl Word {
             anchors: Vec::new(),
             pictures: Vec::new(),
             picture_captures: Vec::new(),
+            picture_spans: Vec::new(),
+            picture_carriers: Vec::new(),
+            kept_definitions: Vec::new(),
             story: mark("word_body").to_owned(),
             story_position: 0,
             named_objects: HashSet::new(),
@@ -637,9 +657,13 @@ impl Word {
             last_end: None,
             part_len: 0,
             comment_spans: Vec::new(),
+            definition_spans: Vec::new(),
             container_stack: Vec::new(),
             element_stack: Vec::new(),
             collect_all_comments: false,
+            collect_alternate: false,
+            alternate_excluded: Vec::new(),
+            alternate_discarded: Vec::new(),
         }
     }
 
@@ -758,6 +782,13 @@ impl Word {
                 .map(|target| resolve_part(&self.base, target)),
             _ => None,
         };
+        let is_picture = matches!(
+            (elem.namespace, elem.name.as_str()),
+            (Some("a"), "blip") | (Some("v"), "imagedata")
+        );
+        if is_picture && self.picture_captures.last().is_some() {
+            self.record_picture_span(elem, part.clone());
+        }
         let crop = match (elem.namespace, elem.name.as_str()) {
             (Some("a"), "srcRect") => Some(pictures::crop_from_src_rect(
                 elem.attr("l"),
@@ -786,7 +817,7 @@ impl Word {
             (Some("wp"), "extent") | (Some("a"), "ext") => {
                 pictures::extent_points(elem.attr("cx"), elem.attr("cy"))
             }
-            (Some("v"), "shape") => elem.attr("style").and_then(vml_extent),
+            (Some("v"), "shape") => elem.attr("style").and_then(crate::support::vml_extent),
             _ => None,
         };
         let Some(capture) = self.picture_captures.last_mut() else {
@@ -829,6 +860,7 @@ impl Word {
         self.picture_captures.push(PictureCapture::default());
         let mut buffer = Vec::new();
         let mut nested = 0_usize;
+        let mut inners: Vec<Option<usize>> = Vec::new();
         let mut fault = None;
         loop {
             match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
@@ -836,6 +868,7 @@ impl Word {
                     if object_picture_container(&elem) {
                         self.reset_word_picture();
                     }
+                    inners.push(self.begin_picture_inner_element(&elem));
                     read_ole_attrs(&elem, &mut attrs);
                     self.capture_picture(&elem);
                     nested += 1;
@@ -847,11 +880,15 @@ impl Word {
                     read_ole_attrs(&elem, &mut attrs);
                     self.capture_picture(&elem);
                 }
-                Ev::End { .. } => {
+                Ev::End { start, end } => {
                     if nested == 0 {
+                        self.last_end = Some((start, end));
                         break;
                     }
                     nested -= 1;
+                    if let Some(Some(inner_start)) = inners.pop() {
+                        self.finish_picture_inner(inner_start, Some(end));
+                    }
                 }
                 Ev::Eof => break,
                 Ev::Fault(reason) => {
@@ -992,6 +1029,93 @@ impl Word {
             .record(elem, self.counting, self.collect_addressing)
     }
 
+    fn begin_picture_carrier(&mut self, elem: &Elem, empty: bool, ctx: Ctx) -> Option<usize> {
+        if ctx != Ctx::Flow || empty || !is_picture_carrier(elem) {
+            return None;
+        }
+        self.picture_carriers.push(OpenPictureCarrier {
+            start: elem.start,
+            open_end: elem.open_end,
+            first_picture: self.picture_spans.len(),
+            inners: Vec::new(),
+        });
+        Some(elem.start)
+    }
+
+    fn finish_picture_carrier(&mut self, start: usize) {
+        let Some(frame) = self.picture_carriers.pop() else {
+            return;
+        };
+        if frame.start != start {
+            return;
+        }
+        let end = self.last_end.map_or(frame.open_end, |(_, end)| end);
+        let first = frame.first_picture.min(self.picture_spans.len());
+        for span in &mut self.picture_spans[first..] {
+            if span.carrier.0 == start {
+                span.carrier = (start, end);
+            }
+        }
+    }
+
+    fn begin_picture_inner(&mut self, elem: &Elem, empty: bool, ctx: Ctx) -> Option<usize> {
+        if ctx != Ctx::Flow || empty {
+            return None;
+        }
+        self.begin_picture_inner_element(elem)
+    }
+
+    fn begin_picture_inner_element(&mut self, elem: &Elem) -> Option<usize> {
+        if !matches!(elem.name.as_str(), "pic" | "shape") {
+            return None;
+        }
+        let carrier = self.picture_carriers.last_mut()?;
+        let start = elem.start;
+        carrier.inners.push(OpenPictureInner {
+            start,
+            first_picture: self.picture_spans.len(),
+        });
+        Some(start)
+    }
+
+    fn finish_picture_inner(&mut self, start: usize, end: Option<usize>) {
+        let Some(carrier) = self.picture_carriers.last_mut() else {
+            return;
+        };
+        let Some(inner) = carrier.inners.pop() else {
+            return;
+        };
+        if inner.start != start {
+            return;
+        }
+        let Some(end) = end else {
+            return;
+        };
+        let carrier_start = carrier.start;
+        let first = inner.first_picture.min(self.picture_spans.len());
+        for span in &mut self.picture_spans[first..] {
+            if span.carrier.0 == carrier_start && span.inner_start == Some(start) {
+                span.inner = Some((start, end));
+                span.own = (start, end);
+                span.inner_start = None;
+            }
+        }
+    }
+
+    fn record_picture_span(&mut self, elem: &Elem, part: Option<String>) {
+        let Some(carrier) = self.picture_carriers.last() else {
+            return;
+        };
+        let inner_start = carrier.inners.last().map(|inner| inner.start);
+        self.picture_spans.push(PictureSpan {
+            carrier: (carrier.start, carrier.open_end),
+            inner: None,
+            own: (elem.start, elem.open_end),
+            part,
+            inner_start,
+        });
+    }
+
     /// Walk the body part, whose own content is the answer. The body's relationships are the
     /// package's, set when the walker was built.
     fn body(&mut self, xml: &[u8]) -> Option<String> {
@@ -1005,8 +1129,7 @@ impl Word {
         let endnote = self.endnote_numbering.clone();
         self.endnotes.reset(&endnote);
         let sink = self.read_part(xml, true).ok()?;
-        self.note_depth(DOCX_BODY_PART);
-        self.note_ending(DOCX_BODY_PART);
+        self.finish_walk(DOCX_BODY_PART, true);
         self.described.extend(sink.described);
         Some(sink.text)
     }
@@ -1054,22 +1177,27 @@ impl Word {
         self.collect_addressing = true;
         self.revisions = Revisions::default();
         self.fault = None;
-        self.elements_seen = 0;
         self.walk = Ending::default();
         self.scopes = Scopes::new();
         self.notes.clear();
         self.anchors.clear();
         self.pictures.clear();
         self.picture_captures.clear();
+        self.picture_spans.clear();
+        self.picture_carriers.clear();
+        self.kept_definitions.clear();
         mark("word_body").clone_into(&mut self.story);
         self.story_position = 0;
         self.named_objects.clear();
         self.last_end = None;
         self.part_len = 0;
         self.comment_spans.clear();
+        self.definition_spans.clear();
         self.container_stack.clear();
         self.element_stack.clear();
         self.collect_all_comments = false;
+        self.alternate_excluded.clear();
+        self.alternate_discarded.clear();
     }
 
     /// The notes the walk raised about parts it could not read.
@@ -1110,6 +1238,16 @@ impl Word {
         self.walk.report(&mut self.notes, part);
     }
 
+    /// Finish a part walk: note its depth and ending on success, or the fault it stopped on.
+    fn finish_walk(&mut self, part: &str, ok: bool) {
+        if ok {
+            self.note_depth(part);
+            self.note_ending(part);
+        } else if let Some(reason) = self.fault.as_deref() {
+            self.notes.push(part_malformed_note(part, reason));
+        }
+    }
+
     /// Enter the story part `part`: its directory and relationship lookup are set together,
     /// so a reference in it resolves the way that part's own relationships spell it.
     fn enter_story_part<A: PartSource>(&mut self, archive: &mut A, part: &str) {
@@ -1141,6 +1279,30 @@ impl Word {
         }
     }
 
+    /// Read one header or footer story part from `xml` with the reading's own rule for whether a
+    /// story part shows: rendered text or a picture.
+    fn read_story_part(&mut self, xml: &[u8], header: bool) -> StoryRead {
+        if header {
+            mark("word_header")
+        } else {
+            mark("word_footer")
+        }
+        .clone_into(&mut self.story);
+        self.story_position = 0;
+        let picture_start = self.pictures.len();
+        let rendered = self.read_part(xml, false);
+        let has_text = rendered
+            .as_ref()
+            .is_ok_and(|sink| !sink.text.trim().is_empty());
+        let shown = has_text || self.pictures.len() > picture_start;
+        StoryRead {
+            rendered,
+            picture_start,
+            has_text,
+            shown,
+        }
+    }
+
     /// Drop what the part read left open: its tables, paragraph marks, fields and comment
     /// ranges belong to that part's rendering.
     fn reset_part(&mut self) {
@@ -1150,6 +1312,10 @@ impl Word {
         self.fields.clear();
         self.comment_ranges.clear();
         self.move_ranges.clear();
+        self.definition_spans.clear();
+        self.picture_spans.clear();
+        self.picture_carriers.clear();
+        self.kept_definitions.clear();
         self.container_stack.clear();
         self.element_stack.clear();
         self.last_end = None;
@@ -1172,12 +1338,10 @@ impl Word {
         loop {
             match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Start(elem) => {
-                    self.elements_seen = self.elements_seen.saturating_add(1);
                     self.record(&elem);
                     self.element(reader, level + 1, ctx, &elem, false)?;
                 }
                 Ev::Empty(elem) => {
-                    self.elements_seen = self.elements_seen.saturating_add(1);
                     let _ = self.record(&elem);
                     self.element(reader, level + 1, ctx, &elem, true)?;
                 }
@@ -1214,7 +1378,15 @@ impl Word {
         if !empty {
             self.element_stack.push(elem.start);
         }
+        let carrier = self.begin_picture_carrier(elem, empty, ctx);
+        let inner = self.begin_picture_inner(elem, empty, ctx);
         let result = self.element_inner(reader, level, ctx, elem, empty);
+        if let Some(start) = inner {
+            self.finish_picture_inner(start, self.last_end.map(|(_, end)| end));
+        }
+        if let Some(start) = carrier {
+            self.finish_picture_carrier(start);
+        }
         if !empty {
             self.element_stack.pop();
         }
@@ -2572,25 +2744,23 @@ impl Word {
         result
     }
 
-    /// One `w:tc`: read its content into its own sink, then place it in the table's geometry.
+    /// One `w:tc`: read its content into its own sink, then place it in the table's geometry. A
+    /// self-closing cell holds no content and is placed as an empty cell like any other.
     fn cell(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
-        if empty {
-            return Ok(());
-        }
         let column = self.tables.last().map_or(1, |table| table.column);
         self.cells.push(Cell {
             column,
             span: 1,
             ..Cell::default()
         });
-        let before = self.elements_seen;
-        let rendered = self.render_block(reader, level);
+        let rendered = if empty {
+            Ok(Sink::default())
+        } else {
+            self.render_block(reader, level)
+        };
         // The cell is popped whatever happened: a fault must not leave it on the stack.
         let cell = self.cells.pop().unwrap_or_default();
         let rendered = rendered?;
-        if self.elements_seen == before {
-            return Ok(());
-        }
         if let Some(table) = self.tables.last_mut() {
             table.place(cell, &rendered);
         }
@@ -2802,6 +2972,9 @@ impl Word {
         let mut buffer = Vec::new();
         let mut choice: Option<Sink> = None;
         let mut fallback: Option<Sink> = None;
+        let mut choice_span: Option<(usize, usize)> = None;
+        let mut fallback_span: Option<(usize, usize)> = None;
+        let mut branch_spans: Vec<(usize, usize)> = Vec::new();
         // Every copy holds the same content, so only the copy the walk keeps
         // counts its revisions: a copy that turned out to render nothing is
         // rolled back before the next one is read, and at the end when no copy
@@ -2814,20 +2987,34 @@ impl Word {
                 // none, and the fallback speaks only when no choice rendered
                 // anything: Word writes the same content in each copy.
                 Ev::Start(elem) if elem.in_namespace("mc") && elem.name == "Choice" => {
+                    let start = elem.start;
                     if renders_nothing(choice.as_ref()) {
                         self.revisions.rollback(&base);
                         choice = Some(self.render_block(reader, level + 1)?);
+                        choice_span = Some((start, reader_position(reader)));
                     } else {
                         self.discarded(reader, level + 1, false)?;
+                        if self.collect_alternate {
+                            self.alternate_discarded
+                                .push((start, reader_position(reader)));
+                        }
                     }
+                    branch_spans.push((start, reader_position(reader)));
                 }
                 Ev::Start(elem) if elem.in_namespace("mc") && elem.name == "Fallback" => {
+                    let start = elem.start;
                     if renders_nothing(fallback.as_ref()) && renders_nothing(choice.as_ref()) {
                         self.revisions.rollback(&base);
                         fallback = Some(self.render_block(reader, level + 1)?);
+                        fallback_span = Some((start, reader_position(reader)));
                     } else {
                         self.discarded(reader, level + 1, false)?;
+                        if self.collect_alternate {
+                            self.alternate_discarded
+                                .push((start, reader_position(reader)));
+                        }
                     }
+                    branch_spans.push((start, reader_position(reader)));
                 }
                 Ev::Start(_) => self.discarded(reader, level + 1, false)?,
                 Ev::End { .. } | Ev::Eof => break,
@@ -2838,11 +3025,22 @@ impl Word {
         }
         // The copy that carries the text: the choice that rendered something, or
         // the fallback beside it.
-        let kept = if renders_nothing(choice.as_ref()) {
-            fallback
+        let (kept, kept_span) = if renders_nothing(choice.as_ref()) {
+            (fallback, fallback_span)
         } else {
-            choice
+            (choice, choice_span)
         };
+        let selected = match &kept {
+            Some(sink) if !renders_nothing(Some(sink)) => kept_span,
+            _ => None,
+        };
+        if self.collect_alternate {
+            for span in branch_spans {
+                if Some(span) != selected {
+                    self.alternate_excluded.push(span);
+                }
+            }
+        }
         match kept {
             Some(sink) if !renders_nothing(Some(&sink)) => {
                 let Sink {
@@ -2918,9 +3116,9 @@ impl Word {
     /// The blocks of the parts `refs` names, in first-encounter order. A part
     /// that is missing, unreadable or empty costs only itself; the ordinal
     /// appears only when more than one story is emitted.
-    fn part_blocks<R: Read + Seek>(
+    fn part_blocks<A: PartSource>(
         &mut self,
-        archive: &mut Package<R>,
+        archive: &mut A,
         refs: &[PartRef],
         header: bool,
     ) -> Vec<String> {
@@ -2928,50 +3126,41 @@ impl Word {
         let mut ranges: Vec<(usize, usize, usize)> = Vec::new();
         let mut stories = 0_usize;
         for entry in refs {
-            let Some(xml) = archive
-                .read(&entry.part)
-                .unwrap_or(Entry::Unreadable)
-                .bytes()
-            else {
+            let Some(xml) = archive.read(&entry.part).bytes() else {
                 continue;
             };
             self.enter_story_part(archive, &entry.part);
-            self.story = if header {
-                mark("word_header").to_owned()
-            } else {
-                mark("word_footer").to_owned()
-            };
-            self.story_position = 0;
-            let picture_start = self.pictures.len();
             // A part that shows nothing shows nothing of its revisions either.
             let mark = self.revisions.mark();
-            if let Ok(sink) = self.read_part(&xml, false) {
-                self.note_depth(&entry.part);
-                self.note_ending(&entry.part);
-                let has_text = !sink.text.trim().is_empty();
+            let StoryRead {
+                rendered: read,
+                picture_start,
+                has_text,
+                shown,
+            } = self.read_story_part(&xml, header);
+            let ok = read.is_ok();
+            self.finish_walk(&entry.part, ok);
+            if let Ok(sink) = read {
                 if has_text {
                     self.described.extend(sink.described);
                 } else {
                     self.revisions.rollback(&mark);
                 }
-                let has_pictures = self.pictures.len() > picture_start;
-                if has_text || has_pictures {
+                if shown {
                     stories += 1;
                     if has_text {
                         rendered.push((&entry.labels, sink.text, stories));
                     }
-                    if has_pictures {
+                    if self.pictures.len() > picture_start {
                         ranges.push((picture_start, self.pictures.len(), stories));
                     }
                 }
             } else {
                 // A part that is present but not readable XML is named with its own name and the
-                // fault the reader found, rather than passing for a part the package does not hold.
-                if let Some(reason) = self.fault.take() {
-                    self.notes.push(part_malformed_note(&entry.part, &reason));
-                }
+                // fault the reader found, rather than passing for a part the package does not
+                // hold.
                 self.revisions.rollback(&mark);
-                if self.pictures.len() > picture_start {
+                if shown {
                     stories += 1;
                     ranges.push((picture_start, self.pictures.len(), stories));
                 }
@@ -3046,19 +3235,18 @@ impl Word {
         // A definition's drawing names its chart through the notes part's own
         // relationships, against the part's own directory.
         self.enter_story_part(archive, &part);
+        let ok = self.definitions_part(xml.as_slice(), kind).is_ok();
+        self.finish_walk(&part, ok);
+    }
+
+    /// Set up the walker and run the reading's definitions pass over `xml`.
+    fn definitions_part(&mut self, xml: &[u8], kind: NoteKind) -> Result<(), Fault> {
         self.reset_part();
         self.part_len = xml.len();
         kind.label().clone_into(&mut self.story);
         self.story_position = 0;
-        let mut reader = Reader::from_reader(xml.as_slice());
-        if self.definitions(&mut reader, 0, kind).is_err()
-            && let Some(reason) = self.fault.take()
-        {
-            self.notes.push(part_malformed_note(&part, &reason));
-        } else {
-            self.note_depth(&part);
-            self.note_ending(&part);
-        }
+        let mut reader = Reader::from_reader(xml);
+        self.definitions(&mut reader, 0, kind)
     }
 
     /// The definitions of a notes part, in part order.
@@ -3127,7 +3315,11 @@ impl Word {
         empty: bool,
     ) -> Result<(), Fault> {
         let id = crate::numbering::note_id(elem.attr("w:id").unwrap_or_default());
-        let author = elem.attr("w:author").map(str::to_owned);
+        let author = elem
+            .attr("w:author")
+            .map(str::trim)
+            .filter(|author| !author.is_empty())
+            .map(str::to_owned);
         if !keeps_definition(kind, &id, elem.attr("w:type")) {
             return self.ignored(reader, level, empty);
         }
@@ -3165,6 +3357,17 @@ impl Word {
         // one must appear or its anchor would name a note with no block.
         let shown = !text.trim().is_empty() || self.notes(kind).referenced.contains(&id);
         let complete = empty || end_span.is_some() || !self.walk.cut;
+        self.kept_definitions
+            .push((elem.start, end_span.map_or(elem.open_end, |(_, end)| end)));
+        if self.collect_addressing && shown {
+            self.definition_spans.push(DefinitionSpan {
+                kind,
+                id: id.clone(),
+                para_id: para_id.clone(),
+                start: elem.start,
+                end: end_span.map_or(elem.open_end, |(_, end)| end),
+            });
+        }
         if self.collect_addressing
             && kind == NoteKind::Comment
             && (shown || (self.collect_all_comments && complete))
@@ -3283,29 +3486,13 @@ impl Word {
     /// A comment's definitions in the order its blocks print: each parent followed by its
     /// replies, recursively, while roots keep their reference-then-part order.
     fn comment_order<'a>(&self, defs: &[&'a Definition]) -> Vec<&'a Definition> {
-        let index_by_para: HashMap<&str, usize> = defs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, definition)| {
-                definition.para_id.as_deref().map(|para| (para, index))
-            })
-            .collect();
-        let parents: Vec<Option<usize>> = defs
-            .iter()
-            .enumerate()
-            .map(|(index, definition)| {
-                definition
-                    .para_id
-                    .as_deref()
-                    .and_then(|para| self.comment_para_parents.get(para))
-                    .and_then(|parent| index_by_para.get(parent.as_str()).copied())
-                    .filter(|parent| *parent != index)
-            })
-            .collect();
-        crate::support::depth_first_by_parent(&parents)
-            .into_iter()
-            .map(|(index, _)| defs[index])
-            .collect()
+        comment_order_indices(
+            defs.iter().map(|definition| definition.para_id.as_deref()),
+            &self.comment_para_parents,
+        )
+        .into_iter()
+        .map(|index| defs[index])
+        .collect()
     }
 
     /// The `Unaccepted tracked changes: …` line, when the document carries any.
@@ -3340,13 +3527,88 @@ impl Word {
     }
 }
 
-/// A reading walk used only to address revisions and comments for the writer: the writer resolves
-/// the spans this session returns with its own byte surgery, but every semantic decision — which
-/// elements count, their identities, duplicate-copy rollback, depth bound, story order and comment
+/// A reading walk the writer shares with the reading to address revisions, comment definitions,
+/// story parts and their reading order, alternate-content branches and the table and picture
+/// decisions those walks make: the writer resolves the spans this session returns with its own byte
+/// surgery, but every semantic decision — which elements count, their identities, duplicate-copy
+/// rollback, depth bound, story order and numbering, table numbering, picture placement and comment
 /// numbering — is the reading walk's own.
 pub(crate) struct AddressSession {
     word: Word,
     body_rels: HashMap<String, String>,
+}
+
+/// The part of a Word package an addressing walk reads, and how its reading selects branches.
+#[derive(Clone, Copy)]
+pub(crate) enum AddressPart {
+    Body,
+    HeaderFooter,
+    Definitions(NoteKind),
+}
+
+/// The `mc:AlternateContent` branch spans a reading part did not use, with the pictures and kept
+/// note definitions the walk met.
+pub(crate) struct AlternateBranches {
+    /// Every branch the reading did not select, for content it counts only in the selected copy.
+    pub(crate) unselected: Vec<(usize, usize)>,
+    /// Every branch the reading discarded without walking, whose pictures it never captures.
+    pub(crate) discarded: Vec<(usize, usize)>,
+    /// The pictures the walk met, in reading order, discarded branches excluded and unresolved
+    /// pictures included.
+    pub(crate) pictures: Vec<PictureSpan>,
+    /// The kept note or comment definitions a notes part holds, when the part is one.
+    pub(crate) definitions: Option<Vec<(usize, usize)>>,
+    /// The notes the walk raised about parts it could not read.
+    pub(crate) notes: Vec<String>,
+}
+
+/// The parts a reading walks for a document's stories, in the reading's own order.
+pub(crate) struct StoryParts {
+    pub(crate) headers: Vec<String>,
+    pub(crate) footers: Vec<String>,
+    pub(crate) footnotes: String,
+    pub(crate) endnotes: String,
+    pub(crate) comments: String,
+}
+
+/// The stories a reading shows, in the reading's own order, with the parts the walk resolved, a
+/// note or comment definition's byte span inside its part, and the notes the walk raised about
+/// parts it could not read.
+pub(crate) struct StoryIndex {
+    pub(crate) parts: StoryParts,
+    pub(crate) headers: Vec<String>,
+    pub(crate) footers: Vec<String>,
+    pub(crate) footnotes: Vec<(String, (usize, usize))>,
+    pub(crate) endnotes: Vec<(String, (usize, usize))>,
+    pub(crate) comments: Vec<(String, (usize, usize))>,
+    pub(crate) notes: Vec<String>,
+}
+
+/// Order comment items so each reply follows its parent, recursively, while roots keep their own
+/// order. `parents` maps a paragraph id to the paragraph id of its parent comment.
+fn comment_order_indices<'a>(
+    para_ids: impl Iterator<Item = Option<&'a str>>,
+    parents: &HashMap<String, String>,
+) -> Vec<usize> {
+    let para_ids: Vec<Option<&str>> = para_ids.collect();
+    let index_by_para: HashMap<&str, usize> = para_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(index, para)| para.map(|para| (para, index)))
+        .collect();
+    let parent_of: Vec<Option<usize>> = para_ids
+        .iter()
+        .enumerate()
+        .map(|(index, para)| {
+            para.and_then(|para| parents.get(para))
+                .and_then(|parent| index_by_para.get(parent.as_str()).copied())
+                .filter(|parent| *parent != index)
+        })
+        .collect();
+    crate::support::depth_first_by_parent(&parent_of)
+        .into_iter()
+        .map(|(index, _)| index)
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -3368,10 +3630,91 @@ impl AddressSession {
         let vector = super::VectorTexts::load(archive, DOCX_MEDIA_PREFIX);
         let mut word = Word::new(rels, archive, charts, Vec::new(), vector);
         word.collect_addressing = true;
+        word.collect_alternate = true;
         Self {
             word,
             body_rels: targets(rels),
         }
+    }
+
+    /// The `mc:AlternateContent` branch spans the reading does not use in the part `kind` names.
+    #[must_use]
+    pub(crate) fn alternate_branches<A: PartSource>(
+        &mut self,
+        archive: &mut A,
+        part: &str,
+        xml: &[u8],
+        kind: AddressPart,
+    ) -> AlternateBranches {
+        match kind {
+            AddressPart::Body => {
+                let _ = self.word.read_part(xml, false);
+            }
+            AddressPart::HeaderFooter => {
+                self.word.enter_story_part(archive, part);
+                let ok = self.word.read_part(xml, false).is_ok();
+                self.word.finish_walk(part, ok);
+            }
+            AddressPart::Definitions(kind) => {
+                self.word.enter_story_part(archive, part);
+                let ok = self.walk_definitions_part(xml, kind).is_ok();
+                self.word.finish_walk(part, ok);
+            }
+        }
+        AlternateBranches {
+            unselected: std::mem::take(&mut self.word.alternate_excluded),
+            discarded: std::mem::take(&mut self.word.alternate_discarded),
+            pictures: std::mem::take(&mut self.word.picture_spans),
+            definitions: matches!(kind, AddressPart::Definitions(_))
+                .then(|| std::mem::take(&mut self.word.kept_definitions)),
+            notes: std::mem::take(&mut self.word.notes),
+        }
+    }
+
+    /// Walk a notes part through the reading's definitions pass, setting up the walker the way
+    /// every definitions walk does.
+    fn walk_definitions_part(&mut self, xml: &[u8], kind: NoteKind) -> Result<(), Fault> {
+        self.word.definitions_part(xml, kind)
+    }
+
+    /// The notes the walk raised about parts it could not read.
+    #[must_use]
+    pub(crate) fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.word.notes)
+    }
+
+    /// Refresh the ids a notes part defines after the part changed, keeping the state this
+    /// session loaded once.
+    pub(crate) fn refresh_definitions(&mut self, kind: NoteKind, xml: &[u8]) {
+        self.word.notes_mut(kind).defined = definition_ids(xml, kind).into_iter().collect();
+    }
+
+    /// Refresh the comment reply parents after the extended comments part changed.
+    pub(crate) fn refresh_comment_parents(&mut self, xml: Option<&[u8]>) {
+        let notes = &mut self.word.notes;
+        self.word.comment_para_parents = xml.map_or_else(HashMap::new, |xml| {
+            comment_para_parents_from_xml(
+                xml,
+                crate::package::family::DOCX_COMMENTS_EXTENDED_PART,
+                notes,
+            )
+        });
+    }
+
+    /// Refresh the document's relationships after one was added or removed, keeping the package
+    /// state this session already loaded.
+    pub(crate) fn refresh_relationships(&mut self, rels: &[Relationship]) {
+        self.body_rels = targets(rels);
+        self.word.rel_targets.clone_from(&self.body_rels);
+    }
+
+    /// Walk a notes part through the reading's definitions pass, answering the kept definition
+    /// spans without reading the part's relationships.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn kept_definitions(&mut self, xml: &[u8], kind: NoteKind) -> Vec<(usize, usize)> {
+        let _ = self.walk_definitions_part(xml, kind);
+        std::mem::take(&mut self.word.kept_definitions)
     }
 
     /// Return the walker to its starting state so another part or document can be walked with
@@ -3439,11 +3782,13 @@ impl AddressSession {
         mark(if header { "word_header" } else { "word_footer" }).clone_into(&mut self.word.story);
         self.word.story_position = 0;
         if let Ok(sink) = self.word.read_part(xml, false) {
+            self.word.finish_walk(part, true);
             if sink.text.trim().is_empty() {
                 self.word.revisions.rollback(&checkpoint);
             }
         } else {
             self.word.revisions.rollback(&checkpoint);
+            self.word.finish_walk(part, false);
         }
         self.take_addresses(start)
     }
@@ -3457,31 +3802,38 @@ impl AddressSession {
         xml: &[u8],
         kind: NoteKind,
     ) -> PartAddresses {
-        let start = self.address_start();
-        self.word.enter_story_part(archive, part);
-        self.word.reset_part();
-        self.word.part_len = xml.len();
-        kind.label().clone_into(&mut self.word.story);
-        self.word.story_position = 0;
-        let mut reader = Reader::from_reader(xml);
-        let _ = self.word.definitions(&mut reader, 0, kind);
-        self.take_addresses(start)
+        self.walk_definitions_with(archive, part, xml, kind, false)
     }
 
     /// Walk one comments part through the reading walk's own definitions pass, reusing the
     /// package state this session already loaded and answering the definitions and containers it
     /// addressed.
     #[must_use]
-    pub(crate) fn comment_definitions_in(&mut self, xml: &[u8]) -> PartAddresses {
+    pub(crate) fn comment_definitions_in<A: PartSource>(
+        &mut self,
+        archive: &mut A,
+        xml: &[u8],
+        part: &str,
+    ) -> PartAddresses {
+        self.walk_definitions_with(archive, part, xml, NoteKind::Comment, true)
+    }
+
+    fn walk_definitions_with<A: PartSource>(
+        &mut self,
+        archive: &mut A,
+        part: &str,
+        xml: &[u8],
+        kind: NoteKind,
+        collect_all_comments: bool,
+    ) -> PartAddresses {
         let start = self.address_start();
+        self.word.enter_story_part(archive, part);
         let saved = self.word.collect_all_comments;
-        self.word.collect_all_comments = true;
-        self.word.reset_part();
-        self.word.part_len = xml.len();
-        NoteKind::Comment.label().clone_into(&mut self.word.story);
-        self.word.story_position = 0;
-        let mut reader = Reader::from_reader(xml);
-        let _ = self.word.definitions(&mut reader, 0, NoteKind::Comment);
+        if collect_all_comments {
+            self.word.collect_all_comments = true;
+        }
+        let ok = self.walk_definitions_part(xml, kind).is_ok();
+        self.word.finish_walk(part, ok);
         self.word.collect_all_comments = saved;
         self.take_addresses(start)
     }
@@ -3492,28 +3844,37 @@ impl AddressSession {
     pub(crate) fn comment_definitions(xml: &[u8]) -> PartAddresses {
         let mut archive = crate::package::EmptyArchive;
         let mut session = Self::new(&mut archive, &[]);
-        session.comment_definitions_in(xml)
+        session.comment_definitions_in(
+            &mut archive,
+            xml,
+            crate::package::family::DOCX_COMMENTS_PART,
+        )
     }
 
-    /// The part the walk resolves for `kind`.
+    /// The parts the last body walk named, in the reading's own order: the header and footer parts
+    /// its sections reference, and the notes parts its relationships name.
     #[must_use]
-    pub(crate) fn note_part(&self, kind: NoteKind) -> String {
-        self.word.notes(kind).part.clone()
+    pub(crate) fn current_story_parts(&self) -> StoryParts {
+        StoryParts {
+            headers: self.header_parts(),
+            footers: self.footer_parts(),
+            footnotes: self.word.footnotes.part.clone(),
+            endnotes: self.word.endnotes.part.clone(),
+            comments: self.word.comments.part.clone(),
+        }
     }
 
-    /// Why the last body walk was refused, when it was.
+    /// Why the last walk was refused, when it was.
     #[must_use]
     pub(crate) fn fault(&self) -> Option<&str> {
         self.word.fault()
     }
 
-    /// Whether the last walk stopped on a fault, a cut-short part or the depth bound.
+    /// Whether the last walk stopped on a fault or a cut-short part; a walk that reached the depth
+    /// bound still answers what it read, and notes the bound.
     #[must_use]
     pub(crate) fn walk_faulted(&self) -> bool {
-        self.word.fault().is_some()
-            || self.word.scopes.too_deep()
-            || self.word.walk.cut
-            || self.word.walk.lost_chunk
+        self.word.fault().is_some() || self.word.walk.cut || self.word.walk.lost_chunk
     }
 
     /// The header parts the body's section properties named, in first-encounter order.
@@ -3538,26 +3899,144 @@ impl AddressSession {
             .collect()
     }
 
+    /// The parts a reading walks for `body`'s stories: the body's own references in the reading's
+    /// own order, and the notes parts its relationships name. `None` when the body is unreadable.
+    pub(crate) fn story_parts(&mut self, body: &[u8]) -> Option<StoryParts> {
+        self.reset();
+        self.word.body(body)?;
+        Some(self.current_story_parts())
+    }
+
+    /// The stories the reading shows for `body`, in the reading's own order: the header and footer
+    /// parts that show text or a picture, and the note and comment definitions the reading shows.
+    pub(crate) fn story_index<A: PartSource>(
+        &mut self,
+        archive: &mut A,
+        body: &[u8],
+    ) -> Option<StoryIndex> {
+        let parts = self.story_parts(body)?;
+        let mut notes = Vec::new();
+        let headers = self.shown_story_parts(archive, &parts.headers, true, &mut notes);
+        let footers = self.shown_story_parts(archive, &parts.footers, false, &mut notes);
+        let footnotes =
+            self.shown_definitions(archive, &parts.footnotes, NoteKind::Footnote, &mut notes);
+        let endnotes =
+            self.shown_definitions(archive, &parts.endnotes, NoteKind::Endnote, &mut notes);
+        let comments =
+            self.shown_definitions(archive, &parts.comments, NoteKind::Comment, &mut notes);
+        notes.extend(self.take_notes());
+        Some(StoryIndex {
+            parts,
+            headers,
+            footers,
+            footnotes,
+            endnotes,
+            comments,
+            notes,
+        })
+    }
+
+    /// The header or footer parts that show anything by the reading's own rule: rendered text or a
+    /// picture.
+    fn shown_story_parts<A: PartSource>(
+        &mut self,
+        archive: &mut A,
+        parts: &[String],
+        header: bool,
+        notes: &mut Vec<String>,
+    ) -> Vec<String> {
+        let mut shown = Vec::new();
+        for part in parts {
+            let xml = match archive.read(part) {
+                Entry::Bytes(bytes) => bytes,
+                Entry::Missing => continue,
+                Entry::Unreadable => {
+                    notes.push(archive.unreadable_note(part));
+                    continue;
+                }
+            };
+            self.word.enter_story_part(archive, part);
+            let StoryRead {
+                rendered,
+                shown: visible,
+                ..
+            } = self.word.read_story_part(&xml, header);
+            let ok = rendered.is_ok();
+            self.word.finish_walk(part, ok);
+            if visible {
+                shown.push(part.clone());
+            }
+        }
+        shown
+    }
+
+    /// The note or comment definitions the reading shows in `part`, in the reading's own order.
+    fn shown_definitions<A: PartSource>(
+        &mut self,
+        archive: &mut A,
+        part: &str,
+        kind: NoteKind,
+        notes: &mut Vec<String>,
+    ) -> Vec<(String, (usize, usize))> {
+        let xml = match archive.read(part) {
+            Entry::Bytes(bytes) => bytes,
+            Entry::Missing => return Vec::new(),
+            Entry::Unreadable => {
+                notes.push(archive.unreadable_note(part));
+                return Vec::new();
+            }
+        };
+        self.word.enter_story_part(archive, part);
+        let ok = self.word.definitions_part(xml.as_slice(), kind).is_ok();
+        self.word.finish_walk(part, ok);
+        self.ordered_definition_spans(kind)
+            .into_iter()
+            .map(|span| (part.to_string(), (span.start, span.end)))
+            .collect()
+    }
+
+    /// The definition spans of `kind` the reading shows, ordered as its `note_blocks` orders them:
+    /// by the reading's own number order, with a comment's replies following their parent.
+    fn ordered_definition_spans(&self, kind: NoteKind) -> Vec<DefinitionSpan> {
+        let mut spans: Vec<DefinitionSpan> = self
+            .word
+            .definition_spans
+            .iter()
+            .filter(|span| span.kind == kind)
+            .cloned()
+            .collect();
+        let numbers = &self.word.notes(kind).numbers;
+        spans.sort_by_key(|span| {
+            numbers
+                .get(&span.id)
+                .map_or(usize::MAX, |(_, order)| *order)
+        });
+        if kind != NoteKind::Comment {
+            return spans;
+        }
+        comment_order_indices(
+            spans.iter().map(|span| span.para_id.as_deref()),
+            &self.word.comment_para_parents,
+        )
+        .into_iter()
+        .map(|index| spans[index].clone())
+        .collect()
+    }
+
     /// The revision identities handed out so far.
     #[must_use]
     pub(crate) fn revision_total(&self) -> usize {
         self.word.revisions.next
     }
 
-    /// Each shown comment definition's id, under the number the reading prints.
+    /// Each shown comment definition's id, under its one-based position among the reading's shown
+    /// comments.
     #[must_use]
     pub(crate) fn comment_numbers(&self) -> HashMap<String, usize> {
-        self.word
-            .comments
-            .defs
-            .iter()
-            .filter_map(|definition| {
-                definition
-                    .number
-                    .parse::<usize>()
-                    .ok()
-                    .map(|number| (definition.id.clone(), number))
-            })
+        self.ordered_definition_spans(NoteKind::Comment)
+            .into_iter()
+            .enumerate()
+            .map(|(index, span)| (span.id, index + 1))
             .collect()
     }
 }
@@ -3637,7 +4116,6 @@ struct ShapeScan {
     cell_col: usize,
     cell_span: usize,
     cell_vmerge: Option<Merge>,
-    cell_children: usize,
     skip_depth: usize,
     previous_merges: Vec<(usize, usize, usize)>,
     next_merges: Vec<(usize, usize, usize)>,
@@ -3668,42 +4146,37 @@ impl ShapeScan {
         self.cell_col = self.row_cursor;
         self.cell_span = 1;
         self.cell_vmerge = None;
-        self.cell_children = 0;
     }
 
     fn close_cell(&mut self) {
         if !self.in_cell {
             return;
         }
-        if self.cell_children > 0 {
-            let row = self.rows.saturating_sub(1);
-            let col = self.cell_col;
-            let span = self.cell_span.max(1).min(max_table_columns());
-            match self.cell_vmerge {
-                Some(Merge::Restart) => {
-                    self.spans.insert((row, col), 1);
-                    self.cells.insert((row, col), (row, col));
-                    self.next_merges.push((row, col, span));
-                }
-                Some(Merge::Continue) => {
-                    if let Some((origin_row, origin_col, _)) = self
-                        .previous_merges
-                        .iter()
-                        .find(|(_, origin_col, origin_span)| {
-                            *origin_col == col && *origin_span == span
-                        })
-                        .copied()
-                    {
-                        *self.spans.entry((origin_row, origin_col)).or_insert(1) += 1;
-                        self.cells.insert((row, col), (origin_row, origin_col));
-                        self.next_merges.push((origin_row, origin_col, span));
-                    }
-                }
-                None | Some(Merge::None) => {}
+        let row = self.rows.saturating_sub(1);
+        let col = self.cell_col;
+        let span = self.cell_span.max(1).min(max_table_columns());
+        match self.cell_vmerge {
+            Some(Merge::Restart) => {
+                self.spans.insert((row, col), 1);
+                self.cells.insert((row, col), (row, col));
+                self.next_merges.push((row, col, span));
             }
-            self.row_cursor = self.row_cursor.saturating_add(span);
-            self.row_max = self.row_max.max(self.row_cursor);
+            Some(Merge::Continue) => {
+                if let Some((origin_row, origin_col, _)) = self
+                    .previous_merges
+                    .iter()
+                    .find(|(_, origin_col, origin_span)| *origin_col == col && *origin_span == span)
+                    .copied()
+                {
+                    *self.spans.entry((origin_row, origin_col)).or_insert(1) += 1;
+                    self.cells.insert((row, col), (origin_row, origin_col));
+                    self.next_merges.push((origin_row, origin_col, span));
+                }
+            }
+            None | Some(Merge::None) => {}
         }
+        self.row_cursor = self.row_cursor.saturating_add(span);
+        self.row_max = self.row_max.max(self.row_cursor);
         self.in_cell = false;
         self.in_cell_props = false;
         self.cell_span = 1;
@@ -3785,7 +4258,6 @@ fn table_shape(reader: &Xml<'_>, scopes: &Scopes) -> TableShape {
                 match &event {
                     Event::Start(start) => {
                         let elem = Elem::of(start, &scan_scopes, 0, 0);
-                        let in_cell = state.in_cell;
                         if state.skip_depth > 0 {
                             state.skip_depth += 1;
                         } else if elem.in_namespace("w") && is_property_change(&elem.name) {
@@ -3812,13 +4284,9 @@ fn table_shape(reader: &Xml<'_>, scopes: &Scopes) -> TableShape {
                                 _ => {}
                             }
                         }
-                        if in_cell {
-                            state.cell_children = state.cell_children.saturating_add(1);
-                        }
                     }
                     Event::Empty(start) => {
                         let elem = Elem::of(start, &scan_scopes, 0, 0);
-                        let in_cell = state.in_cell;
                         if state.skip_depth == 0
                             && fault.is_ok()
                             && elem.in_namespace("w")
@@ -3826,6 +4294,10 @@ fn table_shape(reader: &Xml<'_>, scopes: &Scopes) -> TableShape {
                         {
                             match elem.name.as_str() {
                                 "tr" if state.tbl_depth == 1 => state.empty_row(),
+                                "tc" if state.tbl_depth == 1 => {
+                                    state.open_cell();
+                                    state.close_cell();
+                                }
                                 "gridBefore" if state.tbl_depth == 1 && state.in_row_props => {
                                     state.set_grid_before(&elem);
                                 }
@@ -3838,9 +4310,6 @@ fn table_shape(reader: &Xml<'_>, scopes: &Scopes) -> TableShape {
                                 "gridCol" if state.tbl_depth == 1 => state.grid += 1,
                                 _ => {}
                             }
-                        }
-                        if in_cell {
-                            state.cell_children = state.cell_children.saturating_add(1);
                         }
                     }
                     Event::End(end) => {
@@ -4010,7 +4479,7 @@ pub(crate) enum NoteKind {
 }
 
 impl NoteKind {
-    fn element(self) -> &'static str {
+    pub(crate) fn element(self) -> &'static str {
         match self {
             Self::Footnote => "footnote",
             Self::Endnote => "endnote",
@@ -4267,9 +4736,18 @@ fn comment_para_parents<A: PartSource>(
     let Some(xml) = archive.read(&part).bytes() else {
         return HashMap::new();
     };
+    comment_para_parents_from_xml(&xml, &part, notes)
+}
+
+/// The comment reply parents an extended comments part states.
+fn comment_para_parents_from_xml(
+    xml: &[u8],
+    part: &str,
+    notes: &mut Vec<String>,
+) -> HashMap<String, String> {
     match crate::support::scan_names_in_checked(
-        &xml,
-        &part,
+        xml,
+        part,
         &["w15"],
         "commentEx",
         |scopes, event| {
@@ -4391,6 +4869,36 @@ fn keeps_definition(kind: NoteKind, id: &str, type_attr: Option<&str>) -> bool {
         return crate::numbering::keeps_comment_id(id);
     }
     crate::numbering::keeps_note_definition(id, type_attr)
+}
+
+/// The spans of the note or comment definitions a notes part keeps, by the reading's own rule.
+#[cfg(test)]
+pub(crate) fn kept_definition_spans(xml_text: &str, kind: NoteKind) -> Vec<(usize, usize)> {
+    let mut archive = crate::package::EmptyArchive;
+    let mut session = AddressSession::new(&mut archive, &[]);
+    session.kept_definitions(xml_text.as_bytes(), kind)
+}
+
+/// The picture spans of `xml` with an explicit relationship map, for tests that walk a fragment.
+#[cfg(test)]
+pub(crate) fn picture_spans_with_rels(
+    xml: &str,
+    rels: &HashMap<String, String>,
+    kind: AddressPart,
+) -> Vec<PictureSpan> {
+    let mut archive = crate::package::EmptyArchive;
+    let mut session = AddressSession::new(&mut archive, &[]);
+    session.word.rel_targets = rels.clone();
+    session.word.base = DOCX_BASE.to_owned();
+    match kind {
+        AddressPart::Body | AddressPart::HeaderFooter => {
+            let _ = session.word.read_part(xml.as_bytes(), false);
+        }
+        AddressPart::Definitions(kind) => {
+            let _ = session.walk_definitions_part(xml.as_bytes(), kind);
+        }
+    }
+    std::mem::take(&mut session.word.picture_spans)
 }
 
 /// The ids a notes part defines, with the entries the walk skips left out.
@@ -5164,6 +5672,16 @@ pub(crate) struct MoveRangeAddress {
 pub(crate) enum MoveHalf {
     From,
     To,
+}
+
+/// One note or comment definition the reading shows, with its byte span.
+#[derive(Clone)]
+pub(crate) struct DefinitionSpan {
+    kind: NoteKind,
+    id: String,
+    para_id: Option<String>,
+    start: usize,
+    end: usize,
 }
 
 /// One comment definition the reading walk's definitions pass accepted, with its byte span.
@@ -6270,6 +6788,13 @@ mod tests {
                  R1: C1: Merged\n  \
                  R2: C1 (part of R1C1):",
             ),
+            (
+                "a self-closing empty cell between two cells",
+                r"<w:tbl><w:tblGrid><w:gridCol/><w:gridCol/><w:gridCol/></w:tblGrid>
+<w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc/><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc></w:tr>
+</w:tbl>",
+                "Table 1: 1 row, 3 columns\n  R1: C1: A | C2: | C3: C",
+            ),
         ];
         for (label, body, expected) in cases {
             assert_eq!(text_of(&package(body, &[])), expected, "{label}");
@@ -6555,9 +7080,12 @@ mod tests {
     /// A VML shape's extent is stated only when both sides are non-negative finite lengths.
     #[test]
     fn vml_extent_rejects_negative_dimensions() {
-        assert_eq!(vml_extent("width:-72pt;height:36pt"), None);
-        assert_eq!(vml_extent("width:72pt;height:-36pt"), None);
-        assert_eq!(vml_extent("width:72pt;height:36pt"), Some((72.0, 36.0)));
+        assert_eq!(crate::support::vml_extent("width:-72pt;height:36pt"), None);
+        assert_eq!(crate::support::vml_extent("width:72pt;height:-36pt"), None);
+        assert_eq!(
+            crate::support::vml_extent("width:72pt;height:36pt"),
+            Some((72.0, 36.0))
+        );
     }
 
     /// `Table N:` labels count the whole package, so a header's table takes the
@@ -6747,6 +7275,30 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
             "{text}"
         );
         assert!(!text.contains("not referenced in the text"), "{text}");
+    }
+
+    #[test]
+    fn docx_reads_an_authorless_comment_without_an_empty_author_slot() {
+        let body = r"<w:p><w:r><w:t>text</w:t></w:r></w:p>";
+        let comments = concat!(
+            r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:comment w:id="1" w:author=""><w:p><w:r><w:t>orphan</w:t></w:r></w:p></w:comment>"#,
+            r#"</w:comments>"#,
+        );
+        let rels = rels(&rel("rId2", "comments", "comments.xml"));
+        let bytes = package(
+            body,
+            &[
+                ("word/_rels/document.xml.rels", &rels),
+                ("word/comments.xml", comments),
+            ],
+        );
+        let text = text_of(&bytes);
+        assert!(
+            text.contains("Comment 1 (not referenced in the text):"),
+            "{text}"
+        );
+        assert!(!text.contains("(,"), "{text}");
     }
 
     /// A comment reply is delivered directly under the comment it answers, even when the

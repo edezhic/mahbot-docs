@@ -2,6 +2,7 @@
 //! its word breaking, and how a line is aligned in its column.
 
 use super::page;
+use crate::writing::page::FIT;
 
 /// The fraction of its stated size a superscript or subscript run is drawn at.
 pub(crate) const SUPERSCRIPT_SCALE: f64 = 0.65;
@@ -249,7 +250,7 @@ pub(crate) struct Placement {
 impl Column {
     /// Whether a stretch `width` points wide starting at `start` fits on the line.
     pub(crate) fn fits(&self, start: f64, width: f64) -> bool {
-        start + width <= self.right + page::FIT
+        start + width <= self.right + FIT
     }
 
     /// Place a stretch `width` points wide starting at `start` on a line holding `empty` nothing.
@@ -269,7 +270,7 @@ impl Column {
 
     /// The clip a stretch `width` points wide takes in this column, keeping one it already carries.
     pub(crate) fn clip(&self, width: f64, existing: Option<(f64, f64)>) -> Option<(f64, f64)> {
-        if existing.is_some() || width > self.right - self.left + page::FIT {
+        if existing.is_some() || width > self.right - self.left + FIT {
             Some((self.left, self.right))
         } else {
             None
@@ -324,7 +325,7 @@ pub(crate) fn break_word(policy: &mut impl WordBreak, word: &str) -> f64 {
             .unwrap_or_else(|| policy.prefix_widths(rest, &displayed, has_soft));
         let breaks = page::WordBreaks::new(rest, policy.ideographs());
         let hyphen = policy.hyphen(has_soft);
-        let room = column.right + page::FIT - measured.base;
+        let room = column.right + FIT - measured.base;
         if let Some((at, width)) = breaks.fit(&widths, measured.leading, hyphen, room, |width| {
             column.fits(measured.base, width)
         }) {

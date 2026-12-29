@@ -16,64 +16,94 @@ use crate::vocabulary::vocabulary;
 /// The revision markers a Word element may carry: a recorded change of the properties, a recorded
 /// change of the numbering a `<w:numPr>` states, and a tracked insertion, deletion or move.
 pub(super) const TRACKED_MARKERS: &[&str] = &[
-    "w:rPrChange",
-    "w:pPrChange",
-    "w:numberingChange",
-    "w:ins",
-    "w:del",
-    "w:moveFrom",
-    "w:moveTo",
+    "rPrChange",
+    "pPrChange",
+    "numberingChange",
+    "ins",
+    "del",
+    "moveFrom",
+    "moveTo",
 ];
 
+/// One pattern a fragment is read for: a tag family, or an element whose open tag states an
+/// attribute value.
+enum MarkerPattern {
+    Tag(Arc<Regex>),
+    Element {
+        local: &'static str,
+        attr: &'static str,
+        value: &'static str,
+    },
+}
+
+impl MarkerPattern {
+    fn spans(&self, fragment: &str) -> Vec<TagSpan> {
+        match self {
+            Self::Tag(pattern) => super::text::tag_spans(fragment, pattern),
+            Self::Element { local, attr, value } => {
+                super::text::elements_with_attribute(fragment, local, attr, value)
+            }
+        }
+    }
+}
+
 /// One kind of markup a note names: the mark it prints, and the patterns the fragment is read for.
-type UnnamedKind = (&'static str, Vec<Arc<Regex>>);
+type UnnamedKind = (&'static str, Vec<MarkerPattern>);
 
 /// The kinds of markup a note names, in the order it lists them.
 static UNNAMED_KINDS: LazyLock<Vec<UnnamedKind>> = LazyLock::new(|| {
     vec![
         (
             "edit_reached_section_break",
-            vec![xml::tag_pattern("w:sectPr")],
+            vec![MarkerPattern::Tag(xml::local_tag_pattern("sectPr"))],
         ),
         (
             "edit_reached_page_break",
-            vec![xml::element_with_attribute("w:br", "w:type", "page")],
+            vec![MarkerPattern::Element {
+                local: "br",
+                attr: "type",
+                value: "page",
+            }],
         ),
         (
             "edit_reached_bookmark",
             vec![
-                xml::tag_pattern("w:bookmarkStart"),
-                xml::tag_pattern("w:bookmarkEnd"),
+                MarkerPattern::Tag(xml::local_tag_pattern("bookmarkStart")),
+                MarkerPattern::Tag(xml::local_tag_pattern("bookmarkEnd")),
             ],
         ),
         (
             "edit_reached_hyperlink",
-            vec![xml::tag_pattern("w:hyperlink")],
+            vec![MarkerPattern::Tag(xml::local_tag_pattern("hyperlink"))],
         ),
         (
             "edit_reached_footnote",
-            vec![xml::tag_pattern("w:footnoteReference")],
+            vec![MarkerPattern::Tag(xml::local_tag_pattern(
+                "footnoteReference",
+            ))],
         ),
         (
             "edit_reached_endnote",
-            vec![xml::tag_pattern("w:endnoteReference")],
+            vec![MarkerPattern::Tag(xml::local_tag_pattern(
+                "endnoteReference",
+            ))],
         ),
         (
             "edit_reached_comment",
             vec![
-                xml::tag_pattern("w:commentReference"),
-                xml::tag_pattern("w:commentRangeStart"),
-                xml::tag_pattern("w:commentRangeEnd"),
+                MarkerPattern::Tag(xml::local_tag_pattern("commentReference")),
+                MarkerPattern::Tag(xml::local_tag_pattern("commentRangeStart")),
+                MarkerPattern::Tag(xml::local_tag_pattern("commentRangeEnd")),
             ],
         ),
         (
             "edit_reached_revision",
             vec![
-                xml::tag_pattern("w:ins"),
-                xml::tag_pattern("w:del"),
-                xml::tag_pattern("w:moveFrom"),
-                xml::tag_pattern("w:moveTo"),
-                xml::tag_pattern(r"(?:\w+:)?\w*Change"),
+                MarkerPattern::Tag(xml::local_tag_pattern("ins")),
+                MarkerPattern::Tag(xml::local_tag_pattern("del")),
+                MarkerPattern::Tag(xml::local_tag_pattern("moveFrom")),
+                MarkerPattern::Tag(xml::local_tag_pattern("moveTo")),
+                MarkerPattern::Tag(xml::tag_pattern(r"(?:\w+:)?\w*Change")),
             ],
         ),
     ]
@@ -83,7 +113,7 @@ static UNNAMED_KINDS: LazyLock<Vec<UnnamedKind>> = LazyLock::new(|| {
 pub(super) fn preserved_markers(fragment: &str) -> Vec<TagSpan> {
     let mut markers: Vec<TagSpan> = TRACKED_MARKERS
         .iter()
-        .flat_map(|name| super::text::tag_spans(fragment, &xml::tag_pattern(name)))
+        .flat_map(|name| super::text::tag_spans(fragment, &xml::local_tag_pattern(name)))
         .collect();
     markers.sort_by_key(|marker| marker.start);
     markers
@@ -127,11 +157,9 @@ pub(super) fn note_unnamed(
     let reached: Vec<&str> = UNNAMED_KINDS
         .iter()
         .filter(|(_, patterns)| {
-            patterns.iter().any(|pattern| {
-                super::text::tag_spans(fragment, pattern)
-                    .iter()
-                    .any(overlaps)
-            })
+            patterns
+                .iter()
+                .any(|pattern| pattern.spans(fragment).iter().any(overlaps))
         })
         .map(|(key, _)| marks.get(key))
         .collect();
@@ -202,6 +230,12 @@ mod tests {
             notes[0].find("a section break") < notes[0].find("a page break"),
             "the kinds keep the order they are listed in: {notes:?}"
         );
+    }
+
+    #[test]
+    fn an_attribute_value_holding_a_page_break_spelling_is_not_a_page_break() {
+        let notes = noted(r#"<w:p><w:r><w:br w:alt='type="page"'/></w:r></w:p>"#);
+        assert!(notes.is_empty(), "{notes:?}");
     }
 
     #[test]

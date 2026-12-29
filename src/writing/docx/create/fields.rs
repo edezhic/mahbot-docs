@@ -27,7 +27,6 @@ use crate::vocabulary;
 use crate::writing::text_value;
 
 use super::body::Heading;
-use super::serialise::COLUMN_TWIPS;
 use super::xml::{Element, Field, Node, Shape};
 
 /// A header's or a footer's lines: each line's runs, in order.
@@ -186,6 +185,7 @@ pub(super) fn toc_entries(
     ids: &[u64],
     nodes: &mut [Node],
     numbered: bool,
+    column_twips: f64,
 ) -> Node {
     let range = {
         let levels = vocabulary::heading_levels();
@@ -217,7 +217,7 @@ pub(super) fn toc_entries(
                 Element::new("w:tabs").child(
                     Element::new("w:tab")
                         .attr("w:val", "right")
-                        .attr("w:pos", crate::writing::js_number(COLUMN_TWIPS))
+                        .attr("w:pos", crate::writing::js_number(column_twips))
                         .attr("w:leader", "dot"),
                 ),
             );

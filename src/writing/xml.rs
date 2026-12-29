@@ -1,22 +1,19 @@
 //! The string surgery the writing half does on a package's XML parts.
 //!
 //! Each helper here keeps a part this crate writes and a part it edits from disagreeing about a
-//! tag's shape. [`attribute_value`] spells an attribute the way a part is read back here, and the
-//! widening, [`attribute_value_any_quote`], the way an XML parser does — for the two package parts
-//! docxtemplater parses as XML rather than with a regex, and for the values the writer reads
-//! out of a deck's layout and its master: one it copies into a part it writes (a placeholder's
-//! `p:ph`, a shape's name) and one it reads only to decide what to write (the typography a style
-//! states). A part is XML text, never a parsed tree: an edit changes the bytes of the one element
-//! it names and carries every other byte through, which is what keeps a chart, a comment or a macro
-//! intact.
+//! tag's shape. An attribute is read the way an XML parser reads it: both quote styles and
+//! whitespace around the `=` are accepted, and attribute-like text inside another attribute's
+//! quoted value is not. A part is XML text, never a parsed tree: an edit changes the bytes of the
+//! one element it names and carries every other byte through, which is what keeps a chart, a
+//! comment or a macro intact.
 //!
 //! The helpers return `Option`/`Result` rather than panicking on a part a malformed producer wrote.
 //! A name is a format word the caller states (an element's own name), so the regular expressions
 //! built from it are the caller's own and not a document's bytes.
 
 use crate::operation::Failure;
-use crate::support::attribute_any_quote;
 pub(super) use crate::support::pattern;
+use crate::support::{any_prefix, attribute_any_quote};
 use crate::vocabulary::vocabulary;
 use regex::Regex;
 use std::borrow::{Borrow, Cow};
@@ -35,7 +32,7 @@ static ENTITY: LazyLock<Regex> = LazyLock::new(|| {
 
 pub(super) use crate::support::{
     PAIRED_MIDDLE, close_tag, element_pattern, open_tag, open_tag_with, self_closing_tag,
-    self_closing_tag_with, tag_shapes,
+    tag_shapes,
 };
 
 /// The pattern of a tag of `name` in all three spellings a part may write it, for a balanced walk:
@@ -48,17 +45,18 @@ pub(super) use crate::support::{
 /// defect here.
 #[must_use]
 pub(super) fn tag_pattern(name: &str) -> Arc<Regex> {
-    pattern(format!(
+    pattern(tag_pattern_text(name))
+}
+
+/// [`tag_pattern`]'s expression, without compiling it.
+#[must_use]
+pub(super) fn tag_pattern_text(name: &str) -> String {
+    format!(
         "{}|{}|{}",
         self_closing_tag(name),
         open_tag_with(name, PAIRED_MIDDLE),
         close_tag(name)
-    ))
-}
-
-/// A local name with any namespace prefix (or none) in front of it.
-fn any_prefix(local: &str) -> String {
-    format!(r"(?:[A-Za-z_][\w.-]*:)?{}", regex::escape(local))
+    )
 }
 
 /// [`tag_pattern`] for a caller-stated local name, matching the element under any namespace prefix.
@@ -83,6 +81,23 @@ pub(super) fn local_element_pattern(local: &str) -> Arc<Regex> {
     element_pattern(&any_prefix(local))
 }
 
+/// The pattern of a caller-stated local element's text under any namespace prefix, capturing its
+/// body.
+///
+/// # Panics
+///
+/// The local name is a format word the caller states; one that does not build a regular expression
+/// is a defect here.
+#[must_use]
+pub(super) fn local_text_pattern(local: &str) -> Arc<Regex> {
+    let name = any_prefix(local);
+    pattern(format!(
+        "{}([\\s\\S]*?){}",
+        open_tag(&name),
+        close_tag(&name)
+    ))
+}
+
 /// The close tag of a caller-stated local name under any namespace prefix.
 ///
 /// # Panics
@@ -93,19 +108,34 @@ pub(super) fn local_element_pattern(local: &str) -> Arc<Regex> {
 pub(super) fn local_close_pattern(local: &str) -> Arc<Regex> {
     pattern(close_tag(&any_prefix(local)))
 }
+/// The anchored close-tag pattern of a caller-stated local name under any namespace prefix.
+#[must_use]
+pub(super) fn local_close_pattern_end(local: &str) -> Arc<Regex> {
+    pattern(format!("{}$", close_tag(&any_prefix(local))))
+}
+/// [`tag_shapes`] for a caller-stated local name under any namespace prefix.
+#[must_use]
+pub(super) fn local_tag_shapes(local: &str) -> String {
+    let name = any_prefix(local);
+    format!("^(?:{}|{})", self_closing_tag(&name), open_tag(&name))
+}
+/// [`open_tag`] for a caller-stated local name under any namespace prefix.
+#[must_use]
+pub(super) fn local_open_tag(local: &str) -> String {
+    open_tag(&any_prefix(local))
+}
 
 /// The prefix the element tag spells, with its colon (`x:`), or the empty string when it has none.
 #[must_use]
 pub(super) fn tag_prefix(tag: &str) -> String {
-    let rest = tag.strip_prefix("</").or_else(|| tag.strip_prefix('<'));
-    let Some(name) = rest.and_then(|rest| {
-        rest.split(|character: char| {
-            character.is_whitespace() || character == '/' || character == '>'
-        })
+    let rest = tag
+        .strip_prefix("</")
+        .or_else(|| tag.strip_prefix('<'))
+        .unwrap_or(tag);
+    let name = rest
+        .split(|character: char| character.is_whitespace() || character == '/' || character == '>')
         .next()
-    }) else {
-        return String::new();
-    };
+        .unwrap_or_default();
     name.rsplit_once(':')
         .map_or_else(String::new, |(prefix, _)| format!("{prefix}:"))
 }
@@ -134,26 +164,43 @@ pub(super) fn open_to_paired(tag: &str) -> String {
     )
 }
 
-/// The pattern of an element of `name` in both shapes, whose open tag also states
-/// `attr="value"` — a `<w:br w:type="page"/>` told apart from a bare line break.
-///
-/// # Panics
-///
-/// The names are format words the caller states; one that does not build a regular expression is a
-/// defect here.
+/// The root element of `xml_text`: its qualified name and its edges, every offset measured in
+/// `xml_text`.
+pub(super) struct RootElement<'a> {
+    pub(super) name: &'a str,
+    pub(super) edges: ElementEdges<'a>,
+}
+
+/// The root element of `xml_text`, skipping any prolog before it.
 #[must_use]
-pub(super) fn element_with_attribute(name: &str, attr: &str, value: &str) -> Arc<Regex> {
-    let middle = format!(
-        r#"\b[^<>]*\b{}="{}"[^<>]*"#,
-        regex::escape(attr),
-        regex::escape(value)
-    );
-    pattern(format!(
-        "{}|{}[\\s\\S]*?{}",
-        self_closing_tag_with(name, &middle),
-        open_tag_with(name, &middle),
-        close_tag(name)
-    ))
+pub(super) fn root_element(xml_text: &str) -> Option<RootElement<'_>> {
+    let token = tag_token_iter(xml_text).find(|token| !matches!(token.kind, TagKind::Close))?;
+    let local = local_of(token.name);
+    let mut edges = element_edges_local(&xml_text[token.start..], local)?;
+    edges.body_start = token.start.saturating_add(edges.body_start);
+    edges.close = edges.close.map(|close| token.start.saturating_add(close));
+    Some(RootElement {
+        name: token.name,
+        edges,
+    })
+}
+
+/// `xml_text` with a self-closing root element opened to its paired form, or `None` when the root
+/// is not self-closing.
+#[must_use]
+pub(super) fn paired_root(xml_text: &str) -> Option<String> {
+    let token = tag_token_iter(xml_text).find(|token| !matches!(token.kind, TagKind::Close))?;
+    if !matches!(token.kind, TagKind::Empty) {
+        return None;
+    }
+    let open = open_to_paired(&xml_text[token.start..token.end]);
+    let close = format!("</{}>", token.name);
+    let mut out = String::with_capacity(xml_text.len() + open.len() + close.len());
+    out.push_str(&xml_text[..token.start]);
+    out.push_str(&open);
+    out.push_str(&close);
+    out.push_str(&xml_text[token.end..]);
+    Some(out)
 }
 
 /// The balanced span of the `<name>` element that starts exactly at `at`, in either shape.
@@ -194,6 +241,12 @@ pub(super) fn element_span(xml_text: &str, at: usize, name: &str) -> Option<(usi
     None
 }
 
+/// [`element_span`] for a caller-stated local name under any namespace prefix.
+#[must_use]
+pub(super) fn local_element_span(xml_text: &str, at: usize, local: &str) -> Option<(usize, usize)> {
+    element_span(xml_text, at, &any_prefix(local))
+}
+
 /// The shape of an element a part states: its own open tag byte for byte, where its body starts,
 /// whether it closes itself, and where its close tag starts (absent for an element a part opens and
 /// never closes).
@@ -201,11 +254,13 @@ pub(super) fn element_span(xml_text: &str, at: usize, name: &str) -> Option<(usi
 pub(super) struct ElementEdges<'a> {
     /// The open tag as the part spells it, attributes and all.
     pub(super) open: &'a str,
-    /// The byte offset just past the open tag.
+    /// The byte offset just past the open tag, measured in the slice passed to
+    /// [`element_edges`]/[`element_edges_local`].
     pub(super) body_start: usize,
     /// Whether the open tag closes itself, so the element has no body.
     pub(super) self_closing: bool,
-    /// The byte offset where the close tag starts, when the part states one.
+    /// The byte offset where the close tag starts, measured in that same slice; for a self-closing
+    /// tag it is the end of the open tag.
     pub(super) close: Option<usize>,
 }
 
@@ -229,6 +284,87 @@ pub(super) fn open_tag_end(text: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// How a tag opens, closes or stands empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TagKind {
+    Open,
+    Close,
+    Empty,
+}
+
+/// One tag of an XML text, with the bytes it spans and its qualified name.
+pub(super) struct TagToken<'a> {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) name: &'a str,
+    pub(super) kind: TagKind,
+}
+
+/// Every tag of `xml_text` in order, skipping comments, processing instructions, declarations and
+/// CDATA.
+pub(super) fn tag_token_iter(xml_text: &str) -> TagTokens<'_> {
+    TagTokens { xml_text, at: 0 }
+}
+
+/// The iterator [`tag_token_iter`] answers.
+pub(super) struct TagTokens<'a> {
+    xml_text: &'a str,
+    at: usize,
+}
+
+impl<'a> Iterator for TagTokens<'a> {
+    type Item = TagToken<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let rel = self.xml_text[self.at..].find('<')?;
+            let start = self.at.saturating_add(rel);
+            let rest = &self.xml_text[start..];
+            let skipped = if rest.starts_with("<!--") {
+                Some(rest.find("-->").map(|end| end.saturating_add(3)))
+            } else if rest.starts_with("<?") {
+                Some(rest.find("?>").map(|end| end.saturating_add(2)))
+            } else if rest.starts_with("<![CDATA[") {
+                Some(rest.find("]]>").map(|end| end.saturating_add(3)))
+            } else if rest.starts_with("<!") {
+                Some(rest.find('>').map(|end| end.saturating_add(1)))
+            } else {
+                None
+            };
+            if let Some(skip) = skipped {
+                let skip = skip?;
+                self.at = start.saturating_add(skip);
+                continue;
+            }
+            let close = open_tag_end(rest)?;
+            let end = start.saturating_add(close);
+            self.at = end;
+            let tag = &self.xml_text[start..end];
+            let body = tag.strip_prefix('<').unwrap_or(tag);
+            let (kind, body) = if let Some(body) = body.strip_prefix('/') {
+                (TagKind::Close, body.strip_suffix('>').unwrap_or(body))
+            } else if let Some(body) = body.strip_suffix("/>") {
+                (TagKind::Empty, body)
+            } else {
+                (TagKind::Open, body.strip_suffix('>').unwrap_or(body))
+            };
+            let name = body
+                .trim_start()
+                .split(|character: char| character.is_whitespace() || character == '/')
+                .next()
+                .unwrap_or("");
+            if !name.is_empty() {
+                return Some(TagToken {
+                    start,
+                    end,
+                    name,
+                    kind,
+                });
+            }
+        }
+    }
 }
 
 /// A container of counted children (`<mergeCells>`, `<hyperlinks>`, `<cols>`, `<dataValidations>`,
@@ -262,7 +398,7 @@ pub(super) fn counted_container(
     }
     let open_end = open_tag_end(block).unwrap_or(block.len());
     let open = &block[..open_end];
-    let rewritten = if attribute_value_any_quote(open, "count").is_some() {
+    let rewritten = if attribute_value(open, "count").is_some() {
         set_xml_attribute(open, "count", Some(&kept.to_string()))
     } else {
         open.to_string()
@@ -290,15 +426,34 @@ pub(super) fn element_edges<'a>(element: &'a str, name: &str) -> Option<ElementE
             close: Some(body_start),
         });
     }
-    let close = pattern(close_tag(name))
-        .find(&element[body_start..])
-        .map(|found| body_start + found.start());
+    let close = matching_close_offset(&element[body_start..], name)
+        .map(|offset| body_start.saturating_add(offset));
     Some(ElementEdges {
         open,
         body_start,
         self_closing: false,
         close,
     })
+}
+
+/// The offset of the close tag matching an open `name` tag, counting nested same-name elements.
+fn matching_close_offset(body: &str, name: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    for found in tag_pattern(name).find_iter(body) {
+        let tag = found.as_str();
+        if tag.ends_with("/>") {
+            continue;
+        }
+        if tag.starts_with("</") {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(found.start());
+            }
+        } else {
+            depth = depth.saturating_add(1);
+        }
+    }
+    None
 }
 
 /// [`element_edges`] for a caller-stated local name under any namespace prefix.
@@ -320,19 +475,28 @@ pub(super) struct ElementParts {
 /// The open tag and body of `element`, named `name`.
 #[must_use]
 pub(super) fn element_parts(element: &str, name: &str) -> Option<ElementParts> {
-    let edges = element_edges(element, name)?;
+    element_edges(element, name).map(|edges| parts_of(edges, element))
+}
+
+/// [`element_parts`] for a caller-stated local name under any namespace prefix.
+#[must_use]
+pub(super) fn element_parts_local(element: &str, local: &str) -> Option<ElementParts> {
+    element_edges_local(element, local).map(|edges| parts_of(edges, element))
+}
+
+fn parts_of(edges: ElementEdges<'_>, element: &str) -> ElementParts {
     if edges.self_closing {
         let end = edges.open.len().saturating_sub(2);
-        return Some(ElementParts {
+        return ElementParts {
             open: format!("{}>", &edges.open[..end]),
             body: String::new(),
-        });
+        };
     }
     let close = edges.close.unwrap_or(element.len());
-    Some(ElementParts {
+    ElementParts {
         open: edges.open.to_string(),
         body: element[edges.body_start..close].to_string(),
-    })
+    }
 }
 
 /// `element` with `name="value"` set on its own open tag, or `None` to remove the attribute. Only
@@ -401,7 +565,7 @@ fn rank(name: &str, order: &[&str]) -> usize {
 /// Every top-level element in `body`, as `(start, end, name)`. A scanner rather than a regular
 /// expression: the close tag has to name the open tag's own element, which Rust's `regex` cannot
 /// express without a backreference.
-fn any_element_spans(body: &str) -> Vec<(usize, usize, String)> {
+pub(super) fn any_element_spans(body: &str) -> Vec<(usize, usize, String)> {
     let bytes = body.as_bytes();
     let mut spans = Vec::new();
     let mut at = 0;
@@ -474,6 +638,62 @@ pub(super) fn first_element(xml: &str, name: &str) -> Option<ElementSpan> {
         end: found.end(),
         text: found.as_str().to_string(),
     })
+}
+
+/// The first element whose local name is `local`, under any namespace prefix.
+#[must_use]
+pub(super) fn first_local_element(xml: &str, local: &str) -> Option<ElementSpan> {
+    let found = local_tag_pattern(local)
+        .find_iter(xml)
+        .find(|found| !found.as_str().starts_with("</"))?;
+    let (start, end) = local_element_span(xml, found.start(), local)?;
+    Some(ElementSpan {
+        start,
+        end,
+        text: xml[start..end].to_string(),
+    })
+}
+
+/// The local name of a tag or element name, with any namespace prefix stripped.
+#[must_use]
+pub(super) fn local_of(name: &str) -> &str {
+    name.rsplit_once(':').map_or(name, |(_, local)| local)
+}
+
+/// The first direct `<name>` child of `body`, leaving same-name elements nested inside another
+/// child alone.
+#[must_use]
+pub(super) fn direct_child(body: &str, name: &str) -> Option<ElementSpan> {
+    let local = local_of(name);
+    any_element_spans(body)
+        .into_iter()
+        .find(|(_, _, child)| local_of(child) == local)
+        .map(|(start, end, _)| ElementSpan {
+            start,
+            end,
+            text: body[start..end].to_string(),
+        })
+}
+
+/// `body` with its own direct `<name>` child replaced by `element`, placed by `order`; a same-name
+/// element nested inside another child is left alone.
+#[must_use]
+pub(super) fn replace_child_element(
+    body: &str,
+    name: &str,
+    element: &str,
+    order: &[&str],
+) -> String {
+    let local = local_of(name);
+    if let Some((start, end, _)) = any_element_spans(body)
+        .into_iter()
+        .find(|(_, _, child)| local_of(child) == local)
+    {
+        let mut out = body.to_string();
+        out.replace_range(start..end, element);
+        return out;
+    }
+    insert_ordered_child(body, local, element, order)
 }
 
 /// Whether a part opens a `<name>` element and never closes it. The element patterns read the
@@ -596,7 +816,7 @@ pub(super) fn element_text(body: &str) -> Cow<'_, str> {
 /// An attribute of a spreadsheet part as the text it states ([`decoded_x_string`]).
 #[must_use]
 pub(super) fn x_string_attribute(text: &str, name: &str) -> Option<String> {
-    attribute_value_any_quote(text, name).map(|value| decoded_x_string(value).into_owned())
+    attribute_value(text, name).map(|value| decoded_x_string(value).into_owned())
 }
 
 /// `text` with its entity references resolved, so a value is matched against the text a reader
@@ -644,22 +864,56 @@ pub(super) fn listed<S: Borrow<str>>(values: &[S], conjunction: &str) -> String 
     }
 }
 
-/// The value of the attribute `name` on a tag, or `None` when the tag states none.
-///
-/// Spelled `\bname="([^"]*)"`, with `name` escaped
-/// because an attribute name is a literal: a single-quoted value and whitespace around the `=` are
-/// not read.
+/// The value of the attribute `name` on a tag, read the way an XML parser reads it: both quote
+/// styles and whitespace around the `=` are read, and attribute-like text inside another
+/// attribute's quoted value is not.
 #[must_use]
 pub(super) fn attribute_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    value_of(tag, format!(r#"\b{}="([^"]*)""#, regex::escape(name)))
+    crate::support::attribute_any_quote(tag, name).map(|attribute| attribute.value)
 }
 
-pub(super) use crate::support::attribute_value_any_quote;
+/// The value of the attribute whose local name is `local` on a tag, under any namespace prefix.
+#[must_use]
+pub(super) fn local_attribute_value<'a>(tag: &'a str, local: &str) -> Option<&'a str> {
+    crate::support::attribute_any_quote_local(tag, local).map(|attribute| attribute.value)
+}
 
-/// The first capture group of `text`'s match of `expression`: whichever quote style the attribute
-/// was written with is the group that took part.
-fn value_of(text: &str, expression: String) -> Option<&str> {
-    crate::support::first_capture(text, &pattern(expression))
+/// `element` with the attribute whose local name is `local` set to `value`, or removed when
+/// `None`. An attribute the element already states keeps the prefix it spells; a new one takes
+/// `preferred`. Only the element's own open tag is touched.
+#[must_use]
+pub(super) fn set_local_attribute(
+    element: &str,
+    local: &str,
+    preferred: &str,
+    value: Option<&str>,
+) -> String {
+    let Some(open_end) = open_tag_end(element) else {
+        return element.to_string();
+    };
+    let (open, rest) = element.split_at(open_end);
+    if let Some(attribute) = crate::support::attribute_any_quote_local(open, local) {
+        let raw = open[attribute.start..attribute.end].trim_start();
+        let name_end = raw
+            .find(|character: char| character == '=' || character.is_whitespace())
+            .unwrap_or(raw.len());
+        return set_xml_attribute(open, &raw[..name_end], value) + rest;
+    }
+    let Some(value) = value else {
+        return element.to_string();
+    };
+    set_xml_attribute(open, &format!("{preferred}{local}"), Some(value)) + rest
+}
+
+/// `xml_text` with the span `span` replaced by `replacement`.
+#[must_use]
+pub(super) fn replace_span(xml_text: &str, span: (usize, usize), replacement: &str) -> String {
+    format!(
+        "{}{}{}",
+        &xml_text[..span.0],
+        replacement,
+        &xml_text[span.1..]
+    )
 }
 
 #[cfg(test)]
@@ -667,44 +921,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn attribute_value_reads_double_quotes_and_any_quote_reads_either() {
+    fn attribute_value_reads_either_quote_style_and_whitespace() {
         let tag = r#"<Override PartName="/word/document.xml" ContentType="x"/>"#;
         assert_eq!(attribute_value(tag, "PartName"), Some("/word/document.xml"));
         assert_eq!(attribute_value(tag, "ContentType"), Some("x"));
-        // A single-quoted value is one this regex does not read.
         let tag = "<Override PartName='/word/a.xml' ContentType='y'/>";
-        assert_eq!(attribute_value(tag, "PartName"), None);
-        assert_eq!(
-            attribute_value_any_quote(tag, "PartName"),
-            Some("/word/a.xml")
-        );
-        assert_eq!(attribute_value_any_quote(tag, "ContentType"), Some("y"));
-        // So is a value written with whitespace around the `=`, which a parser accepts.
+        assert_eq!(attribute_value(tag, "PartName"), Some("/word/a.xml"));
+        assert_eq!(attribute_value(tag, "ContentType"), Some("y"));
         let tag = r#"<Override PartName = "/word/b.xml"/>"#;
-        assert_eq!(attribute_value(tag, "PartName"), None);
-        assert_eq!(
-            attribute_value_any_quote(tag, "PartName"),
-            Some("/word/b.xml")
-        );
-        // A value holding the other quote character is read to its own closing quote.
+        assert_eq!(attribute_value(tag, "PartName"), Some("/word/b.xml"));
         let tag = r#"<Override PartName="/word/it's.xml"/>"#;
         assert_eq!(attribute_value(tag, "PartName"), Some("/word/it's.xml"));
-        assert_eq!(
-            attribute_value_any_quote(tag, "PartName"),
-            Some("/word/it's.xml")
-        );
         let tag = r#"<Override PartName='/word/it"s.xml'/>"#;
-        assert_eq!(
-            attribute_value_any_quote(tag, "PartName"),
-            Some("/word/it\"s.xml")
-        );
-        // An attribute the tag does not state is `None`, whatever quotes it uses.
-        assert_eq!(attribute_value_any_quote(tag, "ContentType"), None);
-        // Attribute-like text inside another value is not an attribute of the tag.
+        assert_eq!(attribute_value(tag, "PartName"), Some("/word/it\"s.xml"));
+        assert_eq!(attribute_value(tag, "ContentType"), None);
         let tag = r#"<definedName note=' name="Other"' name="Rate"/>"#;
-        assert_eq!(attribute_value_any_quote(tag, "name"), Some("Rate"));
+        assert_eq!(attribute_value(tag, "name"), Some("Rate"));
         let tag = r#"<table note='x ref="Z9"' ref='A1:B2'/>"#;
-        assert_eq!(attribute_value_any_quote(tag, "ref"), Some("A1:B2"));
+        assert_eq!(attribute_value(tag, "ref"), Some("A1:B2"));
+    }
+
+    #[test]
+    fn a_local_attribute_lookup_does_not_read_a_namespace_declaration() {
+        let tag = r#"<w:gridCol xmlns:w="urn:w" w:w="2000"/>"#;
+        assert_eq!(local_attribute_value(tag, "w"), Some("2000"));
+        let tag = r#"<w:document xmlns:w="urn:w" w:val="x"/>"#;
+        assert_eq!(local_attribute_value(tag, "w"), None);
+        assert_eq!(local_attribute_value(tag, "val"), Some("x"));
     }
 
     #[test]

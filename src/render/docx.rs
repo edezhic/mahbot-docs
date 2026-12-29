@@ -135,7 +135,9 @@ use crate::package::family::{
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::{self, attribute_any, on, twips};
+use crate::writing::docx::layout::row_split;
 use crate::writing::docx::layout::text::{Font, tab_stop};
+use crate::writing::page::FIT;
 
 use self::word::Count;
 use super::frame::{Holds, Media, Stated};
@@ -184,8 +186,7 @@ use crate::numbering::note_id;
 /// # Errors
 ///
 /// The package holds no readable `word/document.xml`. That is the caller's to fix and is refused with
-/// the vocabulary's own sentence; a page past the size bound is refused by the finishing pass every
-/// family shares.
+/// the vocabulary's own sentence.
 #[expect(
     clippy::too_many_lines,
     reason = "reading the package and settling the header's page counts before furnishing its pages"
@@ -425,22 +426,20 @@ pub(crate) fn render(
         note_passes += 1;
         let numbers_agree = layout.notes.note_numbers == desired;
         let reserved_agree = if reserved_pages.is_empty() {
-            pass.reserved
-                .iter()
-                .all(|reserved| reserved.abs() <= page::FIT)
+            pass.reserved.iter().all(|reserved| reserved.abs() <= FIT)
         } else {
             pass.reserved.len() == reserved_pages.len()
                 && pass
                     .reserved
                     .iter()
                     .zip(&reserved_pages)
-                    .all(|(one, other)| (one - other).abs() <= page::FIT)
+                    .all(|(one, other)| (one - other).abs() <= FIT)
         };
         let heights_agree = note_heights.len() == pass.note_heights.len()
             && note_heights.iter().all(|(key, value)| {
                 pass.note_heights
                     .get(key)
-                    .is_some_and(|other| (value - other).abs() <= page::FIT)
+                    .is_some_and(|other| (value - other).abs() <= FIT)
             });
         let pass_settled = numbers_agree && reserved_agree && heights_agree;
         if pass_settled || note_passes >= max_note_passes {
@@ -512,8 +511,9 @@ pub(crate) fn render(
     if layout.truncated {
         unshown.push(super::finish::truncated_mark());
     }
-    // A page size a section states and this arm cannot draw is stated in a note, not silently
-    // replaced by the default page.
+    // A page size a section states that is no finite number of points is stated in a note; a finite
+    // size past the page bound is treated as unstated by the shared section reader, like every
+    // section length it reads.
     if section_nodes
         .iter()
         .any(|node| page_size_ignored(node.as_ref()))
@@ -1034,29 +1034,6 @@ struct Context<'a> {
     fallback_still: RefCell<Vec<String>>,
 }
 
-/// One axis of an anchor as a position, in points: its offset from what it is measured from, or its
-/// alignment within that area. `None` when it states neither, or names a reference the caller
-/// cannot measure from.
-fn placement(
-    placement: Option<&Placement>,
-    origin: impl Fn(&str) -> Option<f64>,
-    extent: impl Fn(&str) -> Option<f64>,
-    size: f64,
-) -> Option<f64> {
-    let placement = placement?;
-    let start = origin(&placement.relative)?;
-    if let Some(offset) = placement.offset_pt {
-        return Some(start + offset);
-    }
-    let area = extent(&placement.relative)?;
-    match placement.align.as_deref()? {
-        "left" | "top" => Some(start),
-        "center" => Some(start + (area - size) / 2.0),
-        "right" | "bottom" => Some(start + area - size),
-        _ => None,
-    }
-}
-
 /// The share of the column one unit of a table's stated percentage is: `w:w` counts fiftieths of a
 /// percent, so the whole column is `5000` of them.
 const SHARE_OF_COLUMN: f64 = 0.0002;
@@ -1089,7 +1066,7 @@ struct Section {
     columns: sections::Columns,
     numbering: sections::Numbering,
     title_pg: bool,
-    start: sections::Start,
+    start: read::StartType,
     footnote_overrides: numbering::NoteOverrides,
     endnote_overrides: numbering::NoteOverrides,
     endnote_pos: Option<EndnotePos>,
@@ -1115,7 +1092,7 @@ impl Section {
             header: canvas.header,
             footer: canvas.footer,
         };
-        let page = sections::page_of(stated, default);
+        let (page, _) = read::page_of(stated, default);
         let width = (page.width - page.left - page.right).max(0.0);
         Self {
             page,
@@ -2064,7 +2041,7 @@ fn drawn_text(text: &str) -> std::borrow::Cow<'_, str> {
 fn same_colour(one: page::Colour, other: page::Colour) -> bool {
     one.iter()
         .zip(other)
-        .all(|(first, second)| (first - second).abs() <= page::FIT)
+        .all(|(first, second)| (first - second).abs() <= FIT)
 }
 
 impl Look {
@@ -4718,7 +4695,7 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
             width: frame_find(node, "wp:extent")
                 .and_then(|extent| extent.attribute("cx"))
                 .and_then(parsed)
-                .map(|emu| emu / page::EMU_PER_POINT)
+                .map(|emu| crate::writing::page::held(emu / page::EMU_PER_POINT).max(0.0))
                 .or(vml_size.map(|(width, _)| width)),
             blocks: read_blocks(
                 content,
@@ -5249,7 +5226,7 @@ fn size_of(node: &Node, vml_size: Option<(f64, f64)>) -> Option<(f64, f64)> {
                 extent
                     .attribute(name)
                     .and_then(parsed)
-                    .map(|emu| emu / page::EMU_PER_POINT)
+                    .map(|emu| crate::writing::page::held(emu / page::EMU_PER_POINT).max(0.0))
             };
             Some((length("cx")?, length("cy")?))
         })
@@ -5478,7 +5455,10 @@ fn word_own_frame(shape: &Node) -> Option<page::Frame> {
 /// The width and height a drawing's `wp:extent` states, in points.
 fn word_extent(node: &Node) -> Option<(f64, f64)> {
     let extent = frame_find(node, "wp:extent")?;
-    Some((emu(extent, "cx")?, emu(extent, "cy")?))
+    Some((
+        crate::writing::page::held(emu(extent, "cx")?).max(0.0),
+        crate::writing::page::held(emu(extent, "cy")?).max(0.0),
+    ))
 }
 
 /// The scheme slots a Word document's `w:clrSchemeMapping` applies, falling back to the default
@@ -5534,8 +5514,8 @@ struct ShapePalette<'a> {
 
 /// Scale a picture's frame and the paint built in its local frame by `scale`.
 fn scale_drawing(drawing: &mut Drawing, scale: f64) {
-    drawing.width = super::shape::held(drawing.width * scale);
-    drawing.height = super::shape::held(drawing.height * scale);
+    drawing.width = crate::writing::page::held(drawing.width * scale);
+    drawing.height = crate::writing::page::held(drawing.height * scale);
     let paint = &mut drawing.paint;
     for path in &mut paint.geometry.paths {
         for segment in &mut path.segments {
@@ -5551,7 +5531,7 @@ fn scale_drawing(drawing: &mut Drawing, scale: f64) {
     paint.transform.centre_x *= scale;
     paint.transform.centre_y *= scale;
     if let Some(stroke) = &mut paint.stroke {
-        stroke.width_pt = super::shape::held(stroke.width_pt * scale);
+        stroke.width_pt = crate::writing::page::held(stroke.width_pt * scale);
     }
     for effect in &mut paint.effects {
         let (x, y) = effect.offsets_mut();
@@ -5566,7 +5546,7 @@ fn scale_blocks(blocks: &mut [Block], scale: f64) {
     if (scale - 1.0).abs() <= f64::EPSILON {
         return;
     }
-    let scaled = |value: f64| super::shape::held(value * scale);
+    let scaled = |value: f64| crate::writing::page::held(value * scale);
     let scale_look = |look: &mut Look| {
         look.font.size = Some(scaled(look.font.size()));
         look.font.character_spacing = scaled(look.font.character_spacing);
@@ -5696,7 +5676,10 @@ fn word_shape_piece(
     let (width, height) = word_extent(source)
         .or_else(|| word_own_frame(shape).map(|frame| (frame.width, frame.height)))
         .map_or((0.0, 0.0), |(width, height)| {
-            (super::shape::held(width), super::shape::held(height))
+            (
+                crate::writing::page::held(width),
+                crate::writing::page::held(height),
+            )
         });
     let mut issues = Vec::new();
     let mut parts = Vec::new();
@@ -5977,7 +5960,7 @@ fn vml_length(value: &str) -> Option<f64> {
         _ => return None,
     };
     let value = number * factor;
-    value.is_finite().then_some(value)
+    value.is_finite().then(|| crate::writing::page::held(value))
 }
 
 /// A degree value in VML's `rotation` style, with an optional `deg` suffix.
@@ -6648,10 +6631,10 @@ fn vml_group_placement(
 /// A VML child's own frame in its parent's coordinates, in points.
 fn vml_local_frame(style: &VmlStyle) -> page::Frame {
     page::Frame {
-        x: super::shape::held(style.left.unwrap_or(0.0)),
-        y: super::shape::held(style.top.unwrap_or(0.0)),
-        width: super::shape::held(style.size.map_or(0.0, |size| size.0)),
-        height: super::shape::held(style.size.map_or(0.0, |size| size.1)),
+        x: crate::writing::page::held(style.left.unwrap_or(0.0)),
+        y: crate::writing::page::held(style.top.unwrap_or(0.0)),
+        width: crate::writing::page::held(style.size.map_or(0.0, |size| size.0)),
+        height: crate::writing::page::held(style.size.map_or(0.0, |size| size.1)),
     }
 }
 
@@ -6667,7 +6650,10 @@ fn vml_shape_piece(
         .attribute("style")
         .map_or_else(VmlStyle::default, |style| vml_style(style, &mut issues));
     let (width, height) = style.size.map_or((0.0, 0.0), |(width, height)| {
-        (super::shape::held(width), super::shape::held(height))
+        (
+            crate::writing::page::held(width),
+            crate::writing::page::held(height),
+        )
     });
     let mut parts = Vec::new();
     let frame = page::Frame {
@@ -6840,11 +6826,11 @@ fn vml_style(style: &str, issues: &mut Vec<Issue>) -> VmlStyle {
         let value = value.trim();
         match key.as_str() {
             "width" => {
-                width = vml_length(value);
+                width = vml_length(value).map(|value| value.max(0.0));
                 malformed |= width.is_none();
             }
             "height" => {
-                height = vml_length(value);
+                height = vml_length(value).map(|value| value.max(0.0));
                 malformed |= height.is_none();
             }
             "margin-left" | "left" => {
@@ -8111,11 +8097,11 @@ struct Band {
 
 impl Band {
     fn joins(&self, other: &Band) -> bool {
-        (self.baseline - other.baseline).abs() <= page::FIT
-            && (self.size - other.size).abs() <= page::FIT
+        (self.baseline - other.baseline).abs() <= FIT
+            && (self.size - other.size).abs() <= FIT
             && same_colour(self.colour, other.colour)
             && self.clip == other.clip
-            && (other.start <= self.end + page::FIT || other.seen_spaces != self.seen_spaces)
+            && (other.start <= self.end + FIT || other.seen_spaces != self.seen_spaces)
     }
 
     fn merge(&mut self, other: &Band) {
@@ -8179,12 +8165,12 @@ fn rule_restate(
     let Some(dash) = dash else {
         return restate;
     };
-    if rule.width_pt <= page::FIT {
+    if rule.width_pt <= FIT {
         restate.dash = Some(dash);
         return restate;
     }
     let span = band.end - band.start;
-    if span > page::FIT && rule.width_pt < span - page::FIT {
+    if span > FIT && rule.width_pt < span - FIT {
         let share = page::share_across(
             restate.start_spaces,
             restate.end_spaces,
@@ -8412,7 +8398,7 @@ fn placed_band(
     band: &ContentBand,
 ) -> Option<(f64, f64)> {
     if let Some(clip) = cell.clip
-        && band.bottom > clip + page::FIT
+        && band.bottom > clip + FIT
     {
         return None;
     }
@@ -8470,7 +8456,7 @@ fn band_remainder(items: &[Item], band: &ContentBand, mut left: usize) -> String
         let count = source.chars().count();
         if left < count {
             if !out.is_empty()
-                && previous_right.is_some_and(|right| text.geometry.x_pt > right + page::FIT)
+                && previous_right.is_some_and(|right| text.geometry.x_pt > right + FIT)
             {
                 out.push(' ');
             }
@@ -8505,7 +8491,7 @@ fn trimmable_band(items: &[Item], band: &ContentBand, content_left: f64) -> bool
             return false;
         }
         if first {
-            if (text.geometry.x_pt - content_left).abs() > page::FIT {
+            if (text.geometry.x_pt - content_left).abs() > FIT {
                 return false;
             }
             first = false;
@@ -8628,7 +8614,7 @@ fn drop_band_text(
                     group.unwrap_or_else(|| fresh_line(flow, text.style.direction))
                 } else if let Some(&(_, id)) = anchors
                     .iter()
-                    .find(|(x, _)| (text.geometry.x_pt - x).abs() <= page::FIT)
+                    .find(|(x, _)| (text.geometry.x_pt - x).abs() <= FIT)
                 {
                     id
                 } else {
@@ -9125,6 +9111,9 @@ struct Layout<'a> {
     body_top: f64,
     /// Whether the flow measures a header's height, ignoring anchored shapes' own room.
     header_measure: bool,
+    /// Whether the flow cannot place anchored pictures on the page: a table cell's flow, a note's
+    /// or a footer's draws them where they stand rather than placing them on the page.
+    anchors_unresolved: bool,
 }
 
 impl<'a> Layout<'a> {
@@ -9232,6 +9221,7 @@ impl<'a> Layout<'a> {
             estimated_section_pages: Vec::new(),
             body_top: column_top,
             header_measure: false,
+            anchors_unresolved: false,
         }
     }
 
@@ -9442,6 +9432,7 @@ impl<'a> Layout<'a> {
         );
         flow.header_measure = true;
         flow.number = self.page_base + self.pages.len() + 1;
+        flow.page_printed = printed;
         flow.notes = self.notes.clone();
         flow.total = self.estimated_total;
         flow.section_pages = self
@@ -9608,7 +9599,7 @@ impl<'a> Layout<'a> {
     fn start_section(&mut self, index: usize, section: Section) {
         let same_geometry = !self.section.geometry_changed(&section);
         let shared = index > 0
-            && section.start == sections::Start::Continuous
+            && section.start == read::StartType::Continuous
             && same_geometry
             && self.open
             && !self.stopped;
@@ -9619,13 +9610,13 @@ impl<'a> Layout<'a> {
             self.column_ends.clear();
             self.column_top = end.max(self.section.page.top).max(self.body_top);
             self.y = self.column_top;
-            self.at_top = (self.y - self.body_top).abs() <= page::FIT;
+            self.at_top = (self.y - self.body_top).abs() <= FIT;
             self.keep_space_before = true;
             self.draw_column_separators(self.column_top, self.section.body_bottom());
             return;
         }
         let next_column = index > 0
-            && section.start == sections::Start::NextColumn
+            && section.start == read::StartType::NextColumn
             && same_geometry
             && self.open
             && !self.stopped
@@ -9655,8 +9646,8 @@ impl<'a> Layout<'a> {
         }
         let (first_printed, first_label, first_fallback) = self.printed_for(&section, true);
         let wrong_parity = match section.start {
-            sections::Start::EvenPage => !first_printed.is_multiple_of(2),
-            sections::Start::OddPage => first_printed.is_multiple_of(2),
+            read::StartType::EvenPage => !first_printed.is_multiple_of(2),
+            read::StartType::OddPage => first_printed.is_multiple_of(2),
             _ => false,
         };
         let (printed, label, fallback) = if wrong_parity {
@@ -10329,6 +10320,7 @@ impl<'a> Layout<'a> {
             blocks,
             rect.y,
             self.number,
+            self.page_printed,
             self.total,
             &self.page_label,
             self.section_pages,
@@ -10336,6 +10328,7 @@ impl<'a> Layout<'a> {
             self.ideographs,
             &self.page,
             &self.notes,
+            self.anchors_unresolved,
         );
         flow.flush_anchored();
         self.absorb_box_reports(&mut flow);
@@ -10398,12 +10391,24 @@ impl<'a> Layout<'a> {
 
     /// Draw an anchored shape behind or in front of the page's flow according to its stated order;
     /// `false` when its anchor names something this flow cannot measure from.
-    fn anchored_shape(&mut self, piece: &ShapePiece, line: &Line<'_>, paragraph_top: f64) -> bool {
+    fn anchored_shape(
+        &mut self,
+        piece: &ShapePiece,
+        line: &Line<'_>,
+        paragraph_top: f64,
+        character_x: f64,
+    ) -> bool {
         let Some(anchor) = &piece.anchor else {
             return false;
         };
-        let Some((x, y)) = self.anchored(anchor, line, paragraph_top, piece.width, piece.height)
-        else {
+        let Some((x, y)) = self.anchored(
+            anchor,
+            line,
+            paragraph_top,
+            character_x,
+            piece.width,
+            piece.height,
+        ) else {
             self.note_at(
                 self.y,
                 vocabulary()
@@ -10428,14 +10433,20 @@ impl<'a> Layout<'a> {
     /// own line below the text it was met in. A text box floats, so it takes no room on the line it
     /// was met on; a box that states no anchor still reserves the room it needs, so the flow below it
     /// does not run through it.
-    fn text_box(&mut self, text_box: &TextBox, line: &Line<'_>, paragraph_top: f64) {
+    fn text_box(
+        &mut self,
+        text_box: &TextBox,
+        line: &Line<'_>,
+        paragraph_top: f64,
+        character_x: f64,
+    ) {
         let width = text_box
             .width
             .map_or_else(|| self.section.column(), |width| width.max(0.0));
         let anchored = text_box
             .anchor
             .as_ref()
-            .and_then(|anchor| self.anchored(anchor, line, paragraph_top, width, 0.0));
+            .and_then(|anchor| self.anchored(anchor, line, paragraph_top, character_x, width, 0.0));
         if anchored.is_none() && text_box.anchor.is_some() {
             self.note_at(
                 self.y,
@@ -10459,6 +10470,7 @@ impl<'a> Layout<'a> {
             &text_box.blocks,
             y,
             self.number,
+            self.page_printed,
             self.total,
             &self.page_label,
             self.section_pages,
@@ -10466,6 +10478,7 @@ impl<'a> Layout<'a> {
             self.ideographs,
             &self.page,
             &self.notes,
+            self.anchors_unresolved,
         );
         let bottom = flow.y;
         // A footnote a box's text references belongs to the page that carries the box.
@@ -10476,6 +10489,15 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// Whether the page is odd (recto), which mirrors inside/outside anchors.
+    fn page_odd(&self) -> bool {
+        if self.page_printed != 0 {
+            self.page_printed % 2 == 1
+        } else {
+            self.number % 2 == 1
+        }
+    }
+
     /// Where an anchored drawing stands on the page, or `None` when its anchor names something this
     /// flow cannot measure it from.
     fn anchored(
@@ -10483,85 +10505,58 @@ impl<'a> Layout<'a> {
         anchor: &Anchor,
         line: &Line<'_>,
         paragraph_top: f64,
+        character_x: f64,
         width: f64,
         height: f64,
     ) -> Option<(f64, f64)> {
-        let across =
-            (self.section.page.width - self.section.page.left - self.section.page.right).max(0.0);
-        let down =
-            (self.section.page.height - self.section.page.top - self.section.page.bottom).max(0.0);
-        let odd = if self.page_printed != 0 {
-            self.page_printed % 2 == 1
-        } else {
-            self.number % 2 == 1
+        if self.anchors_unresolved {
+            return None;
+        }
+        let page = self.section.page;
+        let geometry = crate::writing::docx::anchor::PageGeometry {
+            width: page.width,
+            height: page.height,
+            left: page.left,
+            right: page.right,
+            top: page.top,
+            bottom: page.bottom,
+            column_left: Some(self.column_left),
+            column_width: Some(self.column_width),
+            odd: Some(self.page_odd()),
         };
-        let left_edge = self.section.page.left;
-        let right_edge = self.section.page.width - self.section.page.right;
-        let top_edge = self.section.page.top;
-        let bottom_edge = self.section.page.height - self.section.page.bottom;
-        let resolved = |placement: Option<&Placement>, horizontal: bool| {
-            let placement = placement?;
-            let align = placement.align.as_deref().map(|align| {
-                match (align, horizontal, odd) {
-                    ("inside", true, true) | ("outside", true, false) => "left",
-                    ("inside", true, false) | ("outside", true, true) => "right",
-                    ("inside", false, true) | ("outside", false, false) => "top",
-                    ("inside", false, false) | ("outside", false, true) => "bottom",
-                    _ => align,
-                }
-                .to_string()
-            });
-            Some(Placement {
-                relative: placement.relative.clone(),
-                offset_pt: placement.offset_pt,
-                align,
-            })
+        let measures = crate::writing::docx::anchor::AnchorMeasures {
+            character_x: Some(character_x),
+            paragraph_top: Some(paragraph_top),
+            paragraph_bottom: None,
+            line_top: Some(line.top),
+            line_height: Some(line_height(line.natural(), line, None)),
         };
-        let horizontal = resolved(anchor.horizontal.as_ref(), true);
-        let x = placement(
-            horizontal.as_ref(),
-            |relative| match relative {
-                "page" => Some(0.0),
-                "margin" | "leftMargin" => Some(left_edge),
-                "rightMargin" => Some(right_edge),
-                "insideMargin" => Some(if odd { left_edge } else { right_edge }),
-                "outsideMargin" => Some(if odd { right_edge } else { left_edge }),
-                "column" | "character" | "paragraph" => Some(self.column_left),
-                _ => None,
-            },
-            |relative| match relative {
-                "page" => Some(self.section.page.width),
-                "margin" | "leftMargin" => Some(across),
-                "column" | "character" | "paragraph" => Some(self.column_width),
-                "rightMargin" | "insideMargin" | "outsideMargin" => Some(0.0),
-                _ => None,
-            },
-            width,
-        )?;
-        let vertical = resolved(anchor.vertical.as_ref(), false);
-        let y = placement(
-            vertical.as_ref(),
-            |relative| match relative {
-                "page" => Some(0.0),
-                "margin" | "topMargin" => Some(top_edge),
-                "bottomMargin" => Some(bottom_edge),
-                "insideMargin" => Some(if odd { top_edge } else { bottom_edge }),
-                "outsideMargin" => Some(if odd { bottom_edge } else { top_edge }),
-                "paragraph" => Some(paragraph_top),
-                "line" => Some(line.top),
-                _ => None,
-            },
-            |relative| match relative {
-                "page" => Some(self.section.page.height),
-                "margin" | "topMargin" => Some(down),
-                "bottomMargin" | "insideMargin" | "outsideMargin" => Some(0.0),
-                "paragraph" => Some((self.bottom - paragraph_top).max(0.0)),
-                "line" => Some(line_height(line.natural(), line, None)),
-                _ => None,
-            },
-            height,
-        )?;
-        Some((super::shape::held(x), super::shape::held(y)))
+        let horizontal =
+            anchor
+                .horizontal
+                .as_ref()
+                .map(|placement| crate::writing::docx::anchor::AnchorAxis {
+                    relative: &placement.relative,
+                    offset_pt: placement.offset_pt,
+                    align: placement.align.as_deref(),
+                });
+        let vertical =
+            anchor
+                .vertical
+                .as_ref()
+                .map(|placement| crate::writing::docx::anchor::AnchorAxis {
+                    relative: &placement.relative,
+                    offset_pt: placement.offset_pt,
+                    align: placement.align.as_deref(),
+                });
+        let (x, y) = crate::writing::docx::anchor::resolve(
+            geometry,
+            measures,
+            horizontal,
+            vertical,
+            (width, height),
+        );
+        Some((x?, y?))
     }
 
     /// Draw equations where the anchored drawing that holds them states: the box the anchor resolves
@@ -10577,6 +10572,7 @@ impl<'a> Layout<'a> {
         boxes: &[super::math::MathBox],
         line: &Line<'_>,
         paragraph_top: f64,
+        character_x: f64,
     ) -> bool {
         let gap = super::math::DISPLAY_GAP * line.size;
         let width = boxes.iter().map(|boxed| boxed.width).fold(0.0, f64::max);
@@ -10585,7 +10581,9 @@ impl<'a> Layout<'a> {
             .map(|boxed| boxed.ascent + boxed.descent)
             .sum::<f64>()
             + gap * boxes.len().saturating_sub(1) as f64;
-        let Some((x_pt, y_pt)) = self.anchored(anchor, line, paragraph_top, width, height) else {
+        let Some((x_pt, y_pt)) =
+            self.anchored(anchor, line, paragraph_top, character_x, width, height)
+        else {
             self.note_at(
                 self.y,
                 vocabulary()
@@ -10641,7 +10639,7 @@ impl<'a> Layout<'a> {
             }
             let left_room = (rect.left - line_left).max(0.0);
             let right_room = (line_right - rect.right).max(0.0);
-            let fits = |room: f64| room > page::FIT && room + page::FIT >= required;
+            let fits = |room: f64| room > FIT && room + FIT >= required;
             let left_usable = fits(left_room);
             let right_usable = fits(right_room);
             let on_right = match rect.side {
@@ -10774,7 +10772,7 @@ impl<'a> Layout<'a> {
         scratch.select_column(start_column);
         scratch.column_top = start_top;
         scratch.y = start_top;
-        scratch.at_top = (start_top - scratch.body_top).abs() <= page::FIT;
+        scratch.at_top = (start_top - scratch.body_top).abs() <= FIT;
         scratch.bottom = scratch.column_bottom(scratch.number);
         scratch.blocks(blocks, section.column());
         scratch.close();
@@ -10849,7 +10847,7 @@ impl<'a> Layout<'a> {
                     let planned = pending
                         .take()
                         .filter(|(planned_width, _)| {
-                            (planned_width - self.column_width).abs() <= page::FIT
+                            (planned_width - self.column_width).abs() <= FIT
                         })
                         .map(|(_, planned)| planned);
                     let mut next_plan = None;
@@ -10966,7 +10964,7 @@ impl<'a> Layout<'a> {
             };
             if first && format.keep_lines && !at_page_top {
                 let whole: f64 = lines.iter().sum();
-                if whole <= body_height + page::FIT && start_y + whole > self.bottom + page::FIT {
+                if whole <= body_height + FIT && start_y + whole > self.bottom + FIT {
                     breaks.insert(0);
                     y = page_top;
                     at_page_top = true;
@@ -10979,14 +10977,14 @@ impl<'a> Layout<'a> {
                 let mut used = 0.0;
                 while index + fit < lines.len()
                     && used + lines[index + fit]
-                        <= room + page::FIT + self.balance_slack * lines[index + fit]
+                        <= room + FIT + self.balance_slack * lines[index + fit]
                 {
                     used += lines[index + fit];
                     fit += 1;
                 }
                 let remaining = lines.len() - index;
                 if fit == remaining {
-                    if segment_tail > 0.0 && y + used + segment_tail > self.bottom + page::FIT {
+                    if segment_tail > 0.0 && y + used + segment_tail > self.bottom + FIT {
                         let moved = if remaining >= 2 { 2 } else { 1 };
                         if remaining <= moved {
                             if !at_page_top {
@@ -11091,7 +11089,7 @@ impl<'a> Layout<'a> {
                     | Atom::MathPara(_, _, _, _)
             )
         }) && measure.advances.iter().sum::<f64>()
-            <= (right - (left + format.first_line)).max(0.0) + page::FIT;
+            <= (right - (left + format.first_line)).max(0.0) + FIT;
         let needs_plan = (!one_line || format.keep_next)
             && self.paginates
             && (format.widow_control || format.keep_lines || format.keep_next);
@@ -11201,6 +11199,7 @@ impl<'a> Layout<'a> {
                             anchor,
                             &line,
                             paragraph_top,
+                            x,
                             drawing.width,
                             drawing.height,
                         ) {
@@ -11210,7 +11209,7 @@ impl<'a> Layout<'a> {
                             self.anchored_picture(drawing, anchor, x_pt, y_pt);
                             if line.empty() {
                                 let (new_left, new_right) = self.refresh_bounds(format, &mut line);
-                                if (new_left - left).abs() > page::FIT {
+                                if (new_left - left).abs() > FIT {
                                     x = new_left + (x - left);
                                     left = new_left;
                                 }
@@ -11227,7 +11226,7 @@ impl<'a> Layout<'a> {
                         );
                     }
                     let (space, spaces) = pending.take().unwrap_or((0.0, 0));
-                    let spaces = if !line.empty() && x + space + drawing.width > right + page::FIT {
+                    let spaces = if !line.empty() && x + space + drawing.width > right + FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
@@ -11247,12 +11246,13 @@ impl<'a> Layout<'a> {
                             std::slice::from_ref(math),
                             &line,
                             paragraph_top,
+                            x,
                         )
                     {
                         continue;
                     }
                     let (space, spaces) = pending.take().unwrap_or((0.0, 0));
-                    let spaces = if !line.empty() && x + space + math.width > right + page::FIT {
+                    let spaces = if !line.empty() && x + space + math.width > right + FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
@@ -11270,7 +11270,7 @@ impl<'a> Layout<'a> {
                     // did not draw; they take no line.
                     self.report_unshown(UnshownKind::Equation, *undrawn);
                     if let Some(anchor) = anchor
-                        && self.anchored_math(anchor, boxes, &line, paragraph_top)
+                        && self.anchored_math(anchor, boxes, &line, paragraph_top, x)
                     {
                         closed = true;
                         continue;
@@ -11309,15 +11309,15 @@ impl<'a> Layout<'a> {
                 Atom::Box(text_box) => {
                     closed = false;
                     pending = None;
-                    self.text_box(text_box, &line, paragraph_top);
+                    self.text_box(text_box, &line, paragraph_top, x);
                 }
                 Atom::Shape(shape) => {
                     closed = false;
-                    if self.anchored_shape(shape, &line, paragraph_top) {
+                    if self.anchored_shape(shape, &line, paragraph_top, x) {
                         continue;
                     }
                     let (space, spaces) = pending.take().unwrap_or((0.0, 0));
-                    let spaces = if !line.empty() && x + space + shape.width > right + page::FIT {
+                    let spaces = if !line.empty() && x + space + shape.width > right + FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
@@ -11338,7 +11338,7 @@ impl<'a> Layout<'a> {
                         self.note_display(*kind, id)
                     };
                     let advance = space + line.measure(&self.page, look, &text);
-                    if !line.empty() && x + advance > right + page::FIT {
+                    if !line.empty() && x + advance > right + FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
@@ -11379,7 +11379,7 @@ impl<'a> Layout<'a> {
                     let advance = space + line.measure(&self.page, look, &text);
                     // A mark belongs to its word but is not part of it: the line the report states
                     // separates it by a space, as it separates any two runs that do not touch.
-                    let pushed = if !line.empty() && x + advance > right + page::FIT {
+                    let pushed = if !line.empty() && x + advance > right + FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
@@ -11417,7 +11417,7 @@ impl<'a> Layout<'a> {
                     let advance = space + line.measure(&self.page, look, &text);
                     let mut spaced = space > 0.0;
                     let mut spaces_before = between;
-                    if !line.empty() && x + advance > right + page::FIT {
+                    if !line.empty() && x + advance > right + FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
@@ -11682,7 +11682,7 @@ impl<'a> Layout<'a> {
     /// The next tab stop after `x`: the paragraph's own stops first, then the automatic grid.
     fn stop(&self, tabs: &[TabStop], x: f64) -> TabStop {
         for tab in tabs {
-            if self.column_left + tab.position > x + page::FIT {
+            if self.column_left + tab.position > x + FIT {
                 return *tab;
             }
         }
@@ -11724,7 +11724,7 @@ impl<'a> Layout<'a> {
             let dot = line.measure(&self.page, look, ".");
             let mut dots = String::new();
             let mut at = x;
-            while dot > 0.0 && at + dot <= reach + page::FIT {
+            while dot > 0.0 && at + dot <= reach + FIT {
                 dots.push('.');
                 at += dot;
             }
@@ -12147,10 +12147,10 @@ impl<'a> Layout<'a> {
         let (mut note_need, mut note_rule_needed) =
             self.note_need_for(&segment_refs, &pending_line_refs);
         let forced_break = self.breaks.contains(&self.line_index);
-        let over_notes = note_need > 0.0 && self.y + height + note_need > note_floor + page::FIT;
+        let over_notes = note_need > 0.0 && self.y + height + note_need > note_floor + FIT;
         if self.paginates
             && !self.at_top
-            && (forced_break || self.y + height > limit + page::FIT || over_notes)
+            && (forced_break || self.y + height > limit + FIT || over_notes)
         {
             loop {
                 let old_left = left;
@@ -12163,8 +12163,8 @@ impl<'a> Layout<'a> {
                     self.note_need_for(&segment_refs, &pending_line_refs);
                 self.step_wrap(format, line.direction);
                 let (new_left, new_right) = self.bounds(format, line.direction);
-                if new_right - new_left < old_right - old_left - page::FIT
-                    && line.end - line.start > new_right - new_left + page::FIT
+                if new_right - new_left < old_right - old_left - FIT
+                    && line.end - line.start > new_right - new_left + FIT
                     && !saved_segments.iter().any(|segment| segment.count.is_some())
                     && line.pictures.is_empty()
                     && line.maths.is_empty()
@@ -12247,7 +12247,7 @@ impl<'a> Layout<'a> {
                     return;
                 }
                 let delta = new_left - old_left;
-                if delta.abs() > page::FIT || (new_right - right).abs() > page::FIT {
+                if delta.abs() > FIT || (new_right - right).abs() > FIT {
                     let new_start = line.start + delta;
                     let new_end = line.end + delta;
                     let new_alignment =
@@ -12290,9 +12290,8 @@ impl<'a> Layout<'a> {
                 line.top = self.y;
                 limit = self.bottom + self.balance_slack * height;
                 if forced_break
-                    || (self.y + height <= limit + page::FIT
-                        && (note_need <= 0.0
-                            || self.y + height + note_need <= note_floor + page::FIT))
+                    || (self.y + height <= limit + FIT
+                        && (note_need <= 0.0 || self.y + height + note_need <= note_floor + FIT))
                     || (self.at_top && self.column_index == 0)
                 {
                     break;
@@ -12466,7 +12465,7 @@ impl<'a> Layout<'a> {
         }
         for band in highlights {
             let before = self.page.items.len();
-            let zero = band.count && band.end - band.start <= page::FIT;
+            let zero = band.count && band.end - band.start <= FIT;
             page::highlight(
                 &mut self.page,
                 band.start,
@@ -12503,7 +12502,7 @@ impl<'a> Layout<'a> {
         }
         for mark in underlines {
             let band = mark.band;
-            let zero = band.count && band.end - band.start <= page::FIT;
+            let zero = band.count && band.end - band.start <= FIT;
             let dash = page::dash_pattern(mark.style, band.size);
             // A dotted or dashed band with a page count strictly inside it is cut at the count:
             // each side tiles its own dashes, so no dash straddles the field and widens over the
@@ -12514,7 +12513,7 @@ impl<'a> Layout<'a> {
                     count_places
                         .iter()
                         .copied()
-                        .filter(|&at| at > band.start + page::FIT && at < band.end - page::FIT),
+                        .filter(|&at| at > band.start + FIT && at < band.end - FIT),
                 );
                 cuts.sort_by(f64::total_cmp);
             }
@@ -12562,7 +12561,7 @@ impl<'a> Layout<'a> {
         for mark in strikes {
             let band = mark.band;
             let before = self.page.items.len();
-            let zero = band.count && band.end - band.start <= page::FIT;
+            let zero = band.count && band.end - band.start <= FIT;
             page::strikethrough(
                 &mut self.page,
                 band.start,
@@ -12749,7 +12748,7 @@ impl<'a> Layout<'a> {
                 let margin_right = cell.margins.right.unwrap_or(0.0);
                 let margin_top = cell.margins.top.unwrap_or(0.0);
                 let margin_bottom = cell.margins.bottom.unwrap_or(0.0);
-                let room = (box_width - margin_left - margin_right).max(page::FIT);
+                let room = (box_width - margin_left - margin_right).max(FIT);
                 let mark = onto.face_choice_mark();
                 let mut inside = Layout::boxed(
                     self.styles,
@@ -12762,7 +12761,10 @@ impl<'a> Layout<'a> {
                     onto,
                 );
                 inside.notes = state.clone();
+                inside.page_printed = self.page_printed;
+                inside.number = self.number;
                 inside.collect_line_revisions = true;
+                inside.anchors_unresolved = crate::writing::page::anchor_unresolved(false, true);
                 inside.blocks(&cell.blocks, room);
                 state = inside.notes.clone();
                 let carried = carry.and_then(|carry| carry.cells.get(&(row, column)));
@@ -12846,7 +12848,7 @@ impl<'a> Layout<'a> {
                     + cell.cell.top_width() / 2.0
                     + cell.cell.bottom_width() / 2.0;
                 let sum: f64 = heights[cell.row..=end].iter().sum();
-                if need > sum + page::FIT
+                if need > sum + FIT
                     && let Some(grow) = (cell.row..=end).rev().find(|&row| {
                         zero_before.is_none_or(|before| first + row >= before)
                             && table.rows[first + row].height.clip().is_none()
@@ -12883,7 +12885,7 @@ impl<'a> Layout<'a> {
                 for band in cell
                     .bands
                     .iter()
-                    .filter(|band| band.line && band.bottom > available + page::FIT)
+                    .filter(|band| band.line && band.bottom > available + FIT)
                 {
                     for &index in &band.indices {
                         if let Some(Item::Text(text)) = cell.items.get(index)
@@ -12968,27 +12970,13 @@ impl<'a> Layout<'a> {
                 let Some((top, bottom)) = placed_band(cell, &place, band_index, band) else {
                     continue;
                 };
-                if bottom <= start + page::FIT {
+                if bottom <= start + FIT {
                     continue;
                 }
                 bands.push((top, bottom));
             }
         }
-        Self::clear_cut(limit.min(row_bottom), start, &mut bands)
-    }
-
-    /// Reduce `cut` to the nearest band top that crosses no band, or `start` when one reaches it.
-    fn clear_cut(mut cut: f64, start: f64, bands: &mut [(f64, f64)]) -> f64 {
-        bands.sort_by(|one, two| two.0.total_cmp(&one.0));
-        for &(top, bottom) in bands.iter() {
-            if top < cut - page::FIT && bottom > cut + page::FIT {
-                cut = top;
-                if cut <= start + page::FIT {
-                    return start;
-                }
-            }
-        }
-        cut.max(start)
+        row_split::clear_cut(limit.min(row_bottom), start, &mut bands)
     }
 
     /// Record the content a layout already drew from each cell up to table height `t`.
@@ -13003,7 +12991,7 @@ impl<'a> Layout<'a> {
                 let Some((_, bottom)) = placed_band(cell, &place, index, band) else {
                     continue;
                 };
-                if bottom > t + page::FIT {
+                if bottom > t + FIT {
                     continue;
                 }
                 for &item_index in &band.indices {
@@ -13027,8 +13015,7 @@ impl<'a> Layout<'a> {
             // border in the previous column.
             let top = row_tops[cell.row];
             let bottom = row_tops[cell.row + cell.row_span];
-            let top_drawn = cell.top_drawn
-                || (t > page::FIT && (top < t - page::FIT || bottom <= t + page::FIT));
+            let top_drawn = cell.top_drawn || (t > FIT && (top < t - FIT || bottom <= t + FIT));
             if text_chars == 0 && items.is_empty() && !top_drawn {
                 continue;
             }
@@ -13074,7 +13061,7 @@ impl<'a> Layout<'a> {
         let page_y = self.y;
         let y_of = |at: f64| page_y + (at - t);
         for row in &layout.rows {
-            if !row.clipped.is_empty() && row.top >= t - page::FIT && row.top < t_end - page::FIT {
+            if !row.clipped.is_empty() && row.top >= t - FIT && row.top < t_end - FIT {
                 let lines = crate::support::sentence_value(row.clipped.join("; "));
                 self.report_state(vocabulary().marks.format(
                     "render_table_clipped",
@@ -13090,8 +13077,8 @@ impl<'a> Layout<'a> {
             if cell.row_span > 1 {
                 let top = row_tops[cell.row];
                 let bottom = row_tops[cell.row + cell.row_span];
-                if (top < t - page::FIT && bottom > t + page::FIT)
-                    || (top < t_end - page::FIT && bottom > t_end + page::FIT)
+                if (top < t - FIT && bottom > t + FIT)
+                    || (top < t_end - FIT && bottom > t_end + FIT)
                 {
                     self.note_merge_split();
                 }
@@ -13106,7 +13093,7 @@ impl<'a> Layout<'a> {
             let box_bottom = row_tops[cell.row + cell.row_span];
             let top = box_top.max(t);
             let bottom = box_bottom.min(t_end);
-            if bottom <= top + page::FIT {
+            if bottom <= top + FIT {
                 continue;
             }
             self.page.push(Item::Rule(Rule {
@@ -13126,12 +13113,12 @@ impl<'a> Layout<'a> {
             let place = cell_placement(cell, &row_tops);
             let box_top = place.top;
             let box_bottom = place.bottom;
-            if box_bottom <= t + page::FIT || box_top >= t_end - page::FIT {
+            if box_bottom <= t + FIT || box_top >= t_end - FIT {
                 continue;
             }
             let on_segment = |y: f64| {
                 let at = place.content_top + y;
-                at >= t - page::FIT && at <= t_end + page::FIT
+                at >= t - FIT && at <= t_end + FIT
             };
             let (segment_revisions, rest_revisions): (Vec<_>, Vec<_>) =
                 std::mem::take(&mut cell.revisions)
@@ -13159,8 +13146,7 @@ impl<'a> Layout<'a> {
                 note_state.as_ref(),
                 y_of(box_bottom.min(t_end)),
             );
-            let completes =
-                box_bottom <= t_end + page::FIT || t_end >= layout.total_height - page::FIT;
+            let completes = box_bottom <= t_end + FIT || t_end >= layout.total_height - FIT;
             if completes && let Some(spent) = cell.face_choice.take() {
                 spent.charge(&self.page);
             }
@@ -13171,7 +13157,7 @@ impl<'a> Layout<'a> {
                 else {
                     continue;
                 };
-                if band_bottom <= t + page::FIT || band_top >= t_end - page::FIT {
+                if band_bottom <= t + FIT || band_top >= t_end - FIT {
                     continue;
                 }
                 for &index in &band.indices {
@@ -13249,7 +13235,7 @@ impl<'a> Layout<'a> {
             for (segment, at) in (cell.row..cell.row + cell.row_span).enumerate() {
                 let top = row_tops[at].max(t);
                 let bottom = row_tops[at + 1].min(t_end);
-                if bottom <= top + page::FIT {
+                if bottom <= top + FIT {
                     continue;
                 }
                 if let Some(edge) = cell.cell.left.get(segment) {
@@ -13267,7 +13253,7 @@ impl<'a> Layout<'a> {
                     });
                 }
             }
-            if !cell.top_drawn && box_top >= t - page::FIT && box_top < t_end - page::FIT {
+            if !cell.top_drawn && box_top >= t - FIT && box_top < t_end - FIT {
                 for (segment, column) in (cell.column..cell.column + cell.span).enumerate() {
                     let Some(edge) = cell.cell.top.get(segment) else {
                         continue;
@@ -13285,7 +13271,7 @@ impl<'a> Layout<'a> {
                     });
                 }
             }
-            if box_bottom > t + page::FIT && box_bottom <= t_end + page::FIT {
+            if box_bottom > t + FIT && box_bottom <= t_end + FIT {
                 for (segment, column) in (cell.column..cell.column + cell.span).enumerate() {
                     let Some(edge) = cell.cell.bottom.get(segment).and_then(Option::as_ref) else {
                         continue;
@@ -13314,7 +13300,7 @@ impl<'a> Layout<'a> {
         for cell in &layout.boxes {
             let box_top = row_tops[cell.row];
             let box_bottom = row_tops[cell.row + cell.row_span];
-            if box_bottom <= t + page::FIT || box_top >= t_end - page::FIT {
+            if box_bottom <= t + FIT || box_top >= t_end - FIT {
                 continue;
             }
             let x0 = table_left + cell.x;
@@ -13322,14 +13308,14 @@ impl<'a> Layout<'a> {
             let y_top = y_of(box_top);
             let y_bottom = y_of(box_bottom);
             let height = y_bottom - y_top;
-            if height.abs() <= page::FIT {
+            if height.abs() <= FIT {
                 continue;
             }
             let clip_top = y_of(t);
             let clip_bottom = y_of(t_end);
             let u0 = ((clip_top - y_top) / height).clamp(0.0, 1.0);
             let u1 = ((clip_bottom - y_top) / height).clamp(0.0, 1.0);
-            if u1 <= u0 + page::FIT {
+            if u1 <= u0 + FIT {
                 continue;
             }
             for (edge, from_left) in [(&cell.cell.tl2br, true), (&cell.cell.tr2bl, false)] {
@@ -13363,13 +13349,13 @@ impl<'a> Layout<'a> {
         allow_split: bool,
     ) {
         let header_count = table.rows.iter().take_while(|row| row.header).count();
-        let body_height = (self.section.body_bottom() - self.body_top).max(page::FIT);
+        let body_height = (self.section.body_bottom() - self.body_top).max(FIT);
         let mut t = 0.0_f64;
         let mut stalled = 0_usize;
         let mut drawn = false;
         let mut drawn_items: HashMap<CellKey, CellCarry> = HashMap::new();
         loop {
-            if self.stopped || t >= layout.total_height - page::FIT {
+            if self.stopped || t >= layout.total_height - FIT {
                 break;
             }
             let remaining = layout.total_height - t;
@@ -13379,24 +13365,24 @@ impl<'a> Layout<'a> {
                 f64::INFINITY
             };
             let t_end;
-            if !self.paginates || remaining <= available + page::FIT {
+            if !self.paginates || remaining <= available + FIT {
                 t_end = layout.total_height;
             } else {
                 let limit = t + available;
                 let mut crossing = None;
                 for (index, row) in layout.rows.iter().enumerate() {
                     let bottom = row.top + row.height;
-                    if bottom <= t + page::FIT {
+                    if bottom <= t + FIT {
                         continue;
                     }
-                    if bottom > limit + page::FIT {
+                    if bottom > limit + FIT {
                         crossing = Some(index);
                         break;
                     }
                 }
                 let Some(index) = crossing else {
                     t_end = layout.total_height;
-                    if t_end > t + page::FIT {
+                    if t_end > t + FIT {
                         self.draw_segment(&mut layout, t, t_end);
                         self.y += t_end - t;
                         self.at_top = false;
@@ -13406,54 +13392,53 @@ impl<'a> Layout<'a> {
                 let row = &layout.rows[index];
                 let row_top = row.top;
                 let row_bottom = row_top + row.height;
+                let split = row_split::row_split(row.cant_split, row.height, body_height);
                 let mut end = t;
-                if row_top < t - page::FIT {
+                if row_top < t - FIT {
                     let cut = Self::row_cut(&layout, index, t, limit);
-                    if cut > t + page::FIT {
+                    if cut > t + FIT {
                         end = cut;
                     }
-                    if row.cant_split && row.height > body_height && end < row_bottom {
+                    if split == row_split::RowSplit::PastPage && end < row_bottom {
                         self.note_row_split();
                     }
-                } else if row.cant_split && row.height <= body_height {
-                    end = if row_top > t + page::FIT { row_top } else { t };
+                } else if split == row_split::RowSplit::KeepWhole {
+                    end = if row_top > t + FIT { row_top } else { t };
                 } else {
                     let start = t.max(row_top);
                     let cut = Self::row_cut(&layout, index, start, limit);
-                    if cut > start + page::FIT {
+                    if cut > start + FIT {
                         end = cut;
-                        if row.cant_split && row.height > body_height && end < row_bottom {
+                        if split == row_split::RowSplit::PastPage && end < row_bottom {
                             self.note_row_split();
                         }
-                    } else if row_top > t + page::FIT {
+                    } else if row_top > t + FIT {
                         end = row_top;
                     }
                 }
-                if !allow_split && end < row_bottom - page::FIT {
-                    end = if row_top > t + page::FIT { row_top } else { t };
+                if !allow_split && end < row_bottom - FIT {
+                    end = if row_top > t + FIT { row_top } else { t };
                 }
-                if end <= t + page::FIT
-                    && (self.y <= self.body_top + page::FIT || self.at_top || stalled > 0)
-                {
-                    if row.cant_split && row.height > body_height && row_bottom > t + page::FIT {
+                if end <= t + FIT && (self.y <= self.body_top + FIT || self.at_top || stalled > 0) {
+                    if split == row_split::RowSplit::PastPage && row_bottom > t + FIT {
                         self.note_row_split();
                     }
                     end = layout.total_height;
                 }
                 t_end = end;
-                if t_end < layout.total_height - page::FIT {
+                if t_end < layout.total_height - FIT {
                     let row_tops = table_row_tops(&layout);
                     let crosses = layout.boxes.iter().any(|cell| {
                         let top = row_tops[cell.row];
                         let bottom = row_tops[cell.row + cell.row_span];
-                        cell.row_span > 1 && top < t_end - page::FIT && bottom > t_end + page::FIT
+                        cell.row_span > 1 && top < t_end - FIT && bottom > t_end + FIT
                     });
                     if crosses {
                         self.note_merge_split();
                     }
                 }
             }
-            if t_end > t + page::FIT {
+            if t_end > t + FIT {
                 self.draw_segment(&mut layout, t, t_end);
                 self.y += t_end - t;
                 self.at_top = false;
@@ -13463,7 +13448,7 @@ impl<'a> Layout<'a> {
             } else {
                 stalled += 1;
             }
-            if t >= layout.total_height - page::FIT {
+            if t >= layout.total_height - FIT {
                 break;
             }
             if !self.paginates {
@@ -13476,12 +13461,12 @@ impl<'a> Layout<'a> {
                 return;
             }
             let new_page = self.pages.len() > pages_before;
-            let width_changed = (self.column_width - old_width).abs() > page::FIT;
+            let width_changed = (self.column_width - old_width).abs() > FIT;
             if width_changed {
                 let next_row = layout
                     .rows
                     .iter()
-                    .position(|row| row.top + row.height > t + page::FIT)
+                    .position(|row| row.top + row.height > t + FIT)
                     .unwrap_or(layout.rows.len());
                 let actual = layout
                     .rows
@@ -13521,12 +13506,12 @@ impl<'a> Layout<'a> {
                 && layout
                     .rows
                     .iter()
-                    .any(|row| row.index < header_count && row.top + row.height > t + page::FIT);
+                    .any(|row| row.index < header_count && row.top + row.height > t + FIT);
             if header_count > 0
                 && new_page
                 && drawn
                 && !continuing_header
-                && t < layout.total_height - page::FIT
+                && t < layout.total_height - FIT
             {
                 let mut header_layout =
                     self.lay_table_rows(table, 0, header_count, self.column_width, &self.page);
@@ -13582,10 +13567,10 @@ impl<'a> Layout<'a> {
         let mut layout = self.lay_table_rows(table, 0, table.rows.len(), width, &self.page);
         let buffering = self.paginates && self.section.columns.len() > 1;
         let room = self.section.body_bottom() - self.body_top;
-        if buffering && layout.total_height <= room + page::FIT {
+        if buffering && layout.total_height <= room + FIT {
             loop {
                 let limit = self.bottom + self.balance_slack * layout.total_height;
-                if self.y + layout.total_height <= limit + page::FIT || self.stopped {
+                if self.y + layout.total_height <= limit + FIT || self.stopped {
                     break;
                 }
                 let old_width = self.column_width;
@@ -13593,7 +13578,7 @@ impl<'a> Layout<'a> {
                 if self.stopped {
                     return;
                 }
-                if (self.column_width - old_width).abs() > page::FIT {
+                if (self.column_width - old_width).abs() > FIT {
                     Self::discard_layout(&mut layout);
                     layout = self.lay_table_rows(
                         table,
@@ -13602,7 +13587,7 @@ impl<'a> Layout<'a> {
                         self.column_width,
                         &self.page,
                     );
-                    if layout.total_height > room + page::FIT {
+                    if layout.total_height > room + FIT {
                         self.place_table(table, layout, true);
                         return;
                     }
@@ -13673,6 +13658,7 @@ impl<'a> Layout<'a> {
         blocks: &[Block],
         top: f64,
         number: usize,
+        printed: u64,
         total: usize,
         page_label: &str,
         section_pages: usize,
@@ -13680,15 +13666,18 @@ impl<'a> Layout<'a> {
         ideographs: bool,
         onto: &Page,
         note_state: &NoteState,
+        anchors_unresolved: bool,
     ) -> Self {
         let left = section.page.left;
         let width = section.column();
         let mut flow = Self::boxed(styles, package, section, left, top, faces, ideographs, onto);
         flow.notes = note_state.clone();
         flow.number = number;
+        flow.page_printed = printed;
         flow.total = total;
         flow.page_label = page_label.to_string();
         flow.section_pages = section_pages;
+        flow.anchors_unresolved = anchors_unresolved;
         flow.blocks(blocks, width);
         flow
     }
@@ -13800,6 +13789,7 @@ impl<'a> Layout<'a> {
                     header,
                     section.page.header,
                     number,
+                    meta.printed,
                     total,
                     &meta.label,
                     section_pages,
@@ -13807,6 +13797,7 @@ impl<'a> Layout<'a> {
                     ideographs,
                     page,
                     &note_state,
+                    crate::writing::page::anchor_unresolved(false, false),
                 );
                 Self::carry_flow_changes(&mut flow, &mut revisions[index], &mut comments[index]);
                 Self::carry_at(
@@ -13826,6 +13817,7 @@ impl<'a> Layout<'a> {
                     footer,
                     0.0,
                     number,
+                    meta.printed,
                     total,
                     &meta.label,
                     section_pages,
@@ -13833,6 +13825,7 @@ impl<'a> Layout<'a> {
                     ideographs,
                     page,
                     &note_state,
+                    crate::writing::page::anchor_unresolved(true, false),
                 );
                 Self::carry_flow_changes(&mut flow, &mut revisions[index], &mut comments[index]);
                 let shift = (section.page.height - section.page.footer) - flow.y;
@@ -14141,8 +14134,7 @@ fn line_reach(
         ascent = line.tallest;
         descent = (height - ascent).max(line.math_descent).max(0.0);
     }
-    if matches!(format.line_spacing, Some(LineSpacing::Exact(_)))
-        && ascent + descent > height + page::FIT
+    if matches!(format.line_spacing, Some(LineSpacing::Exact(_))) && ascent + descent > height + FIT
     {
         ascent = ascent.min(height);
         descent = (height - ascent).max(0.0);
@@ -17307,6 +17299,60 @@ mod tests {
     }
 
     #[test]
+    fn anchored_picture_column_character_and_negative_offsets_land_where_they_are_measured() {
+        let picture = crate::test_support::build::png();
+        let drawing = |horizontal: &str, h: &str, vertical: &str, v: &str, id: u32| {
+            format!(
+                concat!(
+                    r#"<w:drawing><wp:anchor relativeHeight="{id}"><wp:simplePos x="0" y="0"/>"#,
+                    r#"<wp:positionH relativeFrom="{h}"><wp:posOffset>{hx}</wp:posOffset></wp:positionH>"#,
+                    r#"<wp:positionV relativeFrom="{v}"><wp:posOffset>{vy}</wp:posOffset></wp:positionV>"#,
+                    r#"<wp:extent cx="914400" cy="457200"/><wp:wrapNone/>"#,
+                    r#"<wp:docPr id="{id}" name="Picture {id}"/><a:graphic>"#,
+                    r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+                    r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+                    r#"</a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
+                ),
+                h = horizontal,
+                hx = h,
+                v = vertical,
+                vy = v,
+                id = id
+            )
+        };
+        let blocks = format!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Before</w:t></w:r><w:r>{}</w:r></w:p>"#,
+            drawing("character", "0", "page", "0", 1)
+        ) + &format!(
+            r"<w:p><w:r>{}</w:r></w:p>",
+            drawing("column", "0", "page", "0", 2)
+        ) + &format!(
+            r"<w:p><w:r>{}</w:r></w:p>",
+            drawing("margin", "-254000", "margin", "127000", 3)
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 3, "{pictures:?}");
+        assert!(
+            pictures[0].x_pt > 72.0 + 1.0,
+            "a character anchor is measured after the text before it: {:?}",
+            pictures[0]
+        );
+        assert!((pictures[1].x_pt - 72.0).abs() < 0.01, "{:?}", pictures[1]);
+        assert!((pictures[1].y_pt - 0.0).abs() < 0.01, "{:?}", pictures[1]);
+        assert!((pictures[2].x_pt - 52.0).abs() < 0.01, "{:?}", pictures[2]);
+        assert!((pictures[2].y_pt - 82.0).abs() < 0.01, "{:?}", pictures[2]);
+    }
+
+    #[test]
     fn anchored_picture_inside_and_outside_alignments_mirror_by_parity() {
         let picture = crate::test_support::build::png();
         let anchor = |relative: &str, align: &str, id: u32| {
@@ -17421,6 +17467,160 @@ mod tests {
                 .any(|note| note.contains("wrap follows its outline")),
             "{:?}",
             tight.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn an_anchored_picture_in_a_table_cell_is_drawn_inline_and_named() {
+        let picture = crate::test_support::build::png();
+        let drawing = concat!(
+            r#"<w:drawing><wp:anchor behindDoc="0" relativeHeight="1">"#,
+            r#"<wp:simplePos x="0" y="0"/>"#,
+            r#"<wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="914400" cy="457200"/><wp:wrapNone/>"#,
+            r#"<wp:docPr id="1" name="Picture 1"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
+        );
+        let blocks = format!(
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:p><w:r>{drawing}</w:r></w:p></w:tc></w:tr></w:tbl>"#
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0]
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Shape(_))),
+            "the picture is drawn rather than dropped"
+        );
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("anchor could not be resolved")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn an_anchored_picture_in_a_footer_or_note_is_drawn_inline_and_named() {
+        let picture = crate::test_support::build::png();
+        let drawing = concat!(
+            r#"<w:drawing><wp:anchor behindDoc="0" relativeHeight="1">"#,
+            r#"<wp:simplePos x="0" y="0"/>"#,
+            r#"<wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="914400" cy="457200"/><wp:wrapNone/>"#,
+            r#"<wp:docPr id="1" name="Picture 1"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
+        );
+        let footer_section = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/>"#,
+        );
+        let footer = format!(r"<w:ftr><w:p><w:r>{drawing}</w:r></w:p></w:ftr>");
+        let document_rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let footer_parts = package(&[
+            (
+                "word/document.xml",
+                body("<w:p><w:r><w:t>Body</w:t></w:r></w:p>", &footer_section).as_bytes(),
+            ),
+            ("word/_rels/document.xml.rels", document_rels.as_bytes()),
+            ("word/footer1.xml", footer.as_bytes()),
+            (
+                "word/_rels/footer1.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let footnotes = format!(
+            concat!(
+                r#"<w:footnotes><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r>{drawing}</w:r></w:p></w:footnote></w:footnotes>"#,
+            ),
+            drawing = drawing
+        );
+        let note_parts = package(&[
+            (
+                "word/document.xml",
+                body(
+                    r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+                    SECTION,
+                )
+                .as_bytes(),
+            ),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+            (
+                "word/_rels/footnotes.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        for (label, parts) in [("footer", footer_parts), ("footnote", note_parts)] {
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert!(
+                laid.pages
+                    .iter()
+                    .any(|page| page.items.iter().any(|item| matches!(item, Item::Shape(_)))),
+                "{label}: the picture is drawn rather than dropped"
+            );
+            assert!(
+                laid.pages.iter().any(|page| page
+                    .report
+                    .notes
+                    .iter()
+                    .any(|note| note.contains("anchor could not be resolved"))),
+                "{label}: the page names the unresolved anchor"
+            );
+        }
+    }
+
+    #[test]
+    fn an_oversized_picture_extent_is_held_to_the_page_bound() {
+        let picture = crate::test_support::build::png();
+        let blocks = format!(
+            r"<w:p><w:r>{}</w:r></w:p>",
+            drawing("914400000000000", "457200000000000", "rIdMedia0")
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let max = vocabulary().render.page_pt_max;
+        let frame = laid.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Shape(shape) => shape.paths.first().map(|path| path.space.frame),
+                _ => None,
+            })
+            .expect("the picture's frame");
+        assert!(
+            frame.width <= max + FIT && frame.height <= max + FIT,
+            "the frame is held to the page bound: {frame:?}"
         );
     }
 
@@ -17972,7 +18172,7 @@ mod tests {
             five.x_pt > one.x_pt + 100.0,
             "the second column keeps its x"
         );
-        assert!((one.y_pt - five.y_pt).abs() <= page::FIT);
+        assert!((one.y_pt - five.y_pt).abs() <= FIT);
     }
 
     #[test]
@@ -23514,13 +23714,13 @@ mod tests {
             };
             let prefixes = look.measure_prefixes(&page, faces, text, Direction::Ltr);
             assert_eq!(prefixes.len(), text.chars().count() + 1);
-            assert!(prefixes[0].abs() <= page::FIT);
+            assert!(prefixes[0].abs() <= FIT);
             let mut end = 0;
             for (at, character) in text.chars().enumerate() {
                 end += character.len_utf8();
                 let measured = look.measure(&page, faces, &text[..end], Direction::Ltr);
                 assert!(
-                    (prefixes[at + 1] - measured).abs() <= page::FIT,
+                    (prefixes[at + 1] - measured).abs() <= FIT,
                     "caps={caps} small_caps={small_caps} at {at}: {} against {measured}",
                     prefixes[at + 1]
                 );
@@ -26197,8 +26397,8 @@ mod tests {
         let left = 72.0 - gap - bar;
         assert!(
             rules.iter().any(|rule| {
-                (rule.width_pt - bar).abs() < page::FIT
-                    && (rule.x_pt - left).abs() < page::FIT
+                (rule.width_pt - bar).abs() < FIT
+                    && (rule.x_pt - left).abs() < FIT
                     && near_colour(rule.colour, rgb(vocabulary().render.change_bar_colour))
             }),
             "the formatting-only change draws a change bar in the margin: {rules:?}"
@@ -26282,8 +26482,8 @@ mod tests {
             page.items.iter().any(|item| matches!(
                 item,
                 Item::Rule(rule)
-                    if (rule.width_pt - bar).abs() < page::FIT
-                        && (rule.x_pt - expected).abs() < page::FIT
+                    if (rule.width_pt - bar).abs() < FIT
+                        && (rule.x_pt - expected).abs() < FIT
             )),
             "the change bar stands at the column's edge"
         );
@@ -26322,7 +26522,7 @@ mod tests {
         assert!(
             page.items.iter().any(|item| matches!(
                 item,
-                Item::Rule(rule) if (rule.width_pt - length).abs() < page::FIT
+                Item::Rule(rule) if (rule.width_pt - length).abs() < FIT
             )),
             "the separator is drawn at the stated length"
         );
@@ -26336,7 +26536,7 @@ mod tests {
         assert!(
             !laid.pages[0].items.iter().any(|item| matches!(
                 item,
-                Item::Rule(rule) if (rule.width_pt - length).abs() < page::FIT
+                Item::Rule(rule) if (rule.width_pt - length).abs() < FIT
             )),
             "no separator is drawn where the document states none"
         );
@@ -26461,7 +26661,7 @@ mod tests {
         assert!(
             last.items.iter().any(|item| matches!(
                 item,
-                Item::Rule(rule) if (rule.width_pt - length).abs() < page::FIT
+                Item::Rule(rule) if (rule.width_pt - length).abs() < FIT
             )),
             "the continuation page draws the continuation separator"
         );
@@ -26543,7 +26743,7 @@ mod tests {
         assert!(
             laid.pages[0].items.iter().any(|item| matches!(
                 item,
-                Item::Rule(rule) if (rule.width_pt - length).abs() < page::FIT
+                Item::Rule(rule) if (rule.width_pt - length).abs() < FIT
             )),
             "the created part's separator is drawn"
         );
@@ -28260,7 +28460,7 @@ mod tests {
         let right = laid.pages[0].geometry.width_pt - 72.0;
         let overflow: Vec<(&str, f64)> = text_items(&laid.pages[0])
             .into_iter()
-            .filter(|item| item.geometry.x_pt + item.width() > right + page::FIT)
+            .filter(|item| item.geometry.x_pt + item.width() > right + FIT)
             .map(|item| (item.text.as_str(), item.geometry.x_pt + item.width()))
             .collect();
         assert!(

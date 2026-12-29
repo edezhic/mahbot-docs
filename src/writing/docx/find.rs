@@ -1,23 +1,21 @@
-//! Why a Word edit found nothing, and the part that really holds the fragment.
+//! Why a Word edit found nothing, naming the scope it searched.
 //!
 //! A miss has several causes and the caller can act on each differently, so the reason is named
-//! rather than passed over as "not in the body": a fragment that reaches across a paragraph
-//! boundary, text a part a docx edit does not change holds (whether the part's addressed text holds
-//! it or a tracked revision of the part's own does), a fragment a table of contents' own field
-//! holds, text the body's own tracked revision holds, one carrying leading whitespace the file does
-//! not hold, one carrying the reader's own label, and one holding a tab or a line break. Each check
-//! VERIFIES the reason it states and they are asked most-specific first, so a message never claims
-//! a reason that is not true.
+//! rather than passed over as "not in the story": a fragment that reaches across a paragraph
+//! boundary, a fragment a table of contents' own field holds, text the story's own tracked revision
+//! holds, one carrying leading whitespace the file does not hold, one carrying the reader's own
+//! label, and one holding a tab or a line break. Each check VERIFIES the reason it states and they
+//! are asked most-specific first, so a message never claims a reason that is not true.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::super::text::{Markup, break_reason, without_indent};
-use super::super::{Editor, code_units, quoted, xml};
+use super::super::{Editor, code_units, quoted};
 use super::text;
 use crate::operation::Failure;
-use crate::vocabulary::{docx_marks, docx_peripheral_parts, vocabulary};
+use crate::vocabulary::{docx_marks, vocabulary};
 
 /// The longest mark `text` carries — the reader's label a miss names, or `None` when it names none.
 pub(super) fn named_docx_mark(text: &str) -> Option<String> {
@@ -40,143 +38,17 @@ pub(super) fn named_docx_mark(text: &str) -> Option<String> {
     longest.map(str::to_string)
 }
 
-/// A peripheral part that holds the fragment — as its own text, as a tracked revision of that text, or
-/// only as an equation's own text, which the reading prints as the equation it states and no edit
-/// addresses.
-enum PeripheralHold {
-    /// The part's own text, and the phrase a refusal calls the part.
-    Text(String),
-    /// A tracked revision of the part's own text, and the phrase a refusal calls the part.
-    Revised(String),
-    /// A field's cached result in the part, which no edit addresses.
-    Field,
-    /// Only an equation's own text, which no edit addresses.
-    Equation,
-}
-
-/// The peripheral parts that hold `needle`, each as the phrase a refusal calls the part.
+/// The refusal every Word op that searched and found nothing states, naming the scope it searched.
 ///
 /// # Errors
 ///
-/// Reading a part takes the call past its work budget, or a peripheral part holds more paragraphs
-/// open at once than the engine walks.
-fn docx_peripheral_holds(
-    editor: &mut Editor,
-    needle: &str,
-) -> Result<Vec<PeripheralHold>, Failure> {
-    let mut found = Vec::new();
-    for part in docx_peripheral_parts() {
-        let mut revised = false;
-        let mut field = false;
-        let mut equation = false;
-        let mut holds = false;
-        for at in document_parts(editor, &part.rel, part.part.as_deref())? {
-            let Some(part_text) = editor.scan(&at)? else {
-                continue;
-            };
-            // The part's paragraphs joined the way the reader prints them, so a fragment copied
-            // across two lines of a header or a footnote reaches the part that holds both.
-            let joined = text::docx_paragraph_texts(&part_text)?
-                .into_iter()
-                .map(|paragraph| paragraph.text)
-                .collect::<Vec<_>>()
-                .join("\n");
-            if joined.contains(needle) {
-                holds = true;
-                break;
-            }
-            if text::docx_deleted_texts(&part_text)
-                .iter()
-                .any(|line| line.contains(needle))
-            {
-                revised = true;
-            } else if text::docx_field_holds(&part_text, needle) {
-                field = true;
-            } else if crate::math::part_states(part_text.as_bytes(), needle) {
-                equation = true;
-            }
-        }
-        if holds {
-            found.push(PeripheralHold::Text(part.phrase.clone()));
-        } else if revised {
-            found.push(PeripheralHold::Revised(part.phrase.clone()));
-        } else if field {
-            found.push(PeripheralHold::Field);
-        } else if equation {
-            found.push(PeripheralHold::Equation);
-        }
-    }
-    Ok(found)
-}
-
-/// The refusal a part outside the body states for `needle`, or `None` when no such part holds it:
-/// the part's own text, a tracked revision of the part's, or an equation's own text, which the
-/// reading prints as the equation it states and no edit addresses.
-///
-/// # Errors
-///
-/// Reading a part takes the call past its work budget, or a peripheral part holds more paragraphs
-/// open at once than the engine walks.
-fn peripheral_refusal(
-    editor: &mut Editor,
-    needle: &str,
-    found: &str,
-    edited: &str,
-) -> Result<Option<String>, Failure> {
-    let marks = &vocabulary().marks;
-    let mut held = Vec::new();
-    let mut revised = Vec::new();
-    let mut field = false;
-    let mut equation = false;
-    for hold in docx_peripheral_holds(editor, needle)? {
-        match hold {
-            PeripheralHold::Text(phrase) => held.push(phrase),
-            PeripheralHold::Revised(phrase) => revised.push(phrase),
-            PeripheralHold::Field => field = true,
-            PeripheralHold::Equation => equation = true,
-        }
-    }
-    if !held.is_empty() {
-        return Ok(Some(marks.format(
-            "edit_docx_find_peripheral",
-            &[
-                ("find", found),
-                ("parts", &xml::listed(&held, "and")),
-                ("edited", edited),
-            ],
-        )));
-    }
-    if !revised.is_empty() {
-        return Ok(Some(marks.format(
-            "edit_docx_find_peripheral_revised",
-            &[("find", found), ("parts", &xml::listed(&revised, "and"))],
-        )));
-    }
-    if field {
-        return Ok(Some(marks.format(
-            "edit_find_unaddressed",
-            &[("find", found), ("what", marks.get("edit_find_field"))],
-        )));
-    }
-    if equation {
-        return Ok(Some(
-            marks.format("edit_docx_find_equation", &[("find", found)]),
-        ));
-    }
-    Ok(None)
-}
-
-/// The refusal every Word op that searched and found nothing states.
-///
-/// # Errors
-///
-/// Reading a part takes the call past its work budget, or the body holds more paragraphs open at
-/// once than the engine walks.
+/// The body holds more paragraphs open at once than the engine walks.
 pub(super) fn docx_find_refusal(
-    editor: &mut Editor,
     xml_text: &str,
     find: &str,
     block: bool,
+    miss: &str,
+    word: &str,
 ) -> Result<String, Failure> {
     let marks = &vocabulary().marks;
     let found = quoted(find);
@@ -198,7 +70,10 @@ pub(super) fn docx_find_refusal(
         .join("\n");
     let trimmed = without_indent(find);
     if trimmed.contains('\n') && joined.contains(&trimmed) {
-        return Ok(marks.format("edit_docx_find_across", &[("find", &found)]));
+        return Ok(marks.format(
+            "edit_docx_find_across",
+            &[("find", &found), ("story", miss)],
+        ));
     }
     if !trimmed.is_empty()
         && trimmed != find
@@ -208,23 +83,28 @@ pub(super) fn docx_find_refusal(
     {
         return Ok(marks.format(
             "edit_docx_find_indent",
-            &[("find", &found), ("trimmed", &quoted(&trimmed))],
+            &[
+                ("find", &found),
+                ("story", miss),
+                ("trimmed", &quoted(&trimmed)),
+            ],
         ));
     }
     if !trimmed.is_empty() {
-        if let Some(refusal) = peripheral_refusal(editor, &trimmed, &found, edited)? {
-            return Ok(refusal);
-        }
         if super::contents::docx_contents_holds(xml_text, &trimmed) {
             return Ok(marks.format(
                 "edit_docx_find_contents",
-                &[("find", &found), ("edited", edited)],
+                &[("find", &found), ("story", miss), ("edited", edited)],
             ));
         }
         if text::docx_field_holds(xml_text, &trimmed) {
             return Ok(marks.format(
                 "edit_find_unaddressed",
-                &[("find", &found), ("what", marks.get("edit_find_field"))],
+                &[
+                    ("find", &found),
+                    ("story", miss),
+                    ("what", marks.get("edit_find_field")),
+                ],
             ));
         }
     }
@@ -233,18 +113,24 @@ pub(super) fn docx_find_refusal(
             .iter()
             .any(|line| line.contains(&trimmed))
     {
-        return Ok(marks.format("edit_docx_find_revised", &[("find", &found)]));
+        return Ok(marks.format(
+            "edit_docx_find_revised",
+            &[("find", &found), ("story", miss)],
+        ));
     }
     if let Some(mark) = named_docx_mark(&trimmed)
         && !text::spelled_text(xml_text).contains(&mark)
     {
         return Ok(marks.format(
             "edit_docx_find_label",
-            &[("find", &found), ("mark", &quoted(&mark))],
+            &[("find", &found), ("story", miss), ("mark", &quoted(&mark))],
         ));
     }
     if crate::math::part_states(xml_text.as_bytes(), &trimmed) {
-        return Ok(marks.format("edit_docx_find_equation", &[("find", &found)]));
+        return Ok(marks.format(
+            "edit_docx_find_equation",
+            &[("find", &found), ("story", miss)],
+        ));
     }
     if find
         .chars()
@@ -252,12 +138,16 @@ pub(super) fn docx_find_refusal(
     {
         return Ok(marks.format(
             "edit_docx_find_break",
-            &[("find", &found), ("reason", &break_reason(Markup::Word))],
+            &[
+                ("find", &found),
+                ("story", miss),
+                ("reason", &break_reason(Markup::Word { prefix: word })),
+            ],
         ));
     }
     Ok(marks.format(
         "edit_docx_find_absent",
-        &[("find", &found), ("addressed", addressed)],
+        &[("find", &found), ("story", miss), ("addressed", addressed)],
     ))
 }
 
@@ -269,21 +159,15 @@ pub(super) fn docx_find_refusal(
 /// Reading the relationship part takes the call past its work budget.
 pub(super) fn document_parts(
     editor: &mut Editor,
+    working: &mut super::target::Working,
     suffix: &str,
     conventional: Option<&str>,
 ) -> Result<Vec<String>, Failure> {
-    let rels = editor
-        .read(&crate::support::rels_part_for(super::DOCX_DOCUMENT))?
-        .unwrap_or_default();
-    let named: Vec<String> = super::super::opc::relationships(&rels)
+    let named: Vec<String> = working
+        .relationship_entries(editor, super::DOCX_DOCUMENT)?
         .into_iter()
-        .filter(|rel| rel.kind.ends_with(suffix))
-        .map(|rel| {
-            crate::support::resolve_part(
-                crate::support::part_directory(super::DOCX_DOCUMENT),
-                &rel.target,
-            )
-        })
+        .filter(|(_, kind, _)| kind.ends_with(suffix))
+        .map(|(_, _, target)| target)
         .collect();
     if !named.is_empty() {
         return Ok(named);
@@ -298,10 +182,11 @@ pub(super) fn document_parts(
 /// Reading the relationship part takes the call past its work budget.
 pub(super) fn document_part(
     editor: &mut Editor,
+    working: &mut super::target::Working,
     suffix: &str,
     conventional: &str,
 ) -> Result<Option<String>, Failure> {
-    Ok(document_parts(editor, suffix, Some(conventional))?
+    Ok(document_parts(editor, working, suffix, Some(conventional))?
         .into_iter()
         .next())
 }
@@ -315,5 +200,17 @@ mod tests {
         let text = "[the reader's own [heading 1] label]";
         assert_eq!(named_docx_mark(text).as_deref(), Some("[heading 1]"));
         assert_eq!(named_docx_mark("no label at all"), None);
+    }
+
+    #[test]
+    fn a_miss_in_another_story_does_not_claim_the_body_contents() {
+        let header = concat!(
+            r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:p><w:r><w:t>Header text</w:t></w:r></w:p></w:hdr>"#,
+        );
+        let reason = docx_find_refusal(header, "Contents entry", false, "the header", "w:")
+            .expect("a refusal");
+        assert!(reason.contains("is not in the header"), "{reason}");
+        assert!(!reason.contains("table of contents"), "{reason}");
     }
 }

@@ -530,7 +530,7 @@ pub(super) fn add_slide_image(editor: &mut Editor, edit: &Value) -> Result<(), F
     editor.part_edit(CONTENT_TYPES, |xml_text| {
         opc::with_override(xml_text, &media, image.content_type)
     })?;
-    let id = opc::add_relationship(editor, &part, &format!("{REL_BASE}{REL_IMAGE}"), &media)?;
+    let id = opc::add_relationship(editor, &part, &format!("{REL_BASE}{REL_IMAGE}"), &media)?.id;
     editor.part_edit_with(&part, |xml_text, editor| {
         let namespaced = opc::with_relationship_namespace(xml_text, "p:sld");
         let Some(at) = shape_tree_end(&namespaced) else {

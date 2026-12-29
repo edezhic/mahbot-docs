@@ -50,7 +50,7 @@ pub(crate) fn read_package(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Strin
 
 /// Why a package could not be written.
 #[derive(Debug)]
-pub(super) enum WriteFailure {
+pub(crate) enum WriteFailure {
     /// Two parts claim the same name: the crate built the package wrong, and the sentence says so.
     Duplicate(String),
     /// The archive library could not write: its own message, which no mark states.
@@ -74,7 +74,7 @@ impl std::fmt::Display for WriteFailure {
 /// fill's archive is collapsed by [`read_package`] first, an edit's added part replaces one of the
 /// same name, and a created document's part names are constructed — so it states a crate defect
 /// rather than a refusal.
-pub(super) fn write_package(parts: &[(String, Vec<u8>)]) -> Result<Vec<u8>, WriteFailure> {
+pub(crate) fn write_package(parts: &[(String, Vec<u8>)]) -> Result<Vec<u8>, WriteFailure> {
     let mut seen = HashSet::with_capacity(parts.len());
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()

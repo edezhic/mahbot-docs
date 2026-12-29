@@ -23,10 +23,11 @@ use serde_json::Value;
 use crate::operation::{Failure, Request};
 use crate::vocabulary::vocabulary;
 use crate::writing::create::{block_text, heading_level, present, rows_of};
-use crate::writing::image::{DEFAULT_IMAGE_WIDTH, Pixels, image_size, read_create_image};
+use crate::writing::image::{Pixels, image_size, read_create_image};
 use crate::writing::{TableCell, interpolated, js_truthy, scalar_text, table_cell};
 
-use super::super::blocks::{CREATED_PAGE, TWIPS_PER_PIXEL, reaches_past_page};
+use super::super::blocks::{Page, TWIPS_PER_PIXEL, reaches_past_page};
+use super::super::page::{self, PageSetup, StartType};
 use super::fields::toc_entries;
 use super::link::link_address;
 use super::serialise::{self, IMAGE_PARAGRAPH_SPACING, Row};
@@ -88,6 +89,10 @@ pub(super) struct Blocks {
     /// so a document formatted twice — once to be laid out and once to be written — keeps the ids it
     /// was first given, and only a body built again is numbered from where the counter stands.
     pub(super) heading_ids: Vec<u64>,
+    /// The page properties of each section, in order, resolved over the created default.
+    pub(super) sections: Vec<PageSetup>,
+    /// The indices among the body's nodes of the paragraphs that end a section.
+    pub(super) section_breaks: Vec<usize>,
 }
 
 /// What one assembly of the body produced.
@@ -110,6 +115,21 @@ impl Blocks {
             return Err(Failure::engine());
         };
         let mut blocks = Self::default();
+        if let Some(page_value) = request.values.get("page").filter(|value| !value.is_null()) {
+            let Some(object) = page_value.as_object() else {
+                return Err(page::shape_failure("the page"));
+            };
+            super::super::super::refuse_unknown_properties(
+                object,
+                &["size", "orientation", "margins", "columns"],
+                "the page",
+            )?;
+            let setup = page::parse_page_fields(object)?;
+            page::validate(&setup)?;
+            blocks.sections.push(setup.resolved());
+        } else {
+            blocks.sections.push(PageSetup::created());
+        }
         for (index, block) in content.iter().enumerate() {
             let Some(object) = block.as_object() else {
                 if block.is_null() {
@@ -120,15 +140,73 @@ impl Blocks {
                 // one the writer does not know.
                 return Err(Self::unknown_type(None));
             };
+            let current_page = blocks.current_page();
             match object.get("type").and_then(Value::as_str) {
-                Some("heading") => blocks.heading(object)?,
-                Some("paragraph") => blocks.paragraph(object)?,
-                Some("list") => blocks.list(object)?,
-                Some("table") => blocks.table(object)?,
-                Some("image") => blocks.image(object)?,
-                Some("link") => blocks.link(object)?,
-                Some("page_break") => blocks.page_break(content, index),
-                Some("contents") => blocks.contents()?,
+                Some("heading") => {
+                    super::super::super::refuse_unknown_properties(
+                        object,
+                        &["type", "text", "level"],
+                        "a heading block",
+                    )?;
+                    blocks.heading(object)?;
+                }
+                Some("paragraph") => {
+                    super::super::super::refuse_unknown_properties(
+                        object,
+                        &["type", "text", "footnote"],
+                        "a paragraph block",
+                    )?;
+                    blocks.paragraph(object)?;
+                }
+                Some("list") => {
+                    super::super::super::refuse_unknown_properties(
+                        object,
+                        &["type", "items", "ordered"],
+                        "a list block",
+                    )?;
+                    blocks.list(object)?;
+                }
+                Some("table") => {
+                    super::super::super::refuse_unknown_properties(
+                        object,
+                        &["type", "headers", "rows"],
+                        "a table block",
+                    )?;
+                    blocks.table(object, current_page)?;
+                }
+                Some("image") => {
+                    super::super::super::refuse_unknown_properties(
+                        object,
+                        &["type", "image", "width", "height", "anchor"],
+                        "an image block",
+                    )?;
+                    blocks.image(object, current_page)?;
+                }
+                Some("link") => {
+                    super::super::super::refuse_unknown_properties(
+                        object,
+                        &["type", "url", "text"],
+                        "a link block",
+                    )?;
+                    blocks.link(object)?;
+                }
+                Some("page_break") => {
+                    super::super::super::refuse_unknown_properties(
+                        object,
+                        &["type"],
+                        "a page break block",
+                    )?;
+                    blocks.page_break(content, index);
+                }
+                Some("section_break") => blocks.section_break(object)?,
+                Some("contents") => {
+                    super::super::super::refuse_unknown_properties(
+                        object,
+                        &["type"],
+                        "a contents block",
+                    )?;
+                    blocks.contents()?;
+                }
                 _ => return Err(Self::unknown_type(object.get("type"))),
             }
         }
@@ -208,7 +286,7 @@ impl Blocks {
         Ok(())
     }
 
-    fn table(&mut self, block: &serde_json::Map<String, Value>) -> Result<(), Failure> {
+    fn table(&mut self, block: &serde_json::Map<String, Value>, page: Page) -> Result<(), Failure> {
         let mut rows: Vec<Row> = Vec::new();
         // `block.headers && block.headers.length`: a truthy value with a length. A string has one and
         // is then walked as cells, which faults; a number or a map has none and is dropped.
@@ -239,20 +317,24 @@ impl Blocks {
             }
         }
         let columns = rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
-        self.nodes.push(serialise::table(&rows, columns));
+        self.nodes.push(serialise::table(
+            &rows,
+            columns,
+            page.width - page.left - page.right,
+        ));
         Ok(())
     }
 
-    fn image(&mut self, block: &serde_json::Map<String, Value>) -> Result<(), Failure> {
+    fn image(&mut self, block: &serde_json::Map<String, Value>, page: Page) -> Result<(), Failure> {
         let picture = read_create_image(block.get("image"))?;
-        // A picture whose sides the block leaves out is fitted into the text column the created page
+        // A picture whose sides the block leaves out is fitted into the text column the page
         // leaves, short of the bottom by what its paragraph takes below it: the paragraph's own
         // spacing after it, and a line's descent under an inline picture.
         let room = Pixels {
-            width: DEFAULT_IMAGE_WIDTH,
-            height: ((CREATED_PAGE.height
-                - CREATED_PAGE.top
-                - CREATED_PAGE.bottom
+            width: ((page.width - page.left - page.right) / TWIPS_PER_PIXEL).floor(),
+            height: ((page.height
+                - page.top
+                - page.bottom
                 - IMAGE_PARAGRAPH_SPACING
                 - FIT_SLACK_TWIPS)
                 / TWIPS_PER_PIXEL)
@@ -272,7 +354,7 @@ impl Blocks {
         // makes reaches past the page.
         let stated =
             present(block.get("width")).is_some() || present(block.get("height")).is_some();
-        if stated && reaches_past_page(size, CREATED_PAGE) {
+        if stated && reaches_past_page(size, page) {
             self.note(vocabulary().marks.format(
                 "note_box_past_edge",
                 &[("what", "picture"), ("where", "the page")],
@@ -294,8 +376,53 @@ impl Blocks {
         };
         let rel_id = format!("rIdMedia{index}");
         self.drawings += 1;
-        self.nodes
-            .push(serialise::image(size, &rel_id, &self.drawings.to_string()));
+        let anchor = match block.get("anchor").filter(|value| !value.is_null()) {
+            Some(value) => Some(super::super::anchor::parse(value)?),
+            None => None,
+        };
+        let node = match &anchor {
+            Some(spec) => {
+                let columns = self
+                    .sections
+                    .last()
+                    .and_then(|setup| setup.columns)
+                    .and_then(|columns| columns.count)
+                    .unwrap_or(1);
+                let geometry = super::super::anchor::create_geometry(page, columns);
+                let size_points = super::super::anchor::pixel_points(size.width, size.height);
+                for note in super::super::anchor::answer_notes(
+                    spec,
+                    self.drawings,
+                    geometry,
+                    size_points,
+                    super::super::anchor::PictureOrientation::default(),
+                    false,
+                ) {
+                    self.note(note);
+                }
+                let id = self.drawings.to_string();
+                let payload = serialise::picture_payload(size, &rel_id, &id);
+                let dialect = super::super::Dialect::Transitional;
+                let (wp_ns, a_ns, pic_ns) = dialect.drawing_namespaces();
+                let rel_ns = dialect.relationship_ns();
+                let drawing = super::super::anchor::anchored_drawing(
+                    "w:",
+                    spec,
+                    &id,
+                    &payload,
+                    (wp_ns, a_ns, pic_ns, rel_ns),
+                );
+                Element::new("w:p")
+                    .child(Element::new("w:pPr").child(Element::new("w:spacing").attr(
+                        "w:after",
+                        crate::writing::js_number(IMAGE_PARAGRAPH_SPACING),
+                    )))
+                    .child(Element::new("w:r").child(Node::Raw(drawing)))
+                    .into()
+            }
+            None => serialise::image(size, &rel_id, &self.drawings.to_string()),
+        };
+        self.nodes.push(node);
         Ok(())
     }
 
@@ -325,6 +452,36 @@ impl Blocks {
         } else {
             self.nodes.push(serialise::page_break());
         }
+    }
+
+    /// The page the next block lands on: the current section's own geometry.
+    fn current_page(&self) -> Page {
+        self.sections
+            .last()
+            .copied()
+            .unwrap_or_else(PageSetup::created)
+            .page()
+    }
+
+    fn section_break(&mut self, block: &serde_json::Map<String, Value>) -> Result<(), Failure> {
+        super::super::super::refuse_unknown_properties(
+            block,
+            &["type", "start", "size", "orientation", "margins", "columns"],
+            "a section break block",
+        )?;
+        let stated = page::parse_page_fields(block)?;
+        let mut setup = self
+            .sections
+            .last()
+            .copied()
+            .unwrap_or_else(PageSetup::created);
+        setup.merge(&stated);
+        setup.start = stated.start.or(Some(StartType::NextPage));
+        page::validate(&setup)?;
+        self.section_breaks.push(self.nodes.len());
+        self.nodes.push(Element::new("w:p").into());
+        self.sections.push(setup);
+        Ok(())
     }
 
     fn contents(&mut self) -> Result<(), Failure> {
@@ -366,7 +523,14 @@ impl Blocks {
         }
         let ids = self.heading_ids.clone();
         if let Some(slot) = self.toc_slot {
-            nodes[slot] = toc_entries(&self.headings, &ids, &mut nodes, estimate.is_some());
+            let section_index = self.section_breaks.iter().filter(|&&at| at < slot).count();
+            let column = self
+                .sections
+                .get(section_index)
+                .copied()
+                .unwrap_or_else(PageSetup::created)
+                .column_twips();
+            nodes[slot] = toc_entries(&self.headings, &ids, &mut nodes, estimate.is_some(), column);
         }
         let mut missing = 0;
         for node in &mut nodes {
@@ -434,7 +598,7 @@ fn fill(
                 }
             }
         }
-        Node::Text(_) => {}
+        Node::Text(_) | Node::Raw(_) => {}
     }
 }
 
@@ -487,8 +651,8 @@ fn json_spelling(value: Option<&Value>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::request;
     use super::{Blocks, json_spelling};
-    use crate::operation::{Destination, Request};
 
     #[test]
     fn a_picture_named_twice_is_one_media_part_and_one_relationship() {
@@ -503,24 +667,24 @@ mod tests {
         );
         let path = picture.to_string_lossy().into_owned();
         let block = serde_json::json!({ "type": "image", "image": path });
-        let request = Request {
-            operation: "create".to_string(),
-            values: serde_json::json!({ "format": "docx", "content": [block, block] })
-                .as_object()
-                .expect("an object")
-                .clone(),
-            destination: Destination {
-                directory: directory.path().to_path_buf(),
-                base_name: "created".to_string(),
-            },
-        };
+        let request = request(
+            directory.path(),
+            &serde_json::json!({ "format": "docx", "content": [block, block] }),
+        );
         let blocks = Blocks::walk(&request).expect("a body of two pictures");
         assert_eq!(blocks.media.len(), 1);
         let mut body = String::new();
         for node in &blocks.nodes {
             node.write(&mut body);
         }
-        assert_eq!(body.matches("r:embed=\"rIdMedia0\"").count(), 2, "{body}");
+        let embeds: Vec<String> = crate::writing::xml::tag_pattern("a:blip")
+            .find_iter(&body)
+            .filter(|found| !found.as_str().starts_with("</"))
+            .filter_map(|found| {
+                crate::writing::xml::attribute_value(found.as_str(), "r:embed").map(str::to_string)
+            })
+            .collect();
+        assert_eq!(embeds, ["rIdMedia0", "rIdMedia0"]);
     }
 
     #[test]

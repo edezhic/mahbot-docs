@@ -20,6 +20,7 @@ use std::sync::Arc;
 use crate::font::set::{Event, Faces, Segment};
 use crate::operation::Failure;
 use crate::unshown::UnshownKind;
+use crate::writing::page::{FIT, matrix};
 use crate::writing::pdf::{
     draw,
     font::{Face, Subset},
@@ -27,7 +28,7 @@ use crate::writing::pdf::{
 };
 
 use super::finish::{Drawn, PagePicture, Unsupported};
-use super::page::{FillSpace, Path, PathSegment, Shape as PageShape, ShapePath, matrix};
+use super::page::{FillSpace, Path, PathSegment, Shape as PageShape, ShapePath};
 use super::picture::Embedded;
 use super::shape::{
     Arrow, ArrowSize, ArrowType, Compound, Effect, Fill, Gradient, GradientKind, Ink, LineCap,
@@ -416,9 +417,7 @@ fn page_drawn(glyph: u16, character: char) -> bool {
 /// where the pen left it.
 fn continues(right_to_left: bool, expected: Option<(f64, f64)>, x: f64, y: f64) -> bool {
     !right_to_left
-        && expected.is_some_and(|(at, down)| {
-            (at - x).abs() <= super::page::FIT && (down - y).abs() <= super::page::FIT
-        })
+        && expected.is_some_and(|(at, down)| (at - x).abs() <= FIT && (down - y).abs() <= FIT)
 }
 
 /// One `Tm` and one `Tj`: the glyphs that continue each other, drawn from where the first of them

@@ -22,6 +22,7 @@ use crate::font::order::Direction;
 use crate::font::set::{Drawn, Event, Faces, Named, Run};
 use crate::unshown::{Unshown, UnshownKind};
 use crate::vocabulary::vocabulary;
+use crate::writing::page::{FIT, matrix};
 
 /// A colour's three channels, each in `0.0..=1.0`.
 pub(crate) type Colour = [f64; CHANNELS];
@@ -50,10 +51,6 @@ pub(crate) enum Flow {
     Notes,
     Footer,
 }
-
-/// The room a word may overrun the space it is placed in by and still count as fitting, in points:
-/// a measured width and a stated box never agree to the last bit.
-pub(crate) const FIT: f64 = 0.001;
 
 /// The last of `opportunities` whose text fits, and the width it is drawn at: chosen from the running
 /// totals `running` — `running[at]` is the advance of the text's first `at` characters, compared with
@@ -851,17 +848,6 @@ impl Effect {
     }
 }
 
-/// A 2x2 linear matrix as `[a, b, c, d]`.
-pub(crate) type Matrix = [f64; 4];
-
-/// The 2x2 matrix a rotation and flip state, mapping `(x, y)` to `(a x + b y, c x + d y)`.
-pub(crate) fn matrix(rotation_deg: f64, flip_h: bool, flip_v: bool) -> Matrix {
-    let (sin, cos) = rotation_deg.to_radians().sin_cos();
-    let sx = if flip_h { -1.0 } else { 1.0 };
-    let sy = if flip_v { -1.0 } else { 1.0 };
-    [sx * cos, -sy * sin, sx * sin, sy * cos]
-}
-
 /// A shape's rotation and flip about its frame's centre, in points on the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Transform {
@@ -1119,6 +1105,7 @@ impl Text {
 
     /// The unknown-symbol face and printed code this run's reported text is a mark for, when it is
     /// one.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn symbol_mark(&self) -> Option<(&str, &str)> {
         let [(face, code)] = self.symbols.as_slice() else {
             return None;

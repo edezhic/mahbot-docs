@@ -21,6 +21,7 @@ use super::OFF_VALUES;
 use super::find::document_part;
 use super::marks;
 use super::numbering;
+use super::target::Working;
 use super::text;
 use crate::operation::Failure;
 use crate::vocabulary::paragraph_alignments;
@@ -139,93 +140,99 @@ const BUILTIN_STYLES: &[(&str, &str)] = &[
     ("заголовок3", "Heading3"),
 ];
 
-/// A paragraph's own `<w:pPr>`, in either shape it starts in.
-static PARAGRAPH_PROPERTIES_TAG: LazyLock<Arc<Regex>> =
-    LazyLock::new(|| xml::pattern(xml::tag_shapes("w:pPr")));
-
 /// The `<w:rPr>` a format request needs, from the run's own.
-fn formatted_run_properties(run_xml: &str, edit: &RunFormat) -> String {
-    static REVISION: LazyLock<Arc<Regex>> = LazyLock::new(|| {
-        xml::pattern(format!(
-            "{}|{}",
-            xml::self_closing_tag("w:rPrChange"),
-            xml::open_tag("w:rPrChange")
-        ))
-    });
+#[expect(
+    clippy::too_many_lines,
+    reason = "every run property is written in one place"
+)]
+fn formatted_run_properties(run_xml: &str, edit: &RunFormat, prefix: &str) -> String {
     let current = text::run_properties(run_xml);
     let inner = current.as_deref().map_or_else(String::new, |current| {
-        static CLOSE: LazyLock<Arc<Regex>> =
-            LazyLock::new(|| xml::pattern(format!("{}$", xml::close_tag("w:rPr"))));
         let opened = text::RUN_PROPERTIES_TAG.replace(current, "");
-        CLOSE.replace(&opened, "").into_owned()
+        xml::local_close_pattern_end("rPr")
+            .replace(&opened, "")
+            .into_owned()
     });
-    let revision = REVISION.find(&inner).and_then(|found| {
-        xml::element_span(&inner, found.start(), "w:rPrChange")
-            .map(|(start, end)| (start, end, inner[start..end].to_string()))
-    });
+    let revision = xml::local_element_pattern("rPrChange")
+        .find_iter(&inner)
+        .filter(|found| !found.as_str().starts_with("</"))
+        .find_map(|found| {
+            xml::local_element_span(&inner, found.start(), "rPrChange")
+                .map(|(start, end)| (start, end, inner[start..end].to_string()))
+        });
     let mut body = revision.as_ref().map_or_else(
         || inner.clone(),
         |(start, _, _)| inner[..*start].to_string(),
     );
     if let Some(value) = edit.bold {
-        body = run_toggle(&body, "b", value);
+        body = run_toggle(&body, "b", value, prefix);
     }
     if let Some(value) = edit.italic {
-        body = run_toggle(&body, "i", value);
+        body = run_toggle(&body, "i", value, prefix);
     }
     if let Some(size) = edit.size.as_deref() {
-        let without = xml::element_pattern("w:sz").replace_all(&body, "");
-        let without = xml::element_pattern("w:szCs").replace_all(&without, "");
+        let without = xml::local_element_pattern("sz").replace_all(&body, "");
+        let without = xml::local_element_pattern("szCs").replace_all(&without, "");
         body = xml::insert_ordered_child(
             &without,
             "szCs",
-            &format!("<w:szCs w:val=\"{size}\"/>"),
+            &format!("<{prefix}szCs {prefix}val=\"{size}\"/>"),
             RUN_PROPERTY_ORDER,
         );
         body = xml::insert_ordered_child(
             &body,
             "sz",
-            &format!("<w:sz w:val=\"{size}\"/>"),
+            &format!("<{prefix}sz {prefix}val=\"{size}\"/>"),
             RUN_PROPERTY_ORDER,
         );
     }
     if let Some(color) = edit.color.as_deref() {
         body = xml::insert_ordered_child(
-            &xml::element_pattern("w:color").replace_all(&body, ""),
+            &xml::local_element_pattern("color").replace_all(&body, ""),
             "color",
-            &format!("<w:color w:val=\"{color}\"/>"),
+            &format!("<{prefix}color {prefix}val=\"{color}\"/>"),
+            RUN_PROPERTY_ORDER,
+        );
+    }
+    if let Some(font) = edit.font.as_deref() {
+        let escaped = xml::xml_escape(font);
+        body = xml::insert_ordered_child(
+            &xml::local_element_pattern("rFonts").replace_all(&body, ""),
+            "rFonts",
+            &format!(
+                "<{prefix}rFonts {prefix}ascii=\"{escaped}\" {prefix}hAnsi=\"{escaped}\" {prefix}eastAsia=\"{escaped}\" {prefix}cs=\"{escaped}\"/>"
+            ),
             RUN_PROPERTY_ORDER,
         );
     }
     if let Some(value) = edit.underline {
-        let stated = states_on(&body, "w:u", NO_UNDERLINE);
+        let stated = states_on(&body, "u", NO_UNDERLINE);
         if !(value && stated) {
-            let without = xml::element_pattern("w:u").replace_all(&body, "");
+            let without = xml::local_element_pattern("u").replace_all(&body, "");
             body = xml::insert_ordered_child(
                 &without,
                 "u",
-                if value {
-                    "<w:u w:val=\"single\"/>"
-                } else {
-                    "<w:u w:val=\"none\"/>"
-                },
+                &format!(
+                    "<{prefix}u {prefix}val=\"{}\"/>",
+                    if value { "single" } else { "none" }
+                ),
                 RUN_PROPERTY_ORDER,
             );
         }
     }
     if let Some(value) = edit.strike {
         let struck =
-            states_on(&body, "w:strike", OFF_VALUES) || states_on(&body, "w:dstrike", OFF_VALUES);
+            states_on(&body, "strike", OFF_VALUES) || states_on(&body, "dstrike", OFF_VALUES);
         if !(value && struck) {
-            let without = xml::element_pattern("w:strike").replace_all(&body, "");
-            let without = xml::element_pattern("w:dstrike").replace_all(&without, "");
+            let without = xml::local_element_pattern("strike").replace_all(&body, "");
+            let without = xml::local_element_pattern("dstrike").replace_all(&without, "");
             body = xml::insert_ordered_child(
                 &without,
                 "strike",
-                if value {
-                    "<w:strike/>"
+                &if value {
+                    format!("<{prefix}strike/>")
                 } else {
-                    "<w:strike w:val=\"false\"/>"
+                    format!("<{prefix}strike {prefix}val=\"false\"/>")
                 },
                 RUN_PROPERTY_ORDER,
             );
@@ -233,7 +240,7 @@ fn formatted_run_properties(run_xml: &str, edit: &RunFormat) -> String {
                 body = xml::insert_ordered_child(
                     &body,
                     "dstrike",
-                    "<w:dstrike w:val=\"false\"/>",
+                    &format!("<{prefix}dstrike {prefix}val=\"false\"/>"),
                     RUN_PROPERTY_ORDER,
                 );
             }
@@ -243,35 +250,38 @@ fn formatted_run_properties(run_xml: &str, edit: &RunFormat) -> String {
         return String::new();
     }
     let tail = revision.map_or_else(String::new, |(start, _, _)| inner[start..].to_string());
-    format!("<w:rPr>{body}{tail}</w:rPr>")
+    format!("<{prefix}rPr>{body}{tail}</{prefix}rPr>")
 }
 
 /// A boolean run property: the on spelling for `true`, the off value for `false`, in both the plain
 /// and the complex-script spelling.
-fn run_toggle(body: &str, name: &str, on: bool) -> String {
+fn run_toggle(body: &str, name: &str, on: bool, prefix: &str) -> String {
     let complex = format!("{name}Cs");
     let spelling = |property: &str| {
         if on {
-            format!("<w:{property}/>")
+            format!("<{prefix}{property}/>")
         } else {
-            format!("<w:{property} w:val=\"false\"/>")
+            format!("<{prefix}{property} {prefix}val=\"false\"/>")
         }
     };
-    let without = xml::element_pattern(&format!("w:{name}")).replace_all(body, "");
-    let without = xml::element_pattern(&format!("w:{complex}")).replace_all(&without, "");
+    let without = xml::local_element_pattern(name).replace_all(body, "");
+    let without = xml::local_element_pattern(&complex).replace_all(&without, "");
     let plain = xml::insert_ordered_child(&without, name, &spelling(name), RUN_PROPERTY_ORDER);
     xml::insert_ordered_child(&plain, &complex, &spelling(&complex), RUN_PROPERTY_ORDER)
 }
 
-/// Whether `body` states the property `name` as on: an element whose `w:val` is absent, or states
+/// Whether `body` states the property `local` as on: an element whose `val` is absent, or states
 /// anything outside `off`.
-fn states_on(body: &str, name: &str, off: &[&str]) -> bool {
-    xml::element_pattern(name).find_iter(body).any(|found| {
-        match xml::attribute_value(found.as_str(), "w:val") {
-            None => true,
-            Some(value) => !off.contains(&value),
-        }
-    })
+fn states_on(body: &str, local: &str, off: &[&str]) -> bool {
+    xml::local_element_pattern(local)
+        .find_iter(body)
+        .filter(|found| !found.as_str().starts_with("</"))
+        .any(
+            |found| match xml::local_attribute_value(found.as_str(), "val") {
+                None => true,
+                Some(value) => !off.contains(&value),
+            },
+        )
 }
 
 /// The formatting a `format_text` request names, with its values already normalized.
@@ -285,6 +295,8 @@ pub(super) struct RunFormat {
     pub(super) size: Option<String>,
     /// The digits a colour is written with, uppercased.
     pub(super) color: Option<String>,
+    /// The font name written to all four script slots.
+    pub(super) font: Option<String>,
 }
 
 /// One rewritten run: its span, the text it was rewritten to, and the parts of it the edit reached.
@@ -303,8 +315,10 @@ pub(super) fn format_runs(
     runs: &[text::Run],
     run_indices: &[usize],
     edit: &RunFormat,
+    prefix: &str,
 ) -> Written {
-    static OPEN_RUN: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::pattern(xml::open_tag("w:r")));
+    static OPEN_RUN: LazyLock<Arc<Regex>> =
+        LazyLock::new(|| xml::pattern(xml::local_open_tag("r")));
     let mut pieces: Vec<RunPiece> = Vec::new();
     let mut ordered = run_indices.to_vec();
     ordered.sort_unstable();
@@ -314,10 +328,10 @@ pub(super) fn format_runs(
         };
         let run_xml = &xml_text[run.start..run.end];
         let open = OPEN_RUN.find(run_xml).map_or("", |found| found.as_str());
-        let next = formatted_run_properties(run_xml, edit);
+        let next = formatted_run_properties(run_xml, edit, prefix);
         let lead = run_xml[open.len()..].len() - run_xml[open.len()..].trim_start().len();
         let own = if run.rpr.is_some() {
-            xml::element_span(run_xml, open.len().saturating_add(lead), "w:rPr")
+            xml::local_element_span(run_xml, open.len().saturating_add(lead), "rPr")
         } else {
             None
         };
@@ -348,15 +362,14 @@ pub(super) fn format_runs(
 
 /// The `<w:pPr>` span of a paragraph's own, or `None` when it has none.
 pub(super) fn paragraph_properties_span(paragraph_xml: &str) -> Option<(usize, usize)> {
-    static OPEN: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::pattern(xml::open_tag("w:p")));
-    let open = OPEN.find(paragraph_xml)?;
-    let rest = &paragraph_xml[open.end()..];
+    let open = xml::local_tag_pattern("p")
+        .find_iter(paragraph_xml)
+        .find(|found| !found.as_str().starts_with("</"))?;
+    let open_end = xml::open_tag_end(&paragraph_xml[open.start()..])
+        .map(|end| open.start().saturating_add(end))?;
+    let rest = &paragraph_xml[open_end..];
     let lead = rest.len() - rest.trim_start().len();
-    if !PARAGRAPH_PROPERTIES_TAG.is_match(rest.trim_start()) {
-        return None;
-    }
-    let at = open.end().saturating_add(lead);
-    xml::element_span(paragraph_xml, at, "w:pPr")
+    xml::local_element_span(paragraph_xml, open_end.saturating_add(lead), "pPr")
 }
 
 /// A paragraph's own `<w:pPr>`, or `None` when it has none.
@@ -368,13 +381,7 @@ pub(super) fn paragraph_properties(paragraph_xml: &str) -> Option<String> {
 /// The excerpt of a fragment that states what it holds NOW: everything before the `<w:pPrChange>` a
 /// tracked revision recorded.
 pub(super) fn live_properties(xml_text: &str) -> &str {
-    static CHANGE: LazyLock<Arc<Regex>> = LazyLock::new(|| {
-        xml::pattern(format!(
-            "{}|{}",
-            xml::self_closing_tag("w:pPrChange"),
-            xml::open_tag("w:pPrChange")
-        ))
-    });
+    static CHANGE: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::local_element_pattern("pPrChange"));
     CHANGE
         .find(xml_text)
         .map_or(xml_text, |found| &xml_text[..found.start()])
@@ -383,16 +390,16 @@ pub(super) fn live_properties(xml_text: &str) -> &str {
 /// The `<w:pStyle>` id a paragraph's own `<w:pPr>` names, or `None` when it names no style.
 pub(super) fn paragraph_style_id(paragraph_xml: &str) -> Option<String> {
     let own = paragraph_properties(paragraph_xml)?;
-    xml::first_element(live_properties(&own), "w:pStyle")
-        .and_then(|found| xml::attribute_value(&found.text, "w:val").map(str::to_string))
+    xml::first_local_element(live_properties(&own), "pStyle")
+        .and_then(|found| xml::local_attribute_value(&found.text, "val").map(str::to_string))
 }
 
 /// Where a paragraph's `<w:pPr>` body stops being properties a call may rewrite: the paragraph
 /// mark's own `<w:rPr>` and the section break `<w:sectPr>` follow every `EG_PPrBase` child.
 fn paragraph_tail_at(body: &str) -> Option<usize> {
     [
-        xml::first_element(body, "w:rPr"),
-        xml::first_element(body, "w:sectPr"),
+        xml::direct_child(body, "rPr"),
+        xml::direct_child(body, "sectPr"),
     ]
     .into_iter()
     .flatten()
@@ -613,44 +620,52 @@ fn apply_paragraph_properties(
     style_id: Option<&str>,
     list: &ListWrite,
     dialect: Dialect,
+    prefix: &str,
 ) -> String {
     let mut out = body.to_string();
     let place = |out: &mut String, name: &str, element: &str| {
-        let without = xml::element_pattern(&format!("w:{name}")).replace_all(out, "");
+        let without = xml::local_element_pattern(name).replace_all(out, "");
         *out = xml::insert_ordered_child(&without, name, element, PARAGRAPH_PROPERTY_ORDER);
     };
+    let attribute = |local: &str| format!("{prefix}{local}");
     if let Some(style_id) = style_id.filter(|_| props.style.is_some()) {
         place(
             &mut out,
             "pStyle",
-            &format!("<w:pStyle w:val=\"{}\"/>", xml::xml_escape(style_id)),
+            &format!(
+                "<{prefix}pStyle {prefix}val=\"{}\"/>",
+                xml::xml_escape(style_id)
+            ),
         );
     }
     if let Some(align) = &props.align {
         place(
             &mut out,
             "jc",
-            &format!("<w:jc w:val=\"{}\"/>", dialect.justification(align)),
+            &format!(
+                "<{prefix}jc {prefix}val=\"{}\"/>",
+                dialect.justification(align)
+            ),
         );
     }
     if props.indent_left.is_some() || props.indent_right.is_some() || props.indent_first.is_some() {
-        let found = xml::first_element(&out, "w:ind");
-        let mut ind = found.map_or_else(|| "<w:ind/>".to_string(), |found| found.text);
+        let found = xml::first_local_element(&out, "ind");
+        let mut ind = found.map_or_else(|| format!("<{prefix}ind/>"), |found| found.text);
         let mine = dialect.edge_indents();
         let other = dialect.other().edge_indents();
         if let Some(value) = props.indent_left {
             let value = value.to_string();
-            ind = xml::set_xml_attribute(&ind, mine.left, Some(&value));
-            ind = xml::set_xml_attribute(&ind, mine.left_chars, None);
-            ind = xml::set_xml_attribute(&ind, other.left, None);
-            ind = xml::set_xml_attribute(&ind, other.left_chars, None);
+            ind = xml::set_xml_attribute(&ind, &attribute(mine.left), Some(&value));
+            ind = xml::set_xml_attribute(&ind, &attribute(mine.left_chars), None);
+            ind = xml::set_xml_attribute(&ind, &attribute(other.left), None);
+            ind = xml::set_xml_attribute(&ind, &attribute(other.left_chars), None);
         }
         if let Some(value) = props.indent_right {
             let value = value.to_string();
-            ind = xml::set_xml_attribute(&ind, mine.right, Some(&value));
-            ind = xml::set_xml_attribute(&ind, mine.right_chars, None);
-            ind = xml::set_xml_attribute(&ind, other.right, None);
-            ind = xml::set_xml_attribute(&ind, other.right_chars, None);
+            ind = xml::set_xml_attribute(&ind, &attribute(mine.right), Some(&value));
+            ind = xml::set_xml_attribute(&ind, &attribute(mine.right_chars), None);
+            ind = xml::set_xml_attribute(&ind, &attribute(other.right), None);
+            ind = xml::set_xml_attribute(&ind, &attribute(other.right_chars), None);
         }
         if let Some(value) = props.indent_first {
             // A negative first-line indent IS the hanging indent: Word states the two as mutually
@@ -659,16 +674,16 @@ fn apply_paragraph_properties(
             let magnitude = value.unsigned_abs().to_string();
             ind = xml::set_xml_attribute(
                 &ind,
-                if hanging { "w:hanging" } else { "w:firstLine" },
+                &attribute(if hanging { "hanging" } else { "firstLine" }),
                 Some(&magnitude),
             );
             ind = xml::set_xml_attribute(
                 &ind,
-                if hanging { "w:firstLine" } else { "w:hanging" },
+                &attribute(if hanging { "firstLine" } else { "hanging" }),
                 None,
             );
-            ind = xml::set_xml_attribute(&ind, "w:firstLineChars", None);
-            ind = xml::set_xml_attribute(&ind, "w:hangingChars", None);
+            ind = xml::set_xml_attribute(&ind, &attribute("firstLineChars"), None);
+            ind = xml::set_xml_attribute(&ind, &attribute("hangingChars"), None);
         }
         place(&mut out, "ind", &ind);
     }
@@ -676,37 +691,40 @@ fn apply_paragraph_properties(
         || props.spacing_after.is_some()
         || props.line_spacing.is_some()
     {
-        let found = xml::first_element(&out, "w:spacing");
-        let mut spacing = found.map_or_else(|| "<w:spacing/>".to_string(), |found| found.text);
+        let found = xml::first_local_element(&out, "spacing");
+        let mut spacing = found.map_or_else(|| format!("<{prefix}spacing/>"), |found| found.text);
         if let Some(value) = props.spacing_before {
             let value = value.to_string();
-            spacing = xml::set_xml_attribute(&spacing, "w:before", Some(&value));
-            spacing = xml::set_xml_attribute(&spacing, "w:beforeLines", None);
-            spacing = xml::set_xml_attribute(&spacing, "w:beforeAutospacing", None);
+            spacing = xml::set_xml_attribute(&spacing, &attribute("before"), Some(&value));
+            spacing = xml::set_xml_attribute(&spacing, &attribute("beforeLines"), None);
+            spacing = xml::set_xml_attribute(&spacing, &attribute("beforeAutospacing"), None);
         }
         if let Some(value) = props.spacing_after {
             let value = value.to_string();
-            spacing = xml::set_xml_attribute(&spacing, "w:after", Some(&value));
-            spacing = xml::set_xml_attribute(&spacing, "w:afterLines", None);
-            spacing = xml::set_xml_attribute(&spacing, "w:afterAutospacing", None);
+            spacing = xml::set_xml_attribute(&spacing, &attribute("after"), Some(&value));
+            spacing = xml::set_xml_attribute(&spacing, &attribute("afterLines"), None);
+            spacing = xml::set_xml_attribute(&spacing, &attribute("afterAutospacing"), None);
         }
         if let Some(value) = props.line_spacing {
-            spacing = xml::set_xml_attribute(&spacing, "w:line", Some(&value.to_string()));
-            spacing = xml::set_xml_attribute(&spacing, "w:lineRule", Some("exact"));
+            spacing =
+                xml::set_xml_attribute(&spacing, &attribute("line"), Some(&value.to_string()));
+            spacing = xml::set_xml_attribute(&spacing, &attribute("lineRule"), Some("exact"));
         }
         place(&mut out, "spacing", &spacing);
     }
     if let Some(list_prop) = &props.list {
         match list_prop {
             ListProp::Off => {
-                let own = xml::first_element(&out, "w:numPr");
+                let own = xml::first_local_element(&out, "numPr");
                 if let Some(own) = own {
-                    place(&mut out, "numPr", &cancelled_numbering(&own.text));
+                    place(&mut out, "numPr", &cancelled_numbering(&own.text, prefix));
                 } else if list.numbered {
                     place(
                         &mut out,
                         "numPr",
-                        "<w:numPr><w:numId w:val=\"0\"/></w:numPr>",
+                        &format!(
+                            "<{prefix}numPr><{prefix}numId {prefix}val=\"0\"/></{prefix}numPr>"
+                        ),
                     );
                 }
             }
@@ -716,7 +734,7 @@ fn apply_paragraph_properties(
                     &mut out,
                     "numPr",
                     &format!(
-                        "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{num_id}\"/></w:numPr>"
+                        "<{prefix}numPr><{prefix}ilvl {prefix}val=\"{level}\"/><{prefix}numId {prefix}val=\"{num_id}\"/></{prefix}numPr>"
                     ),
                 );
             }
@@ -726,26 +744,28 @@ fn apply_paragraph_properties(
 }
 
 /// A `<w:numPr>` stating that its paragraph draws no numbering — OOXML's `<w:numId w:val="0"/>`.
-fn cancelled_numbering(num_pr: &str) -> String {
-    if let Some(found) = xml::first_element(num_pr, "w:numId") {
+fn cancelled_numbering(num_pr: &str, prefix: &str) -> String {
+    if let Some(found) = xml::first_local_element(num_pr, "numId") {
         return format!(
             "{}{}{}",
             &num_pr[..found.start],
-            xml::set_xml_attribute(&found.text, "w:val", Some("0")),
+            xml::set_local_attribute(&found.text, "val", prefix, Some("0")),
             &num_pr[found.end..]
         );
     }
-    let Some(edges) = xml::element_edges(num_pr, "w:numPr") else {
+    let Some(edges) = xml::element_edges_local(num_pr, "numPr") else {
         return num_pr.to_string();
     };
+    let num_id = format!("<{prefix}numId {prefix}val=\"0\"/>");
     if edges.self_closing {
         return format!(
-            "{}><w:numId w:val=\"0\"/></w:numPr>",
-            &num_pr[..edges.body_start.saturating_sub(2)]
+            "{}>{num_id}</{}numPr>",
+            &num_pr[..edges.body_start.saturating_sub(2)],
+            xml::tag_prefix(edges.open)
         );
     }
-    let at = xml::first_element(num_pr, "w:ilvl").map_or(edges.body_start, |found| found.end);
-    format!("{}<w:numId w:val=\"0\"/>{}", &num_pr[..at], &num_pr[at..])
+    let at = xml::first_local_element(num_pr, "ilvl").map_or(edges.body_start, |found| found.end);
+    format!("{}{num_id}{}", &num_pr[..at], &num_pr[at..])
 }
 
 /// The paragraph XML with `props` written into its own `<w:pPr>`, and the parts of the region the
@@ -756,42 +776,31 @@ fn formatted_paragraph(
     style_id: Option<&str>,
     list: &ListWrite,
     dialect: Dialect,
+    prefix: &str,
 ) -> Written {
     let own = paragraph_properties_span(paragraph_xml);
-    let element = own.map_or_else(String::new, |(start, end)| {
-        paragraph_xml[start..end].to_string()
-    });
-    let open = if own.is_some() {
-        PARAGRAPH_PROPERTIES_TAG
-            .find(&element)
-            .map_or(String::new(), |found| found.as_str().to_string())
-    } else {
-        String::new()
-    };
-    let self_closing = own.is_some() && open.ends_with("/>");
-    let close = if own.is_some() && !self_closing {
-        static CLOSE: LazyLock<Arc<Regex>> =
-            LazyLock::new(|| xml::pattern(format!("{}$", xml::close_tag("w:pPr"))));
-        CLOSE
-            .find(&element)
-            .map_or(String::new(), |found| found.as_str().to_string())
-    } else {
-        String::new()
-    };
-    let inner = if own.is_some() {
-        if self_closing {
-            String::new()
-        } else {
-            element[open.len()..element.len().saturating_sub(close.len())].to_string()
-        }
-    } else {
-        String::new()
-    };
+    let (open, self_closing, close, inner) = own.map_or_else(
+        || (String::new(), false, String::new(), String::new()),
+        |(start, end)| {
+            let element = &paragraph_xml[start..end];
+            let edges = xml::element_edges_local(element, "pPr")
+                .expect("a pPr span starts with its open tag");
+            let open = edges.open.to_string();
+            if edges.self_closing {
+                (open, true, String::new(), String::new())
+            } else {
+                let close_at = edges.close.unwrap_or(element.len());
+                let close = element[close_at..].to_string();
+                let inner = element[edges.body_start..close_at].to_string();
+                (open, false, close, inner)
+            }
+        },
+    );
     let before_revision = live_properties(&inner);
     let revision_tail = &inner[before_revision.len()..];
     let tail_at = paragraph_tail_at(before_revision);
     let mutable = tail_at.map_or(before_revision, |at| &before_revision[..at]);
-    let written = apply_paragraph_properties(mutable, props, style_id, list, dialect);
+    let written = apply_paragraph_properties(mutable, props, style_id, list, dialect, prefix);
     if written == mutable {
         return Written {
             xml: paragraph_xml.to_string(),
@@ -803,14 +812,17 @@ fn formatted_paragraph(
         tail_at.map_or("", |at| &before_revision[at..])
     );
     let Some((own_start, own_end)) = own else {
-        static OPEN_PARAGRAPH: LazyLock<Arc<Regex>> =
-            LazyLock::new(|| xml::pattern(xml::open_tag("w:p")));
-        let at = OPEN_PARAGRAPH
-            .find(paragraph_xml)
-            .map_or(0, |found| found.end());
+        let at = xml::local_tag_pattern("p")
+            .find_iter(paragraph_xml)
+            .find(|found| !found.as_str().starts_with("</"))
+            .and_then(|found| {
+                xml::open_tag_end(&paragraph_xml[found.start()..])
+                    .map(|end| found.start().saturating_add(end))
+            })
+            .unwrap_or(0);
         return Written {
             xml: format!(
-                "{}<w:pPr>{body}</w:pPr>{}",
+                "{}<{prefix}pPr>{body}</{prefix}pPr>{}",
                 &paragraph_xml[..at],
                 &paragraph_xml[at..]
             ),
@@ -823,7 +835,7 @@ fn formatted_paragraph(
         open.clone()
     };
     let close_text = if self_closing {
-        "</w:pPr>".to_string()
+        format!("</{}pPr>", xml::tag_prefix(&open))
     } else {
         close
     };
@@ -833,7 +845,7 @@ fn formatted_paragraph(
         .as_ref()
         .is_some_and(|list| *list != ListProp::Off)
     {
-        xml::first_element(mutable, "w:numPr")
+        xml::first_local_element(mutable, "numPr")
     } else {
         None
     };
@@ -863,33 +875,49 @@ fn formatted_paragraph(
 ///
 /// The fragment matches no paragraph, a heading the table lists would change, or a style, list or
 /// property cannot be resolved.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a scoped edit carries its prefix, dialect and selectors"
+)]
 pub(super) fn format_paragraph(
     editor: &mut Editor,
+    working: &mut Working,
     xml_text: &str,
+    prefix: &str,
+    dialect: Dialect,
     edit: &Value,
     find: &str,
     listed: bool,
-) -> Result<String, Failure> {
+    selected: Option<usize>,
+    miss: &str,
+) -> Result<(String, u64), Failure> {
     let props = paragraph_format(edit)?;
-    let dialect = Dialect::of(xml_text);
     let mut style_id: Option<String> = None;
     let mut num_id: Option<u64> = None;
     let mut matched = 0usize;
+    let mut occurrences = 0u64;
     let mut style_numbering: Option<StyleNumbering> = None;
-    let out = text::map_paragraphs(xml_text, &mut |_, element, excluded| {
-        if !text::addressed_text(element, excluded).contains(find) {
+    let out = text::map_paragraphs(xml_text, &mut |base, element, excluded| {
+        let addressed = text::addressed_text(element, excluded);
+        if !addressed.contains(find) {
+            return Ok(None);
+        }
+        if selected.is_some_and(|start| start != base) {
             return Ok(None);
         }
         if props.style.is_some() && style_id.is_none() {
             style_id = Some(resolve_paragraph_style(
                 editor,
+                working,
                 props.style.as_deref().unwrap_or(""),
             )?);
         }
         if let Some(ListProp::On { kind, level }) = &props.list
             && num_id.is_none()
         {
-            num_id = Some(numbering::list_num_id(editor, kind, *level, dialect)?);
+            num_id = Some(numbering::list_num_id(
+                editor, working, kind, *level, dialect,
+            )?);
         }
         let style_changed = props.style.is_some() && style_id != paragraph_style_id(element);
         let level_changed = style_changed || props.list.is_some();
@@ -912,6 +940,9 @@ pub(super) fn format_paragraph(
             );
         }
         matched = matched.saturating_add(1);
+        occurrences = occurrences.saturating_add(
+            u64::try_from(text::occurrences(&addressed, find).len()).unwrap_or(u64::MAX),
+        );
         let mut list = ListWrite {
             num_id,
             numbered: false,
@@ -924,7 +955,7 @@ pub(super) fn format_paragraph(
                 // The chain of styles the paragraph renders with, read once per call.
                 let resolved = style_id.clone().or(paragraph_style_id(element));
                 if style_numbering.is_none() {
-                    let part = document_part(editor, "/styles", DOCX_STYLES)?
+                    let part = document_part(editor, working, "/styles", DOCX_STYLES)?
                         .unwrap_or_else(|| DOCX_STYLES.to_string());
                     let styles = editor.read(&part)?.unwrap_or_default();
                     style_numbering = Some(style_numbers(
@@ -937,7 +968,8 @@ pub(super) fn format_paragraph(
                     .is_some_and(|numbering| numbering.numbered(resolved.as_deref()))
             };
         }
-        let written = formatted_paragraph(element, &props, style_id.as_deref(), &list, dialect);
+        let written =
+            formatted_paragraph(element, &props, style_id.as_deref(), &list, dialect, prefix);
         marks::note_unnamed(element, &written.spans, &mut |message, loss| {
             editor.note(message, loss);
         });
@@ -945,7 +977,7 @@ pub(super) fn format_paragraph(
     })?;
     if matched == 0 {
         return Err(Failure::usage(super::find::docx_find_refusal(
-            editor, xml_text, find, false,
+            xml_text, find, false, miss, prefix,
         )?));
     }
     if matched > 1 {
@@ -957,7 +989,7 @@ pub(super) fn format_paragraph(
             false,
         );
     }
-    Ok(out)
+    Ok((out, occurrences))
 }
 
 // ── the document's own styles ───────────────────────────────────────────────────────────────
@@ -982,9 +1014,9 @@ enum NumberingState {
 
 /// What a properties excerpt states about numbering: numbered, cancelled, or nothing either way.
 fn numbering_state(xml_text: &str) -> Option<NumberingState> {
-    let num_pr = xml::first_element(live_properties(xml_text), "w:numPr")?;
-    let num_id = xml::first_element(&num_pr.text, "w:numId")?;
-    let id = xml::attribute_value(&num_id.text, "w:val");
+    let num_pr = xml::first_local_element(live_properties(xml_text), "numPr")?;
+    let num_id = xml::first_local_element(&num_pr.text, "numId")?;
+    let id = xml::local_attribute_value(&num_id.text, "val");
     Some(match id {
         Some(id) if js_number_is_zero(id) => NumberingState::Cancelled,
         None | Some(_) => NumberingState::Numbered,
@@ -1005,20 +1037,21 @@ fn js_number_is_zero(value: &str) -> bool {
 /// Every `<w:style>` of a styles part, in part order.
 fn style_entries(styles: &str) -> Vec<StyleEntry> {
     let mut entries = Vec::new();
-    for found in xml::element_pattern("w:style").find_iter(styles) {
+    for found in xml::local_element_pattern("style").find_iter(styles) {
         let style = found.as_str();
-        let name = xml::first_element(style, "w:name");
-        let based_on = xml::first_element(style, "w:basedOn");
-        let is_default = xml::attribute_value(style, "w:default");
+        let name = xml::first_local_element(style, "name");
+        let based_on = xml::first_local_element(style, "basedOn");
+        let is_default = xml::local_attribute_value(style, "default");
         entries.push(StyleEntry {
-            id: xml::attribute_value(style, "w:styleId").map(str::to_string),
-            kind: xml::attribute_value(style, "w:type")
+            id: xml::local_attribute_value(style, "styleId").map(str::to_string),
+            kind: xml::local_attribute_value(style, "type")
                 .unwrap_or("paragraph")
                 .to_string(),
             name: name
-                .and_then(|name| xml::attribute_value(&name.text, "w:val").map(str::to_string)),
-            based_on: based_on
-                .and_then(|based| xml::attribute_value(&based.text, "w:val").map(str::to_string)),
+                .and_then(|name| xml::local_attribute_value(&name.text, "val").map(str::to_string)),
+            based_on: based_on.and_then(|based| {
+                xml::local_attribute_value(&based.text, "val").map(str::to_string)
+            }),
             numbering: numbering_state(style),
             is_default: is_default.is_some_and(|value| !OFF_VALUES.contains(&value)),
         });
@@ -1028,10 +1061,11 @@ fn style_entries(styles: &str) -> Vec<StyleEntry> {
 
 /// Whether the document's own defaults number every paragraph no style does.
 fn defaults_numbering(styles: &str) -> bool {
-    let defaults = xml::first_element(styles, "w:docDefaults");
+    let defaults = xml::first_local_element(styles, "docDefaults");
     let paragraph =
-        defaults.and_then(|defaults| xml::first_element(&defaults.text, "w:pPrDefault"));
-    let properties = paragraph.and_then(|paragraph| xml::first_element(&paragraph.text, "w:pPr"));
+        defaults.and_then(|defaults| xml::first_local_element(&defaults.text, "pPrDefault"));
+    let properties =
+        paragraph.and_then(|paragraph| xml::first_local_element(&paragraph.text, "pPr"));
     properties.is_some_and(|properties| {
         numbering_state(&properties.text) == Some(NumberingState::Numbered)
     })
@@ -1110,10 +1144,14 @@ fn style_numbers(entries: &[StyleEntry], defaults: bool) -> StyleNumbering {
 /// # Errors
 ///
 /// The document defines no such paragraph style, or defines it as another kind.
-pub(super) fn resolve_paragraph_style(editor: &mut Editor, name: &str) -> Result<String, Failure> {
+pub(super) fn resolve_paragraph_style(
+    editor: &mut Editor,
+    working: &mut Working,
+    name: &str,
+) -> Result<String, Failure> {
     let marks = &vocabulary().marks;
-    let part =
-        document_part(editor, "/styles", DOCX_STYLES)?.unwrap_or_else(|| DOCX_STYLES.to_string());
+    let part = document_part(editor, working, "/styles", DOCX_STYLES)?
+        .unwrap_or_else(|| DOCX_STYLES.to_string());
     let styles = editor.read(&part)?.unwrap_or_default();
     let entries = style_entries(&styles);
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -1157,6 +1195,86 @@ pub(super) fn resolve_paragraph_style(editor: &mut Editor, name: &str) -> Result
         "edit_docx_no_style",
         &[("name", &quoted(name)), ("names", &shown.join(", "))],
     )))
+}
+
+/// Whether `text` already holds a WordprocessingML `<font>` named `font`.
+fn font_in_word_namespace(text: &str, font: &str) -> bool {
+    let mut found = false;
+    crate::support::events(text.as_bytes(), |scopes, event| {
+        if let quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start) =
+            &event
+            && scopes.namespace(start.name().as_ref()) == Some("w")
+            && start.local_name().as_ref() == "font"
+            && crate::support::attr(scopes, start, "w:name").is_some_and(|name| name == font)
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+/// Add `font` to the document's font table when it is not there yet.
+///
+/// # Errors
+///
+/// The font table part cannot be read or written, or the package cannot declare a new one.
+pub(super) fn ensure_font_in_table(
+    editor: &mut Editor,
+    working: &mut Working,
+    font: &str,
+    dialect: Dialect,
+) -> Result<(), Failure> {
+    use super::super::opc;
+    use crate::package::family::CONTENT_TYPES;
+    use crate::package::family::{DOCX_FONT_TABLE_CONTENT_TYPE, DOCX_FONT_TABLE_PART};
+    let part = document_part(editor, working, "/fontTable", DOCX_FONT_TABLE_PART)?
+        .unwrap_or_else(|| DOCX_FONT_TABLE_PART.to_string());
+    let text = if let Some(text) = editor.read(&part)? {
+        text
+    } else {
+        editor.require_content_types()?;
+        let root = format!(
+            "<w:fonts xmlns:w=\"{}\" xmlns:r=\"{}\"></w:fonts>",
+            dialect.word_ns(),
+            dialect.relationship_ns()
+        );
+        let rel_type = format!("{}/fontTable", dialect.relationship_ns());
+        working.add_relationship(editor, super::DOCX_DOCUMENT, &rel_type, &part)?;
+        editor.part_edit(CONTENT_TYPES, |types| {
+            opc::with_override(types, &part, DOCX_FONT_TABLE_CONTENT_TYPE)
+        })?;
+        root
+    };
+    let prefix = super::word_prefix(&text, dialect);
+    if font_in_word_namespace(&text, font) {
+        return Ok(());
+    }
+    let escaped = xml::xml_escape(font);
+    let font_element = format!("<{prefix}font {prefix}name=\"{escaped}\"/>");
+    let paired = xml::paired_root(&text);
+    let text = paired.as_deref().unwrap_or(&text);
+    let root_ok = super::word_root_is(text, "fonts");
+    let updated = match xml::root_element(text) {
+        Some(root) if root_ok => {
+            let Some(close) = root.edges.close else {
+                return Err(Failure::usage(vocabulary().marks.format(
+                    "edit_element_unclosed",
+                    &[("what", "the font table"), ("name", root.name)],
+                )));
+            };
+            format!("{}{font_element}{}", &text[..close], &text[close..])
+        }
+        Some(_) | None => {
+            return Err(Failure::usage(
+                vocabulary()
+                    .marks
+                    .get("edit_docx_font_table_root")
+                    .to_string(),
+            ));
+        }
+    };
+    editor.write_text(&part, updated)
 }
 
 #[cfg(test)]
@@ -1218,5 +1336,56 @@ mod tests {
         for not_zero in ["1", " 1 ", "x", "0.5", "-1", "1e1"] {
             assert!(!js_number_is_zero(not_zero), "{not_zero:?} is not zero");
         }
+    }
+
+    #[test]
+    fn a_prefixed_run_takes_its_font_in_its_own_prefix_and_replaces_an_existing_one() {
+        let run = concat!(
+            r#"<x:r xmlns:x="urn:w"><x:rPr><x:rFonts x:ascii="Old" x:hAnsi="Old" "#,
+            r#"x:eastAsia="Old" x:cs="Old"/></x:rPr><x:t>Alpha</x:t></x:r>"#,
+        );
+        let edit = RunFormat {
+            font: Some("New Face".to_string()),
+            ..RunFormat::default()
+        };
+        let out = formatted_run_properties(run, &edit, "x:");
+        assert!(out.contains(r#"<x:rFonts x:ascii="New Face""#), "{out}");
+        assert!(!out.contains("Old"), "{out}");
+        assert!(!out.contains("<w:"), "{out}");
+    }
+
+    #[test]
+    fn a_prefixed_paragraph_takes_its_properties_in_its_own_prefix() {
+        let paragraph = concat!(
+            r#"<x:p xmlns:x="urn:w"><x:pPr><x:pStyle x:val="Heading1"/>"#,
+            r#"<x:ind x:left="100"/></x:pPr><x:r><x:t>Alpha</x:t></x:r></x:p>"#,
+        );
+        assert_eq!(paragraph_style_id(paragraph).as_deref(), Some("Heading1"));
+        let props = ParagraphProps {
+            align: Some("center".to_string()),
+            ..ParagraphProps::default()
+        };
+        let written = formatted_paragraph(
+            paragraph,
+            &props,
+            None,
+            &ListWrite {
+                num_id: None,
+                numbered: false,
+            },
+            Dialect::Transitional,
+            "x:",
+        );
+        assert!(
+            written.xml.contains(r#"<x:jc x:val="center"/>"#),
+            "{}",
+            written.xml
+        );
+        assert!(!written.xml.contains("<w:"), "{}", written.xml);
+        assert!(
+            written.xml.contains(r#"<x:ind x:left="100"/>"#),
+            "{}",
+            written.xml
+        );
     }
 }

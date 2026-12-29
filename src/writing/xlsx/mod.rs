@@ -31,6 +31,7 @@
 mod comments;
 mod create;
 mod names;
+mod page;
 mod refresh;
 mod refs;
 mod sheets;
@@ -146,6 +147,51 @@ fn last_column_name() -> String {
 }
 
 // ── the entry point ───────────────────────────────────────────────────────────────────────────
+/// The keys one workbook edit operation reads, beside `op`.
+fn allowed_keys(op: &str) -> Option<&'static [&'static str]> {
+    Some(match op {
+        "set_cell" => &["sheet", "cell", "value", "number_format"],
+        "clear_cell" => &["sheet", "cell"],
+        "format_cells" => &[
+            "sheet",
+            "range",
+            "column",
+            "row",
+            "width_chars",
+            "height_points",
+        ],
+        "insert_row" | "delete_row" => &["sheet", "row"],
+        "insert_column" | "delete_column" => &["sheet", "column"],
+        "merge_cells" | "unmerge_cells" => &["sheet", "range"],
+        "add_sheet" => &["name"],
+        "rename_sheet" => &["sheet", "name"],
+        "delete_sheet" => &["sheet"],
+        "move_sheet" => &["sheet", "to"],
+        "add_image" => &["sheet", "cell", "image", "width", "height"],
+        "define_name" => &["name", "reference", "sheet"],
+        "rename_name" => &["name", "to", "sheet"],
+        "delete_name" => &["name", "sheet", "force"],
+        "add_comment" => &[
+            "sheet", "cell", "text", "author", "initials", "date", "reply_to",
+        ],
+        "edit_comment" => &[
+            "sheet", "cell", "comment", "text", "author", "initials", "date",
+        ],
+        "remove_comment" => &["sheet", "cell", "comment"],
+        "set_page_setup" => &[
+            "sheet",
+            "paper_size",
+            "orientation",
+            "scale",
+            "fit_to_page",
+            "fit_to_width",
+            "fit_to_height",
+            "margins",
+        ],
+        "set_print_area" => &["sheet", "print_area"],
+        _ => return None,
+    })
+}
 
 /// Carry out the workbook edits, in the order the call states them, and raise the two notes a
 /// workbook with a chart or a pivot owes when the call changed the sheet's content.
@@ -163,10 +209,16 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
     // The styles part is taken into hand only by the edits that write a style: the part the
     // workbook's own relationships name, a root a child can be written into, and a part the
     // workbook does not name yet (best effort here, while a styles-writing edit refuses a workbook
-    // whose relationships cannot name one — see [`styles::styles_text`]).
+    // whose relationships cannot name one — see [`styles::commit_styles`]).
     let mut styles_name: Option<String> = None;
     for edit in edits {
         let operation = edit.get("op").and_then(Value::as_str).unwrap_or_default();
+        let extra: &[&str] = if operation == "format_cells" {
+            styles::STYLE_PROPERTIES
+        } else {
+            &[]
+        };
+        super::refuse_edit_properties(edit, allowed_keys(operation), extra)?;
         match operation {
             "set_cell" => set_cell(editor, edit, &mut styles_name)?,
             "clear_cell" => clear_cell(editor, edit)?,
@@ -188,6 +240,8 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
             "define_name" => names::define_name(editor, edit)?,
             "rename_name" => names::rename_name(editor, edit)?,
             "delete_name" => names::delete_name(editor, edit)?,
+            "set_page_setup" => page::set_page_setup(editor, edit)?,
+            "set_print_area" => page::set_print_area(editor, edit)?,
             _ => {
                 // The operation surface refuses an unknown edit name before dispatch, so reaching
                 // this is an engine defect.
@@ -251,7 +305,7 @@ fn sheet_rows(xml_text: &str) -> Result<Vec<SheetRow>, Failure> {
     for found in rows.find_iter(xml_text) {
         let text = found.as_str();
         let open = xml::open_tag_of(text, ROW);
-        let stated = xml::attribute_value_any_quote(open, "r").filter(|value| is_digits(value));
+        let stated = xml::attribute_value(open, "r").filter(|value| is_digits(value));
         number = stated
             .and_then(|value| value.parse().ok())
             .unwrap_or_else(|| number.saturating_add(1));
@@ -284,8 +338,8 @@ fn row_cells(row_xml: &str) -> Result<Vec<SheetCell>, Failure> {
     for found in cells.find_iter(row_xml) {
         let text = found.as_str();
         let open = xml::open_tag_of(text, CELL);
-        let address = xml::attribute_value_any_quote(open, "r")
-            .and_then(|value| parse_cell(value, Accept::EDIT));
+        let address =
+            xml::attribute_value(open, "r").and_then(|value| parse_cell(value, Accept::EDIT));
         let index = address
             .as_ref()
             .and_then(|address| column_value(address.column.as_ref()?.text))
@@ -386,7 +440,7 @@ fn address_counts(sheet: &str) -> Option<AddressCounts> {
         counts.bump(format!("#{}", row.number));
         for cell in row_cells(&row.xml).ok()? {
             counts.bump(
-                xml::attribute_value_any_quote(xml::open_tag_of(&cell.xml, CELL), "r")
+                xml::attribute_value(xml::open_tag_of(&cell.xml, CELL), "r")
                     .filter(|value| parse_cell(value, Accept::EDIT).is_some())
                     .map_or_else(
                         || format!("{}{}", column_letters(cell.column), row.number),
@@ -445,13 +499,13 @@ fn col_entries(sheet: &str) -> Vec<ColEntry> {
             let open = xml::open_tag_of(text, "col");
             ColEntry {
                 text: text.to_string(),
-                min: xml::attribute_value_any_quote(open, "min")
+                min: xml::attribute_value(open, "min")
                     .filter(|value| is_digits(value))
                     .and_then(|value| value.parse().ok()),
-                max: xml::attribute_value_any_quote(open, "max")
+                max: xml::attribute_value(open, "max")
                     .filter(|value| is_digits(value))
                     .and_then(|value| value.parse().ok()),
-                style: xml::attribute_value_any_quote(open, "style")
+                style: xml::attribute_value(open, "style")
                     .filter(|value| is_digits(value))
                     .map(str::to_string),
             }
@@ -466,7 +520,7 @@ pub(super) fn style_of(cell: &str) -> Option<String> {
 
 /// The `s=` index an open tag states, or `None` when it states none.
 fn style_in_open(open: &str) -> Option<String> {
-    xml::attribute_value_any_quote(open, "s")
+    xml::attribute_value(open, "s")
         .filter(|value| is_digits(value))
         .map(str::to_string)
 }
@@ -519,13 +573,13 @@ fn workbook_sheet_list(editor: &mut Editor) -> Result<SheetList, Failure> {
         .map(|(index, found)| {
             let text = found.as_str();
             let open = xml::open_tag_of(text, "sheet");
-            let id = xml::attribute_value_any_quote(open, "r:id");
+            let id = xml::attribute_value(open, "r:id");
             let relation = id.and_then(|id| relations.iter().find(|entry| entry.id == id));
             let target = relation.map(|entry| entry.target.as_str());
             WorkbookSheet {
                 name: xml::x_string_attribute(open, "name").unwrap_or_default(),
-                state: xml::attribute_value_any_quote(open, "state").map(str::to_string),
-                sheet_id: xml::attribute_value_any_quote(open, "sheetId")
+                state: xml::attribute_value(open, "state").map(str::to_string),
+                sheet_id: xml::attribute_value(open, "sheetId")
                     .filter(|value| is_digits(value))
                     .and_then(|value| value.parse().ok()),
                 id: id.map(str::to_string),
@@ -806,7 +860,9 @@ fn formula_of(reference: &str, value: &Value) -> Result<String, Failure> {
         .unwrap_or_default();
     let trimmed = text.trim();
     let formula = trimmed.strip_prefix('=').map_or(trimmed, str::trim);
-    let keys = value.as_object().map_or(0, serde_json::Map::len);
+    let keys = value.as_object().map_or(0, |object| {
+        object.values().filter(|value| !value.is_null()).count()
+    });
     if keys == 1 && !formula.is_empty() && !formula.starts_with('=') {
         return Ok(formula.to_string());
     }
@@ -1043,12 +1099,12 @@ fn set_cell(
     // A `set_cell` writes a value; changing a cell's formatting without writing one is
     // `format_cells`' job, so writing through the value path with no value would answer such a
     // request by emptying the cell it was given.
-    let Some(value) = edit.get("value") else {
+    let Some(value) = edit.get("value").filter(|value| !value.is_null()) else {
         return Err(Failure::usage(
             vocabulary().marks.get("edit_set_cell_no_value").to_string(),
         ));
     };
-    let format = match edit.get(NUMBER_FORMAT) {
+    let format = match edit.get(NUMBER_FORMAT).filter(|value| !value.is_null()) {
         None => None,
         Some(code) => Some(styles::number_format_only(&edit_text(
             Some(code),
@@ -1060,16 +1116,15 @@ fn set_cell(
     let (styles, resolved) = if format.is_none() {
         (None, None)
     } else {
-        let name = styles::prepared_styles(editor, styles_name)?;
-        let input = editor.input().to_path_buf();
-        let styles = styles::styles_text(editor, &input, &name)?;
+        let (name, styles) = styles::styles_source(editor, styles_name)?;
         (Some(styles), Some(name))
     };
     let part = sheet.part;
     let value = value.clone();
+    let mut grown_styles: Option<String> = None;
     sheet_edit(editor, &part, |sheet_text, editor| {
         let mut style = None;
-        if let (Some(format), Some(styles), Some(styles_name)) = (&format, &styles, &resolved) {
+        if let (Some(format), Some(styles)) = (&format, &styles) {
             let rows = sheet_rows(sheet_text)?;
             let row = rows
                 .iter()
@@ -1094,7 +1149,7 @@ fn set_cell(
                 });
             let (grown, index) = styles::cell_style_index(styles, format, base.as_deref())?;
             style = Some(index.to_string());
-            editor.rewrite(styles_name, styles, &grown);
+            grown_styles = Some(grown);
         }
         let written = write_cell(sheet_text, &value, address, &reference, style.as_deref())?;
         // A write that landed on the value the cell already held changed no content.
@@ -1102,7 +1157,11 @@ fn set_cell(
             editor.mark_content();
         }
         Ok(written)
-    })
+    })?;
+    if let (Some(name), Some(before), Some(after)) = (&resolved, &styles, &grown_styles) {
+        styles::commit_styles(editor, name, before, after)?;
+    }
+    Ok(())
 }
 
 /// The sheet text with the edit's cell written: the row is added when the sheet has none, the cell
@@ -1211,7 +1270,7 @@ fn emptied_cell(cell: &str) -> String {
 /// The `name="value"` spelling of one attribute of a tag, with the whitespace before it, or
 /// `None` when the tag states none.
 fn attribute_spelling(tag: &str, name: &str) -> Option<String> {
-    xml::attribute_value_any_quote(tag, name).map(|value| {
+    xml::attribute_value(tag, name).map(|value| {
         let value = xml::decoded_x_string(value);
         format!(" {name}=\"{}\"", escaped_x_string_attribute(&value))
     })
@@ -1524,7 +1583,7 @@ fn remove_column(sheet: &str, column: u64) -> Result<String, Failure> {
 /// (`A1`) and one it cannot (`$A$1`) are both addresses the element names, and writing a second `r`
 /// beside either would state the attribute twice.
 fn states_address(element: &str, name: &str) -> bool {
-    xml::attribute_value_any_quote(xml::open_tag_of(element, name), "r").is_some()
+    xml::attribute_value(xml::open_tag_of(element, name), "r").is_some()
 }
 
 /// The sheet part with the addresses its writer left implicit made explicit: each `<row>` gets the
@@ -1542,7 +1601,7 @@ fn materialize_addresses(sheet: &str) -> Result<String, Failure> {
     for found in rows.find_iter(sheet) {
         let row_xml = found.as_str();
         let open = xml::open_tag_of(row_xml, ROW);
-        let stated = xml::attribute_value_any_quote(open, "r").filter(|value| is_digits(value));
+        let stated = xml::attribute_value(open, "r").filter(|value| is_digits(value));
         number = stated
             .and_then(|value| value.parse().ok())
             .unwrap_or_else(|| number.saturating_add(1));
@@ -1591,7 +1650,7 @@ fn shift_sheet_data(sheet: &str, kind: &str, at: u64, delta: i64) -> String {
             .replace_all(row_xml, |cell: &regex::Captures<'_>| {
                 let cell_xml = cell.get(0).map_or("", |found| found.as_str());
                 let cell_open = xml::open_tag_of(cell_xml, CELL);
-                let Some(reference) = xml::attribute_value_any_quote(cell_open, "r")
+                let Some(reference) = xml::attribute_value(cell_open, "r")
                     .filter(|value| parse_cell(value, Accept::EDIT).is_some())
                 else {
                     return cell_xml.to_string();
@@ -1604,7 +1663,7 @@ fn shift_sheet_data(sheet: &str, kind: &str, at: u64, delta: i64) -> String {
             return shifted;
         }
         let open = xml::open_tag_of(&shifted, ROW);
-        let Some(value) = xml::attribute_value_any_quote(open, "r")
+        let Some(value) = xml::attribute_value(open, "r")
             .filter(|value| is_digits(value))
             .and_then(|value| value.parse::<u64>().ok())
         else {
@@ -1675,7 +1734,7 @@ fn widen_dimension(sheet: &str, row: u64, column: usize) -> Result<String, Failu
         return Ok(insert_dimension(sheet, &reference));
     };
     let open = xml::open_tag_of(&dimension.text, "dimension");
-    let Some(raw) = xml::attribute_value_any_quote(open, "ref") else {
+    let Some(raw) = xml::attribute_value(open, "ref") else {
         // `set_xml_attribute` keeps a self-closing tag self-closing, so `<dimension/>` becomes
         // `<dimension ref="A1:B2"/>` rather than gaining a second element.
         let reference = dimension_ref(sheet, row, column)?;
@@ -1895,7 +1954,7 @@ pub(super) fn sheet_merges(sheet: &str) -> SheetMerges {
         for found in xml::element_pattern("mergeCell").find_iter(&block.text) {
             let text = found.as_str();
             let open = xml::open_tag_of(text, "mergeCell");
-            let reference = xml::attribute_value_any_quote(open, "ref").map(str::to_string);
+            let reference = xml::attribute_value(open, "ref").map(str::to_string);
             let rect = reference
                 .as_deref()
                 .and_then(|reference| grid_rect(Some(&Value::String(reference.to_string()))).ok());
@@ -1922,7 +1981,7 @@ pub(super) fn sheet_merges(sheet: &str) -> SheetMerges {
 /// wins over a covering `<col>`.
 fn row_style_of(row_xml: Option<&str>) -> Option<String> {
     let open = xml::element_parts(row_xml?, ROW)?.open;
-    if xml::attribute_value_any_quote(&open, "customFormat") == Some("1") {
+    if xml::attribute_value(&open, "customFormat") == Some("1") {
         Some(style_in_open(&open).unwrap_or_else(|| "0".to_string()))
     } else {
         None
@@ -2172,6 +2231,11 @@ mod tests {
     fn a_formula_cell_names_only_a_formula() {
         assert_eq!(
             formula_of("A1", &json!({ "formula": "=SUM(A1:A2)" })).expect("a formula"),
+            "SUM(A1:A2)"
+        );
+        assert_eq!(
+            formula_of("A1", &json!({ "formula": "=SUM(A1:A2)", "bold": null }))
+                .expect("a null extra key is unstated"),
             "SUM(A1:A2)"
         );
         for refused in [
@@ -2680,10 +2744,8 @@ mod tests {
         assert_eq!(address_label("A1"), "the cell A1");
         assert_eq!(address_label("#7"), "the row 7");
 
-        let directory = scratch();
-        let path = directory.path().join("book.xlsx");
-        std::fs::write(&path, crate::test_support::build::xlsx_basic()).expect("a workbook");
-        let mut editor = Editor::open(&path, crate::vocabulary::Family::Xlsx).expect("a workbook");
+        let (mut editor, _directory) =
+            crate::testing::opened_workbook_bytes(crate::test_support::build::xlsx_basic());
         let failure = sheet_edit(&mut editor, "xl/worksheets/sheet2.xml", |xml, _| {
             Ok(xml.replace(
                 "</sheetData>",

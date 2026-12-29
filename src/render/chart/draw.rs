@@ -13,8 +13,8 @@ use crate::render::page::{
     BLACK, Colour, Fill, FillSpace, Frame, Ink, Item, Page, PathSegment, Shape, ShapePath, Stroke,
     Text, TextGeometry, TextStyle, Transform,
 };
-use crate::render::shape::held;
 use crate::vocabulary::vocabulary;
+use crate::writing::page::held;
 
 /// The size of a chart title, in points.
 const TITLE_SIZE: f64 = 12.0;

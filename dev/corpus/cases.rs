@@ -11,7 +11,7 @@
 //! content value, a string, number, boolean or array block, an unknown block type, an out-of-range
 //! level, a non-array `items` value, a non-scalar item or cell, a numeric `headers` value, a falsy
 //! `rows` value, a non-string image, a non-string or unknown `size`, and the `sheets` and `metadata`
-//! values a deck request never reads. Those cases exist because the harness drives the engine
+//! properties a deck request does not have. Those cases exist because the harness drives the engine
 //! directly: every shape a request can carry is the engine's to answer, and the comments above them
 //! say which is which. The effect lists are what the operation promises, confirmed against the
 //! produced document: an effect that only a no-op could satisfy is not a check.
@@ -26,17 +26,18 @@ use super::documents::{
     DAMAGED_LENGTH_SHORT_PDF, DAMAGED_NO_INDEX_PDF, DAMAGED_OBJECT_STREAM_LENGTH_PDF,
     DAMAGED_OBJECT_STREAM_PDF, DAMAGED_POINTER_PDF, DAMAGED_ROOT_PDF, DAMAGED_SHIFTED_PDF,
     DANGLING_REFERENCE_PDF, DECK_AS_DOCX, DEGENERATE_PAGE_PDF, DESCRIBED_DOCX, DIAGRAM_MEDIA_PPTX,
-    DOCX_BODYLESS, DOCX_BREAKS, DOCX_BROKEN, DOCX_COLUMNS, DOCX_EDIT, DOCX_MACRO,
-    DOCX_NUMBERING_BROKEN, DOCX_NUMBERING_MISSING_ROOT, DOCX_REVISIONS, DOCX_RUN_PROPERTIES_BROKEN,
-    DOCX_STRICT, DOCX_UNRELATED_UNSAFE, EMPTY_CHOICE_FORM_PDF, ENCRYPTED_PDF, FILL_ARCHIVE_DOCX,
-    FILL_BAD_DELIMITERS_DOCX, FILL_COMPILE_BEFORE_RENDER_DOCX, FILL_CORRUPT_DOCX,
-    FILL_DELIMITER_DOCX, FILL_DOT_DOCX, FILL_DUPLICATE_CLOSE_DOCX, FILL_DUPLICATE_OPEN_DOCX,
-    FILL_DUPLICATE_XLSX, FILL_EMPTY_ZIP, FILL_FORMULA_XLSX, FILL_HEADER_ONLY_DOCX,
-    FILL_INVALID_XML_DOCX, FILL_LIST_DOCX, FILL_LOOP_POSITION_DOCX, FILL_MACRO_DOCM,
-    FILL_MACRO_PLAIN_XLSX, FILL_MACRO_PPTM, FILL_MACRO_XLSX, FILL_MALFORMED_XML_DOCX,
-    FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX, FILL_MULTI_ERROR_DOCX, FILL_NESTED_DOCX,
-    FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX, FILL_NO_MAIN_DOCX, FILL_NOTES_PPTX,
-    FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX, FILL_ORDER_XLSX,
+    DOCX_BODYLESS, DOCX_BREAKS, DOCX_BROKEN, DOCX_COLUMNS, DOCX_EDIT, DOCX_FONT_TABLE_BAD_ROOT,
+    DOCX_FONT_TABLE_NO_ROOT, DOCX_MACRO, DOCX_NOTES_NO_ROOT, DOCX_NUMBERING_BROKEN,
+    DOCX_NUMBERING_MISSING_ROOT, DOCX_REVISIONS, DOCX_RUN_PROPERTIES_BROKEN, DOCX_STRICT,
+    DOCX_TABLE_EDGES, DOCX_UNRELATED_UNSAFE, DOCX_UNSPLITTABLE_CARRIER, EMPTY_CHOICE_FORM_PDF,
+    ENCRYPTED_PDF, FILL_ARCHIVE_DOCX, FILL_BAD_DELIMITERS_DOCX, FILL_COMPILE_BEFORE_RENDER_DOCX,
+    FILL_CORRUPT_DOCX, FILL_DELIMITER_DOCX, FILL_DOT_DOCX, FILL_DUPLICATE_CLOSE_DOCX,
+    FILL_DUPLICATE_OPEN_DOCX, FILL_DUPLICATE_XLSX, FILL_EMPTY_ZIP, FILL_FORMULA_XLSX,
+    FILL_HEADER_ONLY_DOCX, FILL_INVALID_XML_DOCX, FILL_LIST_DOCX, FILL_LOOP_POSITION_DOCX,
+    FILL_MACRO_DOCM, FILL_MACRO_PLAIN_XLSX, FILL_MACRO_PPTM, FILL_MACRO_XLSX,
+    FILL_MALFORMED_XML_DOCX, FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX, FILL_MULTI_ERROR_DOCX,
+    FILL_NESTED_DOCX, FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX, FILL_NO_MAIN_DOCX,
+    FILL_NOTES_PPTX, FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX, FILL_ORDER_XLSX,
     FILL_OWN_SECTIONS_DOCX, FILL_PARTS_DOCX, FILL_PLAIN_DOCX, FILL_PREFIX_DELIMITERS_DOCX,
     FILL_RAW_AND_SECTION_DOCX, FILL_RAW_NOT_IN_PARAGRAPH_DOCX, FILL_RAW_TEXT_DOCX,
     FILL_RAW_TWO_IN_PARAGRAPH_DOCX, FILL_RAW_TWO_OUTSIDE_DOCX, FILL_RAW_VALUE_DOCX,
@@ -306,7 +307,7 @@ fn create_cases() -> Vec<Case> {
             }),
             vec!["refused.docx"],
             Expect::Refused(Reason::contains(
-                "a content block of unknown type \"notes\" — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break or a table of contents",
+                "a content block of unknown type \"notes\" — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break, a section break or a table of contents",
             )),
         )
         .named("unknown_type"),
@@ -1410,7 +1411,7 @@ fn create_cases() -> Vec<Case> {
             }),
             vec!["refused.docx"],
             Expect::Refused(Reason::contains(
-                "a content block of unknown type undefined — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break or a table of contents",
+                "a content block of unknown type undefined — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break, a section break or a table of contents",
             )),
         )
         .named("block_string"),
@@ -1427,7 +1428,7 @@ fn create_cases() -> Vec<Case> {
             }),
             vec!["refused.docx"],
             Expect::Refused(Reason::contains(
-                "a content block of unknown type undefined — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break or a table of contents",
+                "a content block of unknown type undefined — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break, a section break or a table of contents",
             )),
         )
         .named("block_number"),
@@ -1473,10 +1474,10 @@ fn create_cases() -> Vec<Case> {
             ],
         )
         .named("rows_mixed"),
-        // ── create: the requests this family ignores ──────────────────────────────────────────────
+        // ── create: the requests this family refuses ──────────────────────────────────────────────
         //
-        // An empty content list is a document with no body paragraph, and the `size` and `metadata`
-        // values another family reads are never looked at here.
+        // An empty content list is a document with no body paragraph. `size` and `metadata` are
+        // values another family reads, so a request naming them is refused rather than dropped.
         produced(
             Family::Docx,
             "create",
@@ -1505,7 +1506,7 @@ fn create_cases() -> Vec<Case> {
             ],
         )
         .named("empty_content"),
-        produced(
+        declined(
             Family::Docx,
             "create",
             None,
@@ -1519,23 +1520,9 @@ fn create_cases() -> Vec<Case> {
                 "output": "$out/plain.docx",
             }),
             vec!["plain.docx"],
-            vec![
-                // The same effects a plain paragraph carries: one paragraph, holding its text.
-                Effect::ElementCount {
-                    output: None,
-                    part: "word/document.xml",
-                    element: "w:p",
-                    count: 1,
-                },
-                Effect::Text {
-                    output: None,
-                    part: Some("word/document.xml"),
-                    text: "Body.",
-                    present: true,
-                },
-            ],
+            Expect::Refused(Reason::contains("the create request has no property size")),
         )
-        .named("size_and_metadata_ignored"),
+        .named("unknown_property_size"),
         // ── create: the page token with no count ──────────────────────────────────────────────────
         //
         // `{page}` is a field and never a number, and a footer with no `{pages}` asks the layout for
@@ -5227,9 +5214,10 @@ fn create_cases() -> Vec<Case> {
             }],
         )
         .named("empty_content"),
-        // A deck request's `sheets` and `metadata` are never read. This is `size_default_omitted`'s
-        // request with the two values beside it, so the produced package is the twin's.
-        produced(
+        // A deck request has no `sheets` or `metadata` property: the request is refused with the
+        // first unknown property, `sheets`. This is `size_default_omitted`'s request with the two
+        // values beside it.
+        declined(
             Family::Pptx,
             "create",
             None,
@@ -5243,18 +5231,7 @@ fn create_cases() -> Vec<Case> {
                 "output": "$out/deck.pptx",
             }),
             vec!["deck.pptx"],
-            vec![
-                Effect::SlideCount {
-                    output: None,
-                    count: 1,
-                },
-                Effect::SlideText {
-                    output: None,
-                    slide: 1,
-                    text: "T",
-                    present: true,
-                },
-            ],
+            Expect::Refused(Reason::contains("the create request has no property sheets")),
         )
         .named("sheets_and_metadata"),
         // A paragraph past the shared edit-text cap is produced in full: the engine's layout has
@@ -7082,6 +7059,33 @@ fn create_cases() -> Vec<Case> {
             Expect::Failed(Reason::third_party()),
         )
         .named("image_value_before_size"),
+        // A created document in columns says the layout pass left those sections out of its page
+        // numbers.
+        produced(
+            Family::Docx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "docx",
+                "content": [
+                    { "type": "paragraph", "text": "One" },
+                    { "type": "paragraph", "text": "Two" },
+                ],
+                "footer": "{pages}",
+                "page": { "columns": 2 },
+                "output": "$out/columns-layout.docx",
+            }),
+            vec!["columns-layout.docx"],
+            vec![Effect::Text {
+                output: None,
+                part: Some("word/document.xml"),
+                text: "One",
+                present: true,
+            }],
+        )
+        .named("columns_layout_note"),
     ]
 }
 
@@ -7715,9 +7719,9 @@ fn xlsx_create_cases() -> Vec<Case> {
                 value: Scalar::Number(1.5e-6),
             }],
         ),
-        // A block this family does not draw is ignored, never refused, so only a case can pin the
-        // engine's behaviour.
-        xlsx_created(
+        // A content list is a property this family does not take, so the request is refused rather
+        // than the blocks being silently dropped.
+        xlsx_refused(
             "harmless_block",
             json!({
                 "sheets": [{ "name": "H", "rows": [["x"]] }],
@@ -7726,12 +7730,7 @@ fn xlsx_create_cases() -> Vec<Case> {
                     { "type": "table", "headers": ["a"], "rows": [["b"]] },
                 ],
             }),
-            vec![Effect::Cell {
-                output: None,
-                sheet: "H",
-                cell: "A1",
-                value: Scalar::Text("x"),
-            }],
+            "the create request has no property content",
         ),
         xlsx_created(
             "null_header_footer",
@@ -7745,16 +7744,11 @@ fn xlsx_create_cases() -> Vec<Case> {
                 names: &["H"],
             }],
         ),
-        // A sheet object's unknown keys are ignored, where parts of the edit path refuse one.
-        xlsx_created(
+        // A sheet object's unknown keys are refused, as the edit path refuses one.
+        xlsx_refused(
             "unknown_key",
             sheets(json!([{ "name": "H", "rows": [["x"]], "colour": "red" }])),
-            vec![Effect::Cell {
-                output: None,
-                sheet: "H",
-                cell: "A1",
-                value: Scalar::Text("x"),
-            }],
+            "sheet 1 has no property colour",
         ),
         // A sheet given as a list is an object to the engine and states none of its fields.
         xlsx_created(
@@ -7793,18 +7787,14 @@ fn xlsx_create_cases() -> Vec<Case> {
                 },
             ],
         ),
-        // A content entry that is neither null nor an object carries no type and no footnote, so it
-        // offends nothing — the opposite of a null one.
-        xlsx_created(
+        // A content list is a property this family does not take, whatever its entries are.
+        xlsx_refused(
             "non_object_block",
             json!({
                 "sheets": [{ "name": "H" }],
                 "content": ["a paragraph that is not a block", 5],
             }),
-            vec![Effect::SheetNames {
-                output: None,
-                names: &["H"],
-            }],
+            "the create request has no property content",
         ),
         // A null content list is no list at all, exactly as an absent one is.
         xlsx_created(
@@ -7815,17 +7805,14 @@ fn xlsx_create_cases() -> Vec<Case> {
                 names: &["H"],
             }],
         ),
-        // A null footnote is accepted: the engine tests for presence, not for null alone.
-        xlsx_created(
+        // A null footnote does not make the content property one this family takes.
+        xlsx_refused(
             "null_footnote",
             json!({
                 "sheets": [{ "name": "H" }],
                 "content": [{ "type": "paragraph", "text": "x", "footnote": null }],
             }),
-            vec![Effect::SheetNames {
-                output: None,
-                names: &["H"],
-            }],
+            "the create request has no property content",
         ),
         // ── refusals ────────────────────────────────────────────────────────────────────────────
         xlsx_refused(
@@ -8989,11 +8976,12 @@ fn fill_template_cases() -> Vec<Case> {
             ],
         ),
         // A Word fill renders the parts docxtemplater recognizes — the body, the header,
-        // the footer, the footnotes and the comments, the settings and the package's own
-        // properties, a diagram's data and drawing, and a `customXml` item in the cover-page
-        // namespace — and carries every other part through untouched: an endnote, a `customXml`
+        // the footer, the footnotes, the endnotes and the comments, the settings and the
+        // package's own properties, a diagram's data and drawing, and a `customXml` item in the
+        // cover-page namespace — and carries every other part through untouched: a `customXml`
         // item in another namespace, a field instruction and a deleted tracked-change run all keep
-        // the placeholder they were written with. The application and custom properties are
+        // the placeholder they were written with. Filling endnotes is a stated divergence from the
+        // retired reference, which had no endnote type. The application and custom properties are
         // excluded from the canonical model, so the effects below do not pin them;
         // `the_property_parts_the_model_excludes_are_filled_too` in the crate's fill tests pins
         // them instead.
@@ -9137,8 +9125,14 @@ fn fill_template_cases() -> Vec<Case> {
                 Effect::Text {
                     output: None,
                     part: Some("word/endnotes.xml"),
-                    text: "{e}",
+                    text: "Endnote value",
                     present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some("word/endnotes.xml"),
+                    text: "{e}",
+                    present: false,
                 },
                 Effect::PartPresent {
                     output: None,
@@ -11958,35 +11952,35 @@ fn docx_edit_paths() -> Vec<Case> {
             "header_text",
             DOCX_EDIT,
             json!([{ "op": "replace_text", "find": "Header text here", "replace": "x" }]),
-            Reason::contains("is in a header of this document"),
+            Reason::contains("is not in the body"),
         ),
         docx_refusal_on(
             "replace_text",
             "footer_text",
             DOCX_EDIT,
             json!([{ "op": "replace_text", "find": "Footer text here", "replace": "x" }]),
-            Reason::contains("is in a footer of this document"),
+            Reason::contains("is not in the body"),
         ),
         docx_refusal_on(
             "replace_text",
             "footnote_text",
             DOCX_EDIT,
             json!([{ "op": "replace_text", "find": "Footnote text here", "replace": "x" }]),
-            Reason::contains("is in a footnote of this document"),
+            Reason::contains("is not in the body"),
         ),
         docx_refusal_on(
             "replace_text",
             "endnote_text",
             DOCX_EDIT,
             json!([{ "op": "replace_text", "find": "Endnote text here", "replace": "x" }]),
-            Reason::contains("is in an endnote of this document"),
+            Reason::contains("is not in the body"),
         ),
         docx_refusal_on(
             "replace_text",
             "comment_text",
             DOCX_EDIT,
             json!([{ "op": "replace_text", "find": "Comment text here", "replace": "x" }]),
-            Reason::contains("is in a comment of this document"),
+            Reason::contains("is not in the body"),
         ),
         // A table of contents' own entry is that field's result, not body text.
         docx_refusal_on(
@@ -12011,6 +12005,13 @@ fn docx_edit_paths() -> Vec<Case> {
             DOCX_EDIT,
             json!([{ "op": "replace_text", "find": "Not in this document at all", "replace": "x" }]),
             Reason::contains("a text box's own text and a table cell's are addressed"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "absent_cell",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Not in this cell at all", "replace": "x", "cell": { "table": 1, "row": 1, "column": 1 } }]),
+            Reason::contains("is not in the body, table 1, row 1, column 1"),
         ),
         // Text a tracked deletion holds is not live text.
         docx_refusal_on(
@@ -12592,16 +12593,14 @@ fn docx_edit_paths() -> Vec<Case> {
             "after_header",
             DOCX_EDIT,
             json!([{ "op": "add_paragraph", "text": "x", "after": "Header text here" }]),
-            Reason::contains(
-                "it edits the body's own paragraphs, a table cell's included, and not that part",
-            ),
+            Reason::contains("is not in the body — a table cell's own text is addressed"),
         ),
         docx_refusal_on(
             "add_paragraph",
             "unknown_anchor",
             DOCX_EDIT,
             json!([{ "op": "add_paragraph", "text": "x", "after": "Nowhere at all" }]),
-            Reason::contains("is not in the document's body"),
+            Reason::contains("is not in the body"),
         ),
         // A picture sized from the image, fitted whole into the page's text column.
         docx_edit_on(
@@ -12653,7 +12652,7 @@ fn docx_edit_paths() -> Vec<Case> {
             "unknown_anchor",
             DOCX_EDIT,
             json!([{ "op": "add_image", "after": "Nowhere at all", "image": "$in/picture.png" }]),
-            Reason::contains("is not in the document's body"),
+            Reason::contains("is not in the body"),
         ),
         // A table placed after a named anchor.
         docx_edit_on(
@@ -12749,7 +12748,7 @@ fn docx_edit_paths() -> Vec<Case> {
             "peripheral_revised",
             DOCX_EDIT,
             json!([{ "op": "replace_text", "find": "Old comment words", "replace": "x" }]),
-            Reason::contains("it is text a tracked revision holds in a comment of this document"),
+            Reason::contains("is not in the body"),
         ),
         // A find holding a tab the file keeps as markup of its own is refused with that reason.
         docx_refusal_on(
@@ -12821,6 +12820,13 @@ fn docx_edit_paths() -> Vec<Case> {
             DOCX_EDIT,
             json!([{ "op": "add_table", "after": "Alpha paragraph one", "rows": ["not a list"] }]),
             Reason::contains("every table row must be a list of cells"),
+        ),
+        docx_refusal_on(
+            "add_table",
+            "headers_shape",
+            DOCX_EDIT,
+            json!([{ "op": "add_table", "after": "Alpha paragraph one", "headers": "not a list" }]),
+            Reason::contains("table headers must be a list of cells"),
         ),
         // A fragment matching several paragraphs is formatted in every one, and the answer says so.
         docx_edit_on(
@@ -13133,6 +13139,33 @@ fn docx_edit_paths() -> Vec<Case> {
                 "the document's numbering part cannot be written into: its <w:numbering> root is missing or never closed",
             ),
         ),
+        docx_refusal_on(
+            "format_text",
+            "font_table_no_root",
+            DOCX_FONT_TABLE_NO_ROOT,
+            json!([{ "op": "format_text", "find": "Alpha", "font": "New Face" }]),
+            Reason::contains(
+                "the document's font table cannot be written into: it has no <fonts> root element",
+            ),
+        ),
+        docx_refusal_on(
+            "format_text",
+            "font_table_bad_root",
+            DOCX_FONT_TABLE_BAD_ROOT,
+            json!([{ "op": "format_text", "find": "Alpha", "font": "New Face" }]),
+            Reason::contains(
+                "the document's font table cannot be written into: it has no <fonts> root element",
+            ),
+        ),
+        docx_refusal_on(
+            "add_paragraph",
+            "notes_no_root",
+            DOCX_NOTES_NO_ROOT,
+            json!([{ "op": "add_paragraph", "text": "Note text", "story": { "kind": "footnote" } }]),
+            Reason::contains(
+                "the story part cannot be written into: it has no <footnotes> root element",
+            ),
+        ),
         // A document with no body: a paragraph has nothing to be appended to, and a block has
         // nothing to be placed after — the refusal names the block the caller asked for.
         docx_refusal_on(
@@ -13140,7 +13173,7 @@ fn docx_edit_paths() -> Vec<Case> {
             "no_body",
             DOCX_BODYLESS,
             json!([{ "op": "add_paragraph", "text": "Appended line" }]),
-            Reason::contains("the document has no body to add a paragraph to"),
+            Reason::contains("the body has no root element to add a paragraph to"),
         ),
         docx_refusal_on(
             "add_table",
@@ -13148,8 +13181,842 @@ fn docx_edit_paths() -> Vec<Case> {
             DOCX_BODYLESS,
             json!([{ "op": "add_table", "after": "Anything", "headers": ["A"], "rows": [["1"]] }]),
             Reason::contains(
-                "the document has no body, so there is nothing to place an add_table after",
+                "the body has no root element, so there is nothing to place an add_table after",
             ),
+        ),
+        // ── story, cell and occurrence selectors ────────────────────────────────────────────────
+        docx_refusal_on(
+            "replace_text",
+            "story_kind",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "story": { "kind": "chapter" } }]),
+            Reason::contains("story kind must be one of"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "story_shape",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "story": "header" }]),
+            Reason::contains("story must be an object carrying kind and, optionally, number"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "story_number",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "story": { "kind": "header", "number": 0 } }]),
+            Reason::contains("story number must be a whole number of at least 1"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "story_missing",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "story": { "kind": "header", "number": 2 } }]),
+            Reason::contains("there is no header story 2: the document has 1"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "story_no_body",
+            DOCX_BODYLESS,
+            json!([{ "op": "replace_text", "find": "x", "replace": "y", "story": { "kind": "header" } }]),
+            Reason::contains("the document has no body to attach a header to"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "body_number",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "story": { "kind": "body", "number": 2 } }]),
+            Reason::contains("the body story has no number other than 1"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "cell_shape",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "cell": "A1" }]),
+            Reason::contains("cell must be an object carrying table, row and column"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "cell_number",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "cell": { "table": "one", "row": 1, "column": 1 } }]),
+            Reason::contains("table must be a whole number of at least 1"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "cell_outside",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "cell": { "table": 1, "row": 9, "column": 1 } }]),
+            Reason::contains("table 1 has no cell at row 9, column 1"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "cell_story",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Header text here", "replace": "x", "story": { "kind": "header" }, "cell": { "table": 1, "row": 1, "column": 1 } }]),
+            Reason::contains("the named cell is not in the named story"),
+        ),
+        docx_refusal_on(
+            "remove_comment",
+            "comment_story",
+            DOCX_EDIT,
+            json!([{ "op": "remove_comment", "comment": 1, "story": { "kind": "header" } }]),
+            Reason::contains("addresses comments across the whole document, not"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_cell",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "cell": { "table": 1, "row": 1, "column": 1 } }]),
+            Reason::contains("addresses the document's sections, not a table cell"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_story",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "story": { "kind": "header" } }]),
+            Reason::contains("addresses the document's body, not"),
+        ),
+        docx_refusal_on(
+            "insert_table_row",
+            "selector_cell",
+            DOCX_EDIT,
+            json!([{ "op": "insert_table_row", "table": 1, "row": 1, "cell": { "table": 1, "row": 1, "column": 1 } }]),
+            Reason::contains("does not take a cell selector"),
+        ),
+        docx_refusal_on(
+            "add_paragraph",
+            "selector_occurrence",
+            DOCX_EDIT,
+            json!([{ "op": "add_paragraph", "text": "x", "occurrence": 1 }]),
+            Reason::contains("does not take an occurrence selector"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "occurrence_shape",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "occurrence": "first" }]),
+            Reason::contains("occurrence must be a whole number of at least 1 or \"all\""),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "occurrence_absent",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "occurrence": 5 }]),
+            Reason::contains("occurs 1 time, so occurrence 5 does not exist"),
+        ),
+        docx_refusal_on(
+            "replace_text",
+            "occurrence_outside_cell",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Alpha", "replace": "x", "occurrence": 1, "cell": { "table": 1, "row": 1, "column": 1 } }]),
+            Reason::contains("\"Alpha\" occurrence 1 is in the body, outside the selected cell"),
+        ),
+        docx_refusal_on(
+            "add_paragraph",
+            "edited_block",
+            DOCX_EDIT,
+            json!([{ "op": "add_paragraph", "text": "x", "after": "Contents entry" }]),
+            Reason::contains("the body's own paragraphs, a table cell's included"),
+        ),
+        docx_edit_on(
+            "replace_text",
+            "selector_changed_occurrence",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "paragraph", "replace": "section", "occurrence": 1 }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Alpha section one",
+                present: true,
+            }],
+        ),
+        docx_edit_on(
+            "replace_text",
+            "selector_changed_cell",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Header A", "replace": "Header Z", "cell": { "table": 1, "row": 1, "column": 1 } }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Header Z",
+                present: true,
+            }],
+        ),
+        docx_edit_on(
+            "replace_text",
+            "selector_changed_story",
+            DOCX_EDIT,
+            json!([{ "op": "replace_text", "find": "Header text here", "replace": "Header changed", "story": { "kind": "header" } }]),
+            vec![Effect::Text {
+                output: None,
+                part: Some("word/header1.xml"),
+                text: "Header changed",
+                present: true,
+            }],
+        ),
+        // ── table structure ─────────────────────────────────────────────────────────────────────
+        docx_refusal_on(
+            "insert_table_row",
+            "table_missing",
+            DOCX_EDIT,
+            json!([{ "op": "insert_table_row", "table": 9, "row": 1 }]),
+            Reason::contains("there is no table 9: the document has 1 table"),
+        ),
+        docx_refusal_on(
+            "insert_table_row",
+            "table_row_missing",
+            DOCX_EDIT,
+            json!([{ "op": "insert_table_row", "table": 1, "row": 9 }]),
+            Reason::contains("table 1 has no row 9: it has 2"),
+        ),
+        docx_refusal_on(
+            "insert_table_column",
+            "table_column_missing",
+            DOCX_EDIT,
+            json!([{ "op": "insert_table_column", "table": 1, "column": 9 }]),
+            Reason::contains("table 1 has no column 9: it has 2"),
+        ),
+        docx_refusal_on(
+            "merge_table_cells",
+            "table_range_shape",
+            DOCX_EDIT,
+            json!([{ "op": "merge_table_cells", "table": 1, "from": "bad", "to": { "row": 1, "column": 2 } }]),
+            Reason::contains("the merge must name from and to as"),
+        ),
+        docx_refusal_on(
+            "merge_table_cells",
+            "table_merge_reversed",
+            DOCX_EDIT,
+            json!([{ "op": "merge_table_cells", "table": 1, "from": { "row": 2, "column": 2 }, "to": { "row": 1, "column": 1 } }]),
+            Reason::contains("the merge's first cell comes after its last"),
+        ),
+        docx_refusal_on(
+            "merge_table_cells",
+            "table_merge_single",
+            DOCX_EDIT,
+            json!([{ "op": "merge_table_cells", "table": 1, "from": { "row": 1, "column": 1 }, "to": { "row": 1, "column": 1 } }]),
+            Reason::contains("a merge needs at least two cells"),
+        ),
+        docx_refusal_on(
+            "split_table_cell",
+            "table_split_unmerged",
+            DOCX_EDIT,
+            json!([{ "op": "split_table_cell", "table": 1, "row": 1, "column": 1 }]),
+            Reason::contains("the cell at row 1, column 1 is not merged"),
+        ),
+        docx_refusal_on(
+            "insert_table_column",
+            "table_last_column",
+            DOCX_COLUMNS,
+            json!([{ "op": "insert_table_column", "table": 1, "column": 1 }]),
+            Reason::contains("the table already has 63 columns"),
+        ),
+        docx_refusal_on(
+            "insert_table_column",
+            "column_width",
+            DOCX_EDIT,
+            json!([{ "op": "insert_table_column", "table": 1, "column": 1, "width": 0 }]),
+            Reason::contains("column width must be greater than 0 and at most 20000 points"),
+        ),
+        docx_refusal_on(
+            "insert_table_column",
+            "table_column_span",
+            DOCX_TABLE_EDGES,
+            json!([{ "op": "insert_table_column", "table": 1, "column": 1 }]),
+            Reason::contains("column 1 is inside a cell that spans more than one column"),
+        ),
+        docx_refusal_on(
+            "insert_table_column",
+            "table_column_merged",
+            DOCX_TABLE_EDGES,
+            json!([{ "op": "insert_table_column", "table": 2, "column": 1 }]),
+            Reason::contains("column 1 is inside a merged cell"),
+        ),
+        docx_refusal_on(
+            "merge_table_cells",
+            "table_merge_overlap",
+            DOCX_TABLE_EDGES,
+            json!([{ "op": "merge_table_cells", "table": 1, "from": { "row": 1, "column": 1 }, "to": { "row": 1, "column": 2 } }]),
+            Reason::contains("the merge overlaps a merge the table already states"),
+        ),
+        docx_refusal_on(
+            "delete_table_row",
+            "table_contents",
+            DOCX_TABLE_EDGES,
+            json!([{ "op": "delete_table_row", "table": 3, "row": 1 }]),
+            Reason::contains("that would remove the document's table of contents"),
+        ),
+        docx_refusal_on(
+            "delete_table_row",
+            "table_toc_heading",
+            DOCX_TABLE_EDGES,
+            json!([{ "op": "delete_table_row", "table": 4, "row": 1 }]),
+            Reason::contains("that would remove a heading the table of contents lists"),
+        ),
+        docx_refusal_on(
+            "delete_table_row",
+            "table_dangling",
+            DOCX_TABLE_EDGES,
+            json!([{ "op": "delete_table_row", "table": 5, "row": 1 }]),
+            Reason::contains("that would remove a note the document still references"),
+        ),
+        docx_refusal_on(
+            "delete_table_row",
+            "table_empty_rows",
+            DOCX_TABLE_EDGES,
+            json!([{ "op": "delete_table_row", "table": 6, "row": 1 }]),
+            Reason::contains("that would leave the table with no rows"),
+        ),
+        docx_refusal_on(
+            "delete_table_column",
+            "table_empty_columns",
+            DOCX_TABLE_EDGES,
+            json!([{ "op": "delete_table_column", "table": 7, "column": 1 }]),
+            Reason::contains("that would leave the table with no columns"),
+        ),
+        docx_refusal_on(
+            "insert_table_row",
+            "table_story",
+            DOCX_EDIT,
+            json!([{ "op": "insert_table_row", "table": 1, "row": 1, "story": { "kind": "footnote" } }]),
+            Reason::contains("table 1 is not in footnote 1"),
+        ),
+        // ── page setup ──────────────────────────────────────────────────────────────────────────
+        docx_refusal_on(
+            "page_setup",
+            "page_shape",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "margins": "wide" }]),
+            Reason::contains("margins must be an object"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_size",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "size": "Ledger" }]),
+            Reason::contains("unknown paper size"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_size_shape",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "size": 5 }]),
+            Reason::contains("size must be a paper name or an object carrying width and height"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_dimensions",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "size": { "width": 0, "height": 100 } }]),
+            Reason::contains("page width and height must be positive numbers of points"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_orientation",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "orientation": "sideways" }]),
+            Reason::contains("orientation must be portrait or landscape, got:"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_margin",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "margins": { "top": -1 } }]),
+            Reason::contains("top margin must be a number between 0 and 14400 pt"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_unit",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "margins": { "unit": "furlong" } }]),
+            Reason::contains("margin unit must be one of pt, in, cm, mm, twips, got:"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_columns",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "columns": 0 }]),
+            Reason::contains("columns must be a whole number of at least 1"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_columns_max",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "columns": 1001 }]),
+            Reason::contains("a section may state at most 1000 columns, got: 1001"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_start",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "start": "sideways" }]),
+            Reason::contains("section start must be one of"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "page_no_area",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "margins": { "left": 1000, "right": 1000 } }]),
+            Reason::contains("the page size and margins leave no text area"),
+        ),
+        docx_refusal_on(
+            "page_setup",
+            "section_missing",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "section": 9 }]),
+            Reason::contains("there is no section 9: the document has 2"),
+        ),
+        docx_refusal_on(
+            "section_break",
+            "section_break_after",
+            DOCX_EDIT,
+            json!([{ "op": "section_break", "after": "" }]),
+            Reason::contains("a section break needs an after anchor in the document"),
+        ),
+        docx_refusal_on(
+            "section_break",
+            "section_break_table",
+            DOCX_EDIT,
+            json!([{ "op": "section_break", "after": "Cell A" }]),
+            Reason::contains(
+                "is inside a table: a section break after anchors in the document's own paragraphs",
+            ),
+        ),
+        docx_refusal_on(
+            "format_text",
+            "font_control",
+            DOCX_EDIT,
+            json!([{ "op": "format_text", "find": "Alpha", "font": "A\u{0007}B" }]),
+            Reason::contains("a font name must not contain control characters"),
+        ),
+        // ── pictures and anchors ────────────────────────────────────────────────────────────────
+        docx_refusal_on(
+            "anchor_image",
+            "picture_missing",
+            DOCX_EDIT,
+            json!([{
+                "op": "anchor_image",
+                "picture": 9,
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                },
+            }]),
+            Reason::contains("there is no picture 9 in the body: it has 1 picture"),
+        ),
+        docx_refusal_on(
+            "anchor_image",
+            "picture_carrier",
+            DOCX_UNSPLITTABLE_CARRIER,
+            json!([{
+                "op": "anchor_image",
+                "picture": 1,
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                },
+            }]),
+            Reason::contains("picture 1 sits in a drawing whose markup cannot be rewritten safely"),
+        ),
+        docx_refusal_on(
+            "anchor_image",
+            "picture_outside_cell",
+            DOCX_EDIT,
+            json!([{
+                "op": "anchor_image",
+                "picture": 1,
+                "cell": { "table": 1, "row": 1, "column": 1 },
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                },
+            }]),
+            Reason::contains("picture 1 is not inside the body, table 1, row 1, column 1"),
+        ),
+        docx_edit_on(
+            "anchor_image",
+            "picture_rect",
+            DOCX_EDIT,
+            json!([{
+                "op": "anchor_image",
+                "picture": 1,
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 10 },
+                    "vertical": { "relative": "page", "offset": 20 },
+                },
+            }]),
+            vec![Effect::PartAttribute {
+                output: None,
+                part: DOCX_BODY,
+                element: "anchor",
+                index: 0,
+                attribute: "behindDoc",
+                value: "0",
+            }],
+        ),
+        docx_edit_on(
+            "anchor_image",
+            "anchor_unresolved",
+            DOCX_EDIT,
+            json!([{
+                "op": "anchor_image",
+                "picture": 1,
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "line", "offset": 0 },
+                },
+            }]),
+            vec![Effect::PartAttribute {
+                output: None,
+                part: DOCX_BODY,
+                element: "anchor",
+                index: 0,
+                attribute: "behindDoc",
+                value: "0",
+            }],
+        ),
+        docx_edit_on(
+            "add_image",
+            "anchor_in_cell",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Header A",
+                "image": "$in/picture.png",
+                "cell": { "table": 1, "row": 1, "column": 1 },
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                },
+            }]),
+            vec![Effect::PartAttribute {
+                output: None,
+                part: DOCX_BODY,
+                element: "anchor",
+                index: 0,
+                attribute: "behindDoc",
+                value: "0",
+            }],
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_after",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                },
+            }]),
+            Reason::contains("an anchored picture needs an after paragraph to stand in"),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_shape",
+            DOCX_EDIT,
+            json!([{ "op": "add_image", "after": "Alpha paragraph one", "image": "$in/picture.png", "anchor": "page" }]),
+            Reason::contains("anchor must be an object"),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_axis",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": "page",
+                    "vertical": { "relative": "page", "offset": 0 },
+                },
+            }]),
+            Reason::contains(
+                "the horizontal anchor must be an object carrying relative and offset",
+            ),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_relative",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "nowhere", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                },
+            }]),
+            Reason::contains("the horizontal anchor must be relative to"),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_offset",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": "ten" },
+                    "vertical": { "relative": "page", "offset": 0 },
+                },
+            }]),
+            Reason::contains(
+                "the horizontal anchor offset must be a number of points between -14400 and 14400, got:",
+            ),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_wrap",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                    "wrap": "spiral",
+                },
+            }]),
+            Reason::contains(
+                "wrap must be one of none, square, tight, through, top_and_bottom, got:",
+            ),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_side",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                    "wrap": "square",
+                    "side": "middle",
+                },
+            }]),
+            Reason::contains("wrap side must be one of both_sides, left, right, largest, got:"),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_side_unused",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                    "wrap": "top_and_bottom",
+                    "side": "left",
+                },
+            }]),
+            Reason::contains("wrap top_and_bottom takes no side, got:"),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_behind",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                    "wrap": "none",
+                },
+            }]),
+            Reason::contains("wrap none needs behind stated as true or false"),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_behind_kind",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                    "wrap": "none",
+                    "behind": "yes",
+                },
+            }]),
+            Reason::contains("behind must be true or false, got:"),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_distance",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                    "distance": { "left": -1 },
+                },
+            }]),
+            Reason::contains(
+                "text distance left must be a number of points between 0 and 14400, got:",
+            ),
+        ),
+        docx_refusal_on(
+            "add_image",
+            "anchor_distance_shape",
+            DOCX_EDIT,
+            json!([{
+                "op": "add_image",
+                "after": "Alpha paragraph one",
+                "image": "$in/picture.png",
+                "anchor": {
+                    "horizontal": { "relative": "page", "offset": 0 },
+                    "vertical": { "relative": "page", "offset": 0 },
+                    "distance": "near",
+                },
+            }]),
+            Reason::contains("distances must be an object naming left, right, top or bottom"),
+        ),
+        docx_refusal_on(
+            "format_text",
+            "font_theme",
+            DOCX_EDIT,
+            json!([{ "op": "format_text", "find": "Alpha", "font": "+mn-lt" }]),
+            Reason::contains("a theme reference is not a font name"),
+        ),
+        // ── structural, page and section edits that succeed ─────────────────────────────────────
+        docx_edit_on(
+            "insert_table_row",
+            "table_insert_row",
+            DOCX_EDIT,
+            json!([{ "op": "insert_table_row", "table": 1, "row": 1 }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Header A",
+                present: true,
+            }],
+        ),
+        docx_edit_on(
+            "delete_table_row",
+            "table_delete_row",
+            DOCX_EDIT,
+            json!([{ "op": "delete_table_row", "table": 1, "row": 1 }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Header A",
+                present: false,
+            }],
+        ),
+        docx_edit_on(
+            "insert_table_column",
+            "table_insert_column",
+            DOCX_EDIT,
+            json!([{ "op": "insert_table_column", "table": 1, "column": 1 }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Cell B",
+                present: true,
+            }],
+        ),
+        docx_edit_on(
+            "delete_table_column",
+            "table_delete_column",
+            DOCX_EDIT,
+            json!([{ "op": "delete_table_column", "table": 1, "column": 1 }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Header A",
+                present: false,
+            }],
+        ),
+        docx_edit_on(
+            "merge_table_cells",
+            "table_merge",
+            DOCX_EDIT,
+            json!([{ "op": "merge_table_cells", "table": 1, "from": { "row": 1, "column": 1 }, "to": { "row": 1, "column": 2 } }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Header B",
+                present: true,
+            }],
+        ),
+        docx_edit_on(
+            "split_table_cell",
+            "table_split",
+            DOCX_EDIT,
+            json!([
+                { "op": "merge_table_cells", "table": 1, "from": { "row": 1, "column": 1 }, "to": { "row": 1, "column": 2 } },
+                { "op": "split_table_cell", "table": 1, "row": 1, "column": 1 },
+            ]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Header A",
+                present: true,
+            }],
+        ),
+        docx_edit_on(
+            "page_setup",
+            "page_setup",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "section": 1, "orientation": "landscape" }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Alpha paragraph one",
+                present: true,
+            }],
+        ),
+        docx_edit_on(
+            "section_break",
+            "section_break",
+            DOCX_EDIT,
+            json!([{ "op": "section_break", "after": "Alpha paragraph one" }]),
+            vec![Effect::Text {
+                output: None,
+                part: body,
+                text: "Alpha paragraph one",
+                present: true,
+            }],
+        ),
+        // A top-level property the edit request does not apply is refused.
+        declined(
+            Family::Docx,
+            "docx_edit",
+            Some("replace_text"),
+            inputs("replace_text", DOCX_EDIT),
+            json!({
+                "op": "docx_edit",
+                "input": "$in/edit.docx",
+                "edits": [{ "op": "replace_text", "find": "Alpha", "replace": "x" }],
+                "output": "$out/edited.docx",
+                "bogus": true,
+            }),
+            vec!["edited.docx"],
+            Expect::Refused(Reason::contains("the edit request has no property bogus")),
+        )
+        .named("request_unknown_property"),
+        docx_refusal_on(
+            "page_setup",
+            "margins_unknown_property",
+            DOCX_EDIT,
+            json!([{ "op": "page_setup", "margins": { "left": 1, "bogus": 2 } }]),
+            Reason::contains("the margins has no property bogus"),
         ),
     ]
 }
@@ -15218,6 +16085,154 @@ fn xlsx_edit_cases() -> Vec<Case> {
                 },
             ],
         ),
+        // ── page setup and print area ───────────────────────────────────────────────────────────
+        workbook_edit(
+            "set_print_area",
+            "print_area",
+            XLSX_EDIT,
+            json!([{ "op": "set_print_area", "sheet": "First", "print_area": "A1:B2" }]),
+            vec![Effect::ElementCount {
+                output: None,
+                part: "xl/workbook.xml",
+                element: "definedName",
+                count: 4,
+            }],
+        ),
+        workbook_edit(
+            "set_page_setup",
+            "page_setup",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "paper_size": "A4", "orientation": "landscape" }]),
+            vec![Effect::ElementCount {
+                output: None,
+                part: "xl/worksheets/sheet1.xml",
+                element: "pageSetup",
+                count: 1,
+            }],
+        ),
+        workbook_refusal(
+            "set_print_area",
+            "print_area_shape",
+            XLSX_EDIT,
+            json!([{ "op": "set_print_area", "sheet": "First", "print_area": 42 }]),
+            Reason::contains("print_area must be an A1:B2 range or a list of them"),
+        ),
+        workbook_refusal(
+            "set_print_area",
+            "print_area_empty",
+            XLSX_EDIT,
+            json!([{ "op": "set_print_area", "sheet": "First", "print_area": [] }]),
+            Reason::contains("print_area must name at least one A1:B2 range, got:"),
+        ),
+        workbook_refusal(
+            "set_print_area",
+            "print_area_range",
+            XLSX_EDIT,
+            json!([{ "op": "set_print_area", "sheet": "First", "print_area": "First!not-a-range" }]),
+            Reason::contains("print_area range must be an A1:B2 range on sheet First, got:"),
+        ),
+        workbook_refusal(
+            "set_print_area",
+            "print_area_sheet",
+            XLSX_EDIT,
+            json!([{ "op": "set_print_area", "sheet": "First", "print_area": "Second!A1:B2" }]),
+            Reason::contains("print_area must name cells on sheet First, got:"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_fit",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "fit_to_width": 0 }]),
+            Reason::contains(
+                "fit_to_width and fit_to_height must be whole numbers between 1 and 32767, got:",
+            ),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_fit_boolean",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "fit_to_page": "yes" }]),
+            Reason::contains("fit_to_page must be true or false, got:"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_fit_combination",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "fit_to_width": 2, "fit_to_page": false }]),
+            Reason::contains("fit_to_width and fit_to_height need fit_to_page on"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_margin",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "margins": { "left": -1 } }]),
+            Reason::contains("left margin must be a number between 0 and 49 in, got:"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_margins_shape",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "margins": "narrow" }]),
+            Reason::contains("margins must be an object naming sides"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_page_no_area",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "margins": { "left": 5, "right": 5 } }]),
+            Reason::contains("the page size and margins leave no text area"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_page_orientation",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "orientation": "sideways" }]),
+            Reason::contains("orientation must be portrait or landscape, got:"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_page_size",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "paper_size": "Ledger" }]),
+            Reason::contains("unknown paper size"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_page_unit",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "margins": { "unit": "furlong" } }]),
+            Reason::contains("margin unit must be one of pt, in, cm, mm, got:"),
+        ),
+        workbook_refusal(
+            "set_page_setup",
+            "sheet_scale",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "scale": 5 }]),
+            Reason::contains("scale must be a whole percentage between 10 and 400, got:"),
+        ),
+        declined(
+            Family::Xlsx,
+            "xlsx_edit",
+            Some("set_cell"),
+            inputs("set_cell", XLSX_EDIT),
+            json!({
+                "op": "xlsx_edit",
+                "input": "$in/edit.xlsx",
+                "edits": [{ "op": "set_cell", "sheet": "First", "cell": "A1", "value": 1 }],
+                "output": "$out/edited.xlsx",
+                "bogus": true,
+            }),
+            vec!["edited.xlsx"],
+            Expect::Refused(Reason::contains("the edit request has no property bogus")),
+        )
+        .named("request_unknown_property"),
+        workbook_refusal(
+            "set_page_setup",
+            "margins_unknown_property",
+            XLSX_EDIT,
+            json!([{ "op": "set_page_setup", "sheet": "First", "margins": { "left": 1, "bogus": 2 } }]),
+            Reason::contains("the margins has no property bogus"),
+        ),
     ]
 }
 
@@ -15879,6 +16894,22 @@ fn pptx_edit_cases() -> Vec<Case> {
                 present: true,
             }],
         ),
+        declined(
+            Family::Pptx,
+            "pptx_edit",
+            Some("replace_text"),
+            inputs("replace_text", BASIC_PPTX),
+            json!({
+                "op": "pptx_edit",
+                "input": "$in/basic.pptx",
+                "edits": [{ "op": "replace_text", "slide": 1, "find": "Alpha", "replace": "x" }],
+                "output": "$out/edited.pptx",
+                "bogus": true,
+            }),
+            vec!["edited.pptx"],
+            Expect::Refused(Reason::contains("the edit request has no property bogus")),
+        )
+        .named("request_unknown_property"),
     ]
 }
 
@@ -20423,7 +21454,7 @@ fn failure_cases() -> Vec<Case> {
                 "output": "$out/edited.docx",
             }),
             vec!["edited.docx"],
-            Expect::Refused(Reason::contains("is not in the document's body")),
+            Expect::Refused(Reason::contains("is not in the body")),
         ),
         // A rotation the writer cannot take, refused in the request's own terms.
         declined(
@@ -20820,6 +21851,24 @@ fn description_comment_revision_cases() -> Vec<Case> {
             Expect::Refused(Reason::contains("\"title\" must be text")),
         )
         .named("metadata_not_text"),
+        declined(
+            Family::Docx,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "docx",
+                "content": [{ "type": "paragraph", "text": "Body" }],
+                "metadata": "not an object",
+                "output": "$out/refused.docx",
+            }),
+            vec!["refused.docx"],
+            Expect::Refused(Reason::contains(
+                "metadata must be an object of document properties",
+            )),
+        )
+        .named("metadata_non_object"),
         declined(
             Family::Docx,
             "create",
@@ -21402,7 +22451,7 @@ fn description_comment_revision_cases() -> Vec<Case> {
             "missing",
             TRACKED_DOCX,
             json!([{ "op": "accept_revisions", "revisions": [99] }]),
-            Reason::contains("no revision 99: the document has"),
+            Reason::contains("no revision 99: the body has"),
         ),
         docx_refusal_on(
             "accept_revisions",

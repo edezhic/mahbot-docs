@@ -15,6 +15,7 @@ use super::page::{
     ShapePath, Stroke, Transform,
 };
 use crate::vocabulary::vocabulary;
+use crate::writing::page::FIT;
 use std::cmp::Ordering;
 
 /// The border form a document states, for the format's own conflict rule.
@@ -376,8 +377,8 @@ impl Edge {
         if stroke.width_pt <= 0.0 {
             return;
         }
-        let horizontal = (from.1 - to.1).abs() <= page::FIT;
-        let vertical = (from.0 - to.0).abs() <= page::FIT;
+        let horizontal = (from.1 - to.1).abs() <= FIT;
+        let vertical = (from.0 - to.0).abs() <= FIT;
         let plain = stroke.ink.alpha >= 1.0
             && stroke.dash.is_none()
             && stroke.compound == Compound::Single
@@ -448,7 +449,7 @@ struct Pending {
     order: usize,
     /// 0 for horizontal, 1 for vertical.
     orientation: u8,
-    /// Segments whose fixed coordinates lie within `page::FIT` share a group.
+    /// Segments whose fixed coordinates lie within `FIT` share a group.
     group: usize,
     /// The fixed coordinate: y for horizontal, x for vertical.
     coord: f64,
@@ -476,8 +477,8 @@ pub(crate) fn merge_segments(segments: Vec<Segment>) -> Vec<Segment> {
     let mut axis: Vec<Pending> = Vec::new();
     let mut other: Vec<Pending> = Vec::new();
     for (order, mut segment) in segments.into_iter().enumerate() {
-        let horizontal = (segment.from.1 - segment.to.1).abs() <= page::FIT;
-        let vertical = (segment.from.0 - segment.to.0).abs() <= page::FIT;
+        let horizontal = (segment.from.1 - segment.to.1).abs() <= FIT;
+        let vertical = (segment.from.0 - segment.to.0).abs() <= FIT;
         if horizontal {
             if segment.from.0 > segment.to.0 {
                 std::mem::swap(&mut segment.from.0, &mut segment.to.0);
@@ -525,7 +526,7 @@ pub(crate) fn merge_segments(segments: Vec<Segment>) -> Vec<Segment> {
     let mut anchor: Option<(u8, f64)> = None;
     for pending in &mut axis {
         if anchor.is_none_or(|(orientation, coord)| {
-            orientation != pending.orientation || (pending.coord - coord).abs() > page::FIT
+            orientation != pending.orientation || (pending.coord - coord).abs() > FIT
         }) {
             group += 1;
             anchor = Some((pending.orientation, pending.coord));
@@ -546,7 +547,7 @@ pub(crate) fn merge_segments(segments: Vec<Segment>) -> Vec<Segment> {
             && last.orientation == pending.orientation
             && last.group == pending.group
             && last.segment.edge == pending.segment.edge
-            && pending.start <= last.end + page::FIT
+            && pending.start <= last.end + FIT
         {
             last.end = last.end.max(pending.end);
             if last.orientation == 0 {

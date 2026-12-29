@@ -10,8 +10,9 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::super::Editor;
-use super::super::comments::{self, HEADER, UsedIds, guid, positive_integer, remove_relationships};
+use super::super::comments::{self, HEADER, UsedIds, guid, remove_relationships};
 use super::super::opc;
+use super::super::positive_integer;
 use super::super::xml;
 use super::{SheetList, WorkbookSheet, cell_address, sheet_part, workbook_sheet_list};
 use crate::names::Scopes;
@@ -1414,7 +1415,7 @@ fn vml_open_with_namespaces(mut open: String) -> String {
         ("x", VML_X_NS),
     ] {
         let name = format!("xmlns:{prefix}");
-        if xml::attribute_value_any_quote(&open, &name).is_none() {
+        if xml::attribute_value(&open, &name).is_none() {
             open = xml::set_xml_attribute(&open, &name, Some(uri));
         }
     }
@@ -1864,7 +1865,8 @@ fn write_persons(editor: &mut Editor, state: &mut SheetState) -> Result<(), Fail
         persons_xml(&state.persons),
         XLSX_PERSON_CONTENT_TYPE,
         |kind| kind.ends_with(crate::package::family::REL_PERSON),
-    )
+    )?;
+    Ok(())
 }
 
 fn package_has_comments(editor: &mut Editor, sheets: &[WorkbookSheet]) -> Result<bool, Failure> {

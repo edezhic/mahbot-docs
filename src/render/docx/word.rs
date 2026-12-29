@@ -8,9 +8,10 @@ use crate::font::set::Faces;
 use crate::vocabulary::vocabulary;
 
 use crate::render::page::{
-    FIT, FaceBudget, Flow, Item, LineId, Page, PageSlice, Rule, Text, clipped, dash_spans, noted,
-    shape, share_across, spaces_f64, translate,
+    FaceBudget, Flow, Item, LineId, Page, PageSlice, Rule, Text, clipped, dash_spans, noted, shape,
+    share_across, spaces_f64, translate,
 };
+use crate::writing::page::FIT;
 
 /// The half-width shift of a centered line when a page count standing on it grows.
 const CENTER_SHIFT: f64 = 0.5;
@@ -1103,7 +1104,8 @@ mod tests {
     use crate::font::order::Direction;
     use crate::font::set::Faces;
     use crate::render::page::fixtures::{line, run};
-    use crate::render::page::{BLACK, FIT, Item, Page, Rule, highlight};
+    use crate::render::page::{BLACK, Item, Page, Rule, highlight};
+    use crate::writing::page::FIT;
 
     #[test]
     fn a_dotted_count_underline_cut_by_the_item_bound_counts_its_dashes_as_dropped() {

@@ -44,8 +44,10 @@ pub(crate) fn refuse_word_only(request: &Request, family: Family) -> Result<(), 
             continue;
         };
         let kind = object.get("type").and_then(Value::as_str);
-        if matches!(kind, Some("link" | "page_break" | "contents"))
-            || present(object.get("footnote")).is_some()
+        if matches!(
+            kind,
+            Some("link" | "page_break" | "section_break" | "contents")
+        ) || present(object.get("footnote")).is_some()
         {
             offending = Some(block);
             break;

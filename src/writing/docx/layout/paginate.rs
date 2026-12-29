@@ -10,9 +10,10 @@
 //!
 //! One section, one column, inline pictures, tables whose rows break across pages between the lines
 //! of their cells, footnotes at the page's bottom, a header and a footer, and the compatibility mode
-//! the created document's settings state, which the East Asian break rule reads. Widow and orphan
-//! control, and a table row that may not split across a page, are not carried: the created styles
-//! state no `w:widowControl` and the created tables no `w:cantSplit`, so neither rule can fire.
+//! the created document's settings state, which the East Asian break rule reads. A table row that
+//! may not split follows the rule shared with the page view ([`row_split`]), though a created table
+//! states no `w:cantSplit`; widow and orphan control is not carried, because the created styles
+//! state no `w:widowControl`.
 //!
 //! A shape a created document does not write — a document in columns, a text box, a frame, an
 //! equation, a floating drawing, a footnote that continues past its page — is not read by
@@ -33,9 +34,10 @@ use std::collections::BTreeMap;
 
 use super::breaks;
 use super::read::{
-    Block, Cell, Content, Field, Item, LineSpacing, Paragraph, ParagraphFormat, Run, TabAlignment,
-    TabStop, Table,
+    Block, Cell, Content, Field, Item, LineSpacing, Paragraph, ParagraphFormat, Run, StartType,
+    TabAlignment, TabStop, Table,
 };
+use super::row_split;
 use super::text::{
     Font, measure_descent, measure_line_height, measure_text_height, measure_text_width,
     unknown_font,
@@ -123,8 +125,8 @@ struct Pass<'a> {
     reason = "the pinned library's own pagination loop, kept as one place the page advances"
 )]
 fn lay_out(content: &Content, pass: &Pass<'_>) -> super::Estimate {
-    let page = content.page;
-    let column = (page.width - page.left - page.right).max(1.0);
+    let mut page = content.page;
+    let mut column = (page.width - page.left - page.right).max(1.0);
     let (Some(header), Some(footer)) = (
         blocks_height(&content.header, column, pass),
         blocks_height(&content.footer, column, pass),
@@ -135,10 +137,12 @@ fn lay_out(content: &Content, pass: &Pass<'_>) -> super::Estimate {
     // footer that reaches into it.
     let top = page.top.max(page.header + header);
     let bottom = page.height - page.bottom.max(page.footer + footer);
-    let body = bottom - top;
+    let mut body = bottom - top;
     if body <= 0.0 {
         return super::Estimate::default();
     }
+    let mut section_index = 0usize;
+    let mut unsupported_sections = content.sections.iter().any(|section| section.columns > 1);
     let mut places: BTreeMap<String, u32> = BTreeMap::new();
     let mut page_index = 1;
     let mut used = 0.0;
@@ -165,6 +169,63 @@ fn lay_out(content: &Content, pass: &Pass<'_>) -> super::Estimate {
             break;
         }
         match block {
+            Block::SectionBreak => {
+                section_index = section_index.saturating_add(1);
+                let Some(next) = content.sections.get(section_index) else {
+                    continue;
+                };
+                if next.columns > 1 || next.start == StartType::NextColumn {
+                    unsupported_sections = true;
+                }
+                let next_page = next.page;
+                let next_column = (next_page.width - next_page.left - next_page.right).max(1.0);
+                let (Some(next_header), Some(next_footer)) = (
+                    blocks_height(&content.header, next_column, pass),
+                    blocks_height(&content.footer, next_column, pass),
+                ) else {
+                    stopped = true;
+                    continue;
+                };
+                let next_top = next_page.top.max(next_page.header + next_header);
+                let next_bottom =
+                    next_page.height - next_page.bottom.max(next_page.footer + next_footer);
+                let next_body = next_bottom - next_top;
+                if next_body <= 0.0 {
+                    stopped = true;
+                    continue;
+                }
+                let geometry_changed = (next_page.width - page.width).abs() > 1e-6
+                    || (next_page.height - page.height).abs() > 1e-6
+                    || (next_page.left - page.left).abs() > 1e-6
+                    || (next_page.right - page.right).abs() > 1e-6
+                    || (next_page.top - page.top).abs() > 1e-6
+                    || (next_page.bottom - page.bottom).abs() > 1e-6;
+                match next.start {
+                    StartType::Continuous => {
+                        if geometry_changed {
+                            new_page!();
+                        }
+                    }
+                    StartType::EvenPage => {
+                        new_page!();
+                        if page_index % 2 != 0 {
+                            new_page!();
+                        }
+                    }
+                    StartType::OddPage => {
+                        new_page!();
+                        if page_index % 2 == 0 {
+                            new_page!();
+                        }
+                    }
+                    StartType::NextPage | StartType::NextColumn => {
+                        new_page!();
+                    }
+                }
+                page = next_page;
+                column = next_column;
+                body = next_body;
+            }
             Block::Paragraph(paragraph) => {
                 // A page break of its own starts a new page, and the paragraph that carries it puts
                 // nothing on either.
@@ -232,13 +293,21 @@ fn lay_out(content: &Content, pass: &Pass<'_>) -> super::Estimate {
                 // the next. The row is placed again on each page it reaches, which is what the
                 // library does and what makes the page count of a long cell come out.
                 for row in &rows {
+                    let whole = row.height_of(row.cells.iter().map(Vec::as_slice));
+                    if row_split::row_split(row.cant_split, whole, body)
+                        == row_split::RowSplit::KeepWhole
+                    {
+                        let room = body - note_area - used - row.break_border;
+                        if whole > room + crate::writing::page::FIT && used > 0.0 {
+                            new_page!();
+                        }
+                        used += whole;
+                        continue;
+                    }
                     let mut rest: Vec<&[Line]> = row.cells.iter().map(Vec::as_slice).collect();
                     loop {
                         let room = body - note_area - used - row.break_border;
-                        let mut take: Vec<usize> = rest
-                            .iter()
-                            .map(|lines| row.lines_that_fit(lines, room))
-                            .collect();
+                        let mut take = row.split(&rest, room);
                         if take.iter().all(|&count| count == 0)
                             && rest.iter().any(|lines| !lines.is_empty())
                         {
@@ -281,6 +350,7 @@ fn lay_out(content: &Content, pass: &Pass<'_>) -> super::Estimate {
     super::Estimate {
         bookmark_numbers: places,
         page_count: if stopped { None } else { Some(count) },
+        unsupported_sections,
     }
 }
 
@@ -309,6 +379,8 @@ struct RowLines {
     /// The border the table draws below a row it breaks: its own bottom border, repeated on every page
     /// a row part reaches. The last row carries that border in `borders` instead, so it has none.
     break_border: f64,
+    /// Whether the row may not split across pages.
+    cant_split: bool,
 }
 
 impl RowLines {
@@ -324,18 +396,33 @@ impl RowLines {
         self.room() + tallest
     }
 
-    /// How many of a cell's lines fit in `room`, from the first.
-    fn lines_that_fit(&self, lines: &[Line], room: f64) -> usize {
-        let mut height = self.room();
-        let mut count = 0;
-        for line in lines {
-            if height + line.height > room + tolerance() {
-                break;
+    /// How many of each cell's lines fit in `room`, cut clear of every line band.
+    fn split(&self, cells: &[&[Line]], room: f64) -> Vec<usize> {
+        let available = (room - self.room()).max(0.0);
+        let mut bands: Vec<(f64, f64)> = Vec::new();
+        for lines in cells {
+            let mut top = 0.0;
+            for line in *lines {
+                bands.push((top, top + line.height));
+                top += line.height;
             }
-            height += line.height;
-            count += 1;
         }
-        count
+        let cut = row_split::clear_cut(available, 0.0, &mut bands);
+        cells
+            .iter()
+            .map(|lines| {
+                let mut height = 0.0;
+                let mut count = 0;
+                for line in *lines {
+                    if height + line.height > cut + crate::writing::page::FIT {
+                        break;
+                    }
+                    height += line.height;
+                    count += 1;
+                }
+                count
+            })
+            .collect()
     }
 }
 
@@ -344,6 +431,7 @@ fn blocks_height(blocks: &[Block], column: f64, pass: &Pass<'_>) -> Option<f64> 
     let mut height = 0.0;
     for block in blocks {
         match block {
+            Block::SectionBreak => {}
             Block::Paragraph(paragraph) => {
                 let lines = paragraph_lines(paragraph, column, pass)?;
                 height += lines_height(&lines);
@@ -797,6 +885,7 @@ fn content_widths(cell: &Cell, pass: &Pass<'_>) -> Option<(f64, f64)> {
     for block in &cell.blocks {
         let (own_min, own_max) = match block {
             Block::Paragraph(paragraph) => paragraph_widths(paragraph, pass)?,
+            Block::SectionBreak => (0.0, 0.0),
             // A table inside a cell is as wide as its own columns.
             Block::Table(inner) => {
                 let columns = columns_of(inner, pass)?;
@@ -948,6 +1037,7 @@ fn table_rows(table: &Table, available: f64, pass: &Pass<'_>) -> Option<Vec<RowL
             let mut lines = Vec::new();
             for block in &cell.blocks {
                 match block {
+                    Block::SectionBreak => {}
                     Block::Paragraph(paragraph) => {
                         lines.extend(paragraph_lines(paragraph, room, pass)?);
                     }
@@ -989,6 +1079,7 @@ fn table_rows(table: &Table, available: f64, pass: &Pass<'_>) -> Option<Vec<RowL
             } else {
                 0.0
             },
+            cant_split: row.cant_split,
         });
     }
     Some(rows)
@@ -1028,7 +1119,7 @@ fn passes_until(content: &Content, cap: u32) -> Option<super::Estimate> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::writing::docx::layout::read::{Item, Page, Paragraph, Run, points};
+    use crate::writing::docx::layout::read::{Item, Page, Paragraph, Run, SectionLayout, points};
 
     /// A document of `paragraphs` one-line paragraphs on the page `create` writes, in the mode the
     /// created settings state.
@@ -1044,17 +1135,23 @@ mod tests {
             blocks.push(Block::Paragraph(paragraph));
         }
         let page = crate::writing::docx::blocks::CREATED_PAGE;
+        let page = Page {
+            width: points(page.width),
+            height: points(page.height),
+            top: points(page.top),
+            right: points(page.right),
+            bottom: points(page.bottom),
+            left: points(page.left),
+            header: points(crate::writing::docx::blocks::CREATED_HEADER_TWIPS),
+            footer: points(crate::writing::docx::blocks::CREATED_HEADER_TWIPS),
+        };
         Content {
-            page: Page {
-                width: points(page.width),
-                height: points(page.height),
-                top: points(page.top),
-                right: points(page.right),
-                bottom: points(page.bottom),
-                left: points(page.left),
-                header: points(crate::writing::docx::blocks::CREATED_HEADER_TWIPS),
-                footer: points(crate::writing::docx::blocks::CREATED_HEADER_TWIPS),
-            },
+            page,
+            sections: vec![SectionLayout {
+                page,
+                columns: 1,
+                start: StartType::NextPage,
+            }],
             blocks,
             header: Vec::new(),
             footer: Vec::new(),
@@ -1083,13 +1180,14 @@ mod tests {
             .into_iter()
             .find_map(|block| match block {
                 Block::Table(table) => Some(table),
-                Block::Paragraph(_) => None,
+                Block::Paragraph(_) | Block::SectionBreak => None,
             })
             .expect("the fixture document holds a table");
         Table {
             rows: rows
                 .iter()
                 .map(|row| crate::writing::docx::layout::read::Row {
+                    cant_split: false,
                     cells: row
                         .iter()
                         .map(|text| crate::writing::docx::layout::read::Cell {

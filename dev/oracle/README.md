@@ -384,9 +384,10 @@ for **Calibri Light**, which is what a created deck resolves its titles to: the 
 `metric_substitute: null` for it and names, in `measured_in`, the faces its text can have been
 measured in instead.
 
-A created Word document names no face at all — its document defaults are empty, its font table has no
-entries, and nothing in it reaches the theme it carries — so the reference applies its own default,
-Times New Roman at ten points, and so does our own layout pass, by the same default. The record
+A created Word document names no face of its own — its document defaults are empty, its font table
+has no entries, and nothing in it reaches the theme it carries — so the reference applies its own
+default, Times New Roman at ten points, and so does our own layout pass, by the same default; an
+edit step can name a face, as `docx/multi-section` does, and then both sides draw it. The record
 states the family the pages were actually drawn in as `faces.default`: `"Times New Roman"` on a
 machine that has it, its declared metric-compatible substitute when it does not (which
 `metric_compatible` names), and whatever it fell back to when even that is missing (which

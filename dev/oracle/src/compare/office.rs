@@ -120,6 +120,21 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
         None,
     ),
     ("Word inline pictures", Some("docx/picture"), None),
+    (
+        "Word anchored pictures and wrap",
+        Some("docx/multi-section"),
+        None,
+    ),
+    (
+        "Word sections, page sizes, margins and start types",
+        Some("docx/multi-section"),
+        None,
+    ),
+    (
+        "a Word face named by an edit",
+        Some("docx/multi-section"),
+        None,
+    ),
     ("Word headers", Some("docx/header-only-page"), None),
     ("Word footers", Some("docx/header-only-page"), None),
     ("Word footnotes", Some("docx/report"), None),

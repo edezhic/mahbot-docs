@@ -56,13 +56,16 @@ use std::rc::Rc;
 mod chart;
 mod docx;
 pub(crate) use docx::{
-    AddressSession, ContainerAddress, ContainerKind, MoveHalf, MoveRangeAddress, NoteKind,
-    PartAddresses, RevisionKind, property_change_props,
+    AddressPart, AddressSession, AlternateBranches, ContainerAddress, ContainerKind, MoveHalf,
+    MoveRangeAddress, NoteKind, PartAddresses, PictureSpan, RevisionKind, StoryIndex, StoryParts,
+    property_change_props,
 };
 pub(crate) use docx::{DOCX_BODY_PART, convert_docx};
 pub(crate) mod pptx_table;
 mod xlsx;
 mod xlsx_drawing;
+#[cfg(test)]
+pub(crate) use docx::{kept_definition_spans, picture_spans_with_rels};
 pub(crate) use xlsx::{SHARED_STRINGS_PART, WORKBOOK_PART, convert_xlsx, is_true};
 
 /// One slide's note, with the slide number the template carries.

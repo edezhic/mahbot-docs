@@ -3,23 +3,9 @@
 
 use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::{self, on, twips};
+use crate::writing::page::FIT;
 
-use super::super::page;
 use super::super::xml::Node;
-
-/// How a section starts relative to the one before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Start {
-    /// `nextPage` and a section that states nothing: the next page.
-    NextPage,
-    /// `continuous`: the same page, unless the page geometry changes.
-    Continuous,
-    /// `evenPage` / `oddPage`: the next page whose printed number has that parity.
-    EvenPage,
-    OddPage,
-    /// `nextColumn`: the next column of the same page.
-    NextColumn,
-}
 
 /// One column's box in the page's points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,23 +47,13 @@ pub(super) struct Numbering {
     pub(super) format: Option<String>,
 }
 
-/// The page a section states, with `page_of`'s shared geometry reader.
-pub(super) fn page_of(section: Option<&Node>, defaults: read::Page) -> read::Page {
-    read::page_of(section, defaults).0
-}
-
 /// How the section starts.
-pub(super) fn start(section: Option<&Node>) -> Start {
-    match section
-        .and_then(|section| section.child("w:type"))
-        .and_then(|kind| kind.attribute("w:val"))
-    {
-        Some("continuous") => Start::Continuous,
-        Some("evenPage") => Start::EvenPage,
-        Some("oddPage") => Start::OddPage,
-        Some("nextColumn") => Start::NextColumn,
-        _ => Start::NextPage,
-    }
+pub(super) fn start(section: Option<&Node>) -> read::StartType {
+    read::StartType::from_ooxml(
+        section
+            .and_then(|section| section.child("w:type"))
+            .and_then(|kind| kind.attribute("w:val")),
+    )
 }
 
 /// The section's page-number properties.
@@ -195,7 +171,7 @@ pub(super) fn columns(section: Option<&Node>, left: f64, width: f64) -> Columns 
 
 /// Whether two page geometries differ in size.
 pub(super) fn geometry_differs(one: read::Page, other: read::Page) -> bool {
-    (one.width - other.width).abs() > page::FIT || (one.height - other.height).abs() > page::FIT
+    (one.width - other.width).abs() > FIT || (one.height - other.height).abs() > FIT
 }
 
 /// The relationship names a section's header or footer references state, by kind: default, first,

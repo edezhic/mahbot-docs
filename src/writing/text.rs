@@ -3,8 +3,8 @@
 //!
 //! A text edit addresses the joined, unescaped text of a paragraph's text slots — a Word `<w:t>` or
 //! a DrawingML `<a:t>`. The difference between the two is one prefix (`w:` or `a:`), so [`Markup`]
-//! carries it: which element a slot is written back as, and which elements a fragment must not be
-//! rewritten across.
+//! carries it: which element a slot is written back as, and which paragraph element a refusal
+//! names; the elements a fragment must not be rewritten across are matched by local name.
 
 use regex::Regex;
 
@@ -17,42 +17,45 @@ use crate::vocabulary::vocabulary;
 /// The family a text edit addresses: what its text slots are written back as, the elements it keeps
 /// as markup of its own between them, and the paragraph element a refusal names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Markup {
-    /// WordprocessingML: a `<w:t>` slot, `xml:space` stated, and a `<w:p>` paragraph.
-    Word,
+pub(super) enum Markup<'a> {
+    /// WordprocessingML: a `<prefix t>` slot, `xml:space` stated, and a `<prefix p>` paragraph.
+    Word { prefix: &'a str },
     /// DrawingML: an `<a:t>` slot, and an `<a:p>` paragraph.
     Drawing,
 }
-
-impl Markup {
+impl Markup<'_> {
     /// The element holding one run's text, the way this family's part declares it.
     pub(super) fn text_element(self, text: &str) -> String {
         match self {
-            Self::Word => format!("<w:t xml:space=\"preserve\">{text}</w:t>"),
+            Self::Word { prefix } => {
+                format!("<{prefix}t xml:space=\"preserve\">{text}</{prefix}t>")
+            }
             Self::Drawing => format!("<a:t>{text}</a:t>"),
         }
     }
-
     /// The elements this family keeps as markup of its own between the text slots a fragment's
-    /// joined text is drawn from, each with the word a refusal calls it. A tab and a line break are
-    /// drawn, not written: the slot text around one joins across it, so a fragment matching across
-    /// it is not text the file really holds as such.
-    pub(super) fn bridged(self) -> &'static [(&'static str, &'static str)] {
+    /// joined text is drawn from, each by local name with the word a refusal calls it. A tab and a
+    /// line break are drawn, not written: the slot text around one joins across it, so a fragment
+    /// matching across it is not text the file really holds as such.
+    pub(super) fn bridged(self) -> Vec<(&'static str, &'static str)> {
         match self {
-            Self::Word => &[
-                ("w:tab", "tab"),
-                ("w:br", "line break"),
-                ("w:cr", "line break"),
-            ],
-            Self::Drawing => &[("a:tab", "tab"), ("a:br", "line break")],
+            Self::Word { .. } => vec![("tab", "tab"), ("br", "line break"), ("cr", "line break")],
+            Self::Drawing => vec![("tab", "tab"), ("br", "line break")],
         }
     }
 
-    /// The paragraph element a refusal names.
-    pub(super) fn paragraph(self) -> &'static str {
+    /// One bridged element's qualified name as a refusal prints it.
+    fn bridged_name(self, local: &str) -> String {
         match self {
-            Self::Word => "<w:p>",
-            Self::Drawing => "<a:p>",
+            Self::Word { prefix } => format!("<{prefix}{local}/>"),
+            Self::Drawing => format!("<a:{local}/>"),
+        }
+    }
+    /// The paragraph element a refusal names.
+    pub(super) fn paragraph(self) -> String {
+        match self {
+            Self::Word { prefix } => format!("<{prefix}p>"),
+            Self::Drawing => "<a:p>".to_string(),
         }
     }
 }
@@ -106,6 +109,25 @@ pub(super) fn tag_spans(xml_text: &str, pattern: &Regex) -> Vec<TagSpan> {
         stack.push((found.start(), stack.len().saturating_add(1)));
     }
     spans
+}
+
+/// The complete elements of `local`, under any namespace prefix, whose open tag states `attr` with
+/// `value`, read the way an XML parser reads attributes.
+pub(super) fn elements_with_attribute(
+    xml_text: &str,
+    local: &str,
+    attr: &str,
+    value: &str,
+) -> Vec<TagSpan> {
+    let pattern = xml::local_tag_pattern(local);
+    tag_spans(xml_text, &pattern)
+        .into_iter()
+        .filter(|span| {
+            let open = &xml_text[span.start..span.end];
+            xml::open_tag_end(open)
+                .is_some_and(|end| xml::local_attribute_value(&open[..end], attr) == Some(value))
+        })
+        .collect()
 }
 
 /// A run of a paragraph: its span and its own run-properties element, when it has one.
@@ -182,7 +204,7 @@ fn slot_text(slot: &Slot, text: &str) -> String {
 }
 
 /// One slot's text element, rewritten from the sub-edits the occurrences in it produced.
-fn rewritten_slot(slot: &Slot, edits: &[(usize, usize, String)], markup: Markup) -> String {
+fn rewritten_slot(slot: &Slot, edits: &[(usize, usize, String)], markup: Markup<'_>) -> String {
     let points: Vec<char> = slot.text().chars().collect();
     let mut text = String::new();
     let mut at = points.len();
@@ -234,7 +256,7 @@ pub(super) fn replace_occurrences(
     offsets: &[(usize, usize)],
     replacement: &str,
     note: &mut dyn FnMut(String, bool),
-    markup: Markup,
+    markup: Markup<'_>,
 ) -> Replaced {
     let escaped = xml::xml_escape(replacement);
     let folds_formatting = |first: usize, last: usize| {
@@ -311,7 +333,7 @@ pub(super) fn require_no_bridged_markup(
     slots: &[Slot],
     offsets: &[(usize, usize)],
     find: &str,
-    markup: Markup,
+    markup: Markup<'_>,
 ) -> Result<(), Failure> {
     for (start, end) in offsets {
         let (first, _) = locate_slot(slots, *start, false);
@@ -321,8 +343,8 @@ pub(super) fn require_no_bridged_markup(
             .unwrap_or_default();
         let bridged = markup
             .bridged()
-            .iter()
-            .find(|(name, _)| xml::element_pattern(name).is_match(covered));
+            .into_iter()
+            .find(|(local, _)| xml::local_element_pattern(local).is_match(covered));
         if let Some((_, phrase)) = bridged {
             return Err(Failure::usage(vocabulary().marks.format(
                 "edit_docx_bridged",
@@ -368,16 +390,17 @@ pub(super) fn without_indent(text: &str) -> String {
 /// elements are written from the same pairs a rewrite is refused across ([`Markup::bridged`]), so
 /// the markup the check names and the markup the message prints cannot drift apart, and only the
 /// paragraph element is named per family.
-pub(super) fn break_reason(markup: Markup) -> String {
+pub(super) fn break_reason(markup: Markup<'_>) -> String {
     let bridged = markup
         .bridged()
-        .iter()
-        .map(|(name, _)| format!("<{name}/>"))
+        .into_iter()
+        .map(|(local, _)| markup.bridged_name(local))
         .collect::<Vec<_>>()
         .join(", ");
+    let paragraph = markup.paragraph();
     vocabulary().marks.format(
         "edit_break_reason",
-        &[("markup", &bridged), ("paragraph", markup.paragraph())],
+        &[("markup", &bridged), ("paragraph", &paragraph)],
     )
 }
 

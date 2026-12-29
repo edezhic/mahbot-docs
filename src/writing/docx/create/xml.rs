@@ -35,6 +35,8 @@ pub(super) enum Node {
     Element(Element),
     Text(String),
     Field(Field),
+    /// Markup already built as text, carried through unchanged.
+    Raw(String),
 }
 
 /// A field whose result a layout pass writes: its instruction, the runs it is written as, whether
@@ -97,11 +99,15 @@ impl Element {
     }
 
     pub(super) fn write(&self, out: &mut String) {
+        self.write_with_prefix(out, "w:");
+    }
+
+    pub(super) fn write_with_prefix(&self, out: &mut String, prefix: &str) {
         out.push('<');
-        out.push_str(self.name);
+        write_name(out, self.name, prefix);
         for (name, value) in &self.attrs {
             out.push(' ');
-            out.push_str(name);
+            write_name(out, name, prefix);
             out.push_str("=\"");
             escape_into(value, out);
             out.push('"');
@@ -112,20 +118,36 @@ impl Element {
         }
         out.push('>');
         for child in &self.children {
-            child.write(out);
+            child.write_with_prefix(out, prefix);
         }
         out.push_str("</");
-        out.push_str(self.name);
+        write_name(out, self.name, prefix);
         out.push('>');
+    }
+}
+
+/// Write an element or attribute name, spelling its `w:` prefix as `prefix`.
+fn write_name(out: &mut String, name: &str, prefix: &str) {
+    match name.strip_prefix("w:") {
+        Some(local) => {
+            out.push_str(prefix);
+            out.push_str(local);
+        }
+        None => out.push_str(name),
     }
 }
 
 impl Node {
     pub(super) fn write(&self, out: &mut String) {
+        self.write_with_prefix(out, "w:");
+    }
+
+    pub(super) fn write_with_prefix(&self, out: &mut String, prefix: &str) {
         match self {
-            Self::Element(element) => element.write(out),
+            Self::Element(element) => element.write_with_prefix(out, prefix),
             Self::Text(text) => escape_into(text, out),
-            Self::Field(field) => field.write(out),
+            Self::Field(field) => field.write_with_prefix(out, prefix),
+            Self::Raw(markup) => out.push_str(markup),
         }
     }
 }
@@ -166,17 +188,23 @@ impl Field {
         Element::new("w:fldChar").attr("w:fldCharType", "end")
     }
 
-    fn write(&self, out: &mut String) {
+    fn write_with_prefix(&self, out: &mut String, prefix: &str) {
         match self.shape {
             Shape::Split => {
-                Element::new("w:r").child(self.begin()).write(out);
-                Element::new("w:r").child(self.instruction()).write(out);
+                Element::new("w:r")
+                    .child(self.begin())
+                    .write_with_prefix(out, prefix);
+                Element::new("w:r")
+                    .child(self.instruction())
+                    .write_with_prefix(out, prefix);
                 let mut separate = Element::new("w:r").child(Self::separate());
                 if let Some(result) = self.result() {
                     separate = separate.child(result);
                 }
-                separate.write(out);
-                Element::new("w:r").child(Self::end()).write(out);
+                separate.write_with_prefix(out, prefix);
+                Element::new("w:r")
+                    .child(Self::end())
+                    .write_with_prefix(out, prefix);
             }
             Shape::Whole => {
                 let mut run = Element::new("w:r")
@@ -186,7 +214,7 @@ impl Field {
                 if let Some(result) = self.result() {
                     run = run.child(result);
                 }
-                run.child(Self::end()).write(out);
+                run.child(Self::end()).write_with_prefix(out, prefix);
             }
         }
     }
@@ -223,15 +251,6 @@ pub(crate) fn cell_properties(fill: Option<&str>, vertical: Option<&str>) -> Opt
             properties.child(Element::new("w:vAlign").attr("w:val", docx_vertical(vertical)));
     }
     Some(properties)
-}
-
-/// The same `w:tcPr` serialised as XML, for the edit path.
-pub(crate) fn cell_properties_xml(fill: Option<&str>, vertical: Option<&str>) -> String {
-    let mut out = String::new();
-    if let Some(properties) = cell_properties(fill, vertical) {
-        properties.write(&mut out);
-    }
-    out
 }
 
 /// Write `value` with the five characters the XML writer escapes.

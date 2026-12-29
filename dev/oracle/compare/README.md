@@ -220,8 +220,8 @@ compared with that reason), a workbook's page order, centring, black-and-white, 
 fit-to-page, first-page numbering and header/footer variants (the reference ignores black-and-white
 in PDF export and no recorded workbook exercises the rest; the renderer's own tests witness each), a
 slide master placeholder (a created deck places its text in frames of its own), equations (the writer
-emits none), floating or rotated pictures
-(the writer places a picture inline and never rotates one), and what the record's painted model
+emits none), rotated pictures
+(the writer places a picture inline or anchored and never rotates one), and what the record's painted model
 cannot express — picture crop and picture-fill clipping, gradient and pattern fills, shadings and
 inline images, a line whose runs draw in more than one colour, clipping narrower than a fill or
 stroke, stroke dash patterns, line caps and joins, compound lines, arrowheads, effects, and text and

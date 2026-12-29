@@ -36,6 +36,10 @@ pub(crate) trait PartSource {
     fn names(&self) -> Vec<String>;
     fn read(&mut self, name: &str) -> Entry;
     fn read_head(&mut self, name: &str, head: usize, accept: impl FnOnce(&[u8]) -> bool) -> Head;
+    /// The note naming `name` when the source cannot hand its bytes over.
+    fn unreadable_note(&self, name: &str) -> String {
+        crate::support::part_unreadable_note(name)
+    }
 }
 
 impl<R: Read + Seek> PartSource for Package<R> {
@@ -50,7 +54,7 @@ impl<R: Read + Seek> PartSource for Package<R> {
     }
 }
 
-/// An empty package source for tests and standalone part walks.
+/// An empty package source for standalone part walks and tests.
 #[cfg(test)]
 pub(crate) struct EmptyArchive;
 

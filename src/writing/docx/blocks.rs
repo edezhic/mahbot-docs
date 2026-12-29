@@ -6,10 +6,8 @@
 //! rather than a place inside it, and a fragment the body does not hold refused rather than appended
 //! at the end.
 
-use std::fmt::Write as _;
-use std::sync::{Arc, LazyLock};
+use std::collections::HashSet;
 
-use regex::Regex;
 use serde_json::Value;
 
 use super::super::Editor;
@@ -18,11 +16,9 @@ use super::super::opc;
 use super::super::package::CONTENT_TYPES;
 use super::super::xml;
 use super::super::{edit_text, js_number, js_round, quoted, table_cell};
-use super::DOCX_DOCUMENT;
 use super::DOCX_MEDIA_PREFIX;
-use super::DOCX_TABLE;
 use super::Dialect;
-use super::create::cell_properties_xml;
+use super::create::{Row, table_xml};
 use super::find::docx_find_refusal;
 use super::text;
 use crate::operation::Failure;
@@ -45,40 +41,60 @@ struct BodyLayout {
 }
 
 /// The `<w:body>` part of `xml`: the end of its content and the span of its OWN section properties
-/// — the last `<w:sectPr>` outside every paragraph.
+/// — the last `<w:sectPr>` outside every paragraph. A fragment that is not a body — a header or
+/// footer part, a note definition, a table cell — is its own root element.
 fn body_layout(xml_text: &str) -> Option<BodyLayout> {
-    static BODY: LazyLock<Arc<Regex>> = LazyLock::new(|| {
-        xml::pattern(format!(
-            "{}([\\s\\S]*){}",
-            xml::open_tag("w:body"),
-            xml::close_tag("w:body")
-        ))
-    });
-    let captures = BODY.captures(xml_text)?;
-    let whole = captures.get(0)?;
-    let content = captures.get(1).map_or("", |found| found.as_str());
-    let open = whole
-        .start()
-        .saturating_add(whole.as_str().find('>')?)
-        .saturating_add(1);
+    let (open_end, close_at) = if let Some(found) =
+        xml::local_element_pattern("body").find(xml_text)
+        && !found.as_str().starts_with("</")
+    {
+        let start = found.start();
+        let edges = xml::element_edges_local(&xml_text[start..], "body")?;
+        if edges.self_closing {
+            return None;
+        }
+        (
+            start.saturating_add(edges.body_start),
+            edges
+                .close
+                .map_or(xml_text.len(), |close| start.saturating_add(close)),
+        )
+    } else {
+        let root = xml::root_element(xml_text)?;
+        let local = xml::local_of(root.name);
+        let story_root = crate::vocabulary::story_kinds().iter().any(|rule| {
+            rule.word != crate::vocabulary::StoryKind::Body
+                && (rule.part == local || rule.word.definition_tag() == Some(local))
+        });
+        if root.edges.self_closing || !(story_root || local == "tc") {
+            return None;
+        }
+        let close = root.edges.close?;
+        if close < root.edges.body_start {
+            return None;
+        }
+        (root.edges.body_start, close)
+    };
+    let content = &xml_text[open_end..close_at];
     let paragraphs = text::docx_paragraphs(content);
     let inside_paragraph = |at: usize| {
         paragraphs
             .iter()
             .any(|(start, end)| at >= *start && at < *end)
     };
-    let section = text::tag_spans(content, &xml::tag_pattern("w:sectPr"))
+    let section = text::tag_spans(content, &xml::local_tag_pattern("sectPr"))
         .into_iter()
+        .filter(|span| span.depth == 1)
         .rev()
         .find(|span| !inside_paragraph(span.start))
         .map(|span| {
             (
-                open.saturating_add(span.start),
-                open.saturating_add(span.end),
+                open_end.saturating_add(span.start),
+                open_end.saturating_add(span.end),
             )
         });
     Some(BodyLayout {
-        end: open.saturating_add(content.len()),
+        end: close_at,
         section,
     })
 }
@@ -88,63 +104,79 @@ fn body_layout(xml_text: &str) -> Option<BodyLayout> {
 /// # Errors
 ///
 /// The document has no body.
-fn body_end(xml_text: &str) -> Result<usize, Failure> {
+pub(super) fn body_end(xml_text: &str, miss: &str) -> Result<usize, Failure> {
     let Some(body) = body_layout(xml_text) else {
         return Err(Failure::usage(
-            vocabulary().marks.get("edit_docx_no_body").to_string(),
+            vocabulary()
+                .marks
+                .format("edit_docx_no_body", &[("story", miss)]),
         ));
     };
     Ok(body.section.map_or(body.end, |(start, _)| start))
 }
 
 /// The paragraph a block is placed after, with the body position it goes to.
-struct Anchor {
-    span: (usize, usize),
-    at: usize,
-    in_table: bool,
+pub(super) struct Anchor {
+    pub(super) span: (usize, usize),
+    pub(super) at: usize,
+    pub(super) in_table: bool,
 }
 
-/// The paragraph a block added after `after` anchors on, with the body position it goes to.
-///
-/// # Errors
-///
-/// The anchor names nothing, the body is missing, or the body holds more paragraphs open at once
-/// than the engine walks.
-fn docx_anchor(editor: &mut Editor, xml_text: &str, edit: &Value) -> Result<Anchor, Failure> {
-    let marks = &vocabulary().marks;
+/// The paragraph a block added after `after` anchors on.
+pub(super) fn docx_anchor_in(
+    xml_text: &str,
+    edit: &Value,
+    miss: &str,
+    word: &str,
+) -> Result<Anchor, Failure> {
     let op = edit.get("op").and_then(Value::as_str).unwrap_or_default();
     let after = edit_text(edit.get("after"), "after")?;
+    anchor_after(xml_text, &after, op, miss, word)
+}
+
+/// The paragraph a block added after `after` anchors on, with the operation and scope a refusal
+/// names.
+pub(super) fn anchor_after(
+    xml_text: &str,
+    after: &str,
+    op: &str,
+    miss: &str,
+    word: &str,
+) -> Result<Anchor, Failure> {
+    let marks = &vocabulary().marks;
     if after.is_empty() {
         return Err(Failure::usage(
             marks.get("edit_docx_after_empty").to_string(),
         ));
     }
     if body_layout(xml_text).is_none() {
-        return Err(Failure::usage(
-            marks.format("edit_docx_no_body_anchor", &[("op", op)]),
-        ));
+        return Err(Failure::usage(marks.format(
+            "edit_docx_no_body_anchor",
+            &[("op", op), ("story", miss)],
+        )));
     }
     let paragraphs = text::docx_paragraph_texts(xml_text)?;
     let Some(span) = paragraphs
         .iter()
-        .find(|paragraph| paragraph.own && paragraph.text.contains(&after))
+        .find(|paragraph| paragraph.own && paragraph.text.contains(after))
     else {
         // The fragment may still be text this document holds and the text ops can edit — a text
         // box's own paragraph — so the refusal says where it is.
         if paragraphs
             .iter()
-            .any(|paragraph| paragraph.text.contains(&after))
+            .any(|paragraph| paragraph.text.contains(after))
         {
             return Err(Failure::usage(marks.format(
                 "edit_docx_anchor_text_box",
-                &[("after", &quoted(&after)), ("op", op)],
+                &[("after", &quoted(after)), ("op", op)],
             )));
         }
         return Err(Failure::usage(docx_find_refusal(
-            editor, xml_text, &after, true,
+            xml_text, after, true, miss, word,
         )?));
     };
-    let spans = text::tag_spans(xml_text, &DOCX_TABLE);
+    let prefix = super::fragment_prefix(xml_text);
+    let spans = text::tag_spans(xml_text, &super::prefixed_tag_pattern(&prefix, "tbl"));
     let table = text::complete_spans(&spans).find(|candidate| {
         candidate.depth == 1 && candidate.start < span.start && span.end <= candidate.end
     });
@@ -164,20 +196,23 @@ fn docx_anchor(editor: &mut Editor, xml_text: &str, edit: &Value) -> Result<Anch
 pub(super) fn add_paragraph(
     editor: &mut Editor,
     xml_text: &str,
+    part_text: &str,
     edit: &Value,
     listed: bool,
+    miss: &str,
 ) -> Result<String, Failure> {
     let text = edit_text(edit.get("text"), "text")?;
-    if edit.get("after").is_none() {
-        let at = body_end(xml_text)?;
+    let prefix = super::fragment_word_prefix(part_text, xml_text, Dialect::of(part_text));
+    if edit.get("after").is_none_or(Value::is_null) {
+        let at = body_end(xml_text, miss)?;
         return Ok(format!(
             "{}{}{}",
             &xml_text[..at],
-            added_paragraph(None, None, &text),
+            added_paragraph(&prefix, None, None, &text),
             &xml_text[at..]
         ));
     }
-    let anchor = docx_anchor(editor, xml_text, edit)?;
+    let anchor = docx_anchor_in(xml_text, edit, miss, &prefix)?;
     let anchor_xml = &xml_text[anchor.span.0..anchor.span.1];
     // A paragraph added after a heading takes the heading's style, so it becomes one of its own —
     // which a table of contents written with this document does not list.
@@ -190,7 +225,7 @@ pub(super) fn add_paragraph(
             false,
         );
     }
-    let inherited = inherited_paragraph(anchor_xml, &text, &mut |message, loss| {
+    let inherited = inherited_paragraph(&prefix, anchor_xml, &text, &mut |message, loss| {
         editor.note(message, loss);
     });
     Ok(format!(
@@ -201,11 +236,14 @@ pub(super) fn add_paragraph(
 }
 
 /// A `<w:p>` holding one run and `text`.
-fn added_paragraph(p_pr: Option<&str>, r_pr: Option<&str>, text: &str) -> String {
+fn added_paragraph(prefix: &str, p_pr: Option<&str>, r_pr: Option<&str>, text: &str) -> String {
     format!(
-        "<w:p>{}{}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+        "<{prefix}p>{}{}<{prefix}t xml:space=\"preserve\">{}</{prefix}t></{prefix}r></{prefix}p>",
         p_pr.unwrap_or_default(),
-        r_pr.map_or_else(|| "<w:r>".to_string(), |r_pr| format!("<w:r>{r_pr}")),
+        r_pr.map_or_else(
+            || format!("<{prefix}r>"),
+            |r_pr| format!("<{prefix}r>{r_pr}")
+        ),
         xml::xml_escape(text)
     )
 }
@@ -215,18 +253,23 @@ fn without_tracked_markers(xml_text: &str) -> String {
     super::marks::TRACKED_MARKERS
         .iter()
         .fold(xml_text.to_string(), |kept, name| {
-            xml::element_pattern(name)
+            xml::local_element_pattern(name)
                 .replace_all(&kept, "")
                 .into_owned()
         })
 }
 
 /// The paragraph `add_paragraph` inserts after `anchor`.
-fn inherited_paragraph(anchor: &str, text: &str, note: &mut dyn FnMut(String, bool)) -> String {
+fn inherited_paragraph(
+    prefix: &str,
+    anchor: &str,
+    text: &str,
+    note: &mut dyn FnMut(String, bool),
+) -> String {
     let p_pr = super::format::paragraph_properties(anchor);
     let mut inherited: Option<String> = None;
     if let Some(p_pr) = &p_pr {
-        if xml::first_element(p_pr, "w:sectPr").is_some() {
+        if xml::local_element_pattern("sectPr").is_match(p_pr) {
             note(
                 vocabulary()
                     .marks
@@ -235,8 +278,9 @@ fn inherited_paragraph(anchor: &str, text: &str, note: &mut dyn FnMut(String, bo
                 true,
             );
         }
-        let kept = without_tracked_markers(&xml::element_pattern("w:sectPr").replace_all(p_pr, ""));
-        if element_body(&kept, "w:pPr").is_some_and(|body| !body.trim().is_empty()) {
+        let kept =
+            without_tracked_markers(&xml::local_element_pattern("sectPr").replace_all(p_pr, ""));
+        if element_body(&kept, "pPr").is_some_and(|body| !body.trim().is_empty()) {
             inherited = Some(kept);
         }
     }
@@ -247,14 +291,14 @@ fn inherited_paragraph(anchor: &str, text: &str, note: &mut dyn FnMut(String, bo
         .and_then(|run| run.rpr.as_deref())
         .map(without_tracked_markers);
     let r_pr = stripped.filter(|stripped| {
-        element_body(stripped, "w:rPr").is_some_and(|body| !body.trim().is_empty())
+        element_body(stripped, "rPr").is_some_and(|body| !body.trim().is_empty())
     });
-    added_paragraph(inherited.as_deref(), r_pr.as_deref(), text)
+    added_paragraph(prefix, inherited.as_deref(), r_pr.as_deref(), text)
 }
 
 /// The body text of `element` named `name`, or `None` when it does not start with such a tag.
 fn element_body<'a>(element: &'a str, name: &str) -> Option<&'a str> {
-    let edges = xml::element_edges(element, name)?;
+    let edges = xml::element_edges_local(element, name)?;
     if edges.self_closing {
         return Some("");
     }
@@ -294,48 +338,74 @@ pub(super) const CREATED_HEADER_TWIPS: f64 = 708.0;
 /// The line pitch a created page's document grid states, in twips: the library's own `w:linePitch`.
 pub(super) const CREATED_LINE_PITCH_TWIPS: f64 = 360.0;
 
-/// The page a docx block lands on, in twips: the size and the margins the body's own section states.
-/// A strict section spells its leading and trailing margins `w:start`/`w:end` where a transitional
-/// one says `w:left`/`w:right`, so both are read.
-fn docx_page(xml_text: &str) -> Page {
-    let page = body_layout(xml_text)
-        .and_then(|layout| layout.section)
-        .map_or("", |(start, end)| &xml_text[start..end]);
-    let measure = |name: &str, attributes: &[&str], fallback: f64| {
-        let tag = xml::tag_pattern(name)
-            .find(page)
-            .map(|found| found.as_str().to_string());
-        let value = tag
-            .and_then(|tag| {
-                attributes.iter().find_map(|attribute| {
-                    xml::attribute_value(&tag, attribute)
-                        .and_then(|value| value.parse::<f64>().ok())
-                })
-            })
-            .unwrap_or(f64::NAN);
-        if value.is_finite() && value > 0.0 {
-            value
-        } else {
-            fallback
-        }
-    };
-    Page {
-        width: measure("w:pgSz", &["w:w"], CREATED_PAGE.width),
-        height: measure("w:pgSz", &["w:h"], CREATED_PAGE.height),
-        left: measure("w:pgMar", &crate::names::EDGE_START, CREATED_PAGE.left),
-        right: measure("w:pgMar", &crate::names::EDGE_END, CREATED_PAGE.right),
-        top: measure("w:pgMar", &["w:top"], CREATED_PAGE.top),
-        bottom: measure("w:pgMar", &["w:bottom"], CREATED_PAGE.bottom),
-    }
+/// One section of a document: its `w:sectPr` span and, when a paragraph ends it, that paragraph's
+/// span.
+pub(super) struct SectionSpan {
+    pub(super) section: (usize, usize),
+    pub(super) paragraph: Option<(usize, usize)>,
 }
 
-/// The body's own text column, in twips.
-pub(super) fn docx_text_column(xml_text: &str) -> image::Pixels {
-    let page = docx_page(xml_text);
-    image::Pixels {
-        width: (page.width - page.left - page.right).max(1.0),
-        height: (page.height - page.top - page.bottom).max(1.0),
+/// The property-change elements whose content is a historical copy rather than live content.
+const PROPERTY_CHANGES: &[&str] = &[
+    "sectPrChange",
+    "pPrChange",
+    "rPrChange",
+    "tblPrChange",
+    "tblPrExChange",
+    "tblGridChange",
+    "trPrChange",
+    "tcPrChange",
+];
+
+/// Every live `<w:sectPr>` of `xml_text`, in document order: the top-level sections, excluding a
+/// historical section inside a property change and a section inside a text box.
+pub(super) fn section_tag_spans(xml_text: &str) -> Vec<(usize, usize)> {
+    let mut excluded: Vec<(usize, usize)> = Vec::new();
+    for tag in std::iter::once("txbxContent").chain(PROPERTY_CHANGES.iter().copied()) {
+        excluded.extend(
+            text::complete_spans(&text::tag_spans(xml_text, &xml::local_tag_pattern(tag)))
+                .map(|span| (span.start, span.end)),
+        );
     }
+    let mut spans: Vec<(usize, usize)> =
+        text::tag_spans(xml_text, &xml::local_tag_pattern("sectPr"))
+            .into_iter()
+            .filter(|span| span.depth == 1)
+            .map(|span| (span.start, span.end))
+            .filter(|(start, end)| {
+                !excluded
+                    .iter()
+                    .any(|(outer_start, outer_end)| outer_start <= start && end <= outer_end)
+            })
+            .collect();
+    spans.sort_unstable();
+    spans
+}
+
+/// Every section of a document in document order: each paragraph's own `w:sectPr` and the body's
+/// final one.
+pub(super) fn document_sections(xml_text: &str) -> Vec<SectionSpan> {
+    let paragraphs = text::docx_paragraphs(xml_text);
+    let mut sections: Vec<SectionSpan> = section_tag_spans(xml_text)
+        .into_iter()
+        .map(|(start, end)| {
+            let paragraph = paragraphs
+                .iter()
+                .copied()
+                .filter(|(paragraph_start, paragraph_end)| {
+                    *paragraph_start <= start && end <= *paragraph_end
+                })
+                .min_by_key(|(paragraph_start, paragraph_end)| {
+                    paragraph_end.saturating_sub(*paragraph_start)
+                });
+            SectionSpan {
+                section: (start, end),
+                paragraph,
+            }
+        })
+        .collect();
+    sections.sort_by_key(|section| section.section.0);
+    sections
 }
 
 /// Whether a picture's box reaches past the page it is placed on.
@@ -352,27 +422,61 @@ pub(super) fn reaches_past_page(size: image::Pixels, page: Page) -> bool {
 ///
 /// The anchor names nothing, the picture cannot be read, or the package cannot declare the part it
 /// gains.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one picture, its anchor and its answer in one place"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an edit carries its part, its scope and the document it belongs to"
+)]
 pub(super) fn add_image(
     editor: &mut Editor,
+    working: &mut super::target::Working,
+    part: &str,
     xml_text: &str,
+    part_text: &str,
+    scope: Option<(usize, usize)>,
+    document: &str,
     edit: &Value,
+    miss: &str,
 ) -> Result<String, Failure> {
-    let anchor = docx_anchor(editor, xml_text, edit)?;
+    let marks = &vocabulary().marks;
+    if edit.get("anchor").is_some_and(|value| !value.is_null())
+        && edit.get("after").is_none_or(Value::is_null)
+    {
+        return Err(Failure::usage(
+            marks.get("edit_docx_anchor_after").to_string(),
+        ));
+    }
+    let dialect = Dialect::of(part_text);
+    let word = super::fragment_word_prefix(part_text, xml_text, dialect);
+    let anchor = docx_anchor_in(xml_text, edit, miss, &word)?;
+    let spec = edit
+        .get("anchor")
+        .filter(|value| !value.is_null())
+        .map(super::anchor::parse)
+        .transpose()?;
     let picture = image::read_image(edit.get("image"))?;
     editor.require_content_types()?;
-    let dialect = Dialect::of(xml_text);
-    let media = opc::next_media_part(&editor.part_names(), DOCX_MEDIA_PREFIX, picture.kind);
-    editor.add_bytes(&media, picture.bytes.clone())?;
-    editor.part_edit(CONTENT_TYPES, |types| {
-        opc::with_override(types, &media, picture.content_type)
-    })?;
-    let rel_type = format!("{}/image", dialect.relationship_ns());
-    let relationship = opc::add_relationship(editor, DOCX_DOCUMENT, &rel_type, &media)?;
-    let column = docx_text_column(xml_text);
-    let page = docx_page(xml_text);
+    let base = scope.map_or(0, |(start, _)| start);
+    let paragraph_span = (
+        anchor.span.0.saturating_add(base),
+        anchor.span.1.saturating_add(base),
+    );
+    let geometry =
+        super::anchor::answer_geometry(editor, working, part, part_text, document, paragraph_span)?;
+    let page = Page {
+        width: geometry.width * 20.0,
+        height: geometry.height * 20.0,
+        left: geometry.left * 20.0,
+        right: geometry.right * 20.0,
+        top: geometry.top * 20.0,
+        bottom: geometry.bottom * 20.0,
+    };
     let container = image::Pixels {
-        width: js_round(column.width / TWIPS_PER_PIXEL),
-        height: js_round(column.height / TWIPS_PER_PIXEL),
+        width: js_round((page.width - page.left - page.right).max(1.0) / TWIPS_PER_PIXEL),
+        height: js_round((page.height - page.top - page.bottom).max(1.0) / TWIPS_PER_PIXEL),
     };
     let size = image::image_size(
         image::Pixels {
@@ -384,11 +488,21 @@ pub(super) fn add_image(
         dimension_points(),
         Some(container),
     )?;
+    let reaches = reaches_past_page(size, page);
+    let media = opc::next_media_part(&editor.part_names(), DOCX_MEDIA_PREFIX, picture.kind);
+    editor.add_bytes(&media, picture.bytes.clone())?;
+    editor.part_edit(CONTENT_TYPES, |types| {
+        opc::with_override(types, &media, picture.content_type)
+    })?;
+    let rel_type = format!("{}/image", dialect.relationship_ns());
+    let relationship = working
+        .add_relationship(editor, part, &rel_type, &media)?
+        .id;
     // A picture wider than the text column still shows, into the margin, so a size that does not
     // fit there is said to reach past the page rather than reported as a plain success.
-    if reaches_past_page(size, page) {
+    if reaches {
         editor.note(
-            vocabulary().marks.format(
+            marks.format(
                 "note_box_past_edge",
                 &[("what", "picture"), ("where", "the page")],
             ),
@@ -397,38 +511,125 @@ pub(super) fn add_image(
     }
     let cx = js_number(js_round(size.width * image::PX_TO_EMU).max(1.0));
     let cy = js_number(js_round(size.height * image::PX_TO_EMU).max(1.0));
-    let id = next_drawing_id(xml_text);
+    let id = next_drawing_id(part_text);
     let (wp_ns, a_ns, pic_ns) = dialect.drawing_namespaces();
     let rel_ns = dialect.relationship_ns();
-    let drawing = format!(
-        "<w:drawing><wp:inline xmlns:wp=\"{wp_ns}\" xmlns:a=\"{a_ns}\" xmlns:pic=\"{pic_ns}\" xmlns:r=\"{rel_ns}\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
-         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent t=\"0\" r=\"0\" b=\"0\" l=\"0\"/>\
-         <wp:docPr id=\"{id}\" name=\"Picture {id}\"/>\
-         <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>\
-         <a:graphic><a:graphicData uri=\"{pic_ns}\"><pic:pic>\
-         <pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\"/><pic:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></pic:cNvPicPr></pic:nvPicPr>\
-         <pic:blipFill><a:blip r:embed=\"{relationship}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
-         <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
-         </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"
-    );
+    let id_text = id.to_string();
+    let name = format!("Picture {id}");
+    let payload = super::anchor::new_payload(&super::anchor::PictureFields {
+        cx: &cx,
+        cy: &cy,
+        id: &id_text,
+        relationship: &relationship,
+        name: &name,
+        description: None,
+        title: None,
+        src_rect: None,
+        cstate: Some("none"),
+        pic_id: "0",
+        pic_ns,
+        a_ns,
+    });
+    let word = super::word_prefix(part_text, dialect);
+    if let Some(spec) = spec {
+        let drawing = super::anchor::anchored_drawing(
+            &word,
+            &spec,
+            &id_text,
+            &payload,
+            (wp_ns, a_ns, pic_ns, rel_ns),
+        );
+        let paragraph = &xml_text[anchor.span.0..anchor.span.1];
+        let paragraph_prefix = {
+            let tag = xml::tag_prefix(paragraph);
+            if tag.is_empty() { word.clone() } else { tag }
+        };
+        let run = format!("<{paragraph_prefix}r>{drawing}</{paragraph_prefix}r>");
+        let close_tag = format!("</{paragraph_prefix}p>");
+        let updated = if paragraph.ends_with("/>") {
+            let open = paragraph.trim_end_matches("/>");
+            format!("{open}>{run}{close_tag}")
+        } else if let Some(close) = paragraph.rfind(&close_tag) {
+            format!("{}{run}{}", &paragraph[..close], &paragraph[close..])
+        } else {
+            format!("{paragraph}{run}")
+        };
+        let out = format!(
+            "{}{}{}",
+            &xml_text[..anchor.span.0],
+            updated,
+            &xml_text[anchor.span.1..]
+        );
+        let branches = super::target::alternate_branches(editor, working, part, part_text)?;
+        let insertion = anchor.span.1.saturating_add(base);
+        let number = super::anchor::story_pictures(part_text, &branches.pictures, scope)
+            .iter()
+            .filter(|picture| picture.name.is_some() && picture.span.0 < insertion)
+            .count()
+            .saturating_add(1);
+        let number = u64::try_from(number).unwrap_or(u64::MAX);
+        let size_points = super::anchor::emu_points(&cx, &cy);
+        let unplaceable = super::anchor::anchor_unplaceable(part_text, paragraph_span);
+        for note in super::anchor::answer_notes(
+            &spec,
+            number,
+            geometry,
+            size_points,
+            super::anchor::PictureOrientation::default(),
+            unplaceable,
+        ) {
+            editor.note(note, false);
+        }
+        return Ok(out);
+    }
+    let drawing =
+        super::anchor::inline_drawing(&word, &payload, Some((wp_ns, a_ns, pic_ns, rel_ns)));
     Ok(format!(
-        "{}<w:p><w:r>{drawing}</w:r></w:p>{}",
+        "{}<{word}p><{word}r>{drawing}</{word}r></{word}p>{}",
         &xml_text[..anchor.at],
         &xml_text[anchor.at..]
     ))
 }
 
+/// The drawing ids a document's own `<wp:docPr>` elements hold, handing out an unused one at a
+/// time.
+pub(super) struct DrawingIds {
+    used: HashSet<u64>,
+    next: u64,
+}
+
+impl DrawingIds {
+    pub(super) fn of(xml_text: &str) -> Self {
+        let used: HashSet<u64> = xml::local_tag_pattern("docPr")
+            .find_iter(xml_text)
+            .map(|found| found.as_str())
+            .filter(|tag| !tag.starts_with("</"))
+            .filter_map(|tag| xml::local_attribute_value(tag, "id"))
+            .filter_map(|id| id.trim().parse::<u64>().ok())
+            .collect();
+        let next = used
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .unwrap_or(1);
+        Self { used, next }
+    }
+
+    pub(super) fn next(&mut self) -> u64 {
+        let mut candidate = self.next.max(1);
+        while !self.used.insert(candidate) {
+            candidate = candidate.checked_add(1).unwrap_or(1);
+        }
+        self.next = candidate.checked_add(1).unwrap_or(1);
+        candidate
+    }
+}
+
 /// The next free drawing id a document's own `<wp:docPr>` elements allow.
-fn next_drawing_id(xml_text: &str) -> u64 {
-    static DOC_PR: LazyLock<Arc<Regex>> =
-        LazyLock::new(|| xml::pattern(r#"<[A-Za-z0-9_]+:docPr\b[^>]*\bid="(\d+)""#.to_string()));
-    DOC_PR
-        .captures_iter(xml_text)
-        .filter_map(|captures| captures.get(1))
-        .filter_map(|found| found.as_str().parse::<u64>().ok())
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1)
+pub(super) fn next_drawing_id(xml_text: &str) -> u64 {
+    DrawingIds::of(xml_text).next()
 }
 
 // ── add_table ───────────────────────────────────────────────────────────────────────────────
@@ -439,27 +640,49 @@ fn next_drawing_id(xml_text: &str) -> u64 {
 ///
 /// The anchor names nothing, a row is not a list, the table holds no row, or it names more columns
 /// than the writing action's own bound allows.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an edit carries its part, its scope and the document it belongs to"
+)]
 pub(super) fn add_table(
     editor: &mut Editor,
+    working: &mut super::target::Working,
+    part: &str,
     xml_text: &str,
+    part_text: &str,
+    scope: Option<(usize, usize)>,
+    document: &str,
     edit: &Value,
+    miss: &str,
 ) -> Result<String, Failure> {
     let marks = &vocabulary().marks;
-    let anchor = docx_anchor(editor, xml_text, edit)?;
-    let headers: Vec<Value> = edit
-        .get("headers")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let dialect = Dialect::of(part_text);
+    let word = super::fragment_word_prefix(part_text, xml_text, dialect);
+    let anchor = docx_anchor_in(xml_text, edit, miss, &word)?;
+    let headers: Vec<Value> = match edit.get("headers").filter(|value| !value.is_null()) {
+        None => Vec::new(),
+        Some(Value::Array(headers)) => headers.clone(),
+        Some(_) => {
+            return Err(Failure::usage(
+                marks.get("edit_docx_headers_shape").to_string(),
+            ));
+        }
+    };
     let mut rows: Vec<Vec<Value>> = Vec::new();
-    if let Some(list) = edit.get("rows").and_then(Value::as_array) {
-        for row in list {
-            let Some(cells) = row.as_array() else {
-                return Err(Failure::usage(marks.get("edit_docx_row_shape").to_string()));
-            };
-            if !cells.is_empty() {
-                rows.push(cells.clone());
+    match edit.get("rows").filter(|value| !value.is_null()) {
+        None => {}
+        Some(Value::Array(list)) => {
+            for row in list {
+                let Some(cells) = row.as_array() else {
+                    return Err(Failure::usage(marks.get("edit_docx_row_shape").to_string()));
+                };
+                if !cells.is_empty() {
+                    rows.push(cells.clone());
+                }
             }
+        }
+        Some(_) => {
+            return Err(Failure::usage(marks.get("edit_docx_row_shape").to_string()));
         }
     }
     if headers.is_empty() && rows.is_empty() {
@@ -469,26 +692,43 @@ pub(super) fn add_table(
     }
     // A separator paragraph goes on either side that needs one: after the anchor's own table when
     // the anchor resolved to one, and before a table or the body's end on the next side.
-    let trailing = next_block_kind(xml_text, anchor.at) != Some("w:p");
-    let table = docx_table(&headers, &rows, docx_text_column(xml_text).width)?;
+    let trailing = next_block_kind(xml_text, anchor.at) != Some("p");
+    let base = scope.map_or(0, |(start, _)| start);
+    let paragraph = (
+        anchor.span.0.saturating_add(base),
+        anchor.span.1.saturating_add(base),
+    );
+    let geometry =
+        super::anchor::answer_geometry(editor, working, part, part_text, document, paragraph)?;
+    let usable = (geometry.width - geometry.left - geometry.right).max(0.0) * 20.0;
+    let table = docx_table(&headers, &rows, usable, &word)?;
+    let separator = format!("<{word}p/>");
     Ok(format!(
         "{}{}{}{}{}",
         &xml_text[..anchor.at],
-        if anchor.in_table { "<w:p/>" } else { "" },
+        if anchor.in_table {
+            separator.as_str()
+        } else {
+            ""
+        },
         table,
-        if trailing { "<w:p/>" } else { "" },
+        if trailing { separator.as_str() } else { "" },
         &xml_text[anchor.at..]
     ))
 }
 
-/// The `<w:tbl>` a `create` table block would have written: the same 100 % width, six single
-/// borders, and a grid of equal columns over the body's own text width.
+/// The `<w:tbl>` a `create` table block writes, refusing a table past the column bound.
 ///
 /// # Errors
 ///
 /// The table names more columns than the writing action's own bound allows, or a cell is not a
 /// scalar or a cell object with valid text, fill and vertical alignment.
-fn docx_table(headers: &[Value], rows: &[Vec<Value>], usable: f64) -> Result<String, Failure> {
+fn docx_table(
+    headers: &[Value],
+    rows: &[Vec<Value>],
+    usable: f64,
+    prefix: &str,
+) -> Result<String, Failure> {
     let columns = rows
         .iter()
         .map(Vec::len)
@@ -502,74 +742,40 @@ fn docx_table(headers: &[Value], rows: &[Vec<Value>], usable: f64) -> Result<Str
             &[("max", &max.to_string()), ("count", &columns.to_string())],
         )));
     }
+    let mut table_rows = Vec::new();
+    if !headers.is_empty() {
+        table_rows.push(Row {
+            cells: headers
+                .iter()
+                .map(|cell| table_cell(cell, "a table heading"))
+                .collect::<Result<_, _>>()?,
+            header: true,
+        });
+    }
+    for cells in rows {
+        table_rows.push(Row {
+            cells: cells
+                .iter()
+                .map(|cell| table_cell(cell, "a table cell"))
+                .collect::<Result<_, _>>()?,
+            header: false,
+        });
+    }
     #[expect(
         clippy::cast_precision_loss,
         reason = "a column count is a small whole number, exactly representable"
     )]
-    let width = js_round(usable / columns as f64).max(1.0);
-    let width = js_number(width);
-    let row = |cells: &[Value], header: bool| -> Result<String, Failure> {
-        let mut out = String::from("<w:tr>");
-        for cell in cells {
-            out.push_str(&docx_table_cell(cell, header)?);
-        }
-        out.push_str("</w:tr>");
-        Ok(out)
-    };
-    let mut borders = String::new();
-    for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
-        let _ = write!(
-            borders,
-            "<w:{side} w:val=\"single\" w:color=\"auto\" w:sz=\"4\"/>"
-        );
-    }
-    let grid = format!("<w:gridCol w:w=\"{width}\"/>").repeat(columns);
-    let mut out = format!(
-        "<w:tbl><w:tblPr><w:tblW w:type=\"pct\" w:w=\"5000\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr>\
-         <w:tblGrid>{grid}</w:tblGrid>"
-    );
-    if !headers.is_empty() {
-        out.push_str(&row(headers, true)?);
-    }
-    for cells in rows {
-        out.push_str(&row(cells, false)?);
-    }
-    out.push_str("</w:tbl>");
-    Ok(out)
+    let column_twips = usable.max(columns as f64);
+    Ok(table_xml(&table_rows, columns, column_twips, prefix))
 }
 
-/// One `<w:tc>`: a cell must hold at least one block element, so every cell carries its own
-/// paragraph.
-///
-/// # Errors
-///
-/// The value is not a scalar or a cell object with valid text, fill and vertical alignment.
-fn docx_table_cell(value: &Value, header: bool) -> Result<String, Failure> {
-    let bold = if header {
-        "<w:rPr><w:b/><w:bCs/></w:rPr>"
-    } else {
-        ""
-    };
-    let cell = table_cell(
-        value,
-        if header {
-            "a table heading"
-        } else {
-            "a table cell"
-        },
-    )?;
-    let properties = cell_properties_xml(cell.fill.as_deref(), cell.vertical.as_deref());
-    Ok(format!(
-        "<w:tc>{properties}<w:p><w:r>{bold}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:tc>",
-        xml::xml_escape(&cell.text)
-    ))
-}
-
-/// The kind of the body's own block that begins at or after `at`: a table no other table holds and
-/// a paragraph neither a table nor another paragraph holds. An empty `<w:p/>` is a block, as Word
-/// writes them, so the paragraph filter keeps self-closing spans while the table filter drops them.
+/// The local name of the body's own block that begins at or after `at`: a table no other table
+/// holds and a paragraph neither a table nor another paragraph holds. An empty `<w:p/>` is a block,
+/// as Word writes them, so the paragraph filter keeps self-closing spans while the table filter
+/// drops them.
 fn next_block_kind(xml_text: &str, at: usize) -> Option<&'static str> {
-    let spans = text::tag_spans(xml_text, &DOCX_TABLE);
+    let prefix = super::fragment_prefix(xml_text);
+    let spans = text::tag_spans(xml_text, &super::prefixed_tag_pattern(&prefix, "tbl"));
     let tables: Vec<text::TagSpan> = text::complete_spans(&spans)
         .filter(|span| span.depth == 1)
         .copied()
@@ -579,17 +785,48 @@ fn next_block_kind(xml_text: &str, at: usize) -> Option<&'static str> {
             .iter()
             .any(|table| table.start < span.start && span.end <= table.end)
     };
-    let paragraphs = text::tag_spans(xml_text, &super::DOCX_PARAGRAPH)
+    let paragraphs = text::tag_spans(xml_text, &super::prefixed_tag_pattern(&prefix, "p"))
         .into_iter()
         .filter(|span| span.depth == 1 && !held(span));
     let mut blocks: Vec<(usize, &'static str)> = tables
         .iter()
-        .map(|span| (span.start, "w:tbl"))
-        .chain(paragraphs.map(|span| (span.start, "w:p")))
+        .map(|span| (span.start, "tbl"))
+        .chain(paragraphs.map(|span| (span.start, "p")))
         .collect();
     blocks.sort_by_key(|(start, _)| *start);
     blocks
         .into_iter()
         .find(|(start, _)| *start >= at)
         .map(|(_, kind)| kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_keeps_a_non_w_prefix() {
+        let table = docx_table(
+            &[serde_json::json!("A")],
+            &[vec![serde_json::json!("1")]],
+            400.0,
+            "x:",
+        )
+        .expect("a table");
+        assert!(table.contains("<x:tbl"), "{table}");
+        assert!(table.contains("x:val=\"single\""), "{table}");
+        assert!(!table.contains("<w:"), "{table}");
+    }
+
+    #[test]
+    fn the_next_drawing_id_reads_every_attribute_spelling() {
+        let xml = concat!(
+            r#"<wp:docPr id='3' name="A"/>"#,
+            r#"<wp:docPr name="B" id = "7"/>"#,
+            r#"<wp:docPr id="5"/>"#,
+        );
+        assert_eq!(next_drawing_id(xml), 8);
+        let full = format!(r#"<wp:docPr id="{}"/><wp:docPr id="1"/>"#, u64::MAX);
+        assert_eq!(next_drawing_id(&full), 2);
+    }
 }

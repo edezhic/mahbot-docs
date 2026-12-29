@@ -50,9 +50,10 @@
 //!   comment and revision handling is a different body of work;
 //! - a Word page with no ink at all: reachable only as two consecutive page breaks, which is what
 //!   [`BLANK_PAGE`] and [`HEADER_ONLY_PAGE`] declare;
-//! - a created Word document that names a font: its document defaults are empty and its font table
-//!   has no entries, so every Word record is laid out in the reference's own default face — stated
-//!   per document in the record's `faces` section, never left to be read as fidelity;
+//! - a created Word document whose create request names a font: its document defaults are empty and
+//!   its font table has no entries, so a created document is laid out in the reference's own default
+//!   face unless an edit step names one — stated per document in the record's `faces` section,
+//!   never left to be read as fidelity;
 //! - an Excel date, time or currency *type*: a cell is text, a number or a boolean, so a date is a
 //!   serial number with a date number format, and a currency amount is a number with a currency
 //!   format — [`WORKBOOK`]'s edit step states both, in formats that fit a default column, because a
@@ -369,6 +370,7 @@ pub fn documents() -> &'static [Document] {
         PICTURE,
         BLANK_PAGE,
         HEADER_ONLY_PAGE,
+        MULTI_SECTION,
         FILLED_REPORT,
         ARABIC,
         THAI,
@@ -1032,6 +1034,71 @@ pub const HEADER_ONLY_PAGE: Document = Document {
     blank: &[],
     not_shown: &[
         "a running header and footer are drawn on every page, including one whose body is empty, so such a page is not blank",
+    ],
+    engine_computed: &[],
+};
+
+/// A Word document of four sections: stated page sizes, orientations and margins, next, even and
+/// odd page starts, an anchored picture and an edit that names a face.
+pub const MULTI_SECTION: Document = Document {
+    id: "docx/multi-section",
+    format: Format::Docx,
+    source: Source::Writer,
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[
+        Step {
+            operation: "create",
+            values: || {
+                serde_json::json!({
+                    "format": "docx",
+                    "content": [
+                        {"type": "heading", "text": "Section one", "level": 1},
+                        {"type": "paragraph", "text": "The first section is Letter portrait with three-quarter-inch margins."},
+                        {
+                            "type": "image",
+                            "image": "$asset:picture",
+                            "width": 120,
+                            "height": 60,
+                            "anchor": {
+                                "horizontal": { "relative": "page", "offset": 36 },
+                                "vertical": { "relative": "page", "offset": 300 },
+                                "wrap": "square"
+                            }
+                        },
+                        {"type": "section_break", "start": "next_page", "size": "A4", "orientation": "landscape", "margins": { "unit": "in", "top": 0.5, "bottom": 0.5, "left": 0.5, "right": 0.5 }},
+                        {"type": "heading", "text": "Section two", "level": 1},
+                        {"type": "paragraph", "text": "Body two names Arial through an edit."},
+                        {"type": "section_break", "start": "even_page"},
+                        {"type": "heading", "text": "Section three", "level": 1},
+                        {"type": "paragraph", "text": "The third section starts on an even page and inherits the page before it."},
+                        {"type": "section_break", "start": "odd_page"},
+                        {"type": "heading", "text": "Section four", "level": 1},
+                        {"type": "paragraph", "text": "The fourth section starts on an odd page."}
+                    ],
+                    "header": "Multi-section report",
+                    "footer": "Page {page} of {pages}",
+                    "page": {
+                        "size": "Letter",
+                        "margins": { "unit": "in", "top": 0.75, "bottom": 0.75, "left": 0.75, "right": 0.75 }
+                    }
+                })
+            },
+        },
+        Step {
+            operation: "docx_edit",
+            values: || {
+                serde_json::json!({
+                    "input": "$previous",
+                    "edits": [{ "op": "format_text", "find": "Body two", "font": "Arial" }]
+                })
+            },
+        },
+    ],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[
+        "a running header and footer are drawn on every page, including a page a section start leaves without body text, so such a page is not blank",
     ],
     engine_computed: &[],
 };

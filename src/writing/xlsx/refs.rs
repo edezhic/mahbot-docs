@@ -733,6 +733,17 @@ fn spell_sheet_name(name: &str, quoted: bool) -> String {
     }
 }
 
+/// A sheet name as a formula or defined name spells it.
+pub(super) fn sheet_qualifier(name: &str) -> String {
+    spell_sheet_name(name, false)
+}
+
+/// A sheet qualifier's own name, with its surrounding quotes and doubled apostrophes undone.
+pub(super) fn unquote_sheet(spelling: &str) -> String {
+    let spelling = spelling.trim();
+    whole_quoted(spelling).map_or_else(|| spelling.to_string(), |inner| inner.replace("''", "'"))
+}
+
 fn is_quoted(spelling: &str) -> bool {
     spelling.len() >= 2 && spelling.starts_with('\'') && spelling.ends_with('\'')
 }
@@ -966,13 +977,13 @@ pub(super) fn check_shift_cut(sheet: &str, kind: &str, at: u64, delta: i64) -> R
                     continue;
                 };
                 let open = edges.open;
-                let Some(formula_type) = xml::attribute_value_any_quote(open, "t") else {
+                let Some(formula_type) = xml::attribute_value(open, "t") else {
                     continue;
                 };
                 if !matches!(formula_type, "shared" | "array") {
                     continue;
                 }
-                let range = match xml::attribute_value_any_quote(open, "ref") {
+                let range = match xml::attribute_value(open, "ref") {
                     Some(raw) => xml::decoded_x_string(raw).into_owned(),
                     None if formula_type == "array" => address.clone(),
                     None => continue,
@@ -1585,7 +1596,7 @@ fn shift_comment_refs(part: &str, element_name: &str, axis: &str, at: u64, delta
             let element = captures.get(0).map_or("", |found| found.as_str());
             let open =
                 xml::element_edges_local(element, element_name).map_or(element, |edges| edges.open);
-            let Some(raw) = xml::attribute_value_any_quote(open, "ref") else {
+            let Some(raw) = xml::attribute_value(open, "ref") else {
                 return element.to_string();
             };
             let reference = xml::decoded_x_string(raw);
@@ -1749,7 +1760,7 @@ fn rewrite_cell_formulas(
                 return element.to_string();
             };
             let mut open = edges.open.to_string();
-            let formula_type = xml::attribute_value_any_quote(&open, "t");
+            let formula_type = xml::attribute_value(&open, "t");
             let shared_or_array = matches!(formula_type, Some("shared" | "array"));
             let mut moved_ref: Option<String> = None;
             if let Edit::Shift {
@@ -1757,7 +1768,7 @@ fn rewrite_cell_formulas(
             } = ctx.edit
                 && shifted_sheet
                 && shared_or_array
-                && let Some(raw_ref) = xml::attribute_value_any_quote(&open, "ref")
+                && let Some(raw_ref) = xml::attribute_value(&open, "ref")
             {
                 let reference = xml::decoded_x_string(raw_ref).into_owned();
                 let moved = super::shift::shift_ref(&reference, axis, *at, *delta);
@@ -1932,7 +1943,7 @@ fn rewrite_hyperlink_location_bodies(
         .replace_all(part, |captures: &regex::Captures<'_>| {
             let element = captures.get(0).map_or("", |found| found.as_str());
             let open = xml::open_tag_of(element, "hyperlink");
-            let Some(raw) = xml::attribute_value_any_quote(open, "location") else {
+            let Some(raw) = xml::attribute_value(open, "location") else {
                 return element.to_string();
             };
             let decoded = xml::decoded_x_string(raw).into_owned();
@@ -2080,7 +2091,7 @@ fn remove_table_column(part: &str, at: u64) -> String {
 /// The table's own range columns as a 1-based `(low, high)` pair.
 fn table_columns(element: &str) -> Option<(u32, u32)> {
     let open = xml::open_tag_of(element, "table");
-    let raw_ref = xml::attribute_value_any_quote(open, "ref")?;
+    let raw_ref = xml::attribute_value(open, "ref")?;
     let area = parse_area(&xml::decoded_x_string(raw_ref))?;
     let (Some(first), Some(last)) = (area.first.column, area.last.column) else {
         return None;
@@ -2123,8 +2134,8 @@ fn insert_table_column(part: &str, at: u64) -> String {
                         if let Some(name) = xml::x_string_attribute(open, "name") {
                             names.insert(name.to_lowercase());
                         }
-                        if let Some(id) = xml::attribute_value_any_quote(open, "id")
-                            .and_then(|raw| raw.parse::<u64>().ok())
+                        if let Some(id) =
+                            xml::attribute_value(open, "id").and_then(|raw| raw.parse::<u64>().ok())
                         {
                             ids.insert(id);
                             max_id = max_id.max(id);
@@ -2167,7 +2178,7 @@ fn insert_table_column(part: &str, at: u64) -> String {
                     };
                     let count = existing.saturating_add(1);
                     let open = xml::open_tag_of(&body, "tableColumns");
-                    if xml::attribute_value_any_quote(open, "count").is_some() {
+                    if xml::attribute_value(open, "count").is_some() {
                         xml::set_xml_attribute(&body, "count", Some(&count.to_string()))
                     } else {
                         body
@@ -2184,7 +2195,7 @@ fn error_range_attribute(part: &str, name: &str, attribute: &str, vanished: &mut
         .replace_all(part, |captures: &regex::Captures<'_>| {
             let element = captures.get(0).map_or("", |found| found.as_str());
             let open = xml::open_tag_of(element, name);
-            let Some(raw) = xml::attribute_value_any_quote(open, attribute) else {
+            let Some(raw) = xml::attribute_value(open, attribute) else {
                 return element.to_string();
             };
             if Error::from_literal(xml::decoded_x_string(raw).trim()) == Some(Error::Ref) {
@@ -2211,7 +2222,7 @@ fn rewrite_range_attribute(
         .replace_all(part, |captures: &regex::Captures<'_>| {
             let element = captures.get(0).map_or("", |found| found.as_str());
             let open = xml::open_tag_of(element, name);
-            let Some(raw) = xml::attribute_value_any_quote(open, attribute) else {
+            let Some(raw) = xml::attribute_value(open, attribute) else {
                 return element.to_string();
             };
             let reference = xml::decoded_x_string(raw).into_owned();
@@ -2236,7 +2247,7 @@ fn rewrite_pivot_cache_text(part: &str, ctx: &Ctx<'_>, outcome: &mut Outcome) ->
         .replace_all(part, |captures: &regex::Captures<'_>| {
             let element = captures.get(0).map_or("", |found| found.as_str());
             let open = xml::open_tag_of(element, "worksheetSource");
-            let Some(raw_sheet) = xml::attribute_value_any_quote(open, "sheet") else {
+            let Some(raw_sheet) = xml::attribute_value(open, "sheet") else {
                 return element.to_string();
             };
             let sheet_name = xml::decoded_x_string(raw_sheet).into_owned();
@@ -2250,7 +2261,7 @@ fn rewrite_pivot_cache_text(part: &str, ctx: &Ctx<'_>, outcome: &mut Outcome) ->
                     if !eq_ignore_case(&sheet_name, sheet) {
                         return element.to_string();
                     }
-                    let Some(raw_ref) = xml::attribute_value_any_quote(open, "ref") else {
+                    let Some(raw_ref) = xml::attribute_value(open, "ref") else {
                         return element.to_string();
                     };
                     let reference = xml::decoded_x_string(raw_ref).into_owned();
@@ -2276,7 +2287,7 @@ fn rewrite_pivot_cache_text(part: &str, ctx: &Ctx<'_>, outcome: &mut Outcome) ->
                     if !eq_ignore_case(&sheet_name, sheet) {
                         return element.to_string();
                     }
-                    let Some(raw_ref) = xml::attribute_value_any_quote(open, "ref") else {
+                    let Some(raw_ref) = xml::attribute_value(open, "ref") else {
                         return xml::set_xml_attribute(element, "sheet", None);
                     };
                     if Error::from_literal(xml::decoded_x_string(raw_ref).trim())
@@ -2357,7 +2368,7 @@ fn shift_anchors(part: &str, axis: &str, at: u64, delta: i64, outcome: &mut Outc
         let anchor = &part[start..end];
         out.push_str(&part[cursor..start]);
         let moved = if name == "xdr:absoluteAnchor"
-            || xml::attribute_value_any_quote(edges.open, "editAs") == Some("absolute")
+            || xml::attribute_value(edges.open, "editAs") == Some("absolute")
         {
             outcome.left("edit_kind_absolute_anchors");
             anchor.to_string()
@@ -2428,14 +2439,14 @@ fn rewrite_hyperlink_targets(
     let rewritten = xml::pattern(xml::open_tag("Relationship"))
         .replace_all(rels, |captures: &regex::Captures<'_>| {
             let element = captures.get(0).map_or("", |found| found.as_str());
-            let kind = xml::attribute_value_any_quote(element, "Type").unwrap_or_default();
+            let kind = xml::attribute_value(element, "Type").unwrap_or_default();
             if !kind.ends_with("/hyperlink") {
                 return element.to_string();
             }
-            if xml::attribute_value_any_quote(element, "TargetMode") == Some("External") {
+            if xml::attribute_value(element, "TargetMode") == Some("External") {
                 return element.to_string();
             }
-            let Some(raw) = xml::attribute_value_any_quote(element, "Target") else {
+            let Some(raw) = xml::attribute_value(element, "Target") else {
                 return element.to_string();
             };
             let target = xml::decoded_x_string(raw).into_owned();
@@ -2692,6 +2703,16 @@ mod tests {
         };
         let (text, _) = shifted("Data!A1", None, looks_like_cell, &order);
         assert_eq!(text, "'A1'!A1");
+    }
+
+    #[test]
+    fn a_sheet_qualifier_quotes_what_needs_it_and_unescapes_its_apostrophes() {
+        assert_eq!(sheet_qualifier("Data"), "Data");
+        assert_eq!(sheet_qualifier("A1"), "'A1'");
+        assert_eq!(sheet_qualifier("O'Brien"), "'O''Brien'");
+        assert_eq!(sheet_qualifier("My Sheet"), "'My Sheet'");
+        assert_eq!(unquote_sheet("'O''Brien'"), "O'Brien");
+        assert_eq!(unquote_sheet("Data"), "Data");
     }
 
     #[test]

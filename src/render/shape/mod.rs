@@ -17,8 +17,9 @@ pub(crate) use super::page::{
     Arrow, ArrowSize, ArrowType, ColourChange, Compound, Crop, Effect, Fill, Gradient,
     GradientKind, Ink, LineCap, LineJoin, PictureFit, PictureTreatment, Stroke, Transform,
 };
-use super::page::{EMU_PER_POINT, Frame, Matrix, PathSegment};
+use super::page::{EMU_PER_POINT, Frame, PathSegment};
 use crate::render::xml::Node;
+use crate::writing::page::{Matrix, held};
 
 /// A shape's own frame from an `a:xfrm`: `None` when its offset or extent is absent, and an error
 /// when a stated value cannot be parsed.
@@ -265,12 +266,7 @@ pub(crate) fn fill_child(node: &Node) -> Option<&Node> {
 }
 
 /// Whether an XML boolean attribute value is true.
-pub(crate) fn truthy(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "on" | "t"
-    )
-}
+pub(crate) use crate::support::truthy;
 
 /// A group's rotation and flip, without a centre.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -311,7 +307,7 @@ impl Orientation {
 
     /// The 2x2 matrix mapping `(x, y)` to `(a x + b y, c x + d y)`.
     fn linear(&self) -> Matrix {
-        super::page::matrix(self.rotation_deg, self.flip_h, self.flip_v)
+        crate::writing::page::matrix(self.rotation_deg, self.flip_h, self.flip_v)
     }
 
     /// The rotation and flip a linear matrix states.
@@ -374,8 +370,11 @@ impl Placement {
 
     /// The affine map of a shape transform about its own centre.
     pub(crate) fn of_transform(transform: Transform) -> Self {
-        let [a, b, c, d] =
-            super::page::matrix(transform.rotation_deg, transform.flip_h, transform.flip_v);
+        let [a, b, c, d] = crate::writing::page::matrix(
+            transform.rotation_deg,
+            transform.flip_h,
+            transform.flip_v,
+        );
         Self {
             a,
             b,
@@ -512,16 +511,6 @@ impl Placement {
     /// The orientation this placement's linear part carries, unaffected by its scale.
     pub(crate) fn orientation(self) -> Orientation {
         Orientation::from_linear([self.a, self.b, self.c, self.d])
-    }
-}
-
-/// Hold a coordinate to the largest page a render draws, mapping an infinity to zero.
-pub(crate) fn held(value: f64) -> f64 {
-    let max = crate::vocabulary::vocabulary().render.page_pt_max;
-    if value.is_finite() {
-        value.clamp(-max, max)
-    } else {
-        0.0
     }
 }
 

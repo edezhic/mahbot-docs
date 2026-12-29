@@ -609,6 +609,7 @@ fn slide_find_refusal(
             "edit_find_unaddressed",
             &[
                 ("find", &quoted(find)),
+                ("story", &format!("slide {slide}")),
                 ("what", marks.get("edit_find_field")),
             ],
         ));
@@ -638,6 +639,7 @@ fn slide_find_refusal(
             "edit_find_unaddressed",
             &[
                 ("find", &quoted(find)),
+                ("story", &format!("slide {slide}")),
                 ("what", marks.get("edit_find_layout")),
             ],
         ));
@@ -654,6 +656,7 @@ fn missing_notes_find(find: &str, xml_text: &str, slide: &str) -> Failure {
             "edit_find_unaddressed",
             &[
                 ("find", &quoted(find)),
+                ("story", &format!("the speaker notes of slide {slide}")),
                 ("what", marks.get("edit_find_field")),
             ],
         ));
@@ -921,7 +924,7 @@ pub(super) fn add_slide_paragraph(
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
     let slide = interpolated(edit.get("slide"));
     let text = edit_text(edit.get("text"), "text")?;
-    let level = match edit.get("level") {
+    let level = match edit.get("level").filter(|value| !value.is_null()) {
         None => None,
         Some(value) => {
             let max = *crate::vocabulary::paragraph_level_max();
@@ -954,7 +957,7 @@ pub(super) fn add_slide_paragraph(
         let (bodies, paragraphs) = slide_text_bodies(xml_text);
         let mut anchor = None;
         let at;
-        if let Some(value) = edit.get("after") {
+        if let Some(value) = edit.get("after").filter(|value| !value.is_null()) {
             let after = edit_text(Some(value), "after")?;
             if after.is_empty() {
                 return Err(Failure::usage(

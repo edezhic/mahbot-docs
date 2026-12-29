@@ -34,6 +34,7 @@ fn list_format(kind: &str) -> Option<String> {
 /// The `w:numId` a paragraph's `list` writes.
 pub(super) fn list_num_id(
     editor: &mut Editor,
+    working: &mut super::target::Working,
     kind: &str,
     level: u64,
     dialect: Dialect,
@@ -42,7 +43,7 @@ pub(super) fn list_num_id(
         // The surface validated the kind against the same rule; reaching this is a defect.
         return Err(Failure::engine());
     };
-    let name = document_part(editor, "/numbering", DOCX_NUMBERING)?
+    let name = document_part(editor, working, "/numbering", DOCX_NUMBERING)?
         .unwrap_or_else(|| DOCX_NUMBERING.to_string());
     if let Some(xml_text) = editor.read(&name)? {
         if let Some(existing) = existing_list_num_id(&xml_text, &format, level) {
@@ -67,23 +68,26 @@ pub(super) fn list_num_id(
     editor.part_edit(CONTENT_TYPES, |content_types| {
         opc::with_override(content_types, &name, NUMBERING_CONTENT_TYPE)
     })?;
-    name_numbering_part(editor, &name, dialect)?;
+    name_numbering_part(editor, working, &name, dialect)?;
     Ok(1)
 }
 
 /// `name` made a part `word/document.xml`'s own relationships name, unless one already does.
-fn name_numbering_part(editor: &mut Editor, name: &str, dialect: Dialect) -> Result<(), Failure> {
-    let rels = editor
-        .read(&crate::support::rels_part_for(DOCX_DOCUMENT))?
-        .unwrap_or_default();
-    if opc::relationships(&rels)
+fn name_numbering_part(
+    editor: &mut Editor,
+    working: &mut super::target::Working,
+    name: &str,
+    dialect: Dialect,
+) -> Result<(), Failure> {
+    let rels = working.relationship_list(editor, DOCX_DOCUMENT)?;
+    if rels
         .iter()
         .any(|rel| rel.kind.ends_with(crate::package::family::REL_NUMBERING))
     {
         return Ok(());
     }
     let rel_type = format!("{}/numbering", dialect.relationship_ns());
-    opc::add_relationship(editor, DOCX_DOCUMENT, &rel_type, name)?;
+    working.add_relationship(editor, DOCX_DOCUMENT, &rel_type, name)?;
     Ok(())
 }
 

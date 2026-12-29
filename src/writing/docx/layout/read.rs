@@ -165,10 +165,11 @@ pub(super) struct Cell {
     pub(super) blocks: Vec<Block>,
 }
 
-/// A table row: its cells.
+/// A table row: its cells, and whether it may not split across pages.
 #[derive(Clone)]
 pub(super) struct Row {
     pub(super) cells: Vec<Cell>,
+    pub(super) cant_split: bool,
 }
 
 /// A created table: its rows, its cell margins, and the width it gives itself.
@@ -193,16 +194,79 @@ pub(super) struct Table {
     pub(super) border_bottom: f64,
 }
 
+/// How a section starts relative to the one before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartType {
+    NextPage,
+    Continuous,
+    EvenPage,
+    OddPage,
+    NextColumn,
+}
+
+impl StartType {
+    fn from_ooxml_word(word: &str) -> Option<Self> {
+        Some(match word {
+            "nextPage" => Self::NextPage,
+            "continuous" => Self::Continuous,
+            "evenPage" => Self::EvenPage,
+            "oddPage" => Self::OddPage,
+            "nextColumn" => Self::NextColumn,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn parse(word: &str) -> Option<Self> {
+        let pair = crate::vocabulary::section_starts()
+            .iter()
+            .find(|pair| pair[0] == word)?;
+        Self::from_ooxml_word(&pair[1])
+    }
+
+    pub(crate) fn as_ooxml(self) -> &'static str {
+        crate::vocabulary::section_starts()
+            .iter()
+            .find(|pair| Self::from_ooxml_word(&pair[1]) == Some(self))
+            .map(|pair| pair[1].as_str())
+            .expect("the rules must state every section start")
+    }
+
+    pub(crate) fn values() -> String {
+        crate::vocabulary::section_starts()
+            .iter()
+            .map(|pair| pair[0].as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub(crate) fn from_ooxml(word: Option<&str>) -> Self {
+        word.and_then(Self::from_ooxml_word)
+            .unwrap_or(Self::NextPage)
+    }
+}
+
+/// One section's page geometry and start type.
+#[derive(Clone)]
+pub(super) struct SectionLayout {
+    pub(super) page: Page,
+    pub(super) columns: usize,
+    pub(super) start: StartType,
+}
+
 /// A block of the body.
 #[derive(Clone)]
 pub(super) enum Block {
     Paragraph(Paragraph),
     Table(Table),
+    /// A paragraph-level section break: the section ending here is laid out, and the next starts
+    /// with the next section's geometry.
+    SectionBreak,
 }
 
 /// The whole document the pass lays out.
 pub(super) struct Content {
     pub(super) page: Page,
+    pub(super) sections: Vec<SectionLayout>,
     pub(super) blocks: Vec<Block>,
     pub(super) header: Vec<Block>,
     pub(super) footer: Vec<Block>,
@@ -304,7 +368,7 @@ impl Content {
         let styles = Styles::read(part(DOCX_STYLES_PART), part(DOCX_NUMBERING_PART))?;
         let document = part(DOCX_BODY_PART).ok_or_else(Failure::engine)?;
         let mut counters = Counters::new();
-        let (blocks, page) = read_body(document, &styles, &mut counters)?;
+        let (blocks, page, sections) = read_body(document, &styles, &mut counters)?;
         let header = part(DOCX_HEADER_PART)
             .map(|bytes| read_blocks(bytes, &styles, &mut counters))
             .transpose()?
@@ -319,6 +383,7 @@ impl Content {
             .unwrap_or_default();
         Ok(Self {
             page,
+            sections,
             blocks,
             header,
             footer,
@@ -509,6 +574,14 @@ pub(crate) fn twips(value: Option<&str>) -> Option<f64> {
         .and_then(|value| value.trim().parse::<f64>().ok())
         .filter(|points| points.is_finite())
         .map(points)
+}
+
+/// A section length in points, within the range a page can state: a length outside it is treated as
+/// unstated rather than written or laid out.
+fn section_length(value: Option<&str>, min: f64) -> Option<f64> {
+    let points = twips(value)?;
+    let max = crate::vocabulary::vocabulary().render.page_pt_max;
+    (points >= min && points <= max).then_some(points)
 }
 /// Whether an `ST_OnOff` attribute states on.
 pub(crate) fn on(value: Option<&str>) -> Option<bool> {
@@ -869,36 +942,87 @@ fn line_spacing(spacing: &Node) -> Option<LineSpacing> {
     }
 }
 
+/// The page geometry one section states, in points, with `None` for what it leaves out.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SectionGeometry {
+    pub(crate) width: Option<f64>,
+    pub(crate) height: Option<f64>,
+    pub(crate) orientation: Option<bool>,
+    pub(crate) top: Option<f64>,
+    pub(crate) bottom: Option<f64>,
+    pub(crate) left: Option<f64>,
+    pub(crate) right: Option<f64>,
+    pub(crate) header: Option<f64>,
+    pub(crate) footer: Option<f64>,
+    pub(crate) gutter: Option<f64>,
+    pub(crate) columns: Option<usize>,
+}
+
+/// The page geometry a section states, read through [`Geometry`] so the writer's own tree, the
+/// renderer's and an edit's part text all read the same attributes the same way.
+pub(crate) fn section_geometry<N: Geometry>(section: Option<&N>) -> SectionGeometry {
+    let mut geometry = SectionGeometry::default();
+    let Some(section) = section else {
+        return geometry;
+    };
+    if let Some(size) = section.child("w:pgSz") {
+        // A stated non-positive page size stays stated: the edit path refuses a page that leaves no
+        // area rather than silently replacing it with the default, and the page view reads it as
+        // the section states it.
+        let max = crate::vocabulary::vocabulary().render.page_pt_max;
+        geometry.width = section_length(size.attribute("w:w"), -max);
+        geometry.height = section_length(size.attribute("w:h"), -max);
+        geometry.orientation = size.attribute("w:orient").map(|value| value == "landscape");
+    }
+    if let Some(stated) = section.child("w:cols") {
+        geometry.columns = stated
+            .attribute("w:num")
+            .and_then(|value| value.trim().parse::<usize>().ok());
+    }
+    if let Some(margins) = section.child("w:pgMar") {
+        geometry.top = section_length(margins.attribute("w:top"), 0.0);
+        geometry.right = section_length(attribute_any(margins, &crate::names::EDGE_END), 0.0);
+        geometry.bottom = section_length(margins.attribute("w:bottom"), 0.0);
+        geometry.left = section_length(attribute_any(margins, &crate::names::EDGE_START), 0.0);
+        geometry.header = section_length(margins.attribute("w:header"), 0.0);
+        geometry.footer = section_length(margins.attribute("w:footer"), 0.0);
+        geometry.gutter = section_length(margins.attribute("w:gutter"), 0.0);
+    }
+    geometry
+}
+
 /// The page a document's section states, in points, and how many columns it states.
 ///
 /// A section that states no geometry of its own is laid out as `defaults`. Both halves read the same
 /// attributes through [`Geometry`], so one reader serves the writer's own tree and the renderer's.
 pub(crate) fn page_of<N: Geometry>(section: Option<&N>, defaults: Page) -> (Page, usize) {
+    let geometry = section_geometry(section);
     let mut page = defaults;
-    let mut columns = 1;
-    if let Some(section) = section {
-        if let Some(size) = section.child("w:pgSz") {
-            page.width = twips(size.attribute("w:w")).unwrap_or(page.width);
-            page.height = twips(size.attribute("w:h")).unwrap_or(page.height);
-        }
-        if let Some(stated) = section.child("w:cols") {
-            columns = stated
-                .attribute("w:num")
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(1);
-        }
-        if let Some(margins) = section.child("w:pgMar") {
-            page.top = twips(margins.attribute("w:top")).unwrap_or(page.top);
-            page.right =
-                twips(attribute_any(margins, &crate::names::EDGE_END)).unwrap_or(page.right);
-            page.bottom = twips(margins.attribute("w:bottom")).unwrap_or(page.bottom);
-            page.left =
-                twips(attribute_any(margins, &crate::names::EDGE_START)).unwrap_or(page.left);
-            page.header = twips(margins.attribute("w:header")).unwrap_or(page.header);
-            page.footer = twips(margins.attribute("w:footer")).unwrap_or(page.footer);
-        }
+    if let Some(width) = geometry.width {
+        page.width = width;
     }
-    (page, columns)
+    if let Some(height) = geometry.height {
+        page.height = height;
+    }
+    if let Some(top) = geometry.top {
+        page.top = top;
+    }
+    if let Some(right) = geometry.right {
+        page.right = right;
+    }
+    if let Some(bottom) = geometry.bottom {
+        page.bottom = bottom;
+    }
+    if let Some(left) = geometry.left {
+        page.left = left;
+    }
+    if let Some(header) = geometry.header {
+        page.header = header;
+    }
+    if let Some(footer) = geometry.footer {
+        page.footer = footer;
+    }
+    (page, geometry.columns.unwrap_or(1))
 }
 
 /// The body's blocks, and the page its section states.
@@ -906,14 +1030,50 @@ fn read_body(
     bytes: &[u8],
     styles: &Styles,
     counters: &mut Counters,
-) -> Result<(Vec<Block>, Page), Failure> {
+) -> Result<(Vec<Block>, Page, Vec<SectionLayout>), Failure> {
     let root = tree(bytes)?;
     let body = root.child("w:body").ok_or_else(Failure::engine)?;
-    let (page, _) = page_of(body.child("w:sectPr"), Page::defaults());
+    let mut sections: Vec<SectionLayout> = Vec::new();
+    for child in &body.children {
+        if child.name == "w:p"
+            && let Some(section) = child
+                .child("w:pPr")
+                .and_then(|properties| properties.child("w:sectPr"))
+        {
+            sections.push(section_layout(section));
+        }
+    }
+    if let Some(section) = body.child("w:sectPr") {
+        sections.push(section_layout(section));
+    }
+    if sections.is_empty() {
+        sections.push(SectionLayout {
+            page: Page::defaults(),
+            columns: 1,
+            start: StartType::NextPage,
+        });
+    }
+    let page = sections[0].page;
     Ok((
         read_blocks_of(body, styles, counters, &mut Fields::default())?,
         page,
+        sections,
     ))
+}
+
+/// One section's layout from its `<w:sectPr>`.
+fn section_layout(section: &Node) -> SectionLayout {
+    let (page, columns) = page_of(Some(section), Page::defaults());
+    let start = StartType::from_ooxml(
+        section
+            .child("w:type")
+            .and_then(|kind| kind.attribute("w:val")),
+    );
+    SectionLayout {
+        page,
+        columns,
+        start,
+    }
 }
 
 /// The blocks of one part, without a section of its own.
@@ -939,9 +1099,18 @@ fn read_blocks_of(
     let mut blocks = Vec::new();
     for child in &parent.children {
         match child.name.as_str() {
-            "w:p" => blocks.push(Block::Paragraph(read_paragraph(
-                child, styles, counters, fields,
-            ))),
+            "w:p" => {
+                let breaks = child
+                    .child("w:pPr")
+                    .and_then(|properties| properties.child("w:sectPr"))
+                    .is_some();
+                blocks.push(Block::Paragraph(read_paragraph(
+                    child, styles, counters, fields,
+                )));
+                if breaks {
+                    blocks.push(Block::SectionBreak);
+                }
+            }
             "w:tbl" => blocks.push(Block::Table(read_table(child, styles, counters, fields)?)),
             "w:sdt" => {
                 if let Some(content) = child.child("w:sdtContent") {
@@ -1293,7 +1462,15 @@ fn read_table(
                 blocks: read_blocks_of(cell, styles, counters, fields)?,
             });
         }
-        rows.push(Row { cells });
+        let cant_split = row
+            .child("w:trPr")
+            .and_then(|properties| properties.child("w:cantSplit"))
+            .is_some_and(|toggle| {
+                toggle
+                    .attribute("w:val")
+                    .is_none_or(|value| !super::super::OFF_VALUES.contains(&value))
+            });
+        rows.push(Row { cells, cant_split });
     }
     Ok(Table {
         rows,
@@ -1420,7 +1597,7 @@ mod tests {
                     Some(Item::Text(run)) => run.text.clone(),
                     _ => panic!("a numbered paragraph starts with its marker"),
                 },
-                Block::Table(_) => panic!("the body is a list"),
+                Block::Table(_) | Block::SectionBreak => panic!("the body is a list"),
             })
             .collect()
     }

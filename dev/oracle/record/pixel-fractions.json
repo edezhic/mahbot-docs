@@ -402,6 +402,38 @@
       "fraction": "0.020797"
     },
     {
+      "document": "docx/multi-section",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 2371,
+      "total_pixels": 1976364,
+      "fraction": "0.001200"
+    },
+    {
+      "document": "docx/multi-section",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 1743,
+      "total_pixels": 1809600,
+      "fraction": "0.000963"
+    },
+    {
+      "document": "docx/multi-section",
+      "page": 3,
+      "class": "text",
+      "changed_pixels": 4779,
+      "total_pixels": 1809600,
+      "fraction": "0.002641"
+    },
+    {
+      "document": "docx/multi-section",
+      "page": 4,
+      "class": "text",
+      "changed_pixels": 4849,
+      "total_pixels": 1809600,
+      "fraction": "0.002680"
+    },
+    {
       "document": "docx/named-calibri",
       "page": 1,
       "class": "text",

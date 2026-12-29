@@ -157,13 +157,6 @@ fn all_marks() -> Vec<String> {
 /// second copy of the printed word.
 const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
     (
-        "src/writing/docx/create/parts.rs",
-        &[(
-            "default",
-            "the `w:type` a section's header and footer reference states",
-        )],
-    ),
-    (
         "src/writing/pdf/serialise.rs",
         &[(
             "null",
@@ -397,10 +390,6 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         "src/writing/docx/create/serialise.rs",
         &[
             (
-                "title",
-                "the empty `title` attribute a created drawing's `wp:docPr` states",
-            ),
-            (
                 "none",
                 "the `cstate` attribute a created picture's `a:blip` states",
             ),
@@ -408,10 +397,73 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "src/writing/docx/anchor.rs",
+        &[
+            (
+                "title",
+                "the `title` attribute a drawing's `wp:docPr` states, format knowledge rather than a printed word",
+            ),
+            (
+                "none",
+                "the `cstate` value a created picture's `a:blip` states and a wrap kind word, format knowledge rather than a printed word",
+            ),
+            (
+                "column",
+                "an anchor axis reference word, format knowledge rather than a printed word",
+            ),
+            (
+                "line",
+                "an anchor axis reference word, format knowledge rather than a printed word",
+            ),
+            (
+                "page",
+                "an anchor axis reference word, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/writing/docx/blocks.rs",
+        &[
+            (
+                "none",
+                "the `cstate` value a created picture's `a:blip` states, format knowledge rather than a printed word",
+            ),
+            (
+                "body",
+                "the WordprocessingML `<w:body>` element's local name, format knowledge rather than a printed word",
+            ),
+            (
+                "text",
+                "the `text` key an added paragraph names, and the `w:t` element an edit addresses",
+            ),
+        ],
+    ),
+    (
+        "src/writing/docx/page.rs",
+        &[(
+            "body",
+            "the WordprocessingML `<w:body>` element's local name, format knowledge rather than a printed word",
+        )],
+    ),
+    (
+        "src/writing/docx/target.rs",
+        &[
+            (
+                "column",
+                "a table geometry word and a cell selector field, format knowledge rather than a printed word",
+            ),
+            (
+                "row",
+                "a table geometry word and a cell selector field, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
         "src/writing/docx/create/body.rs",
         &[
             ("text", "the `text` field a content block states"),
             ("footnote", "the `footnote` field a paragraph block states"),
+            ("page", "the `page` value a document's page setup names"),
         ],
     ),
     (
@@ -429,6 +481,22 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
             (
                 "body",
                 "a `p:ph` placeholder type, format knowledge rather than a printed word",
+            ),
+            (
+                "author",
+                "a comment field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "comment",
+                "a comment field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "row",
+                "a table row field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "underline",
+                "the `underline` property a format names, the format's own key rather than a printed word",
             ),
         ],
     ),
@@ -695,17 +763,32 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "src/writing/docx/mod.rs",
-        &[(
-            "underline",
-            "the `underline` property a format names, the format's own key rather than a printed word",
-        )],
-    ),
-    (
-        "src/writing/docx/blocks.rs",
-        &[(
-            "text",
-            "the `text` key an added paragraph names, and the `w:t` element an edit addresses",
-        )],
+        &[
+            (
+                "underline",
+                "the `underline` property a format names, the format's own key rather than a printed word",
+            ),
+            (
+                "author",
+                "a comment field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "column",
+                "a table column field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "comment",
+                "a comment field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "row",
+                "a table row field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "text",
+                "a text field name an edit reads, format knowledge rather than a printed word",
+            ),
+        ],
     ),
     (
         "src/writing/docx/format.rs",
@@ -717,6 +800,14 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
             (
                 "none",
                 "the `ST_Underline` value that draws no underline, format knowledge rather than a printed word",
+            ),
+            (
+                "line",
+                "the `<w:spacing w:line>` attribute local name, format knowledge rather than a printed word",
+            ),
+            (
+                "default",
+                "the `<w:style w:default>` attribute local name, format knowledge rather than a printed word",
             ),
         ],
     ),
@@ -748,6 +839,18 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
             (
                 "underline",
                 "the `underline` property a format names, the format's own key rather than a printed word",
+            ),
+            (
+                "author",
+                "a comment field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "comment",
+                "a comment field name the edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "text",
+                "a text field name an edit reads, format knowledge rather than a printed word",
             ),
         ],
     ),
@@ -885,6 +988,54 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
             "none",
             "the `w:tblLook` attribute value that states off, format knowledge rather than a printed word",
         )],
+    ),
+    (
+        "src/writing/docx/table_ops.rs",
+        &[
+            (
+                "a bookmark",
+                "a dangling-content noun, format knowledge rather than a printed word",
+            ),
+            (
+                "a comment",
+                "a dangling-content noun, format knowledge rather than a printed word",
+            ),
+            (
+                "column",
+                "a table geometry word and a cell selector field, format knowledge rather than a printed word",
+            ),
+            (
+                "row",
+                "a table geometry word and a cell selector field, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/writing/docx/create/mod.rs",
+        &[
+            ("page", "the `page` value a document's page setup names"),
+            (
+                "created",
+                "the base name a test helper's destination states",
+            ),
+        ],
+    ),
+    (
+        "src/writing/xlsx/styles.rs",
+        &[
+            (
+                "column",
+                "a table column field name an edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "row",
+                "a table row field name an edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "underline",
+                "the `underline` property a format names, the format's own key rather than a printed word",
+            ),
+        ],
     ),
 ];
 

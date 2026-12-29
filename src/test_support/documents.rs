@@ -392,6 +392,12 @@ pub const DOCX_EDIT: Document = Document {
     build: build::docx_edit,
 };
 
+/// The combined Word edit input whose drawing holds two pictures in one inner picture element.
+pub const DOCX_UNSPLITTABLE_CARRIER: Document = Document {
+    name: "unsplittable-carrier.docx",
+    build: build::docx_unsplittable_carrier,
+};
+
 /// The combined Word edit input with revisions tracking switched on in its settings part.
 pub const DOCX_REVISIONS: Document = Document {
     name: "revisions.docx",
@@ -415,6 +421,12 @@ pub const DOCX_STRICT: Document = Document {
 pub const DOCX_COLUMNS: Document = Document {
     name: "columns.docx",
     build: build::docx_columns,
+};
+
+/// The Word edit input whose tables carry the structural edges an edit refuses.
+pub const DOCX_TABLE_EDGES: Document = Document {
+    name: "table-edges.docx",
+    build: build::docx_table_edges,
 };
 
 /// The Word input for the breaks a call reaches without naming them, so an edit's answer says what
@@ -448,6 +460,21 @@ pub const DOCX_NUMBERING_BROKEN: Document = Document {
 pub const DOCX_NUMBERING_MISSING_ROOT: Document = Document {
     name: "numbering-missing-root.docx",
     build: build::docx_numbering_root_missing,
+};
+/// A Word document whose footnotes part carries no root element.
+pub const DOCX_NOTES_NO_ROOT: Document = Document {
+    name: "notes-no-root.docx",
+    build: build::docx_notes_no_root,
+};
+/// A Word document whose font table part carries no root element.
+pub const DOCX_FONT_TABLE_NO_ROOT: Document = Document {
+    name: "font-table-no-root.docx",
+    build: build::docx_font_table_no_root,
+};
+/// A Word document whose font table part's root is not `<fonts>`.
+pub const DOCX_FONT_TABLE_BAD_ROOT: Document = Document {
+    name: "font-table-bad-root.docx",
+    build: build::docx_font_table_bad_root,
 };
 
 /// The Word input for the refusals a document without a body earns, which name the block the
@@ -3350,8 +3377,13 @@ pub fn writer_documents() -> Vec<Document> {
         DOCX_RUN_PROPERTIES_BROKEN,
         DOCX_NUMBERING_BROKEN,
         DOCX_NUMBERING_MISSING_ROOT,
+        DOCX_NOTES_NO_ROOT,
+        DOCX_FONT_TABLE_NO_ROOT,
+        DOCX_FONT_TABLE_BAD_ROOT,
         DOCX_COLUMNS,
         DOCX_EDIT,
+        DOCX_UNSPLITTABLE_CARRIER,
+        DOCX_TABLE_EDGES,
         DOCX_MACRO,
         DOCX_REVISIONS,
         DOCX_STRICT,

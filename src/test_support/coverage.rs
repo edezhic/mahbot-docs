@@ -1971,19 +1971,19 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "would leave a table cell with no paragraph — a table cell must keep one",
     },
     WritingWitness {
-        mark: "edit_docx_edited_block",
-        case: "docx/docx_edit/add_paragraph@after_header",
-        witness: "the body's own paragraphs, a table cell's included",
+        mark: "edit_docx_edited_text",
+        case: "docx/docx_edit/replace_text@contents_entry",
+        witness: "the body's own text, a text box's and a table cell's included",
     },
     WritingWitness {
-        mark: "edit_docx_edited_text",
-        case: "docx/docx_edit/replace_text@header_text",
-        witness: "the body's own text, a text box's and a table cell's included",
+        mark: "edit_property_unknown",
+        case: "docx/create@unknown_property_size",
+        witness: "the create request has no property size",
     },
     WritingWitness {
         mark: "edit_docx_find_absent",
         case: "docx/docx_edit/replace_text@absent",
-        witness: "is not in the document's body, its headers, its footers, its footnotes, its endnotes or its comments — a text box's own text and a table cell's are addressed",
+        witness: "is not in the body — a text box's own text and a table cell's are addressed",
     },
     WritingWitness {
         mark: "edit_docx_find_across",
@@ -2016,16 +2016,6 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "is a label the reader prints, not text in the file",
     },
     WritingWitness {
-        mark: "edit_docx_find_peripheral",
-        case: "docx/docx_edit/replace_text@header_text",
-        witness: "is in a header of this document, which a docx edit does not change — it edits the body's own text, a text box's and a table cell's included, and not that part",
-    },
-    WritingWitness {
-        mark: "edit_docx_find_peripheral_revised",
-        case: "docx/docx_edit/replace_text@peripheral_revised",
-        witness: "it is text a tracked revision holds in a comment of this document, which the reading prints as revised rather than as live text",
-    },
-    WritingWitness {
         mark: "edit_docx_find_revised",
         case: "docx/docx_edit/replace_text@revised_text",
         witness: "it is text a tracked revision holds, which the reading prints as revised rather than as live text",
@@ -2033,7 +2023,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_docx_format_no_property",
         case: "docx/docx_edit/format_text@no_property",
-        witness: "format_text needs at least one of bold, italic, underline, strike, size or color",
+        witness: "format_text needs at least one of bold, italic, underline, strike, size, color or font",
     },
     WritingWitness {
         mark: "edit_docx_insert_empty",
@@ -2063,12 +2053,12 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_docx_no_body",
         case: "docx/docx_edit/add_paragraph@no_body",
-        witness: "the document has no body to add a paragraph to",
+        witness: "the body has no root element to add a paragraph to",
     },
     WritingWitness {
         mark: "edit_docx_no_body_anchor",
         case: "docx/docx_edit/add_table@no_body_anchor",
-        witness: "the document has no body, so there is nothing to place an add_table after",
+        witness: "the body has no root element, so there is nothing to place an add_table after",
     },
     WritingWitness {
         mark: "edit_docx_no_property",
@@ -2104,6 +2094,11 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         mark: "edit_docx_position",
         case: "docx/docx_edit/insert_text@unknown_position",
         witness: "position must be \"after\" or \"before\", got: \"middle\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_headers_shape",
+        case: "docx/docx_edit/add_table@headers_shape",
+        witness: "table headers must be a list of cells",
     },
     WritingWitness {
         mark: "edit_docx_row_shape",
@@ -2236,9 +2231,9 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "[the workbook's charts kept their cached values — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
     },
     WritingWitness {
-        mark: "edit_format_no_height",
+        mark: "edit_format_row_no_property",
         case: "xlsx/xlsx_edit/format_cells@row_no_height",
-        witness: "a format_cells row target names no height_points — hint: name height_points",
+        witness: "a format_cells row target names no height_points or style property — hint: name height_points or at least one of font, size, bold, italic, underline, strike, color, fill, border, align, vertical, wrap, number_format",
     },
     WritingWitness {
         mark: "edit_format_no_property",
@@ -2246,9 +2241,14 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "a format_cells range target names no property — hint: name at least one of font, size, bold, italic, underline, strike, color, fill, border, align, vertical, wrap or number_format",
     },
     WritingWitness {
-        mark: "edit_format_no_width",
+        mark: "edit_format_column_no_property",
         case: "xlsx/xlsx_edit/format_cells@column_no_width",
-        witness: "a format_cells column target names no width_chars — hint: name width_chars",
+        witness: "a format_cells column target names no width_chars or style property — hint: name width_chars or at least one of font, size, bold, italic, underline, strike, color, fill, border, align, vertical, wrap, number_format",
+    },
+    WritingWitness {
+        mark: "note_docx_contents_stale",
+        case: "docx/docx_edit/replace_text@every_occurrence",
+        witness: "[the document's cached table of contents and page references were left as they hold them — an edit does not recompute them]",
     },
     WritingWitness {
         mark: "edit_format_target_many",
@@ -2795,7 +2795,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "create_unknown_type",
         case: "docx/create@unknown_type",
-        witness: "a content block of unknown type \"notes\" — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break or a table of contents",
+        witness: "a content block of unknown type \"notes\" — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break, a section break or a table of contents",
     },
     WritingWitness {
         mark: "create_one_contents",
@@ -3407,7 +3407,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_revision_missing",
         case: "docx/docx_edit/accept_revisions@missing",
-        witness: "no revision 99: the document has",
+        witness: "no revision 99: the body has",
     },
     WritingWitness {
         mark: "edit_xlsx_comment_initials",
@@ -3445,9 +3445,459 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "\"title\" must be text",
     },
     WritingWitness {
+        mark: "office_metadata_shape",
+        case: "docx/create@metadata_non_object",
+        witness: "metadata must be an object of document properties, got: \"not an object\"",
+    },
+    WritingWitness {
         mark: "office_metadata_too_long",
         case: "docx/create@metadata_too_long",
         witness: "\"title\" is longer than 4096 characters",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_after",
+        case: "docx/docx_edit/add_image@anchor_after",
+        witness: "an anchored picture needs an after paragraph to stand in",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_axis",
+        case: "docx/docx_edit/add_image@anchor_axis",
+        witness: "the horizontal anchor must be an object carrying relative and offset",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_behind",
+        case: "docx/docx_edit/add_image@anchor_behind",
+        witness: "wrap none needs behind stated as true or false",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_behind_kind",
+        case: "docx/docx_edit/add_image@anchor_behind_kind",
+        witness: "behind must be true or false, got: \"yes\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_distance",
+        case: "docx/docx_edit/add_image@anchor_distance",
+        witness: "text distance left must be a number of points between 0 and 14400, got: -1",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_distance_shape",
+        case: "docx/docx_edit/add_image@anchor_distance_shape",
+        witness: "distances must be an object naming left, right, top or bottom",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_offset",
+        case: "docx/docx_edit/add_image@anchor_offset",
+        witness: "the horizontal anchor offset must be a number of points between -14400 and 14400, got: \"ten\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_relative",
+        case: "docx/docx_edit/add_image@anchor_relative",
+        witness: "the horizontal anchor must be relative to page, margin, column, character, leftMargin, rightMargin, insideMargin, outsideMargin, got: \"nowhere\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_shape",
+        case: "docx/docx_edit/add_image@anchor_shape",
+        witness: "anchor must be an object",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_side",
+        case: "docx/docx_edit/add_image@anchor_side",
+        witness: "wrap side must be one of both_sides, left, right, largest, got: \"middle\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_side_unused",
+        case: "docx/docx_edit/add_image@anchor_side_unused",
+        witness: "wrap top_and_bottom takes no side, got: \"left\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_anchor_wrap",
+        case: "docx/docx_edit/add_image@anchor_wrap",
+        witness: "wrap must be one of none, square, tight, through, top_and_bottom, got: \"spiral\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_body_number",
+        case: "docx/docx_edit/replace_text@body_number",
+        witness: "the body story has no number other than 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_cell_number",
+        case: "docx/docx_edit/page_setup@page_columns",
+        witness: "columns must be a whole number of at least 1, got: 0",
+    },
+    WritingWitness {
+        mark: "edit_docx_cell_outside",
+        case: "docx/docx_edit/replace_text@cell_outside",
+        witness: "table 1 has no cell at row 9, column 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_cell_scope",
+        case: "docx/docx_edit/replace_text@absent_cell",
+        witness: "the body, table 1, row 1, column 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_cell_shape",
+        case: "docx/docx_edit/replace_text@cell_shape",
+        witness: "cell must be an object carrying table, row and column",
+    },
+    WritingWitness {
+        mark: "edit_docx_cell_story",
+        case: "docx/docx_edit/replace_text@cell_story",
+        witness: "the named cell is not in the named story — name a cell of the story the edit targets",
+    },
+    WritingWitness {
+        mark: "edit_docx_column_width",
+        case: "docx/docx_edit/insert_table_column@column_width",
+        witness: "column width must be greater than 0 and at most 20000 points, got: 0",
+    },
+    WritingWitness {
+        mark: "edit_docx_comment_story",
+        case: "docx/docx_edit/remove_comment@comment_story",
+        witness: "\"remove_comment\" addresses comments across the whole document, not header 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_edited_block",
+        case: "docx/docx_edit/add_paragraph@edited_block",
+        witness: "the body's own paragraphs, a table cell's included",
+    },
+    WritingWitness {
+        mark: "edit_docx_font_control",
+        case: "docx/docx_edit/format_text@font_control",
+        witness: "a font name must not contain control characters, got: \"A\\u0007B\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_font_table_root",
+        case: "docx/docx_edit/format_text@font_table_bad_root",
+        witness: "the document's font table cannot be written into: it has no <fonts> root element",
+    },
+    WritingWitness {
+        mark: "edit_docx_font_theme",
+        case: "docx/docx_edit/format_text@font_theme",
+        witness: "a theme reference is not a font name: \"+mn-lt\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_occurrence_absent",
+        case: "docx/docx_edit/replace_text@occurrence_absent",
+        witness: "\"Alpha\" occurs 1 time, so occurrence 5 does not exist",
+    },
+    WritingWitness {
+        mark: "edit_docx_occurrence_outside_cell",
+        case: "docx/docx_edit/replace_text@occurrence_outside_cell",
+        witness: "\"Alpha\" occurrence 1 is in the body, outside the selected cell",
+    },
+    WritingWitness {
+        mark: "edit_docx_occurrence_shape",
+        case: "docx/docx_edit/replace_text@occurrence_shape",
+        witness: "occurrence must be a whole number of at least 1 or \"all\", got: \"first\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_cell",
+        case: "docx/docx_edit/page_setup@page_cell",
+        witness: "\"page_setup\" addresses the document's sections, not a table cell",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_columns",
+        case: "docx/docx_edit/page_setup@page_columns",
+        witness: "columns must be a whole number of at least 1, got: 0",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_columns_max",
+        case: "docx/docx_edit/page_setup@page_columns_max",
+        witness: "a section may state at most 1000 columns, got: 1001",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_dimensions",
+        case: "docx/docx_edit/page_setup@page_dimensions",
+        witness: "page width and height must be positive numbers of points",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_margin",
+        case: "docx/docx_edit/page_setup@page_margin",
+        witness: "top margin must be a number between 0 and 14400 pt, got: -1",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_no_area",
+        case: "docx/docx_edit/page_setup@page_no_area",
+        witness: "the page size and margins leave no text area",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_orientation",
+        case: "docx/docx_edit/page_setup@page_orientation",
+        witness: "orientation must be portrait or landscape, got: \"sideways\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_shape",
+        case: "docx/docx_edit/page_setup@page_shape",
+        witness: "margins must be an object",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_size",
+        case: "docx/docx_edit/page_setup@page_size",
+        witness: "unknown paper size \"Ledger\" — hint: use Letter, Tabloid, Legal, Executive, A3, A4, A5",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_size_shape",
+        case: "docx/docx_edit/page_setup@page_size_shape",
+        witness: "size must be a paper name or an object carrying width and height",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_start",
+        case: "docx/docx_edit/page_setup@page_start",
+        witness: "section start must be one of next_page, continuous, even_page, odd_page, next_column, got: \"sideways\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_story",
+        case: "docx/docx_edit/page_setup@page_story",
+        witness: "\"page_setup\" addresses the document's body, not header 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_page_unit",
+        case: "docx/docx_edit/page_setup@page_unit",
+        witness: "margin unit must be one of pt, in, cm, mm, twips, got: \"furlong\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_picture_carrier",
+        case: "docx/docx_edit/anchor_image@picture_carrier",
+        witness: "picture 1 sits in a drawing whose markup cannot be rewritten safely",
+    },
+    WritingWitness {
+        mark: "edit_docx_picture_missing",
+        case: "docx/docx_edit/anchor_image@picture_missing",
+        witness: "there is no picture 9 in the body: it has 1 picture (1: image1.png)",
+    },
+    WritingWitness {
+        mark: "edit_docx_picture_outside",
+        case: "docx/docx_edit/anchor_image@picture_outside_cell",
+        witness: "picture 1 is not inside the body, table 1, row 1, column 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_section_break_after",
+        case: "docx/docx_edit/section_break@section_break_after",
+        witness: "a section break needs an after anchor in the document",
+    },
+    WritingWitness {
+        mark: "edit_docx_section_break_table",
+        case: "docx/docx_edit/section_break@section_break_table",
+        witness: "the text \"Cell A\" is inside a table: a section break after anchors in the document's own paragraphs, not a table cell",
+    },
+    WritingWitness {
+        mark: "edit_docx_section_missing",
+        case: "docx/docx_edit/page_setup@section_missing",
+        witness: "there is no section 9: the document has 2",
+    },
+    WritingWitness {
+        mark: "edit_docx_selector_cell",
+        case: "docx/docx_edit/insert_table_row@selector_cell",
+        witness: "\"insert_table_row\" does not take a cell selector",
+    },
+    WritingWitness {
+        mark: "edit_docx_selector_occurrence",
+        case: "docx/docx_edit/add_paragraph@selector_occurrence",
+        witness: "\"add_paragraph\" does not take an occurrence selector",
+    },
+    WritingWitness {
+        mark: "edit_docx_story_kind",
+        case: "docx/docx_edit/replace_text@story_kind",
+        witness: "story kind must be one of body, header, footer, footnote, endnote, comment, got: \"chapter\"",
+    },
+    WritingWitness {
+        mark: "edit_docx_story_missing",
+        case: "docx/docx_edit/replace_text@story_missing",
+        witness: "there is no header story 2: the document has 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_story_no_body",
+        case: "docx/docx_edit/replace_text@story_no_body",
+        witness: "the document has no body to attach a header to",
+    },
+    WritingWitness {
+        mark: "edit_docx_story_number",
+        case: "docx/docx_edit/replace_text@story_number",
+        witness: "story number must be a whole number of at least 1, got: 0",
+    },
+    WritingWitness {
+        mark: "edit_docx_story_root",
+        case: "docx/docx_edit/add_paragraph@notes_no_root",
+        witness: "the story part cannot be written into: it has no <footnotes> root element",
+    },
+    WritingWitness {
+        mark: "edit_docx_story_shape",
+        case: "docx/docx_edit/replace_text@story_shape",
+        witness: "story must be an object carrying kind and, optionally, number",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_column_merged",
+        case: "docx/docx_edit/insert_table_column@table_column_merged",
+        witness: "column 1 is inside a merged cell",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_column_missing",
+        case: "docx/docx_edit/insert_table_column@table_column_missing",
+        witness: "table 1 has no column 9: it has 2",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_column_span",
+        case: "docx/docx_edit/insert_table_column@table_column_span",
+        witness: "column 1 is inside a cell that spans more than one column",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_contents",
+        case: "docx/docx_edit/delete_table_row@table_contents",
+        witness: "that would remove the document's table of contents",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_dangling",
+        case: "docx/docx_edit/delete_table_row@table_dangling",
+        witness: "that would remove a note the document still references: 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_empty_result",
+        case: "docx/docx_edit/delete_table_column@table_empty_columns",
+        witness: "that would leave the table with no columns",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_last_column",
+        case: "docx/docx_edit/insert_table_column@table_last_column",
+        witness: "the table already has 63 columns, so adding one would pass the cap of 63",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_merge_overlap",
+        case: "docx/docx_edit/merge_table_cells@table_merge_overlap",
+        witness: "the merge overlaps a merge the table already states",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_merge_reversed",
+        case: "docx/docx_edit/merge_table_cells@table_merge_reversed",
+        witness: "the merge's first cell comes after its last",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_merge_single",
+        case: "docx/docx_edit/merge_table_cells@table_merge_single",
+        witness: "a merge needs at least two cells",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_missing",
+        case: "docx/docx_edit/insert_table_row@table_missing",
+        witness: "there is no table 9: the document has 1 table",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_range_shape",
+        case: "docx/docx_edit/merge_table_cells@table_range_shape",
+        witness: "the merge must name from and to as {row, column} objects",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_row_missing",
+        case: "docx/docx_edit/insert_table_row@table_row_missing",
+        witness: "table 1 has no row 9: it has 2",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_split_unmerged",
+        case: "docx/docx_edit/split_table_cell@table_split_unmerged",
+        witness: "the cell at row 1, column 1 is not merged",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_story",
+        case: "docx/docx_edit/insert_table_row@table_story",
+        witness: "table 1 is not in footnote 1",
+    },
+    WritingWitness {
+        mark: "edit_docx_table_toc_heading",
+        case: "docx/docx_edit/delete_table_row@table_toc_heading",
+        witness: "that would remove a heading the table of contents lists: \"Listed heading\"",
+    },
+    WritingWitness {
+        mark: "edit_print_area_empty",
+        case: "xlsx/xlsx_edit/set_print_area@print_area_empty",
+        witness: "print_area must name at least one A1:B2 range, got: []",
+    },
+    WritingWitness {
+        mark: "edit_print_area_range",
+        case: "xlsx/xlsx_edit/set_print_area@print_area_range",
+        witness: "print_area range must be an A1:B2 range on sheet First, got: \"First!not-a-range\"",
+    },
+    WritingWitness {
+        mark: "edit_print_area_shape",
+        case: "xlsx/xlsx_edit/set_print_area@print_area_shape",
+        witness: "print_area must be an A1:B2 range or a list of them",
+    },
+    WritingWitness {
+        mark: "edit_print_area_sheet",
+        case: "xlsx/xlsx_edit/set_print_area@print_area_sheet",
+        witness: "print_area must name cells on sheet First, got: \"Second!A1:B2\"",
+    },
+    WritingWitness {
+        mark: "edit_selector_changed",
+        case: "docx/docx_edit/replace_text@selector_changed_cell",
+        witness: "[changed 1 cell]",
+    },
+    WritingWitness {
+        mark: "edit_sheet_fit",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_fit",
+        witness: "fit_to_width and fit_to_height must be whole numbers between 1 and 32767, got: 0",
+    },
+    WritingWitness {
+        mark: "edit_sheet_fit_boolean",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_fit_boolean",
+        witness: "fit_to_page must be true or false, got: \"yes\"",
+    },
+    WritingWitness {
+        mark: "edit_sheet_fit_combination",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_fit_combination",
+        witness: "fit_to_width and fit_to_height need fit_to_page on",
+    },
+    WritingWitness {
+        mark: "edit_sheet_margin",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_margin",
+        witness: "left margin must be a number between 0 and 49 in, got: -1",
+    },
+    WritingWitness {
+        mark: "edit_sheet_margins_shape",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_margins_shape",
+        witness: "margins must be an object naming sides",
+    },
+    WritingWitness {
+        mark: "edit_sheet_page_no_area",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_page_no_area",
+        witness: "the page size and margins leave no text area",
+    },
+    WritingWitness {
+        mark: "edit_sheet_page_orientation",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_page_orientation",
+        witness: "orientation must be portrait or landscape, got: \"sideways\"",
+    },
+    WritingWitness {
+        mark: "edit_sheet_page_size",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_page_size",
+        witness: "unknown paper size \"Ledger\" — hint: use Letter, Tabloid, Legal, Executive, A3, A4, A5",
+    },
+    WritingWitness {
+        mark: "edit_sheet_page_unit",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_page_unit",
+        witness: "margin unit must be one of pt, in, cm, mm, got: \"furlong\"",
+    },
+    WritingWitness {
+        mark: "edit_sheet_scale",
+        case: "xlsx/xlsx_edit/set_page_setup@sheet_scale",
+        witness: "scale must be a whole percentage between 10 and 400, got: 5",
+    },
+    WritingWitness {
+        mark: "note_docx_anchor_flow",
+        case: "docx/docx_edit/add_image@anchor_in_cell",
+        witness: "[the page view cannot place an anchored picture at its anchor in a note, comment, footer or table cell]",
+    },
+    WritingWitness {
+        mark: "note_docx_anchor_unresolved",
+        case: "docx/docx_edit/anchor_image@anchor_unresolved",
+        witness: "[the picture's vertical anchor is relative to line, which this answer cannot place without the page view]",
+    },
+    WritingWitness {
+        mark: "note_docx_layout_sections",
+        case: "docx/create@columns_layout_note",
+        witness: "[the page numbers were computed without some of the document's sections — the layout pass does not lay out columns]",
+    },
+    WritingWitness {
+        mark: "note_docx_picture_rect",
+        case: "docx/docx_edit/anchor_image@picture_rect",
+        witness: "[picture 1 lands at (10, 20) points from the page's top-left corner, 3 by 1.5 points]",
     },
 ];
 

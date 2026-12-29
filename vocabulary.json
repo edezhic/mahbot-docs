@@ -514,7 +514,83 @@
     "number_format_max": 200,
     "font_name_max": 31,
     "format_cells_max": 10000,
-    "max_pages_per_request": 10000
+    "max_pages_per_request": 10000,
+    "margin_unit_defaults": {
+      "docx": "pt",
+      "sheet": "in"
+    },
+    "margin_units": [
+      { "name": "pt", "twips": 20, "sheet": true },
+      { "name": "in", "twips": 1440, "sheet": true },
+      { "name": "cm", "twips": 566.9291338582677, "sheet": true },
+      { "name": "mm", "twips": 56.69291338582677, "sheet": true },
+      { "name": "twips", "twips": 1, "sheet": false }
+    ],
+    "anchor_horizontal": [
+      "page",
+      "margin",
+      "column",
+      "character",
+      "leftMargin",
+      "rightMargin",
+      "insideMargin",
+      "outsideMargin"
+    ],
+    "anchor_vertical": [
+      "page",
+      "margin",
+      "paragraph",
+      "line",
+      "topMargin",
+      "bottomMargin",
+      "insideMargin",
+      "outsideMargin"
+    ],
+    "anchor_wraps": [
+      { "word": "none", "element": "wrapNone", "side": false, "contour": false, "requires_behind": true },
+      { "word": "square", "element": "wrapSquare", "side": true, "contour": false, "requires_behind": false },
+      { "word": "tight", "element": "wrapTight", "side": true, "contour": true, "requires_behind": false },
+      { "word": "through", "element": "wrapThrough", "side": true, "contour": true, "requires_behind": false },
+      { "word": "top_and_bottom", "element": "wrapTopAndBottom", "side": false, "contour": false, "requires_behind": false }
+    ],
+    "anchor_wrap_default": "square",
+    "anchor_sides": [
+      { "word": "both_sides", "wrap_text": "bothSides" },
+      { "word": "left", "wrap_text": "left" },
+      { "word": "right", "wrap_text": "right" },
+      { "word": "largest", "wrap_text": "largest" }
+    ],
+    "anchor_side_default": "both_sides",
+    "anchor_distance_default": 0.0,
+    "page_orientations": [
+      { "word": "portrait", "landscape": false },
+      { "word": "landscape", "landscape": true }
+    ],
+    "section_starts": [
+      ["next_page", "nextPage"],
+      ["continuous", "continuous"],
+      ["even_page", "evenPage"],
+      ["odd_page", "oddPage"],
+      ["next_column", "nextColumn"]
+    ],
+    "insert_positions": [
+      { "word": "after", "before": false },
+      { "word": "before", "before": true }
+    ],
+    "insert_position_default": "after",
+    "story_kinds": [
+      { "word": "body", "part": "document", "article": "the" },
+      { "word": "header", "part": "hdr", "article": "a" },
+      { "word": "footer", "part": "ftr", "article": "a" },
+      { "word": "footnote", "part": "footnotes", "article": "a" },
+      { "word": "endnote", "part": "endnotes", "article": "an" },
+      { "word": "comment", "part": "comments", "article": "a" }
+    ],
+    "selector_units": [
+      { "word": "occurrence", "plural": "occurrences" },
+      { "word": "cell", "plural": "cells" },
+      { "word": "story", "plural": "stories" }
+    ]
   },
   "reading": {
     "head_sniff_bytes": 16,
@@ -561,7 +637,11 @@
     "edit_work_max_code_units": 4294967296,
     "merge_inputs_max": 50,
     "merge_bytes_max": 209715200,
-    "split_parts_max": 50
+    "split_parts_max": 50,
+    "sheet_scale_percent_min": 10,
+    "sheet_scale_percent_max": 400,
+    "sheet_margin_max_in": 49,
+    "sheet_fit_max": 32767
   },
   "engine": {
     "paragraph_nesting_max": 1000,
@@ -828,7 +908,37 @@
     "sheet_margin_top_pt": 54.0,
     "sheet_margin_bottom_pt": 54.0,
     "sheet_header_pt": 21.6,
-    "sheet_footer_pt": 21.6
+    "sheet_footer_pt": 21.6,
+    "paper_names": [
+      [
+        "Letter",
+        1
+      ],
+      [
+        "Tabloid",
+        3
+      ],
+      [
+        "Legal",
+        5
+      ],
+      [
+        "Executive",
+        7
+      ],
+      [
+        "A3",
+        8
+      ],
+      [
+        "A4",
+        9
+      ],
+      [
+        "A5",
+        11
+      ]
+    ]
   },
   "create": {
     "heading_size_points": [
@@ -1852,7 +1962,7 @@
       ]
     },
     "equation_cut": {
-      "text": "[equation: {equation}\u2026]",
+      "text": "[equation: {equation}…]",
       "printed_by": [
         "reading"
       ]
@@ -2703,7 +2813,8 @@
       "text": "the part {name} nests past the {max} levels a part may hold",
       "printed_by": [
         "reading",
-        "rendering"
+        "rendering",
+        "writing"
       ]
     },
     "part_malformed": {
@@ -2726,14 +2837,16 @@
       "text": "the part {name} is cut short, so what it states after that point is not read",
       "printed_by": [
         "reading",
-        "rendering"
+        "rendering",
+        "writing"
       ]
     },
     "part_lost_chunk": {
       "text": "the part {name} holds a chunk that is not valid UTF-8, so what it states around it is delivered without it",
       "printed_by": [
         "reading",
-        "rendering"
+        "rendering",
+        "writing"
       ]
     },
     "reason_could_not_be_parsed": {
@@ -3914,20 +4027,8 @@
         "writing"
       ]
     },
-    "edit_format_no_width": {
-      "text": "a format_cells column target names no width_chars — hint: name width_chars",
-      "printed_by": [
-        "writing"
-      ]
-    },
     "edit_width_span": {
       "text": "width_chars must be {bounds} characters, got: {value}",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_format_no_height": {
-      "text": "a format_cells row target names no height_points — hint: name height_points",
       "printed_by": [
         "writing"
       ]
@@ -4780,61 +4881,49 @@
       ]
     },
     "edit_docx_find_across": {
-      "text": "the text {find} is not in the document's body: the fragment reaches across a paragraph boundary, and an edit addresses one paragraph at a time",
+      "text": "the text {find} is not in {story}: the fragment reaches across a paragraph boundary, and an edit addresses one paragraph at a time",
       "printed_by": [
         "writing"
       ]
     },
     "edit_docx_find_equation": {
-      "text": "the text {find} is not in the document's body: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
+      "text": "the text {find} is not in {story}: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
       "printed_by": [
         "writing"
       ]
     },
     "edit_docx_find_indent": {
-      "text": "the text {find} is not in the document's body: the fragment's leading whitespace is either the indentation the reader prints under a block or whitespace the file's text does not hold — search for {trimmed}",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_docx_find_peripheral": {
-      "text": "the text {find} is in {parts} of this document, which a docx edit does not change — it edits {edited}, and not that part",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_docx_find_peripheral_revised": {
-      "text": "the text {find} is not in the document's body: it is text a tracked revision holds in {parts} of this document, which the reading prints as revised rather than as live text, and an edit addresses the text the body's runs hold today",
+      "text": "the text {find} is not in {story}: the fragment's leading whitespace is either the indentation the reader prints under a block or whitespace the file's text does not hold — search for {trimmed}",
       "printed_by": [
         "writing"
       ]
     },
     "edit_docx_find_contents": {
-      "text": "the text {find} is in this document's table of contents, which an edit does not change — its entries and their page numbers are the table's own field result, and an edit addresses {edited}",
+      "text": "the text {find} is not in {story}: it is in this document's table of contents, which an edit does not change — its entries and their page numbers are the table's own field result, and an edit addresses {edited}",
       "printed_by": [
         "writing"
       ]
     },
     "edit_docx_find_revised": {
-      "text": "the text {find} is not in the document's body: it is text a tracked revision holds, which the reading prints as revised rather than as live text, and an edit addresses the text the body's runs hold today",
+      "text": "the text {find} is not in {story}: it is text a tracked revision holds, which the reading prints as revised rather than as live text, and an edit addresses the runs it holds today",
       "printed_by": [
         "writing"
       ]
     },
     "edit_docx_find_label": {
-      "text": "the text {find} is not in the document's body: {mark} is a label the reader prints, not text in the file",
+      "text": "the text {find} is not in {story}: {mark} is a label the reader prints, not text in the file",
       "printed_by": [
         "writing"
       ]
     },
     "edit_docx_find_break": {
-      "text": "the text {find} is not in the document's body: {reason}",
+      "text": "the text {find} is not in {story}: {reason}",
       "printed_by": [
         "writing"
       ]
     },
     "edit_find_unaddressed": {
-      "text": "the text {find} is {what}, which an edit does not address",
+      "text": "the text {find} is not in {story}: it is {what}, which an edit does not address",
       "printed_by": [
         "writing"
       ]
@@ -4852,7 +4941,7 @@
       ]
     },
     "edit_docx_find_absent": {
-      "text": "the text {find} is not in the document's body, its headers, its footers, its footnotes, its endnotes or its comments — {addressed}",
+      "text": "the text {find} is not in {story} — {addressed}",
       "printed_by": [
         "writing"
       ]
@@ -4930,7 +5019,7 @@
       ]
     },
     "edit_docx_format_no_property": {
-      "text": "format_text needs at least one of bold, italic, underline, strike, size or color",
+      "text": "format_text needs at least one of bold, italic, underline, strike, size, color or font",
       "printed_by": [
         "writing"
       ]
@@ -4967,6 +5056,12 @@
     },
     "edit_docx_row_shape": {
       "text": "every table row must be a list of cells",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_headers_shape": {
+      "text": "table headers must be a list of cells",
       "printed_by": [
         "writing"
       ]
@@ -5008,13 +5103,13 @@
       ]
     },
     "edit_docx_no_body_anchor": {
-      "text": "the document has no body, so there is nothing to place an {op} after",
+      "text": "{story} has no root element, so there is nothing to place an {op} after",
       "printed_by": [
         "writing"
       ]
     },
     "edit_docx_no_body": {
-      "text": "the document has no body to add a paragraph to",
+      "text": "{story} has no root element to add a paragraph to",
       "printed_by": [
         "writing"
       ]
@@ -5139,6 +5234,12 @@
         "writing"
       ]
     },
+    "office_metadata_shape": {
+      "text": "metadata must be an object of document properties, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
     "office_metadata_refused": {
       "text": "\"{key}\" is not a property an Office document states",
       "printed_by": [
@@ -5236,7 +5337,7 @@
       ]
     },
     "edit_revision_missing": {
-      "text": "no revision {n}: the document has {count} unaccepted tracked change{s}",
+      "text": "no revision {n}: {story} has {count} unaccepted tracked change{s}",
       "printed_by": [
         "writing"
       ]
@@ -5644,7 +5745,7 @@
       ]
     },
     "create_unknown_type": {
-      "text": "a content block of unknown type {type} — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break or a table of contents",
+      "text": "a content block of unknown type {type} — a document takes a heading, a paragraph, a list, a table, an image, a link, a page break, a section break or a table of contents",
       "printed_by": [
         "writing"
       ]
@@ -6798,6 +6899,558 @@
       "printed_by": [
         "rendering"
       ]
+    },
+    "edit_property_unknown": {
+      "text": "{what} has no property {name}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_selector_changed": {
+      "text": "[changed {count} {unit}]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_story_shape": {
+      "text": "story must be an object carrying kind and, optionally, number",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_story_kind": {
+      "text": "story kind must be one of {kinds}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_story_number": {
+      "text": "story number must be a whole number of at least 1, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_story_missing": {
+      "text": "there is no {kind} story {number}: the document has {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_story_no_body": {
+      "text": "the document has no body to attach {kind} to",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_story_root": {
+      "text": "the story part cannot be written into: it has no <{name}> root element",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_body_number": {
+      "text": "the body story has no number other than 1",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_cell_shape": {
+      "text": "cell must be an object carrying table, row and column",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_cell_number": {
+      "text": "{what} must be a whole number of at least 1, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_missing": {
+      "text": "there is no table {number}: the document has {count} table{s}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_cell_outside": {
+      "text": "table {table} has no cell at row {row}, column {column}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_cell_scope": {
+      "text": "{story}, table {table}, row {row}, column {column}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_cell_story": {
+      "text": "the named cell is not in the named story — name a cell of the story the edit targets",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_selector_occurrence": {
+      "text": "{op} does not take an occurrence selector",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_selector_cell": {
+      "text": "{op} does not take a cell selector",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_cell": {
+      "text": "{op} addresses the document's sections, not a table cell",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_story": {
+      "text": "{op} addresses the document's body, not {story}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_comment_story": {
+      "text": "{op} addresses comments across the whole document, not {story}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_occurrence_shape": {
+      "text": "occurrence must be a whole number of at least 1 or \"all\", got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_occurrence_absent": {
+      "text": "{find} occurs {count} time{s}, so occurrence {number} does not exist",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_occurrence_outside_cell": {
+      "text": "{find} occurrence {number} is in {story}, outside the selected cell",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_font_theme": {
+      "text": "a theme reference is not a font name: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_font_table_root": {
+      "text": "the document's font table cannot be written into: it has no <fonts> root element",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_row_missing": {
+      "text": "table {table} has no row {row}: it has {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_column_missing": {
+      "text": "table {table} has no column {column}: it has {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_last_column": {
+      "text": "the table already has {count} columns, so adding one would pass the cap of {max}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_empty_result": {
+      "text": "that would leave the table with no {what}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_column_span": {
+      "text": "column {column} is inside a cell that spans more than one column",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_column_merged": {
+      "text": "column {column} is inside a merged cell",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_story": {
+      "text": "table {table} is not in {story}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_merge_single": {
+      "text": "a merge needs at least two cells",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_merge_reversed": {
+      "text": "the merge's first cell comes after its last",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_merge_overlap": {
+      "text": "the merge overlaps a merge the table already states",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_split_unmerged": {
+      "text": "the cell at row {row}, column {column} is not merged",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_dangling": {
+      "text": "that would remove {what} the document still references: {names}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_contents": {
+      "text": "that would remove the document's table of contents",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_toc_heading": {
+      "text": "that would remove a heading the table of contents lists: {find}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_column_width": {
+      "text": "column width must be {bounds} points, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_table_range_shape": {
+      "text": "the merge must name from and to as {row, column} objects",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_section_missing": {
+      "text": "there is no section {number}: the document has {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_size": {
+      "text": "unknown paper size {value} — hint: use {names}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_size_shape": {
+      "text": "size must be a paper name or an object carrying width and height",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_dimensions": {
+      "text": "page width and height must be positive numbers of points",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_unit": {
+      "text": "margin unit must be one of {units}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_margin": {
+      "text": "{side} margin must be a number between 0 and {max} {unit}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_no_area": {
+      "text": "the page size and margins leave no text area",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_orientation": {
+      "text": "orientation must be portrait or landscape, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_columns": {
+      "text": "columns must be a whole number of at least 1, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_columns_max": {
+      "text": "a section may state at most {max} columns, got: {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_start": {
+      "text": "section start must be one of {values}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_page_shape": {
+      "text": "{what} must be an object",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_section_break_after": {
+      "text": "a section break needs an after anchor in the document",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "note_docx_contents_stale": {
+      "text": "[the document's cached table of contents and page references were left as they hold them — an edit does not recompute them]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "note_docx_layout_sections": {
+      "text": "[the page numbers were computed without some of the document's sections — the layout pass does not lay out columns]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_scale": {
+      "text": "scale must be a whole percentage between {min} and {max}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_margins_shape": {
+      "text": "margins must be an object naming sides",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_margin": {
+      "text": "{side} margin must be a number between {min} and {max} {unit}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_fit": {
+      "text": "fit_to_width and fit_to_height must be whole numbers between 1 and {max}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_fit_boolean": {
+      "text": "fit_to_page must be true or false, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_fit_combination": {
+      "text": "fit_to_width and fit_to_height need fit_to_page on: leave fit_to_page out or state it as true",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_page_size": {
+      "text": "unknown paper size {value} — hint: use {names}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_page_orientation": {
+      "text": "orientation must be portrait or landscape, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_page_unit": {
+      "text": "margin unit must be one of {units}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_sheet_page_no_area": {
+      "text": "the page size and margins leave no text area",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_print_area_empty": {
+      "text": "print_area must name at least one A1:B2 range, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_print_area_shape": {
+      "text": "print_area must be an A1:B2 range or a list of them",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_print_area_range": {
+      "text": "print_area range must be an A1:B2 range on sheet {sheet}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_print_area_sheet": {
+      "text": "print_area must name cells on sheet {sheet}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_shape": {
+      "text": "anchor must be an object",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_axis": {
+      "text": "the {axis} anchor must be an object carrying relative and offset",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_relative": {
+      "text": "the {axis} anchor must be relative to {values}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_offset": {
+      "text": "the {axis} anchor offset must be a number of points between {min} and {max}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_wrap": {
+      "text": "wrap must be one of {values}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_side": {
+      "text": "wrap side must be one of {values}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_side_unused": {
+      "text": "wrap {wrap} takes no side, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_behind": {
+      "text": "wrap none needs behind stated as true or false",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_behind_kind": {
+      "text": "behind must be true or false, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_distance": {
+      "text": "text distance {side} must be a number of points between 0 and {max}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_distance_shape": {
+      "text": "distances must be an object naming left, right, top or bottom",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_anchor_after": {
+      "text": "an anchored picture needs an after paragraph to stand in",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_picture_missing": {
+      "text": "there is no picture {number} in {story}: it has {count} picture{s} ({list})",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_picture_outside": {
+      "text": "picture {number} is not inside {story}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_picture_carrier": {
+      "text": "picture {number} sits in a {carrier} whose markup cannot be rewritten safely",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "note_docx_picture_rect": {
+      "text": "[picture {n} lands at ({x}, {y}) points from the page's top-left corner, {width} by {height} points]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "note_docx_anchor_unresolved": {
+      "text": "[the picture's {axis} anchor is relative to {relative}, which this answer cannot place without the page view]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "note_docx_anchor_flow": {
+      "text": "[the page view cannot place an anchored picture at its anchor in a note, comment, footer or table cell]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_format_column_no_property": {
+      "text": "a format_cells column target names no width_chars or style property — hint: name width_chars or at least one of {properties}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_format_row_no_property": {
+      "text": "a format_cells row target names no height_points or style property — hint: name height_points or at least one of {properties}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_section_break_table": {
+      "text": "the text {after} is inside a table: a section break after anchors in the document's own paragraphs, not a table cell",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_docx_font_control": {
+      "text": "a font name must not contain control characters, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
     }
   },
   "derived_marks": {
@@ -6907,7 +7560,8 @@
     ],
     "docx_table_columns_max": [
       "reading",
-      "rendering"
+      "rendering",
+      "writing"
     ],
     "pptx_table_columns_max": [
       "reading",
@@ -7098,7 +7752,8 @@
       "rendering"
     ],
     "page_pt_max": [
-      "rendering"
+      "rendering",
+      "writing"
     ],
     "items_max_per_page": [
       "rendering"
@@ -7343,6 +7998,20 @@
     ],
     "hash_chars_max": [
       "rendering"
+    ],
+    "sheet_scale_percent_min": [
+      "rendering",
+      "writing"
+    ],
+    "sheet_scale_percent_max": [
+      "rendering",
+      "writing"
+    ],
+    "sheet_margin_max_in": [
+      "writing"
+    ],
+    "sheet_fit_max": [
+      "writing"
     ]
   }
 }
