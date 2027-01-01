@@ -16,9 +16,9 @@ pub(super) use super::super::text::{
     Markup, Run, Runs, Slot, TagSpan, elements_with_attribute, joined, locate_slot, occurrences,
     replace_occurrences, require_no_bridged_markup, tag_spans,
 };
-use super::super::xml;
 use crate::operation::Failure;
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The change a paragraph walk applies: the paragraph's offset in the walked part, its text and
 /// the field regions that reach into it, answering with the rewritten text when the change really

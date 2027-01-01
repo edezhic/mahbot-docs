@@ -57,6 +57,7 @@ use serde_json::{Map, Value};
 use std::path::{Component, Path, PathBuf};
 use strum::{EnumIter, IntoEnumIterator};
 
+use crate::support::sentence_value;
 use crate::vocabulary::Family;
 
 /// The class of a failure the caller can fix.
@@ -155,7 +156,7 @@ impl Failure {
     fn new(class: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
             class: class.into(),
-            reason: crate::support::sentence_value(reason.into()),
+            reason: sentence_value(reason.into()),
         }
     }
 
@@ -578,6 +579,16 @@ const XLSX_EDITS: &[&str] = &[
     "remove_comment",
     "set_page_setup",
     "set_print_area",
+    "add_conditional_format",
+    "edit_conditional_format",
+    "remove_conditional_format",
+    "add_validation",
+    "edit_validation",
+    "remove_validation",
+    "set_freeze",
+    "set_filter",
+    "remove_filter",
+    "set_hidden",
 ];
 
 /// Every `pptx_edit` sub-operation.

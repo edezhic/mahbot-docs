@@ -13,7 +13,8 @@ use super::parts::{self, Kind, Part, Placeholder, Position};
 use super::{CONTINUOUS_TYPE, Filling, HEADER_FOOTER_REFS};
 use crate::support::{escaped_x_string, one_line, unescaped_x_string, unrepresentable};
 use crate::vocabulary::Family;
-use crate::writing::{code_unit, interpolated, xml};
+use crate::writing::xml;
+use crate::writing::{code_unit, interpolated};
 
 /// The state one part's render carries: the run whose properties a line break repeats, the section
 /// properties a next-page section needs, the frame a presentation table is drawn in, and the

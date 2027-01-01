@@ -11,11 +11,11 @@ use regex::Regex;
 
 use super::super::js_trim;
 use super::super::quoted;
-use super::super::xml;
 use super::text;
 use crate::operation::Failure;
 use crate::vocabulary::heading_levels;
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// A field's own instruction as its elements spell it, or `""` for a field stating none. The
 /// instruction is trimmed by JavaScript's own whitespace set, which differs from Rust's at U+0085

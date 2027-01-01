@@ -5,10 +5,11 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::super::{in_span, js_number, js_round, page as shared_page, span_bounds, xml};
+use super::super::{in_span, js_number, js_round, page as shared_page, span_bounds};
 use super::blocks::{CREATED_HEADER_TWIPS, CREATED_LINE_PITCH_TWIPS, CREATED_PAGE, Page};
 use crate::operation::Failure;
 use crate::vocabulary::{Span, vocabulary};
+use crate::writing::xml;
 
 pub(super) use super::layout::read::StartType;
 
@@ -630,7 +631,7 @@ pub(super) fn page_setup_edit(document: &str, edit: &Value) -> Result<String, Fa
             .filter(|number| *number >= 1)
             .ok_or_else(|| {
                 Failure::usage(marks.format(
-                    "edit_docx_cell_number",
+                    "edit_number_minimum",
                     &[
                         ("what", "section"),
                         ("value", &super::super::stringified(Some(value))),

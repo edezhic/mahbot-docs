@@ -71,11 +71,12 @@ use super::documents::{
     PPTX_TWO_NOTES_MASTERS, PPTX_TWO_TABLES, PPTX_UNLISTED_MASTER, PUSHBUTTON_CAPTION_FORM_PDF,
     PUSHBUTTON_FORM_PDF, RADIO_OPTIONS_FORM_PDF, RADIO_OUTRUN_FORM_PDF, RECTLESS_BUTTON_FORM_PDF,
     RECTLESS_FLAT_FORM_PDF, RECTLESS_FORM_PDF, REPEATED_PAGE_ANNOTATED_PDF, REPEATED_PAGE_PDF,
-    RICH_PDF, RICH_PPTX, ROTATED_PDF, SHARED_COMMENTS_XLSX, SIGNATURE_FORM_PDF,
-    STATE_APPEARANCE_FORM_PDF, STATED_SIZE_FORM_PDF, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX,
-    TRACKED_DOCX, TRUNCATED_PDF, TRUNCATED_XLSX, TWO_CATALOGS_PDF, WORD_AS_PPTX, XLSX_ALL_HIDDEN,
-    XLSX_BAD_MERGE_REF, XLSX_BROKEN_MERGES, XLSX_EDIT, XLSX_MACRO, XLSX_NO_CONTENT_TYPES,
-    XLSX_NO_FAMILY, XLSX_ONE_VISIBLE, XLSX_ONLY_SHEET, XLSX_SELF_CLOSING, XLSX_UNCLOSED_MERGE_CELL,
+    RICH_PDF, RICH_PPTX, ROTATED_PDF, SHARED_COMMENTS_XLSX, SHEET_BOUNDS_XLSX, SHEET_FEATURES_XLSX,
+    SIGNATURE_FORM_PDF, STATE_APPEARANCE_FORM_PDF, STATED_SIZE_FORM_PDF, TEMPLATE_DOCX,
+    TEMPLATE_PPTX, TEMPLATE_XLSX, TRACKED_DOCX, TRUNCATED_PDF, TRUNCATED_XLSX, TWO_CATALOGS_PDF,
+    WORD_AS_PPTX, XLSX_ALL_HIDDEN, XLSX_BAD_MERGE_REF, XLSX_BROKEN_MERGES, XLSX_EDIT,
+    XLSX_FOREIGN_SHEET_ROOT, XLSX_MACRO, XLSX_NO_CONTENT_TYPES, XLSX_NO_FAMILY, XLSX_ONE_VISIBLE,
+    XLSX_ONLY_SHEET, XLSX_SELF_CLOSING, XLSX_UNCLOSED_MERGE_CELL,
 };
 use super::effect::{BoxKind, Scalar, Scope};
 use super::{
@@ -8136,6 +8137,59 @@ fn xlsx_create_cases() -> Vec<Case> {
             }),
             "there is no sheet named",
         ),
+        xlsx_created(
+            "hyperlink",
+            sheets(json!([{
+                "name": "Links",
+                "rows": [[
+                    {
+                        "value": "Site",
+                        "hyperlink": {
+                            "kind": "external",
+                            "target": "https://example.com",
+                            "tooltip": "Open"
+                        }
+                    },
+                    {
+                        "formula": "=1+1",
+                        "hyperlink": { "kind": "location", "target": "Links!A1" }
+                    },
+                    {
+                        "value": "File",
+                        "hyperlink": { "kind": "file", "target": "/data.csv" }
+                    }
+                ]]
+            }])),
+            vec![
+                Effect::ElementCount {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "hyperlink",
+                    count: 3,
+                },
+                Effect::PartPresent {
+                    output: None,
+                    part: "xl/worksheets/_rels/sheet1.xml.rels",
+                    present: true,
+                },
+            ],
+        ),
+        xlsx_refused(
+            "hyperlink_alone",
+            sheets(json!([{
+                "name": "Links",
+                "rows": [[{ "hyperlink": { "kind": "external", "target": "https://example.com" } }]]
+            }])),
+            "a created cell with a hyperlink also needs a value or a formula",
+        ),
+        xlsx_refused(
+            "cell_shape",
+            sheets(json!([{
+                "name": "Links",
+                "rows": [[{ "value": "x", "bogus": 1 }]]
+            }])),
+            "a created cell must be a value, a formula object or an object carrying a value or formula and a hyperlink",
+        ),
         // ── faults: the engine's own, never a refusal ──────────────────────────
         xlsx_faulted("absent_sheets", json!({})),
         xlsx_faulted("null_sheets", sheets(json!(null))),
@@ -14105,6 +14159,7 @@ fn workbook_refusal(
 }
 
 fn xlsx_edit_cases() -> Vec<Case> {
+    let long_target = format!("https://example.com/{}", "a".repeat(310));
     vec![
         xlsx_edit(
             "set_cell",
@@ -16232,6 +16287,732 @@ fn xlsx_edit_cases() -> Vec<Case> {
             XLSX_EDIT,
             json!([{ "op": "set_page_setup", "sheet": "First", "margins": { "left": 1, "bogus": 2 } }]),
             Reason::contains("the margins has no property bogus"),
+        ),
+        xlsx_edit(
+            "add_conditional_format",
+            json!([{
+                "op": "add_conditional_format",
+                "sheet": "First",
+                "range": "B2:B3",
+                "kind": "comparison",
+                "operator": "greaterThan",
+                "operands": [1],
+                "format": { "bold": true, "fill": "FFFF00" }
+            }]),
+            vec![
+                Effect::ElementCount {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "cfRule",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "xl/styles.xml",
+                    element: "dxf",
+                    count: 1,
+                },
+            ],
+        ),
+        xlsx_edit(
+            "edit_conditional_format",
+            json!([
+                {
+                    "op": "add_conditional_format",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "kind": "comparison",
+                    "operator": "greaterThan",
+                    "operands": [1]
+                },
+                {
+                    "op": "edit_conditional_format",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "position": 1,
+                    "kind": "comparison",
+                    "operator": "lessThan",
+                    "operands": [5]
+                }
+            ]),
+            vec![Effect::PartAttribute {
+                output: None,
+                part: "xl/worksheets/sheet1.xml",
+                element: "cfRule",
+                index: 0,
+                attribute: "operator",
+                value: "lessThan",
+            }],
+        ),
+        xlsx_edit(
+            "remove_conditional_format",
+            json!([
+                {
+                    "op": "add_conditional_format",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "kind": "duplicates"
+                },
+                {
+                    "op": "remove_conditional_format",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "position": 1
+                }
+            ]),
+            vec![Effect::ElementCount {
+                output: None,
+                part: "xl/worksheets/sheet1.xml",
+                element: "cfRule",
+                count: 0,
+            }],
+        ),
+        xlsx_edit(
+            "add_validation",
+            json!([{
+                "op": "add_validation",
+                "sheet": "First",
+                "range": "B2:B3",
+                "type": "whole",
+                "operator": "between",
+                "operands": [1, 5],
+                "allow_blank": true,
+                "dropdown": false,
+                "input_message": { "title": "Pick", "text": "one to five" },
+                "alert": { "style": "stop", "title": "Bad", "message": "outside" }
+            }]),
+            vec![Effect::ElementCount {
+                output: None,
+                part: "xl/worksheets/sheet1.xml",
+                element: "dataValidation",
+                count: 1,
+            }],
+        ),
+        xlsx_edit(
+            "edit_validation",
+            json!([
+                {
+                    "op": "add_validation",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "type": "whole",
+                    "operator": "between",
+                    "operands": [1, 5]
+                },
+                {
+                    "op": "edit_validation",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "index": 1,
+                    "type": "decimal",
+                    "operator": "greaterThan",
+                    "operands": [0]
+                }
+            ]),
+            vec![Effect::PartAttribute {
+                output: None,
+                part: "xl/worksheets/sheet1.xml",
+                element: "dataValidation",
+                index: 0,
+                attribute: "type",
+                value: "decimal",
+            }],
+        ),
+        xlsx_edit(
+            "remove_validation",
+            json!([
+                {
+                    "op": "add_validation",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "type": "list",
+                    "list": ["A", "B", "C"]
+                },
+                {
+                    "op": "remove_validation",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "index": 1
+                }
+            ]),
+            vec![Effect::ElementCount {
+                output: None,
+                part: "xl/worksheets/sheet1.xml",
+                element: "dataValidation",
+                count: 0,
+            }],
+        ),
+        xlsx_edit(
+            "set_freeze",
+            json!([{ "op": "set_freeze", "sheet": "First", "cell": "B2" }]),
+            vec![
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "pane",
+                    index: 0,
+                    attribute: "state",
+                    value: "frozen",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "pane",
+                    index: 0,
+                    attribute: "topLeftCell",
+                    value: "B2",
+                },
+            ],
+        ),
+        xlsx_edit(
+            "set_filter",
+            json!([{
+                "op": "set_filter",
+                "sheet": "First",
+                "range": "A1:B3",
+                "criteria": [{ "column": "B", "values": ["1", "2"] }],
+                "apply": true
+            }]),
+            vec![
+                Effect::ElementCount {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "autoFilter",
+                    count: 1,
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "autoFilter",
+                    index: 0,
+                    attribute: "ref",
+                    value: "A1:B3",
+                },
+            ],
+        ),
+        xlsx_edit(
+            "remove_filter",
+            json!([
+                { "op": "set_filter", "sheet": "First", "range": "A1:B3" },
+                { "op": "remove_filter", "sheet": "First" }
+            ]),
+            vec![Effect::ElementCount {
+                output: None,
+                part: "xl/worksheets/sheet1.xml",
+                element: "autoFilter",
+                count: 0,
+            }],
+        ),
+        xlsx_edit(
+            "set_hidden",
+            json!([{ "op": "set_hidden", "sheet": "First", "rows": [5], "columns": ["A"], "hidden": true }]),
+            vec![
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "row",
+                    index: 3,
+                    attribute: "hidden",
+                    value: "1",
+                },
+                Effect::PartAttribute {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "col",
+                    index: 0,
+                    attribute: "hidden",
+                    value: "1",
+                },
+            ],
+        ),
+        workbook_edit(
+            "set_cell",
+            "hyperlink",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_cell",
+                "sheet": "First",
+                "cell": "C1",
+                "value": "Site",
+                "hyperlink": { "kind": "external", "target": "https://example.com", "tooltip": "Open" }
+            }]),
+            vec![
+                Effect::ElementCount {
+                    output: None,
+                    part: "xl/worksheets/sheet1.xml",
+                    element: "hyperlink",
+                    count: 1,
+                },
+                Effect::PartPresent {
+                    output: None,
+                    part: "xl/worksheets/_rels/sheet1.xml.rels",
+                    present: true,
+                },
+            ],
+        ),
+        workbook_refusal(
+            "set_cell",
+            "protected",
+            SHEET_FEATURES_XLSX,
+            json!([{ "op": "set_cell", "sheet": "Protected", "cell": "A1", "value": 2 }]),
+            Reason::contains("is protected and refuses content edits"),
+        ),
+        workbook_edit(
+            "set_freeze",
+            "protected_allowed",
+            SHEET_FEATURES_XLSX,
+            json!([{ "op": "set_freeze", "sheet": "Protected", "cell": "B2" }]),
+            vec![Effect::PartAttribute {
+                output: None,
+                part: "xl/worksheets/sheet7.xml",
+                element: "pane",
+                index: 0,
+                attribute: "state",
+                value: "frozen",
+            }],
+        ),
+        workbook_refusal(
+            "remove_conditional_format",
+            "conditional_position",
+            BASIC_XLSX,
+            json!([
+                {
+                    "op": "add_conditional_format",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "kind": "duplicates"
+                },
+                {
+                    "op": "remove_conditional_format",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "position": 2
+                }
+            ]),
+            Reason::contains("no conditional format rule 2 on B2:B3"),
+        ),
+        workbook_refusal(
+            "remove_conditional_format",
+            "conditional_position_shape",
+            BASIC_XLSX,
+            json!([{
+                "op": "remove_conditional_format",
+                "sheet": "First",
+                "range": "B2:B3"
+            }]),
+            Reason::contains("position must be a whole number of at least 1, got: undefined"),
+        ),
+        workbook_refusal(
+            "set_freeze",
+            "foreign_sheet_root",
+            XLSX_FOREIGN_SHEET_ROOT,
+            json!([{ "op": "set_freeze", "sheet": "First", "cell": "B2" }]),
+            Reason::contains(
+                "the sheet part's <worksheet> root is missing or is not the root element",
+            ),
+        ),
+        workbook_refusal(
+            "add_conditional_format",
+            "conditional_kind",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_conditional_format",
+                "sheet": "First",
+                "range": "B2:B3",
+                "kind": "sideways"
+            }]),
+            Reason::contains("conditional format kind must be one of"),
+        ),
+        workbook_refusal(
+            "add_conditional_format",
+            "conditional_operator",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_conditional_format",
+                "sheet": "First",
+                "range": "B2:B3",
+                "kind": "comparison",
+                "operator": "near",
+                "operands": [1]
+            }]),
+            Reason::contains("conditional format operator must be one of"),
+        ),
+        workbook_refusal(
+            "add_conditional_format",
+            "conditional_criteria",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_conditional_format",
+                "sheet": "First",
+                "range": "B2:B3",
+                "kind": "comparison",
+                "operator": "greaterThan",
+                "operands": []
+            }]),
+            Reason::contains("the comparison conditional format needs"),
+        ),
+        workbook_refusal(
+            "add_conditional_format",
+            "conditional_threshold",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_conditional_format",
+                "sheet": "First",
+                "range": "B2:B3",
+                "kind": "color_scale",
+                "thresholds": [{ "type": "sideways" }, { "type": "max" }],
+                "colors": ["FF0000", "00FF00"]
+            }]),
+            Reason::contains("a conditional format threshold must be one of"),
+        ),
+        workbook_refusal(
+            "add_conditional_format",
+            "conditional_icon_set",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_conditional_format",
+                "sheet": "First",
+                "range": "B2:B3",
+                "kind": "icon_set",
+                "icon_set": "3Starz",
+                "thresholds": [
+                    { "type": "percent", "value": 0 },
+                    { "type": "percent", "value": 33 },
+                    { "type": "percent", "value": 67 }
+                ]
+            }]),
+            Reason::contains("icon set name must be one of"),
+        ),
+        workbook_edit(
+            "add_conditional_format",
+            "conditional_icon_set_extended",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_conditional_format",
+                "sheet": "First",
+                "range": "B2:B3",
+                "kind": "icon_set",
+                "icon_set": "3Stars",
+                "thresholds": [
+                    { "type": "percent", "value": 0 },
+                    { "type": "percent", "value": 33 },
+                    { "type": "percent", "value": 67 }
+                ]
+            }]),
+            vec![Effect::ElementCount {
+                output: None,
+                part: "xl/worksheets/sheet1.xml",
+                element: "x14:iconSet",
+                count: 1,
+            }],
+        ),
+        workbook_refusal(
+            "add_conditional_format",
+            "conditional_limit",
+            SHEET_BOUNDS_XLSX,
+            json!([{
+                "op": "add_conditional_format",
+                "sheet": "Bounds",
+                "range": "A1",
+                "kind": "duplicates"
+            }]),
+            Reason::contains(
+                "the sheet already states 1001 conditional format rule(s), at the 1000 one sheet may state",
+            ),
+        ),
+        workbook_refusal(
+            "remove_validation",
+            "validation_index",
+            BASIC_XLSX,
+            json!([
+                {
+                    "op": "add_validation",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "type": "whole",
+                    "operator": "between",
+                    "operands": [1, 5]
+                },
+                {
+                    "op": "remove_validation",
+                    "sheet": "First",
+                    "range": "B2:B3",
+                    "index": 2
+                }
+            ]),
+            Reason::contains("no validation 2 on B2:B3"),
+        ),
+        workbook_refusal(
+            "add_validation",
+            "validation_type",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_validation",
+                "sheet": "First",
+                "range": "B2:B3",
+                "type": "fancy"
+            }]),
+            Reason::contains("validation type must be one of"),
+        ),
+        workbook_refusal(
+            "add_validation",
+            "validation_operator",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_validation",
+                "sheet": "First",
+                "range": "B2:B3",
+                "type": "whole",
+                "operator": "near",
+                "operands": [1]
+            }]),
+            Reason::contains("validation operator must be one of"),
+        ),
+        workbook_refusal(
+            "add_validation",
+            "validation_criteria",
+            BASIC_XLSX,
+            json!([{
+                "op": "add_validation",
+                "sheet": "First",
+                "range": "B2:B3",
+                "type": "list"
+            }]),
+            Reason::contains("a list validation needs"),
+        ),
+        workbook_refusal(
+            "add_validation",
+            "validation_limit",
+            SHEET_BOUNDS_XLSX,
+            json!([{
+                "op": "add_validation",
+                "sheet": "Bounds",
+                "range": "A1",
+                "type": "whole",
+                "operator": "greaterThan",
+                "operands": [0]
+            }]),
+            Reason::contains(
+                "the sheet already states 1001 validation(s), at the 1000 one sheet may state",
+            ),
+        ),
+        workbook_refusal(
+            "set_hidden",
+            "hidden_limit",
+            SHEET_BOUNDS_XLSX,
+            json!([{ "op": "set_hidden", "sheet": "Bounds", "rows": "1:1001", "hidden": true }]),
+            Reason::contains("hiding 1001 rows passes the 1000 rows one edit may hide"),
+        ),
+        workbook_refusal(
+            "set_hidden",
+            "hidden_columns_limit",
+            BASIC_XLSX,
+            json!([{ "op": "set_hidden", "sheet": "First", "columns": "A:ALM", "hidden": true }]),
+            Reason::contains("hiding 1001 columns passes the 1000 columns one edit may hide"),
+        ),
+        workbook_refusal(
+            "set_hidden",
+            "hide_all_rows",
+            BASIC_XLSX,
+            json!([{ "op": "set_hidden", "sheet": "First", "rows": "1:6", "hidden": true }]),
+            Reason::contains("hiding these rows would leave every row of \"First\" hidden"),
+        ),
+        workbook_refusal(
+            "set_hidden",
+            "hidden_selection",
+            BASIC_XLSX,
+            json!([{ "op": "set_hidden", "sheet": "First", "hidden": true }]),
+            Reason::contains("set_hidden needs rows or columns, got none"),
+        ),
+        workbook_refusal(
+            "set_cell",
+            "hyperlink_shape",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_cell",
+                "sheet": "First",
+                "cell": "C1",
+                "value": "x",
+                "hyperlink": "https://example.com"
+            }]),
+            Reason::contains("a hyperlink must be an object carrying kind and target"),
+        ),
+        workbook_refusal(
+            "set_cell",
+            "hyperlink_empty",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_cell",
+                "sheet": "First",
+                "cell": "C1",
+                "value": "x",
+                "hyperlink": { "kind": "external", "target": "" }
+            }]),
+            Reason::contains("a hyperlink target cannot be empty"),
+        ),
+        workbook_refusal(
+            "set_cell",
+            "hyperlink_control",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_cell",
+                "sheet": "First",
+                "cell": "C1",
+                "value": "x",
+                "hyperlink": { "kind": "external", "target": "https://exa\u{0001}mple.com" }
+            }]),
+            Reason::contains("a hyperlink target cannot carry a control character"),
+        ),
+        workbook_refusal(
+            "set_cell",
+            "hyperlink_external_slash",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_cell",
+                "sheet": "First",
+                "cell": "C1",
+                "value": "x",
+                "hyperlink": { "kind": "external", "target": "/tmp/site.html" }
+            }]),
+            Reason::contains(
+                "an external hyperlink target cannot start with '/': that spelling is a file target",
+            ),
+        ),
+        workbook_refusal(
+            "set_cell",
+            "hyperlink_kind",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_cell",
+                "sheet": "First",
+                "cell": "C1",
+                "value": "x",
+                "hyperlink": { "kind": "ftp", "target": "example.com" }
+            }]),
+            Reason::contains("hyperlink kind must be external, file or location, got: ftp"),
+        ),
+        workbook_refusal(
+            "set_cell",
+            "hyperlink_long",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_cell",
+                "sheet": "First",
+                "cell": "C1",
+                "value": "x",
+                "hyperlink": { "kind": "external", "target": long_target }
+            }]),
+            Reason::contains("a hyperlink target must be at most 300 characters"),
+        ),
+        workbook_refusal(
+            "set_cell",
+            "hyperlink_partial",
+            SHEET_FEATURES_XLSX,
+            json!([{
+                "op": "set_cell",
+                "sheet": "Rules",
+                "cell": "F3",
+                "value": "x",
+                "hyperlink": { "kind": "external", "target": "https://example.com" }
+            }]),
+            Reason::contains("a hyperlink covering F3:G4 must name the whole range"),
+        ),
+        workbook_refusal(
+            "set_cell",
+            "range",
+            BASIC_XLSX,
+            json!([{ "op": "set_cell", "sheet": "First", "cell": "A1:B2", "value": "x" }]),
+            Reason::contains("set_cell names one cell; a range needs a hyperlink, got: A1:B2"),
+        ),
+        workbook_edit(
+            "clear_cell",
+            "hyperlink_split",
+            SHEET_FEATURES_XLSX,
+            json!([{ "op": "clear_cell", "sheet": "Rules", "cell": "F3" }]),
+            vec![Effect::CellAbsent {
+                output: None,
+                sheet: "Rules",
+                cell: "F3",
+            }],
+        ),
+        workbook_refusal(
+            "set_filter",
+            "filter_shape",
+            BASIC_XLSX,
+            json!([{ "op": "set_filter", "sheet": "First" }]),
+            Reason::contains("a filter needs a range or a table"),
+        ),
+        workbook_refusal(
+            "set_filter",
+            "filter_table_missing",
+            BASIC_XLSX,
+            json!([{ "op": "set_filter", "sheet": "First", "table": "Nope", "range": "A1:B3" }]),
+            Reason::contains("no table on"),
+        ),
+        workbook_refusal(
+            "set_filter",
+            "filter_table_range",
+            SHEET_FEATURES_XLSX,
+            json!([{ "op": "set_filter", "sheet": "TableFilter", "table": "Table1", "range": "A1:B2" }]),
+            Reason::contains("has the range"),
+        ),
+        workbook_refusal(
+            "set_filter",
+            "filter_column_outside",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_filter",
+                "sheet": "First",
+                "range": "A1:B3",
+                "criteria": [{ "column": "Z", "values": ["a"] }]
+            }]),
+            Reason::contains("filter column Z is outside the range A1:B3"),
+        ),
+        workbook_refusal(
+            "set_filter",
+            "filter_criteria",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_filter",
+                "sheet": "First",
+                "range": "A1:B3",
+                "criteria": [{ "column": "B", "bogus": 1 }]
+            }]),
+            Reason::contains("a filter criterion must be a value list"),
+        ),
+        workbook_refusal(
+            "set_filter",
+            "filter_duplicate_column",
+            BASIC_XLSX,
+            json!([{
+                "op": "set_filter",
+                "sheet": "First",
+                "range": "A1:B3",
+                "criteria": [
+                    { "column": "A", "values": ["a"] },
+                    { "column": "A", "values": ["b"] }
+                ]
+            }]),
+            Reason::contains("filter column A appears more than once in the range A1:B3"),
+        ),
+        workbook_refusal(
+            "set_freeze",
+            "freeze_shape",
+            BASIC_XLSX,
+            json!([{ "op": "set_freeze", "sheet": "First" }]),
+            Reason::contains("a freeze needs a cell, rows and columns, or split offsets"),
+        ),
+        workbook_edit(
+            "insert_row",
+            "split_pane",
+            SHEET_FEATURES_XLSX,
+            json!([{ "op": "insert_row", "sheet": "Split", "row": 1 }]),
+            vec![Effect::Cell {
+                output: None,
+                sheet: "Split",
+                cell: "A2",
+                value: Scalar::Number(1.0),
+            }],
         ),
     ]
 }

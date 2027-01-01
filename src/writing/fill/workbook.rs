@@ -29,11 +29,11 @@ use super::render::{self, Run, Scope};
 use super::{Filling, fill_failure};
 use crate::operation::Failure;
 use crate::package::address::{self, Accept};
-use crate::package::family::XLSX_WORKSHEETS_PREFIX;
-use crate::reading::ooxml::SHARED_STRINGS_PART;
+use crate::package::family::{SHARED_STRINGS_PART, XLSX_WORKSHEETS_PREFIX};
 use crate::support::{column_letters, escaped_x_string};
+use crate::writing::interpolated;
 use crate::writing::xlsx::style_of;
-use crate::writing::{interpolated, xml};
+use crate::writing::xml;
 
 /// Whether `name` is a worksheet part this path fills: `xl/worksheets/sheet<digits>.xml`.
 pub(super) fn is_worksheet(name: &str) -> bool {

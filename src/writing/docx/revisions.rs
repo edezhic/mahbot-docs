@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use quick_xml::events::Event;
 use serde_json::Value;
 
-use super::super::{Editor, stringified, xml};
+use super::super::{Editor, stringified};
 use super::archive::EditorArchive;
 use super::text::{TagSpan, tag_spans};
 use crate::operation::Failure;
@@ -16,6 +16,7 @@ use crate::reading::ooxml::{
 };
 use crate::support::plural;
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// What a revision element sits in, which decides how its resolution rewrites the part.
 enum Context {
@@ -1327,6 +1328,7 @@ fn kinds_of(kinds: impl Iterator<Item = Kind>) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::moves_tally;
     use crate::testing::scratch;
     use crate::vocabulary::Family;
     use serde_json::json;
@@ -1998,13 +2000,7 @@ mod tests {
             Tallies {
                 insertions: self.insertions,
                 deletions: self.deletions,
-                moves: crate::support::moves_tally(
-                    self.moved_here,
-                    self.moved_away,
-                    self.move_ranges,
-                    0,
-                    0,
-                ),
+                moves: moves_tally(self.moved_here, self.moved_away, self.move_ranges, 0, 0),
                 formatting: self.formatting,
             }
         }

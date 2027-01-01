@@ -14,7 +14,6 @@ use super::super::Editor;
 use super::super::image;
 use super::super::opc;
 use super::super::package::CONTENT_TYPES;
-use super::super::xml;
 use super::super::{edit_text, js_number, js_round, quoted, table_cell};
 use super::DOCX_MEDIA_PREFIX;
 use super::Dialect;
@@ -22,9 +21,11 @@ use super::create::{Row, table_xml};
 use super::find::docx_find_refusal;
 use super::text;
 use crate::operation::Failure;
+use crate::package::family::REL_IMAGE;
 use crate::vocabulary::dimension_points;
 use crate::vocabulary::table_columns_max;
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The page a document stating none of its own is read at, in twips: the one `create` lays down.
 pub(super) const CREATED_WIDTH: f64 = 11_906.0;
@@ -494,7 +495,7 @@ pub(super) fn add_image(
     editor.part_edit(CONTENT_TYPES, |types| {
         opc::with_override(types, &media, picture.content_type)
     })?;
-    let rel_type = format!("{}/image", dialect.relationship_ns());
+    let rel_type = dialect.relationship_type(REL_IMAGE);
     let relationship = working
         .add_relationship(editor, part, &rel_type, &media)?
         .id;

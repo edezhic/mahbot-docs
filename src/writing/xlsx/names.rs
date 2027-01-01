@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::xml;
+use super::super::refuse_unknown_properties;
 use super::{
     Editor, SheetList, TABLE_PART, WORKBOOK, WorkbookSheet, listed_sheet_names, quoted, refs,
     workbook_sheet_list,
@@ -20,6 +20,7 @@ use crate::formula::{is_defined, is_word_character, lexer, parser};
 use crate::operation::Failure;
 use crate::support::{escaped_x_string, escaped_x_string_attribute};
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// One `<definedName>` the workbook states.
 #[derive(Clone, Debug)]
@@ -533,6 +534,37 @@ pub(super) fn set_print_area_name(
     insert_name(workbook, &element_for(name, formula, Some(local)))
 }
 
+/// The workbook with the sheet's `_xlnm._FilterDatabase` defined name set to `formula`, or
+/// removed when `formula` is `None`.
+pub(super) fn set_filter_database_name(
+    workbook: &str,
+    local: usize,
+    formula: Option<&str>,
+) -> Result<String, Failure> {
+    ensure_defined_names_closed(workbook)?;
+    let entries = entries(workbook);
+    let name = "_xlnm._FilterDatabase";
+    let existing = find(&entries, name, Some(local));
+    match formula {
+        Some(formula) => {
+            if let Some(index) = existing {
+                let body = with_body(&entries[index].element, formula);
+                let updated = xml::set_xml_attribute(&body, "hidden", Some("1"));
+                return Ok(replace_element(workbook, &entries[index], &updated));
+            }
+            let element = format!(
+                "<definedName name=\"{name}\" localSheetId=\"{local}\" hidden=\"1\">{}</definedName>",
+                escaped_x_string(formula)
+            );
+            insert_name(workbook, &element)
+        }
+        None => match existing {
+            Some(index) => remove_name(workbook, &entries[index]),
+            None => Ok(workbook.to_string()),
+        },
+    }
+}
+
 /// The workbook with the matching `<definedName>` element removed, and its container when empty.
 fn remove_name(workbook: &str, entry: &Entry) -> Result<String, Failure> {
     let removed = format!("{}{}", &workbook[..entry.start], &workbook[entry.end..]);
@@ -986,16 +1018,28 @@ fn table_names(editor: &mut Editor) -> Result<TableNames, Failure> {
         let Some(text) = editor.read(&part)? else {
             continue;
         };
-        if let Some(root) = xml::first_element(&text, "table") {
-            let open = xml::open_tag_of(&root.text, "table");
-            for attr in ["name", "displayName"] {
-                if let Some(name) = xml::x_string_attribute(open, attr) {
-                    tables.push(name);
-                }
+        xml::ensure_locals_closed(&text, &["table", "tableColumn"], "the table part")?;
+        let Some(root) = xml::root_element(&text) else {
+            continue;
+        };
+        if xml::local_of(root.name) != "table"
+            || xml::root_namespace_prefix(&text, "spreadsheetml").is_none()
+        {
+            continue;
+        }
+        let open = root.edges.open;
+        for attr in ["name", "displayName"] {
+            if let Some(name) = xml::x_string_attribute(open, attr) {
+                tables.push(name);
             }
         }
-        for found in xml::element_pattern("tableColumn").find_iter(&text) {
-            let open = xml::open_tag_of(found.as_str(), "tableColumn");
+        for (start, end) in xml::scoped_element_spans(
+            &text,
+            "tableColumn",
+            "spreadsheetml",
+            &xml::root_prefix(&text),
+        ) {
+            let open = xml::open_of_local(&text[start..end], "tableColumn");
             if let Some(name) = xml::x_string_attribute(open, "name") {
                 columns.push(name);
             }
@@ -1036,7 +1080,7 @@ pub(super) fn create_names(
                 ],
             )));
         };
-        super::super::refuse_unknown_properties(
+        refuse_unknown_properties(
             object,
             &["name", "reference", "sheet"],
             &format!("name {number}"),

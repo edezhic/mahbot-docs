@@ -10,9 +10,9 @@ use regex::Regex;
 
 use super::js_trim_start;
 use super::quoted;
-use super::xml;
 use crate::operation::Failure;
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The family a text edit addresses: what its text slots are written back as, the elements it keeps
 /// as markup of its own between them, and the paragraph element a refusal names.

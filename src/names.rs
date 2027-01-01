@@ -22,16 +22,18 @@
 //! miss. A part that declares no default at all, or uses a prefix it never binds, states no
 //! namespace the engine knows either, so its names are content the engine does not recognise.
 //!
-//! A walk that keeps these scopes is bounded twice over, and names the bound it reached: the stack
-//! grows no deeper than [`max_depth`], and a declaration whose value cannot be unescaped leaves
-//! the scope unknown, so both answer [`Fault`] rather than stopping silently.
+//! A walk that keeps these scopes is bounded twice over, and names the bound it reached: no element
+//! nests deeper than [`max_depth`], and a declaration whose value cannot be unescaped leaves the
+//! scope unknown, so both answer [`Fault`] rather than stopping silently.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use quick_xml::errors::{IllFormedError, SyntaxError};
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::AttrError;
 
+use crate::support::{fault_text, reader_position, xml_well_formed};
 use crate::vocabulary::vocabulary;
 
 /// The XML namespace every part binds implicitly and no declaration may rebind, as the vocabulary
@@ -55,8 +57,7 @@ enum ValueShape {
 }
 
 /// The deepest an element may nest, as the vocabulary states it: the same bound the document walk
-/// and the page view apply, so a part a document controls cannot grow the scope stack without
-/// bound.
+/// and the page view apply, so a part a document controls cannot nest elements without bound.
 fn max_depth() -> usize {
     vocabulary().limits.xml_element_depth_max
 }
@@ -87,6 +88,9 @@ pub(crate) struct Scopes {
     /// still the right one for the names below — so the content left out is the walking half's to
     /// name.
     too_deep: bool,
+    /// Counts scope changes, so a caller caching derived bindings rebuilds only when the
+    /// declarations in scope change.
+    version: u64,
 }
 
 /// What the previous event left for the next one to close.
@@ -131,6 +135,8 @@ struct Frame {
     prefixes: Vec<String>,
     /// The default namespace in scope inside the element, `None` for no namespace.
     default: Option<Rc<str>>,
+    /// Whether the element declares any namespace, so closing it is a scope change.
+    declares: bool,
 }
 
 /// Whether the attribute `name` states a namespace declaration — the only attribute whose value is a
@@ -148,7 +154,7 @@ pub(crate) fn is_declaration(name: &str) -> bool {
 pub(crate) fn declaration(value: &str) -> Result<String, String> {
     quick_xml::escape::unescape(value)
         .map(std::borrow::Cow::into_owned)
-        .map_err(crate::support::fault_text)
+        .map_err(fault_text)
 }
 
 impl Scopes {
@@ -161,6 +167,7 @@ impl Scopes {
             pending: Pending::None,
             refused_start: false,
             too_deep: false,
+            version: 0,
         }
     }
 
@@ -202,7 +209,7 @@ impl Scopes {
     /// scope unknown — a caller that resolves names against it cannot then say what a name means, so
     /// the walk stops and names the part with the fault.
     fn open(&mut self, start: &BytesStart<'_>) -> Result<(), Fault> {
-        if self.frames.len() >= max_depth() {
+        if self.frames.len() > max_depth() {
             self.refused += 1;
             self.too_deep = true;
             return Err(Fault::TooDeep);
@@ -210,6 +217,7 @@ impl Scopes {
         let mut prefixes = Vec::new();
         let mut default = self.default_rc();
         let mut fault: Option<String> = None;
+        let mut has_namespaces = false;
         for attribute in start.attributes().with_checks(false).flatten() {
             let key = attribute.key.as_ref();
             if !is_declaration(key) {
@@ -218,6 +226,7 @@ impl Scopes {
                 // part it cannot name.
                 continue;
             }
+            has_namespaces = true;
             let declared = key.strip_prefix("xmlns:");
             let value = match declaration(attribute.value.as_ref()) {
                 Ok(value) => value,
@@ -235,7 +244,14 @@ impl Scopes {
                 None => default = (!value.is_empty()).then(|| Rc::from(value.as_str())),
             }
         }
-        self.frames.push(Frame { prefixes, default });
+        self.frames.push(Frame {
+            prefixes,
+            default,
+            declares: has_namespaces,
+        });
+        if has_namespaces {
+            self.version = self.version.wrapping_add(1);
+        }
         match fault {
             Some(reason) => Err(Fault::Malformed(reason)),
             None => Ok(()),
@@ -322,6 +338,9 @@ impl Scopes {
     fn close(&mut self) {
         if self.frames.len() > 1 {
             let frame = self.frames.pop().expect("a frame to close");
+            if frame.declares {
+                self.version = self.version.wrapping_add(1);
+            }
             for prefix in frame.prefixes {
                 if let Some(bindings) = self.declared.get_mut(&prefix) {
                     bindings.pop();
@@ -351,6 +370,30 @@ impl Scopes {
             .and_then(|frame| frame.default.as_deref())
     }
 
+    pub(crate) fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The declarations in scope, innermost binding per prefix, the default declaration first.
+    pub(crate) fn bindings(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if let Some(default) = self.default() {
+            out.push((String::new(), default.to_string()));
+        }
+        let mut prefixes: Vec<&String> = self.declared.keys().collect();
+        prefixes.sort();
+        for prefix in prefixes {
+            if let Some(uri) = self
+                .declared
+                .get(prefix)
+                .and_then(|bindings| bindings.last())
+            {
+                out.push((prefix.clone(), uri.clone()));
+            }
+        }
+        out
+    }
+
     /// The default namespace in scope, shared rather than copied: opening an element costs no
     /// allocation until the element itself declares one.
     fn default_rc(&self) -> Option<Rc<str>> {
@@ -360,11 +403,7 @@ impl Scopes {
     /// The namespace URI the element `name` is in, from its prefix or the default declaration in
     /// scope, or `None` when it states none.
     fn declared_namespace(&self, name: &str) -> Option<&str> {
-        let (prefix, _) = split(name);
-        match prefix {
-            Some(prefix) => self.uri(prefix),
-            None => self.default(),
-        }
+        declared_uri(name, self.default(), |prefix| self.uri(prefix))
     }
 
     /// The engine's name for the namespace the element `name` is in, or `None` when it states none
@@ -543,15 +582,39 @@ impl Scopes {
     }
 
     /// An element's name as the writing half's rewrite carries it: the conventional spelling when the
-    /// namespace is recognised, and exactly what the part states otherwise.
-    fn carried_element(&self, name: &str) -> String {
-        self.known_element(name).unwrap_or_else(|| name.to_owned())
+    /// namespace is recognised, and exactly what the part states otherwise. A name already in its
+    /// conventional spelling is borrowed, so the common part allocates no name per element.
+    fn carried_element<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        let Some(namespace) = self.declared_namespace(name).and_then(namespace_of) else {
+            return Cow::Borrowed(name);
+        };
+        let (prefix, local) = split(name);
+        if prefix.unwrap_or("") == namespace.prefix {
+            Cow::Borrowed(name)
+        } else if namespace.prefix.is_empty() {
+            Cow::Owned(local.to_owned())
+        } else {
+            Cow::Owned(format!("{}:{local}", namespace.prefix))
+        }
     }
 
-    /// An attribute's name as the writing half's rewrite carries it.
-    fn carried_attribute(&self, name: &str) -> String {
-        self.known_attribute(name)
-            .unwrap_or_else(|| name.to_owned())
+    /// An attribute's name as the writing half's rewrite carries it, borrowed when already
+    /// conventional.
+    fn carried_attribute<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        let (prefix, local) = split(name);
+        let Some(prefix) = prefix else {
+            return Cow::Borrowed(name);
+        };
+        let Some(namespace) = self.uri(prefix).and_then(namespace_of) else {
+            return Cow::Borrowed(name);
+        };
+        if prefix == namespace.prefix {
+            Cow::Borrowed(name)
+        } else if namespace.prefix.is_empty() {
+            Cow::Owned(local.to_owned())
+        } else {
+            Cow::Owned(format!("{}:{local}", namespace.prefix))
+        }
     }
 
     /// The namespace URI an attribute `name` is in: the one its prefix means, or `None` — an
@@ -618,6 +681,45 @@ fn name_of(uri: &str) -> Option<&'static str> {
     namespace_of(uri).map(|namespace| namespace.name.as_str())
 }
 
+/// The namespace URI the element `name` is in under the default namespace `default` and the prefix
+/// lookup `declared`, or `None` when it states none. The one element-name resolution the reading,
+/// writing and rendering walks share: a prefix resolves through the lookup, and a bare name through
+/// the default declaration.
+pub(crate) fn declared_uri<'a>(
+    name: &str,
+    default: Option<&'a str>,
+    declared: impl Fn(&str) -> Option<&'a str>,
+) -> Option<&'a str> {
+    match split(name).0 {
+        Some(prefix) => declared(prefix),
+        None => default,
+    }
+}
+
+/// Whether `uri` is one the vocabulary states for the namespace `namespace`.
+pub(crate) fn uri_in_namespace(uri: &str, namespace: &str) -> bool {
+    vocabulary()
+        .namespaces
+        .uris(namespace)
+        .iter()
+        .any(|known| known == uri)
+}
+
+/// Whether an element whose prefix the part does not declare belongs to `namespace`: the part's own
+/// spelling of the namespace when its root is unprefixed (a synthetic part), or the vocabulary's
+/// conventional prefix for a namespace foreign to the spreadsheet vocabulary.
+pub(crate) fn synthetic_namespace(prefix: &str, namespace: &str, root_prefix: &str) -> bool {
+    if namespace == "spreadsheetml" {
+        if root_prefix.is_empty() {
+            prefix.is_empty()
+        } else {
+            prefix == root_prefix
+        }
+    } else {
+        vocabulary().namespaces.get(namespace).prefix == prefix
+    }
+}
+
 /// The conventional spelling of `local` in the namespace `uri`, or `None` when the engine does not
 /// recognise the namespace.
 fn canonical(uri: &str, local: &str) -> Option<String> {
@@ -634,23 +736,40 @@ fn canonical(uri: &str, local: &str) -> Option<String> {
 /// strict spelling keeps the conventional prefixes and changes the namespace, so the URI is the only
 /// thing that tells the two apart.
 pub(crate) fn root_uri(part: &str) -> Option<String> {
-    let mut reader = quick_xml::Reader::from_reader(part.as_bytes());
+    root_uri_scanned(part).0
+}
+
+/// [`root_uri`], with the number of bytes read to reach the root element, so a caller charging a
+/// walk over the part charges only what it read.
+pub(crate) fn root_uri_scanned(part: &str) -> (Option<String>, usize) {
+    root_uri_scanned_bytes(part.as_bytes())
+}
+
+/// [`root_uri_scanned`] over a part's bytes: the root is read without validating the whole part
+/// as UTF-8, which no dialect lookup needs.
+pub(crate) fn root_uri_scanned_bytes(part: &[u8]) -> (Option<String>, usize) {
+    let mut reader = quick_xml::Reader::from_reader(part);
     let mut buffer = Vec::new();
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start)) => {
+                let scanned = reader_position(&reader);
                 let name = start.name();
                 // The root's own declarations are all this asks for; a part whose root nests past
                 // the bound or states a declaration it cannot unescape has no dialect to answer.
-                let scopes = Scopes::of(&start).ok()?;
+                let Ok(scopes) = Scopes::of(&start) else {
+                    return (None, scanned);
+                };
                 let (prefix, _) = split(name.as_ref());
                 let uri = match prefix {
                     Some(prefix) => scopes.uri(prefix),
                     None => scopes.default(),
                 };
-                return uri.map(str::to_owned);
+                return (uri.map(str::to_owned), scanned);
             }
-            Ok(quick_xml::events::Event::Eof) | Err(_) => return None,
+            Ok(quick_xml::events::Event::Eof) | Err(_) => {
+                return (None, reader_position(&reader));
+            }
             Ok(_) => {}
         }
         buffer.clear();
@@ -680,7 +799,8 @@ pub(crate) enum Rewrite {
     /// The part with every recognised name in the conventional spelling.
     Rewritten(String),
     /// The part cannot be rewritten without changing what a name means, with the reason a refusal
-    /// states: a conventional prefix rebound to a namespace the engine does not know, a default
+    /// states: an element or attribute name written with a conventional prefix bound to a namespace
+    /// the engine does not know, a binding shadowing a name rewritten to its prefix, a default
     /// declaration two namespaces compete for, or a bare element whose name would stand in a default
     /// declaration that is not its own namespace — another namespace, or none at all.
     Unsafe(String),
@@ -699,11 +819,14 @@ pub(crate) enum Rewrite {
 /// value are carried as the part states them.
 ///
 /// A part that is already conventional answers [`Rewrite::Conventional`] and is never copied, so
-/// its own bytes — spacing, quoting and all — survive. A rewrite that would change what a name
-/// means answers [`Rewrite::Unsafe`] with the reason, and the caller refuses the package rather
-/// than edit it as if it were the vocabulary it appears to spell. A part that is not well-formed
-/// XML answers [`Rewrite::Malformed`] with the fault the reader found, so the one walk that reads
-/// a part for its shape also names a malformed one; a part nesting past
+/// its own bytes — spacing, quoting and all — survive. A conventional prefix bound to a namespace
+/// the engine does not know is carried as stated while no name uses it, and answers
+/// [`Rewrite::Unsafe`] — with the reason — when a name does or its binding would shadow one the
+/// rewrite spells. A rewrite that would otherwise change what a name means answers
+/// [`Rewrite::Unsafe`] too, and the caller refuses the package rather than edit it as if it were
+/// the vocabulary it appears to spell. A part that is not well-formed XML answers
+/// [`Rewrite::Malformed`] with the fault the reader found, so the one walk that reads a part for
+/// its shape also names a malformed one; a part nesting past
 /// [`xml_element_depth_max`](crate::vocabulary::Limits::xml_element_depth_max) keeps its bytes.
 pub(crate) fn canonicalise(part: &str) -> Rewrite {
     // Built only once a name really changes: a part that already spells its names conventionally —
@@ -713,15 +836,19 @@ pub(crate) fn canonicalise(part: &str) -> Rewrite {
     // The default declaration the rewritten part states, one entry per open element: a rewrite can
     // turn a prefixed declaration into the default (and back), so what the output states is not
     // always what the input did.
-    let mut output_defaults: Vec<Option<String>> = vec![None];
+    let mut output_defaults: Vec<Option<Rc<str>>> = vec![None];
+    // The prefixed declarations the rewritten part states, one entry per open element: a rewrite
+    // renames declarations and carries unknown ones as stated, so a rewritten name must resolve
+    // through these, not through the input's declarations.
+    let mut output_prefixes: Vec<Vec<(String, String)>> = vec![Vec::new()];
     // The raw name of every element still open, so an end tag must close the element it names.
-    let mut open_elements: Vec<String> = Vec::new();
+    let mut open_elements: Vec<(usize, usize)> = Vec::new();
     let mut cursor = 0;
     while let Some(offset) = part[cursor..].find('<') {
         let open = cursor + offset;
         let rest = &part[open..];
         if let Err(error) = quick_xml::escape::unescape(&part[cursor..open]) {
-            return Rewrite::Malformed(crate::support::fault_text(quick_xml::Error::Escape(error)));
+            return Rewrite::Malformed(fault_text(quick_xml::Error::Escape(error)));
         }
         // A comment, a CDATA section, a processing instruction and a declaration are copied as they
         // stand: only an element's tag carries a name this rewrite can change. Each is checked the
@@ -740,12 +867,13 @@ pub(crate) fn canonicalise(part: &str) -> Rewrite {
                 Ok(close) => close,
                 Err(reason) => return Rewrite::Malformed(malformed(part, || reason)),
             };
-            let (rewritten, this_changed) = match rewrite_tag(
+            let rewritten = match rewrite_tag(
                 part,
                 open,
                 close,
                 &mut scopes,
                 &mut output_defaults,
+                &mut output_prefixes,
                 &mut open_elements,
             ) {
                 Ok(tag) => tag,
@@ -753,7 +881,7 @@ pub(crate) fn canonicalise(part: &str) -> Rewrite {
                 Err(TagFault::TooDeep) => return Rewrite::Conventional,
                 Err(TagFault::Unsafe(reason)) => return Rewrite::Unsafe(reason),
             };
-            if this_changed {
+            if let Some(rewritten) = rewritten {
                 match out.as_mut() {
                     Some(out) => out.push_str(&part[cursor..open]),
                     None => out = Some(part[..open].to_owned()),
@@ -773,12 +901,13 @@ pub(crate) fn canonicalise(part: &str) -> Rewrite {
         cursor = close;
     }
     if let Err(error) = quick_xml::escape::unescape(&part[cursor..]) {
-        return Rewrite::Malformed(crate::support::fault_text(quick_xml::Error::Escape(error)));
+        return Rewrite::Malformed(fault_text(quick_xml::Error::Escape(error)));
     }
-    if let Some(name) = open_elements.last() {
+    if let Some((start, end)) = open_elements.last() {
+        let name = part.get(*start..*end).unwrap_or_default().to_owned();
         return Rewrite::Malformed(malformed(part, || {
             fault(quick_xml::Error::IllFormed(IllFormedError::MissingEndTag(
-                name.clone(),
+                name,
             )))
         }));
     }
@@ -841,15 +970,13 @@ fn markup_end(rest: &str, open: usize) -> Result<usize, String> {
 
 /// The fault a malformed part states, folded and bounded as every sentence names it.
 fn fault(error: quick_xml::Error) -> String {
-    crate::support::fault_text(error)
+    fault_text(error)
 }
 
 /// The fault a malformed part states: the shared reader's own fault when it names one, else the
 /// fault the scan found where it rejected the part.
 fn malformed(part: &str, found: impl FnOnce() -> String) -> String {
-    crate::support::xml_well_formed(part.as_bytes())
-        .err()
-        .unwrap_or_else(found)
+    xml_well_formed(part.as_bytes()).err().unwrap_or_else(found)
 }
 
 /// Whether `rest` opens an XML declaration rather than another processing instruction.
@@ -902,9 +1029,10 @@ enum TagFault {
 /// fed the part's own declarations, so a name is resolved by what the part says, not by the rewrite.
 ///
 /// [`TagFault::Unsafe`] carries the reason a tag cannot be rewritten without changing what a name
-/// means: a conventional prefix bound to a namespace the engine does not know, two declarations
-/// competing for one spelling, or an element whose bare conventional name would stand in a default
-/// declaration that is not its own — another namespace, or none at all.
+/// means: an element or attribute name using a conventional prefix bound to a namespace the engine
+/// does not know, a binding shadowing a name rewritten to that prefix, two declarations competing
+/// for one spelling, or an element whose bare conventional name would stand in a default declaration
+/// that is not its own — another namespace, or none at all.
 #[expect(
     clippy::too_many_lines,
     reason = "one tag's names and declarations are rewritten in one pass, and splitting the pass \
@@ -915,9 +1043,10 @@ fn rewrite_tag(
     open: usize,
     close: usize,
     scopes: &mut Scopes,
-    output_defaults: &mut Vec<Option<String>>,
-    open_elements: &mut Vec<String>,
-) -> Result<(String, bool), TagFault> {
+    output_defaults: &mut Vec<Option<Rc<str>>>,
+    output_prefixes: &mut Vec<Vec<(String, String)>>,
+    open_elements: &mut Vec<(usize, usize)>,
+) -> Result<Option<String>, TagFault> {
     let raw = &part[open..close];
     if let Some(name) = raw.strip_prefix("</") {
         let Some(name) = name.strip_suffix('>') else {
@@ -933,26 +1062,27 @@ fn rewrite_tag(
         ));
         let rewritten = scopes.carried_element(name);
         // An end tag must close the element it names, and have a start of its own.
-        let Some(opened) = open_elements.pop() else {
+        let Some((start, end)) = open_elements.pop() else {
             return Err(TagFault::Malformed(malformed(part, || {
                 fault(quick_xml::Error::IllFormed(
                     IllFormedError::UnmatchedEndTag(name.to_owned()),
                 ))
             })));
         };
+        let opened = part.get(start..end).unwrap_or_default();
         if opened != name {
             return Err(TagFault::Malformed(malformed(part, || {
                 fault(quick_xml::Error::IllFormed(
                     IllFormedError::MismatchedEndTag {
-                        expected: opened,
+                        expected: opened.to_owned(),
                         found: name.to_owned(),
                     },
                 ))
             })));
         }
         output_defaults.pop();
-        let changed = rewritten != name;
-        return Ok((format!("</{rewritten}>"), changed));
+        output_prefixes.pop();
+        return Ok((rewritten.as_ref() != name).then(|| format!("</{}>", rewritten.as_ref())));
     }
     let self_closing = raw.ends_with("/>");
     let inner = &raw[1..raw.len() - 1];
@@ -966,11 +1096,11 @@ fn rewrite_tag(
     } else {
         inner
     };
-    let tag = match Tag::of(inner) {
+    let (name, name_end) = match tag_name(inner) {
         Ok(tag) => tag,
         Err(error) => return Err(TagFault::Malformed(malformed(part, || fault(error)))),
     };
-    let start = quick_xml::events::BytesStart::from_content(inner, tag.name.len());
+    let start = quick_xml::events::BytesStart::from_content(inner, name.len());
     // The default declaration the rewritten output states before this tag, so a bare element with no
     // declaration of its own is checked against what it will really stand in, not against what the
     // input said.
@@ -989,55 +1119,89 @@ fn rewrite_tag(
             Fault::Malformed(reason) => TagFault::Malformed(reason),
         });
     }
+    if let Some(reason) = unknown_conventional_name(scopes, name) {
+        return Err(TagFault::Unsafe(reason));
+    }
     // The default declaration this tag will state once its declarations are rewritten — `Some(None)`
     // when it states no namespace at all (`xmlns=""`) — and the declarations it renames: an element
     // rewritten to its bare conventional name stands in that default, so the two must be the same
     // namespace.
-    let mut declared_default: Option<Option<String>> = None;
+    let mut declared_default: Option<Option<Rc<str>>> = None;
     let mut declarations: Vec<(String, String)> = Vec::new();
     let mut retained: Vec<(String, String)> = Vec::new();
-    let mut changed = false;
-    let mut out = String::with_capacity(raw.len());
-    out.push('<');
-    let element = scopes.carried_element(tag.name);
-    changed |= element != tag.name;
-    out.push_str(&element);
-    for attribute in &tag.attributes {
+    let mut out: Option<String> = None;
+    let mut cursor = 0usize;
+    let offset = |slice: &str| slice.as_ptr() as usize - raw.as_ptr() as usize;
+    let splice =
+        |out: &mut Option<String>, cursor: &mut usize, from: usize, to: usize, text: &str| {
+            if let Some(held) = out.as_mut() {
+                held.push_str(&raw[*cursor..from]);
+                held.push_str(text);
+                *cursor = to;
+            } else {
+                let mut held = String::with_capacity(raw.len().saturating_add(text.len()));
+                held.push_str(&raw[..from]);
+                held.push_str(text);
+                *out = Some(held);
+                *cursor = to;
+            }
+        };
+    let element = scopes.carried_element(name);
+    if element.as_ref() != name {
+        splice(&mut out, &mut cursor, 1, 1 + name.len(), element.as_ref());
+    }
+    let element_input = scopes.declared_namespace(name);
+    let mut checked_values: Vec<(ValueShape, String, String)> = Vec::new();
+    let mut content_end = 1 + name.len();
+    let mut attr_at = name_end;
+    while let Some(attribute) = next_attribute(inner, &mut attr_at)
+        .map_err(|error| TagFault::Malformed(malformed(part, || fault(error))))?
+    {
+        let name_start = offset(attribute.name);
+        let name_end = name_start + attribute.name.len();
+        let tail_start = offset(attribute.tail);
+        let tail_end = tail_start + attribute.tail.len();
+        content_end = tail_end;
         if !is_declaration(attribute.name) {
+            if let Some(reason) = unknown_conventional_name(scopes, attribute.name) {
+                return Err(TagFault::Unsafe(reason));
+            }
             let rewritten = scopes.carried_attribute(attribute.name);
-            changed |= rewritten != attribute.name;
-            out.push_str(attribute.gap);
-            out.push_str(&rewritten);
+            if rewritten.as_ref() != attribute.name {
+                splice(
+                    &mut out,
+                    &mut cursor,
+                    name_start,
+                    name_end,
+                    rewritten.as_ref(),
+                );
+            }
             // An attribute whose value names prefixes — the ignorable and must-understand lists, the
             // process-content and preserve lists, a choice's required prefixes and `xsi:type` — has
             // each prefix renamed with the declaration it names: the old spelling would dangle and
             // name nothing.
             let (value, at) = attribute.value;
-            let decoded = match quick_xml::escape::unescape(value) {
-                Ok(decoded) => decoded,
-                Err(error) => {
-                    return Err(TagFault::Malformed(malformed(part, || {
-                        fault(quick_xml::Error::Escape(error))
-                    })));
+            let value_start = tail_start + at;
+            let value_end = value_start + value.len();
+            if let Some(shape) = scopes.value_shape(attribute.name, &element) {
+                let decoded = match quick_xml::escape::unescape(value) {
+                    Ok(decoded) => decoded,
+                    Err(error) => {
+                        return Err(TagFault::Malformed(malformed(part, || {
+                            fault(quick_xml::Error::Escape(error))
+                        })));
+                    }
+                };
+                let conventional = scopes.conventional_tokens(&decoded, shape, &mut retained);
+                if conventional != decoded.as_ref() {
+                    let escaped = quick_xml::escape::escape(&conventional);
+                    splice(&mut out, &mut cursor, value_start, value_end, &escaped);
                 }
-            };
-            match scopes.value_shape(attribute.name, &element) {
-                Some(shape) => {
-                    let conventional = scopes.conventional_tokens(&decoded, shape, &mut retained);
-                    let rewritten = if conventional == decoded.as_ref() {
-                        value.to_owned()
-                    } else {
-                        quick_xml::escape::escape(&conventional).into_owned()
-                    };
-                    changed |= rewritten != value;
-                    out.push_str(&attribute.tail[..at]);
-                    out.push_str(&rewritten);
-                    out.push_str(&attribute.tail[at + value.len()..]);
-                }
-                None => out.push_str(attribute.tail),
+                checked_values.push((shape, decoded.into_owned(), conventional));
             }
             continue;
         }
+        let gap_start = offset(attribute.gap);
         let prefix = attribute.name.strip_prefix("xmlns:").unwrap_or("");
         // Unescaped the way every walker reads a declaration, so a declaration written with a
         // character reference is renamed like one written plainly: the walkers resolve the prefix
@@ -1048,23 +1212,26 @@ fn rewrite_tag(
         let uri = uri.as_str();
         let marks = &vocabulary().marks;
         let conventional = namespace_of(uri).map(|namespace| namespace.prefix.as_str());
-        let rewritten = match conventional {
+        match conventional {
             Some(conventional) if !conventional.is_empty() => {
-                if declarations
-                    .iter()
-                    .any(|(taken, stated)| taken == conventional && stated.as_str() != uri)
+                if let Some((_, stated)) =
+                    declarations.iter().find(|(taken, _)| taken == conventional)
                 {
-                    return Err(TagFault::Unsafe(marks.format(
-                        "rewrite_prefix_two_namespaces",
-                        &[("prefix", conventional)],
-                    )));
-                }
-                if declarations.iter().any(|(taken, _)| taken == conventional) {
-                    changed = true;
+                    if stated.as_str() != uri {
+                        return Err(TagFault::Unsafe(conflicting_prefix_reason(
+                            conventional,
+                            stated,
+                            uri,
+                        )));
+                    }
+                    splice(&mut out, &mut cursor, gap_start, tail_end, "");
                     continue;
                 }
                 declarations.push((conventional.to_owned(), uri.to_owned()));
-                format!("xmlns:{conventional}")
+                let renamed = format!("xmlns:{conventional}");
+                if attribute.name != renamed {
+                    splice(&mut out, &mut cursor, name_start, name_end, &renamed);
+                }
             }
             Some(_) => {
                 // The conventional spelling is the default declaration. A second declaration of the
@@ -1077,25 +1244,21 @@ fn rewrite_tag(
                             marks.format("rewrite_default_undeclared", &[]),
                         ));
                     };
-                    if held.as_str() != uri {
+                    if held.as_ref() != uri {
                         return Err(TagFault::Unsafe(marks.format(
                             "rewrite_default_two_namespaces",
-                            &[("first", held.as_str()), ("second", uri)],
+                            &[("first", held.as_ref()), ("second", uri)],
                         )));
                     }
-                    changed = true;
+                    splice(&mut out, &mut cursor, gap_start, tail_end, "");
                     continue;
                 }
-                declared_default = Some(Some(uri.to_owned()));
-                "xmlns".to_owned()
+                declared_default = Some(Some(Rc::from(uri)));
+                if attribute.name != "xmlns" {
+                    splice(&mut out, &mut cursor, name_start, name_end, "xmlns");
+                }
             }
             None => {
-                if is_conventional(prefix) {
-                    return Err(TagFault::Unsafe(marks.format(
-                        "rewrite_prefix_unknown_namespace",
-                        &[("prefix", prefix), ("uri", uri)],
-                    )));
-                }
                 if prefix.is_empty() {
                     // An unknown default declaration stays as it stands, and it is the default this
                     // tag states: an element rewritten to a bare name would move into it. A default
@@ -1103,7 +1266,7 @@ fn rewrite_tag(
                     // not an empty URI.
                     match (&declared_default, uri.is_empty()) {
                         (None, true) => declared_default = Some(None),
-                        (None, false) => declared_default = Some(Some(uri.to_owned())),
+                        (None, false) => declared_default = Some(Some(Rc::from(uri))),
                         // Already undeclared: nothing to do.
                         (Some(None), true) => {}
                         // A tag that both undeclares the default and states one cannot do both.
@@ -1114,70 +1277,258 @@ fn rewrite_tag(
                         }
                         // The same default stated twice is redundant; two different ones cannot both
                         // be stated.
-                        (Some(Some(held)), false) if held.as_str() == uri => {}
+                        (Some(Some(held)), false) if held.as_ref() == uri => {}
                         (Some(Some(held)), false) => {
                             return Err(TagFault::Unsafe(marks.format(
                                 "rewrite_default_two_namespaces",
-                                &[("first", held.as_str()), ("second", uri)],
+                                &[("first", held.as_ref()), ("second", uri)],
                             )));
                         }
                     }
+                } else {
+                    // A prefixed declaration of a namespace the engine does not know is carried as
+                    // stated, conventional prefix or not: only a name that uses it, or a conflict
+                    // with a declaration the rewrite renames, makes it unsafe.
+                    if let Some((_, stated)) =
+                        declarations.iter().find(|(taken, _)| taken == prefix)
+                    {
+                        if stated.as_str() != uri {
+                            return Err(TagFault::Unsafe(conflicting_prefix_reason(
+                                prefix, stated, uri,
+                            )));
+                        }
+                        splice(&mut out, &mut cursor, gap_start, tail_end, "");
+                        continue;
+                    }
+                    declarations.push((prefix.to_owned(), uri.to_owned()));
                 }
-                attribute.name.to_owned()
             }
-        };
-        changed |= rewritten != attribute.name;
-        out.push_str(attribute.gap);
-        out.push_str(&rewritten);
-        out.push_str(attribute.tail);
+        }
     }
     // A bare name stands in the default declaration the rewritten output states inside this element
     // — its own if it states one, the inherited one otherwise, and none at all when the tag
     // undeclares it with `xmlns=""`. That default must be the element's own namespace, whether the
     // vocabulary knows it or not: a bare element under any other default would move into it, and one
     // under no default would lose its own.
-    let inner_default = match &declared_default {
-        Some(stated) => stated.clone(),
+    let inner_default: Option<Rc<str>> = match declared_default {
+        Some(stated) => stated,
         None => inherited_default,
     };
-    let own = scopes.declared_namespace(tag.name);
+    let own = scopes.declared_namespace(name);
     if !element.contains(':') && inner_default.as_deref() != own {
         let marks = &vocabulary().marks;
         let reason = match inner_default.as_deref() {
             Some(uri) => marks.format(
                 "rewrite_element_moves_default",
-                &[("element", &element), ("uri", uri)],
+                &[("element", element.as_ref()), ("uri", uri)],
             ),
             None => marks.format(
                 "rewrite_element_loses_namespace",
-                &[("element", &element), ("uri", own.unwrap_or_default())],
+                &[
+                    ("element", element.as_ref()),
+                    ("uri", own.unwrap_or_default()),
+                ],
             ),
         };
         return Err(TagFault::Unsafe(reason));
     }
     for (prefix, uri) in retained {
-        changed = true;
-        out.push_str(" xmlns:");
-        out.push_str(&prefix);
-        out.push_str("=\"");
-        out.push_str(&quick_xml::escape::escape(&uri));
-        out.push('"');
+        if let Some((_, stated)) = declarations.iter().find(|(taken, _)| taken == &prefix) {
+            if stated != &uri {
+                return Err(TagFault::Unsafe(conflicting_prefix_reason(
+                    &prefix, stated, &uri,
+                )));
+            }
+            continue;
+        }
+        declarations.push((prefix.clone(), uri.clone()));
+        if let Some(held) = out.as_mut() {
+            held.push_str(&raw[cursor..content_end]);
+        } else {
+            out = Some(raw[..content_end].to_owned());
+        }
+        cursor = content_end;
+        let held = out.as_mut().expect("an output is being built");
+        held.push_str(" xmlns:");
+        held.push_str(&prefix);
+        held.push_str("=\"");
+        held.push_str(&quick_xml::escape::escape(&uri));
+        held.push('"');
     }
-    out.push_str(if self_closing { "/>" } else { ">" });
+    // Every rewritten name and prefix token must still resolve to the namespace it did in the input:
+    // the declarations the output states, carried unknown ones included, are what decide it.
+    let output_element = match split(element.as_ref()).0 {
+        Some(prefix) => output_prefix_uri(output_prefixes, &declarations, prefix),
+        None => inner_default.as_deref(),
+    };
+    if element_input != output_element {
+        let prefix = split(element.as_ref()).0.unwrap_or_default();
+        return Err(TagFault::Unsafe(rewritten_prefix_reason(
+            prefix,
+            output_element,
+        )));
+    }
+    let mut validate_at = name_end;
+    while let Some(attribute) = next_attribute(inner, &mut validate_at)
+        .map_err(|error| TagFault::Malformed(malformed(part, || fault(error))))?
+    {
+        if is_declaration(attribute.name) {
+            continue;
+        }
+        let rewritten = scopes.carried_attribute(attribute.name);
+        let output = match split(rewritten.as_ref()).0 {
+            Some(prefix) => output_prefix_uri(output_prefixes, &declarations, prefix),
+            None => None,
+        };
+        if scopes.attribute_namespace(attribute.name) != output {
+            let prefix = split(rewritten.as_ref()).0.unwrap_or_default();
+            return Err(TagFault::Unsafe(rewritten_prefix_reason(prefix, output)));
+        }
+    }
+    for (shape, input_value, output_value) in checked_values {
+        if let Some(reason) = changed_value_reason(
+            scopes,
+            shape,
+            &input_value,
+            &output_value,
+            inner_default.as_deref(),
+            output_prefixes,
+            &declarations,
+        ) {
+            return Err(TagFault::Unsafe(reason));
+        }
+    }
     if !self_closing {
-        open_elements.push(tag.name.to_owned());
+        open_elements.push((open + 1, open + 1 + name.len()));
         output_defaults.push(inner_default);
+        output_prefixes.push(declarations);
     }
-    Ok((out, changed))
+    Ok(out.map(|mut held| {
+        if cursor < content_end {
+            held.push_str(&raw[cursor..content_end]);
+        }
+        held.push_str(if self_closing { "/>" } else { ">" });
+        held
+    }))
 }
 
-/// One tag's element name and attributes, each with the whitespace before it and the text after its
-/// name — the `=`, the quotes and the value — so a rewrite changes a name and nothing else.
-struct Tag<'a> {
-    name: &'a str,
-    attributes: Vec<Attribute<'a>>,
+/// The refusal a name states when it is written with a conventional prefix bound to a namespace the
+/// engine does not know: the binding is carried as stated while no name uses it, but a name using
+/// it would be read as the vocabulary the prefix usually spells.
+fn unknown_conventional_name(scopes: &Scopes, name: &str) -> Option<String> {
+    let (prefix, _) = split(name);
+    let prefix = prefix?;
+    let uri = scopes.uri(prefix)?;
+    if !is_conventional(prefix) || namespace_of(uri).is_some() {
+        return None;
+    }
+    Some(prefix_conflict_reason(prefix, Some(uri)))
 }
 
+/// The refusal a prefix bound to two namespaces states: the unknown namespace is named with the
+/// prefix, and when both are known only the contested prefix is.
+fn prefix_conflict_reason(prefix: &str, unknown: Option<&str>) -> String {
+    let marks = &vocabulary().marks;
+    match unknown {
+        Some(uri) => marks.format(
+            "rewrite_prefix_unknown_namespace",
+            &[("prefix", prefix), ("uri", uri)],
+        ),
+        None => marks.format("rewrite_prefix_two_namespaces", &[("prefix", prefix)]),
+    }
+}
+
+/// The refusal two declarations binding one prefix to different namespaces states: the foreign
+/// namespace is named with the prefix, and when both are known only the contested prefix is.
+fn conflicting_prefix_reason(prefix: &str, stated: &str, uri: &str) -> String {
+    let unknown = [stated, uri]
+        .into_iter()
+        .find(|candidate| namespace_of(candidate).is_none());
+    prefix_conflict_reason(prefix, unknown)
+}
+
+/// The namespace URI `prefix` names in the rewritten output: this tag's own declarations first, then
+/// the open elements', innermost last.
+fn output_prefix_uri<'a>(
+    open: &'a [Vec<(String, String)>],
+    local: &'a [(String, String)],
+    prefix: &str,
+) -> Option<&'a str> {
+    if prefix == "xml" {
+        return Some(xml_namespace());
+    }
+    local
+        .iter()
+        .rev()
+        .find(|(held, _)| held == prefix)
+        .or_else(|| {
+            open.iter()
+                .rev()
+                .flat_map(|frame| frame.iter().rev())
+                .find(|(held, _)| held == prefix)
+        })
+        .map(|(_, uri)| uri.as_str())
+}
+
+/// The refusal a rewritten name states when its prefix resolves to another namespace in the output
+/// than it did in the input.
+fn rewritten_prefix_reason(prefix: &str, output_uri: Option<&str>) -> String {
+    prefix_conflict_reason(prefix, output_uri.filter(|uri| namespace_of(uri).is_none()))
+}
+
+/// Why a prefix-naming attribute value would mean something else in the output, if it would: every
+/// token the rewrite respells must still name the namespace its input prefix named.
+fn changed_value_reason(
+    scopes: &Scopes,
+    shape: ValueShape,
+    input: &str,
+    output: &str,
+    inner_default: Option<&str>,
+    open: &[Vec<(String, String)>],
+    local: &[(String, String)],
+) -> Option<String> {
+    for (input_token, output_token) in input
+        .split_ascii_whitespace()
+        .zip(output.split_ascii_whitespace())
+    {
+        if input_token == "*" || output_token == "*" {
+            continue;
+        }
+        let input_uri = match shape {
+            ValueShape::Prefixes => scopes.uri(input_token),
+            ValueShape::QNames => match input_token.split_once(':') {
+                Some((prefix, _)) => scopes.uri(prefix),
+                None => scopes.default(),
+            },
+        };
+        let (output_uri, output_prefix) = match shape {
+            ValueShape::Prefixes => (
+                output_prefix_uri(open, local, output_token),
+                Some(output_token),
+            ),
+            ValueShape::QNames => match output_token.split_once(':') {
+                Some((prefix, _)) => (output_prefix_uri(open, local, prefix), Some(prefix)),
+                None => (inner_default, None),
+            },
+        };
+        if input_uri != output_uri {
+            return Some(match output_prefix {
+                Some(prefix) => rewritten_prefix_reason(prefix, output_uri),
+                None => vocabulary().marks.format(
+                    "rewrite_default_two_namespaces",
+                    &[
+                        ("first", input_uri.unwrap_or_default()),
+                        ("second", output_uri.unwrap_or_default()),
+                    ],
+                ),
+            });
+        }
+    }
+    None
+}
+
+/// One attribute with the whitespace before it and the text after its name — the `=`, the quotes
+/// and the value — so a rewrite changes a name and nothing else.
 struct Attribute<'a> {
     /// The whitespace before the attribute.
     gap: &'a str,
@@ -1189,78 +1540,81 @@ struct Attribute<'a> {
     value: (&'a str, usize),
 }
 
-impl<'a> Tag<'a> {
-    fn of(inner: &'a str) -> Result<Self, quick_xml::Error> {
-        let bytes = inner.as_bytes();
-        let name_end = inner
-            .find(|character: char| character.is_ascii_whitespace())
-            .unwrap_or(inner.len());
-        let name = &inner[..name_end];
-        if name.is_empty() {
-            return Err(quick_xml::Error::Syntax(SyntaxError::InvalidBangMarkup));
-        }
-        let mut attributes = Vec::new();
-        let mut at = name_end;
-        loop {
-            let gap_start = at;
-            while at < inner.len() && bytes[at].is_ascii_whitespace() {
-                at += 1;
-            }
-            let gap = &inner[gap_start..at];
-            if at == inner.len() {
-                break;
-            }
-            let name_start = at;
-            while at < inner.len() && !bytes[at].is_ascii_whitespace() && bytes[at] != b'=' {
-                at += 1;
-            }
-            let attribute = &inner[name_start..at];
-            if attribute.is_empty() {
-                return Err(quick_xml::Error::InvalidAttr(AttrError::ExpectedEq(at)));
-            }
-            let mut probe = at;
-            while probe < inner.len() && bytes[probe].is_ascii_whitespace() {
-                probe += 1;
-            }
-            if probe >= inner.len() || bytes[probe] != b'=' {
-                return Err(quick_xml::Error::InvalidAttr(AttrError::ExpectedEq(at)));
-            }
-            probe += 1;
-            while probe < inner.len() && bytes[probe].is_ascii_whitespace() {
-                probe += 1;
-            }
-            if probe >= inner.len() {
-                return Err(quick_xml::Error::InvalidAttr(AttrError::ExpectedValue(
-                    probe,
-                )));
-            }
-            if bytes[probe] != b'"' && bytes[probe] != b'\'' {
-                // XML requires an attribute value to be quoted: a tag without quotes is not
-                // well-formed, and this rewrite must not read it as if it were.
-                return Err(quick_xml::Error::InvalidAttr(AttrError::UnquotedValue(
-                    probe,
-                )));
-            }
-            let quote = bytes[probe];
-            let value_start = probe + 1;
-            let Some(found) = inner[value_start..].bytes().position(|byte| byte == quote) else {
-                return Err(quick_xml::Error::InvalidAttr(AttrError::ExpectedQuote(
-                    inner.len(),
-                    quote,
-                )));
-            };
-            let value = (&inner[value_start..value_start + found], value_start - at);
-            let value_end = value_start + found + 1;
-            attributes.push(Attribute {
-                gap,
-                name: attribute,
-                tail: &inner[at..value_end],
-                value,
-            });
-            at = value_end;
-        }
-        Ok(Self { name, attributes })
+/// The tag's name and the offset just past it, or the fault an empty tag states.
+fn tag_name(inner: &str) -> Result<(&str, usize), quick_xml::Error> {
+    let name_end = inner
+        .find(|character: char| character.is_ascii_whitespace())
+        .unwrap_or(inner.len());
+    let name = &inner[..name_end];
+    if name.is_empty() {
+        return Err(quick_xml::Error::Syntax(SyntaxError::InvalidBangMarkup));
     }
+    Ok((name, name_end))
+}
+
+/// One attribute starting at `at`, advancing `at` past it: `None` when the tag has no more.
+fn next_attribute<'a>(
+    inner: &'a str,
+    at: &mut usize,
+) -> Result<Option<Attribute<'a>>, quick_xml::Error> {
+    let bytes = inner.as_bytes();
+    let gap_start = *at;
+    while *at < inner.len() && bytes[*at].is_ascii_whitespace() {
+        *at += 1;
+    }
+    let gap = &inner[gap_start..*at];
+    if *at == inner.len() {
+        return Ok(None);
+    }
+    let name_start = *at;
+    while *at < inner.len() && !bytes[*at].is_ascii_whitespace() && bytes[*at] != b'=' {
+        *at += 1;
+    }
+    let attribute = &inner[name_start..*at];
+    if attribute.is_empty() {
+        return Err(quick_xml::Error::InvalidAttr(AttrError::ExpectedEq(*at)));
+    }
+    let mut probe = *at;
+    while probe < inner.len() && bytes[probe].is_ascii_whitespace() {
+        probe += 1;
+    }
+    if probe >= inner.len() || bytes[probe] != b'=' {
+        return Err(quick_xml::Error::InvalidAttr(AttrError::ExpectedEq(*at)));
+    }
+    probe += 1;
+    while probe < inner.len() && bytes[probe].is_ascii_whitespace() {
+        probe += 1;
+    }
+    if probe >= inner.len() {
+        return Err(quick_xml::Error::InvalidAttr(AttrError::ExpectedValue(
+            probe,
+        )));
+    }
+    if bytes[probe] != b'"' && bytes[probe] != b'\'' {
+        // XML requires an attribute value to be quoted: a tag without quotes is not
+        // well-formed, and this rewrite must not read it as if it were.
+        return Err(quick_xml::Error::InvalidAttr(AttrError::UnquotedValue(
+            probe,
+        )));
+    }
+    let quote = bytes[probe];
+    let value_start = probe + 1;
+    let Some(found) = inner[value_start..].bytes().position(|byte| byte == quote) else {
+        return Err(quick_xml::Error::InvalidAttr(AttrError::ExpectedQuote(
+            inner.len(),
+            quote,
+        )));
+    };
+    let value = (&inner[value_start..value_start + found], value_start - *at);
+    let value_end = value_start + found + 1;
+    let tail_start = *at;
+    *at = value_end;
+    Ok(Some(Attribute {
+        gap,
+        name: attribute,
+        tail: &inner[tail_start..value_end],
+        value,
+    }))
 }
 
 #[cfg(test)]
@@ -1470,6 +1824,13 @@ mod tests {
         }
     }
 
+    /// The fault `inner`'s attributes state, if they are malformed.
+    fn malformed_tag(inner: &str) -> Result<(), quick_xml::Error> {
+        let (_, mut at) = tag_name(inner)?;
+        while next_attribute(inner, &mut at)?.is_some() {}
+        Ok(())
+    }
+
     #[test]
     fn a_malformed_attribute_names_the_fault_it_states() {
         for (inner, expected) in [
@@ -1478,8 +1839,8 @@ mod tests {
             ("p a=b", "attribute value must be enclosed"),
             (r#"p a="b"#, "missing closing quote"),
         ] {
-            let error = Tag::of(inner).err().expect("the tag is malformed");
-            let reason = crate::support::fault_text(error);
+            let error = malformed_tag(inner).expect_err("the tag is malformed");
+            let reason = fault_text(error);
             assert!(reason.contains(expected), "{inner}: {reason}");
         }
     }
@@ -1515,11 +1876,60 @@ mod tests {
 
     #[test]
     fn a_conventional_prefix_bound_to_another_namespace_is_refused_with_the_reason() {
-        let part = format!(r#"<w:p xmlns:w="urn:other" xmlns:q="{WORD}"><q:r/></w:p>"#);
+        // The foreign `w` declaration and the renamed Word declaration both claim `w`: the part
+        // cannot say both, so it is refused with the prefix and the foreign namespace.
+        let part = format!(r#"<root xmlns:w="urn:other" xmlns:q="{WORD}"><q:r/></root>"#);
         let reason = unsafe_reason(&part);
         assert!(
             reason.contains('w') && reason.contains("urn:other"),
             "the reason names the prefix and the namespace: {reason}"
+        );
+    }
+
+    #[test]
+    fn a_used_conventional_prefix_bound_to_another_namespace_is_refused_with_the_reason() {
+        let part = r#"<w:p xmlns:w="urn:other"><w:r/></w:p>"#;
+        let reason = unsafe_reason(part);
+        assert!(
+            reason.contains('w') && reason.contains("urn:other"),
+            "the reason names the prefix and the namespace: {reason}"
+        );
+    }
+
+    #[test]
+    fn an_unused_conventional_prefix_bound_to_another_namespace_is_carried_as_stated() {
+        const SHEET: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        const XM: &str = "http://schemas.microsoft.com/office/excel/2006/main";
+        let part = format!(
+            r#"<q:worksheet xmlns:q="{SHEET}" xmlns:xm="urn:other"><q:sheetData><q:row r="1"/></q:sheetData><q:extLst><q:ext uri="a" xmlns:xm="{XM}"><xm:something/></q:ext></q:extLst></q:worksheet>"#
+        );
+        let out = rewritten(&part);
+        assert!(
+            out.starts_with(&format!(r#"<worksheet xmlns="{SHEET}""#)),
+            "the worksheet is rewritten: {out}"
+        );
+        assert!(
+            out.contains(r#"xmlns:xm="urn:other""#),
+            "the unused declaration is carried as stated: {out}"
+        );
+        assert!(out.contains(&format!(r#"xmlns:xm="{XM}""#)), "{out}");
+        assert!(out.contains("<xm:something/>"), "{out}");
+        assert!(
+            xml_well_formed(out.as_bytes()).is_ok(),
+            "the rewritten part is well-formed: {out}"
+        );
+        assert!(matches!(canonicalise(&out), Rewrite::Conventional));
+    }
+
+    #[test]
+    fn a_foreign_binding_shadowing_a_rewritten_prefix_is_refused_with_the_reason() {
+        let part = format!(
+            r#"<q:document xmlns:q="{WORD}"><q:body><wrapper xmlns:w="urn:other"><q:r/></wrapper></q:body></q:document>"#
+        );
+        let reason = unsafe_reason(&part);
+        assert!(
+            reason.contains('w') && reason.contains("urn:other"),
+            "the reason names the shadowing prefix and namespace: {reason}"
         );
     }
 
@@ -1674,12 +2084,12 @@ mod tests {
         let start = quick_xml::events::Event::Start(start);
         let end = quick_xml::events::Event::End(quick_xml::events::BytesEnd::new("w:p"));
         while scopes.advance(&start).is_ok() {}
-        assert_eq!(scopes.frames.len(), max_depth());
+        assert_eq!(scopes.frames.len(), max_depth() + 1);
         scopes.advance(&end).expect("the refused element's end");
         scopes.advance(&end).expect("the next element's end");
         assert_eq!(
             scopes.frames.len(),
-            max_depth(),
+            max_depth() + 1,
             "the refused element had no frame to close"
         );
         while scopes.frames.len() > 1 {
@@ -1698,14 +2108,14 @@ mod tests {
         let start = quick_xml::events::BytesStart::from_content("w:p", 3);
         let start = quick_xml::events::Event::Start(start);
         while scopes.advance(&start).is_ok() {}
-        assert_eq!(scopes.frames.len(), max_depth());
+        assert_eq!(scopes.frames.len(), max_depth() + 1);
         scopes.consumed();
         assert_eq!(
             scopes.frames.len(),
-            max_depth(),
+            max_depth() + 1,
             "the refused element had no frame to close"
         );
-        assert_eq!(scopes.carried_element("w:p"), "w:p");
+        assert_eq!(scopes.carried_element("w:p").as_ref(), "w:p");
     }
 
     #[test]
@@ -1739,6 +2149,13 @@ mod tests {
         let out = rewritten(&descendant);
         assert!(out.contains(r#"mc:Ignorable="s""#), "{out}");
         assert!(out.contains(&format!(r#"xmlns:s="{SHEET}""#)), "{out}");
+        let value_rewritten = format!(
+            r#"<q:document xmlns:q="{WORD}" xmlns:s="{SHEET}" xmlns:mc="{MC}" mc:Ignorable="s" xmlns:d="http://schemas.microsoft.com/office/word/2010/wordml" mc:ProcessContent="d:body"><q:body/></q:document>"#
+        );
+        let out = rewritten(&value_rewritten);
+        assert!(out.contains(r#"mc:ProcessContent="w14:body""#), "{out}");
+        assert!(out.contains(&format!(r#"xmlns:s="{SHEET}""#)), "{out}");
+        assert!(xml_well_formed(out.as_bytes()).is_ok(), "{out}");
     }
 
     #[test]

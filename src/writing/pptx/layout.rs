@@ -23,13 +23,14 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::super::{code_units, interpolated, quoted, stringified, xml};
+use super::super::{code_units, interpolated, quoted, stringified};
 use super::Editor;
 use super::draw::{BODY_PLACEHOLDER, BODY_SHAPE, TITLE_PLACEHOLDER, TITLE_SHAPE};
 use crate::deck::{self, Listed};
 use crate::operation::Failure;
 use crate::support::{counted, one_line};
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The format's own word for a `p:ph` that states no type: the object placeholder, which the
 /// schema defaults to `obj` and a producer may write as a bare `<p:ph/>`.
@@ -889,6 +890,7 @@ mod tests {
             &[],
             (9_144_000.0, 5_143_500.0),
             &[],
+            super::super::super::Dialect::Transitional,
         );
         assert_eq!(
             slide.matches("<a:ext cx=").count(),

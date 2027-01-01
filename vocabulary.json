@@ -590,7 +590,142 @@
       { "word": "occurrence", "plural": "occurrences" },
       { "word": "cell", "plural": "cells" },
       { "word": "story", "plural": "stories" }
-    ]
+    ],
+    "xlsx_conditional_kinds": [
+      "comparison",
+      "top",
+      "bottom",
+      "average",
+      "duplicates",
+      "unique",
+      "text",
+      "date",
+      "formula",
+      "color_scale",
+      "data_bar",
+      "icon_set"
+    ],
+    "xlsx_conditional_text_operators": [
+      "containsText",
+      "notContains",
+      "beginsWith",
+      "endsWith"
+    ],
+    "xlsx_conditional_periods": [
+      "yesterday",
+      "today",
+      "tomorrow",
+      "last7Days",
+      "lastWeek",
+      "thisWeek",
+      "nextWeek",
+      "lastMonth",
+      "thisMonth",
+      "nextMonth"
+    ],
+    "xlsx_conditional_thresholds": [
+      ["minimum", "min"],
+      ["maximum", "max"],
+      ["number", "num"],
+      ["percent", "percent"],
+      ["percentile", "percentile"],
+      ["formula", "formula"]
+    ],
+    "xlsx_comparison_operators": [
+      "between",
+      "notBetween",
+      "equal",
+      "notEqual",
+      "greaterThan",
+      "lessThan",
+      "greaterThanOrEqual",
+      "lessThanOrEqual"
+    ],
+    "xlsx_validation_types": [
+      "whole",
+      "decimal",
+      "list",
+      "date",
+      "time",
+      "textLength",
+      "custom"
+    ],
+    "xlsx_link_kinds": {
+      "external": "external",
+      "file": "file",
+      "location": "location"
+    },
+    "xlsx_filter_operators": [
+      ["equal", "="],
+      ["notEqual", "<>"],
+      ["greaterThan", ">"],
+      ["greaterThanOrEqual", ">="],
+      ["lessThan", "<"],
+      ["lessThanOrEqual", "<="]
+    ],
+    "xlsx_validation_alert_styles": [
+      "stop",
+      "warning",
+      "information"
+    ],
+    "xlsx_conditional_icon_default": "3TrafficLights1",
+    "xlsx_conditional_icon_sets": [
+      ["3Arrows", "3"],
+      ["3ArrowsGray", "3"],
+      ["3Flags", "3"],
+      ["3TrafficLights1", "3"],
+      ["3TrafficLights2", "3"],
+      ["3Signs", "3"],
+      ["3Symbols", "3"],
+      ["3Symbols2", "3"],
+      ["4Arrows", "4"],
+      ["4ArrowsGray", "4"],
+      ["4RedToBlack", "4"],
+      ["4Rating", "4"],
+      ["4TrafficLights", "4"],
+      ["5Arrows", "5"],
+      ["5ArrowsGray", "5"],
+      ["5Rating", "5"],
+      ["5Quarters", "5"]
+    ],
+    "xlsx_conditional_icon_sets_extended": [
+      ["3Stars", "3"],
+      ["3Triangles", "3"],
+      ["5Boxes", "5"]
+    ],
+    "xlsx_conditional_ext_uri": "{78C0D931-6437-407d-A8EE-F0AAD7539E65}",
+    "xlsx_phrases": {
+      "what_format": "the format",
+      "what_conditional_format": "the conditional format",
+      "what_validation": "the validation",
+      "what_alert": "the alert",
+      "what_input_message": "the input_message",
+      "what_hyperlink": "the hyperlink",
+      "what_hyperlink_target": "a hyperlink target",
+      "bool": "a true or false {name}",
+      "operator_operands": "operator and one or two operands",
+      "one_or_two_operands": "one or two operands",
+      "count": "a count",
+      "text": "a text",
+      "period": "a period",
+      "formula": "a formula",
+      "thresholds_colors": "thresholds and colors",
+      "thresholds": "thresholds",
+      "color": "a color",
+      "icon_set_name": "an icon_set name",
+      "list": "a list",
+      "list_values": "a list of values",
+      "input_message_object": "an input_message object",
+      "input_message_title": "a text input_message title",
+      "input_message_text": "text input_message text",
+      "alert_object": "an alert object",
+      "alert_style": "an alert style of {styles}",
+      "alert_title": "a text alert title",
+      "alert_message": "text alert message"
+    },
+    "xlsx_format_none": "none",
+    "xlsx_percent_suffix": "%",
+    "xlsx_data_bar_color_default": "638EC6"
   },
   "reading": {
     "head_sniff_bytes": 16,
@@ -620,6 +755,10 @@
     "docx_style_chain_max": 10,
     "link_target_chars_max": 300,
     "xlsx_range_probes_max": 16777216,
+    "xlsx_conditional_formats_max": 1000,
+    "xlsx_validations_max": 1000,
+    "xlsx_hyperlink_target_chars_max": 300,
+    "xlsx_hidden_lines_max": 1000,
     "chart_parts_max": 64,
     "chart_series_max": 8,
     "chart_points_max": 25,
@@ -1189,6 +1328,20 @@
       "prefix": "asvg",
       "uris": [
         "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
+      ]
+    },
+    {
+      "name": "x14",
+      "prefix": "x14",
+      "uris": [
+        "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+      ]
+    },
+    {
+      "name": "xm",
+      "prefix": "xm",
+      "uris": [
+        "http://schemas.microsoft.com/office/excel/2006/main"
       ]
     }
   ],
@@ -3073,12 +3226,6 @@
         "reading"
       ]
     },
-    "xlsx_cell_link": {
-      "text": "{ref}: {value} (link: {target})",
-      "printed_by": [
-        "reading"
-      ]
-    },
     "xlsx_cell_merged": {
       "text": "{ref}: {value} (merged {range})",
       "printed_by": [
@@ -3284,19 +3431,19 @@
       ]
     },
     "xlsx_link_caption": {
-      "text": "{caption} -> {target}",
+      "text": "(link {kind}: {caption} -> {target})",
       "printed_by": [
         "reading"
       ]
     },
     "xlsx_link_line": {
-      "text": "{ref}: {display} (link: {target})",
+      "text": "{ref}: {display} (link {kind}: {target})",
       "printed_by": [
         "reading"
       ]
     },
     "xlsx_link_line_bare": {
-      "text": "{ref}: (link: {target})",
+      "text": "{ref}: (link {kind}: {target})",
       "printed_by": [
         "reading"
       ]
@@ -6697,7 +6844,7 @@
       ]
     },
     "render_conditional_format": {
-      "text": "the sheet states a {kind} conditional format on {range} that this renderer does not draw",
+      "text": "the sheet states the {kind} conditional format on {range} that this renderer does not draw",
       "printed_by": [
         "rendering"
       ]
@@ -6960,7 +7107,7 @@
         "writing"
       ]
     },
-    "edit_docx_cell_number": {
+    "edit_number_minimum": {
       "text": "{what} must be a whole number of at least 1, got: {value}",
       "printed_by": [
         "writing"
@@ -7451,6 +7598,672 @@
       "printed_by": [
         "writing"
       ]
+    },
+    "xlsx_link": {
+      "text": "(link {kind}: {target})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_tooltip": {
+      "text": " (tooltip: {tooltip})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_frozen_pane": {
+      "text": "(frozen pane: {rows} rows, {columns} columns, top-left {cell})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_split_pane": {
+      "text": "(split pane: {x} by {y} twips)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter": {
+      "text": "(filter on {range}: {criteria})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_table_filter": {
+      "text": "(table {name} filter on {range}: {criteria})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter_values": {
+      "text": "column {column}: values {values}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter_custom": {
+      "text": "column {column}: custom {criteria}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter_operator_value": {
+      "text": "{operator} {value}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter_quoted_value": {
+      "text": "\"{value}\"",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter_top": {
+      "text": "column {column}: top {count}{percent}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter_bottom": {
+      "text": "column {column}: bottom {count}{percent}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter_none": {
+      "text": "no criteria",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_conditional_format": {
+      "text": "(conditional format {range} #{position}: {detail}{format})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_comparison": {
+      "text": "comparison {operator} {values}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_top": {
+      "text": "top {count}{percent}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_bottom": {
+      "text": "bottom {count}{percent}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_above_average": {
+      "text": "above average",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_below_average": {
+      "text": "below average",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_above_average_equal": {
+      "text": "above average or equal",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_below_average_equal": {
+      "text": "below average or equal",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_duplicates": {
+      "text": "duplicates",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_unique": {
+      "text": "unique values",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_text": {
+      "text": "text {operator} {text}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_date": {
+      "text": "date {period}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_formula": {
+      "text": "formula {formula}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_color_scale": {
+      "text": "color scale {thresholds} colors {colors}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_data_bar": {
+      "text": "data bar {thresholds} color {color}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_icon_set": {
+      "text": "icon set {icon_set}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_icon_set_with_thresholds": {
+      "text": "icon set {icon_set} {thresholds}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_threshold_value": {
+      "text": "{word} {value}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_format": {
+      "text": "; format {format}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_bold": {
+      "text": "bold text",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_italic": {
+      "text": "italic text",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_underline": {
+      "text": "underlined text",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_strike": {
+      "text": "struck through",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_font_color": {
+      "text": "font color {color}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_fill_color": {
+      "text": "fill color {fill}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_borders": {
+      "text": "border styling",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_border_sides": {
+      "text": "border styling {sides}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_number_format": {
+      "text": "number format {code}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_font_name": {
+      "text": "font name {name}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_font_size": {
+      "text": "font size {size}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_alignment": {
+      "text": "alignment {align}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_vertical": {
+      "text": "vertical alignment {vertical}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dxf_wrap": {
+      "text": "wrap text",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_none": {
+      "text": "none",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_empty": {
+      "text": "empty",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_data_bar_color_default": {
+      "text": "default",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_color_theme": {
+      "text": "theme {index}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_color_indexed": {
+      "text": "indexed {index}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_data_validation": {
+      "text": "(data validation {range} #{index}: {criteria}{flags})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_validation_rule": {
+      "text": "{type} {operator} {operands}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_validation_list": {
+      "text": "list {source}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_validation_custom": {
+      "text": "custom formula {formula}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_validation_flags": {
+      "text": "; {allow_blank}, {dropdown}, input {input}, alert {alert}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_message_join": {
+      "text": "{heading}: {text}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_error_message_join": {
+      "text": "{style} {message}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_allow_blank_yes": {
+      "text": "allow blank yes",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_allow_blank_no": {
+      "text": "allow blank no",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dropdown_shown": {
+      "text": "dropdown shown",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_dropdown_hidden": {
+      "text": "dropdown hidden",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_xlsx_conditional_formats_truncated": {
+      "text": "sheet \"{name}\": {count} conditional format rule(s) left out: more than the {max} one sheet states",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_xlsx_validations_truncated": {
+      "text": "sheet \"{name}\": {count} validation(s) left out: more than the {max} one sheet states",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_xlsx_hidden_rows_left_out": {
+      "text": "sheet \"{name}\": {count} hidden row(s) left out: the sheet hides more than the {max} this reading states",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_xlsx_hidden_columns_left_out": {
+      "text": "sheet \"{name}\": {count} hidden column(s) left out: the sheet hides more than the {max} this reading states",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_xlsx_link_target_truncated": {
+      "text": "sheet \"{name}\": {count} link target(s) cut to the {max} characters one may state",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "edit_sheet_protected": {
+      "text": "sheet {name} is protected and refuses content edits",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_conditional_format_limit": {
+      "text": "the sheet already states {count} conditional format rule(s), at the {max} one sheet may state",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_validation_limit": {
+      "text": "the sheet already states {count} validation(s), at the {max} one sheet may state",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hidden_rows_limit": {
+      "text": "hiding {count} rows passes the {max} rows one edit may hide",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hide_all_rows": {
+      "text": "hiding these rows would leave every row of {sheet} hidden",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hidden_selection": {
+      "text": "set_hidden needs rows or columns, got none",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_conditional_format_position": {
+      "text": "no conditional format rule {position} on {range}: the range has {count} rule(s)",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_conditional_format_kind": {
+      "text": "conditional format kind must be one of {kinds}, got: {kind}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_conditional_format_operator": {
+      "text": "conditional format operator must be one of {operators}, got: {operator}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_conditional_format_criteria": {
+      "text": "the {kind} conditional format needs {needs}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_conditional_format_threshold": {
+      "text": "a conditional format threshold must be one of {thresholds}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_conditional_format_icon_set": {
+      "text": "icon set name must be one of {sets}, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_validation_index": {
+      "text": "no validation {index} on {range}: the range has {count} validation(s)",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_validation_type": {
+      "text": "validation type must be one of {types}, got: {type}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_validation_operator": {
+      "text": "validation operator must be one of {operators}, got: {operator}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_validation_criteria": {
+      "text": "a {type} validation needs {needs}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hyperlink_shape": {
+      "text": "a hyperlink must be an object carrying kind and target, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hyperlink_target_empty": {
+      "text": "a hyperlink target cannot be empty",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hyperlink_target_control": {
+      "text": "a hyperlink target cannot carry a control character",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hyperlink_target_file_path": {
+      "text": "an external hyperlink target cannot start with '/': that spelling is a file target",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hyperlink_kind": {
+      "text": "hyperlink kind must be external, file or location, got: {kind}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hyperlink_range_partial": {
+      "text": "a hyperlink covering {range} must name the whole range, got: {target}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_set_cell_range": {
+      "text": "set_cell names one cell; a range needs a hyperlink, got: {cell}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hyperlink_alone": {
+      "text": "a created cell with a hyperlink also needs a value or a formula",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hyperlink_split": {
+      "text": "clearing {cell} split link {range} into {count} hyperlink(s) over {ranges}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_filter_removed_note": {
+      "text": "the filter was removed; rows it hid stay hidden",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_filter_shape": {
+      "text": "a filter needs a range or a table",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_filter_table_missing": {
+      "text": "no table on {sheet} has the range {range}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_filter_column_outside": {
+      "text": "filter column {column} is outside the range {range}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_filter_duplicate_column": {
+      "text": "filter column {column} appears more than once in the range {range}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_filter_criteria": {
+      "text": "a filter criterion must be a value list, a custom comparison or a top-N, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_freeze_shape": {
+      "text": "a freeze needs a cell, rows and columns, or split offsets",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_hidden_columns_limit": {
+      "text": "hiding {count} columns passes the {max} columns one edit may hide",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_filter_table_name_missing": {
+      "text": "no table on {sheet} is named {name}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_shift_split_pane": {
+      "text": "the sheet's split pane keeps its {x} by {y} twip offsets: a row or column count does not move them",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "create_cell_shape": {
+      "text": "a created cell must be a value, a formula object or an object carrying a value or formula and a hyperlink, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_worksheet_root": {
+      "text": "the sheet part's <worksheet> root is missing or is not the root element",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "xlsx_dxf_ref": {
+      "text": "dxf {id}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_join_and": {
+      "text": "{first} and {second}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_join_or": {
+      "text": "{first} or {second}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_join_to": {
+      "text": "{first} to {second}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_reversed": {
+      "text": ", reversed",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cf_hide_value": {
+      "text": ", show value hidden",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_filter_blank": {
+      "text": "blank",
+      "printed_by": [
+        "reading"
+      ]
     }
   },
   "derived_marks": {
@@ -7482,6 +8295,9 @@
     ],
     "pdf_metadata_fields": [
       "reading"
+    ],
+    "xlsx_phrases": [
+      "writing"
     ]
   },
   "enforced": {
@@ -7574,13 +8390,18 @@
     ],
     "math_depth_max": [
       "reading",
-      "rendering"
+      "rendering",
+      "writing"
     ],
     "math_elements_max": [
-      "reading"
+      "reading",
+      "rendering",
+      "writing"
     ],
     "math_chars_max": [
-      "reading"
+      "reading",
+      "rendering",
+      "writing"
     ],
     "link_target_chars_max": [
       "reading"
@@ -7603,18 +8424,22 @@
     ],
     "number_format_code_max": [
       "reading",
+      "writing",
       "rendering"
     ],
     "number_format_placeholders_max": [
       "reading",
+      "writing",
       "rendering"
     ],
     "number_format_sections_max": [
       "reading",
+      "writing",
       "rendering"
     ],
     "number_format_sub_second_digits_max": [
       "reading",
+      "writing",
       "rendering"
     ],
     "pdf_marks_max": [
@@ -7677,7 +8502,8 @@
     ],
     "repeated_mark_max": [
       "reading",
-      "rendering"
+      "rendering",
+      "writing"
     ],
     "page_order_chars_max": [
       "reading"
@@ -8011,6 +8837,22 @@
       "writing"
     ],
     "sheet_fit_max": [
+      "writing"
+    ],
+    "xlsx_conditional_formats_max": [
+      "reading",
+      "writing"
+    ],
+    "xlsx_validations_max": [
+      "reading",
+      "writing"
+    ],
+    "xlsx_hyperlink_target_chars_max": [
+      "reading",
+      "writing"
+    ],
+    "xlsx_hidden_lines_max": [
+      "reading",
       "writing"
     ]
   }

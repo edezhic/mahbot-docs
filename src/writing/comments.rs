@@ -10,11 +10,13 @@ use sha2::{Digest as _, Sha256};
 use super::description::valid_date;
 use super::opc;
 use super::text_value;
-use super::xml;
 use crate::names::Scopes;
 use crate::operation::Failure;
-use crate::support::{Step, reader_position, step, tag_start};
+use crate::support::{
+    Step, next_free_number, plural, reader_position, rels_part_for, step, tag_start, value,
+};
 use crate::vocabulary::{office_date_format, vocabulary};
+use crate::writing::xml;
 
 /// Whether the name resolves to the part's own root namespace or its canonical namespace.
 pub(super) fn in_namespace(
@@ -60,7 +62,7 @@ pub(super) fn extra_attributes(
 ) -> Vec<ExtraAttribute> {
     let mut out = Vec::new();
     for attribute in start.attributes().with_checks(false).flatten() {
-        let Some(value) = crate::support::value(&attribute) else {
+        let Some(value) = value(&attribute) else {
             continue;
         };
         let name = attribute.key.as_ref();
@@ -123,7 +125,7 @@ fn push_attribute(out: &mut String, name: &str, value: &str) {
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");
-    out.push_str(&super::xml::xml_escape(value));
+    out.push_str(&crate::writing::xml::xml_escape(value));
     out.push('"');
 }
 
@@ -478,10 +480,7 @@ impl PartRoot {
                 } else {
                     key.strip_prefix("xmlns:")?
                 };
-                Some((
-                    prefix.to_string(),
-                    crate::support::value(&attribute).unwrap_or_default(),
-                ))
+                Some((prefix.to_string(), value(&attribute).unwrap_or_default()))
             })
             .collect()
     }
@@ -777,7 +776,7 @@ pub(super) fn missing_comment(
 
 /// The refusal for the comment number `n` a document does not hold.
 pub(super) fn missing(mark: &str, n: &str, place: Option<(&str, &str)>, count: usize) -> Failure {
-    let plural = crate::support::plural(count);
+    let plural = plural(count);
     let count = count.to_string();
     let mut values = vec![("n", n)];
     if let Some((name, value)) = place {
@@ -800,7 +799,7 @@ pub(super) fn ensure_relationship(
     part: &str,
     matches: impl Fn(&str) -> bool,
 ) -> Result<(), Failure> {
-    let rels_part = crate::support::rels_part_for(owner);
+    let rels_part = rels_part_for(owner);
     let Some(text) = editor.read(&rels_part)? else {
         opc::add_relationship(editor, owner, rel_type, part)?;
         return Ok(());
@@ -864,7 +863,7 @@ pub(super) fn next_numbered_part(editor: &super::Editor, prefix: &str, extension
             digits.parse::<u64>().ok()
         })
         .collect();
-    let next = crate::support::next_free_number(&used, u64::MAX, 1);
+    let next = next_free_number(&used, u64::MAX, 1);
     format!("{prefix}{next}{extension}")
 }
 
@@ -910,15 +909,9 @@ mod tests {
     #[test]
     fn next_free_number_terminates_at_the_top_of_the_range() {
         let used = HashSet::from([u64::MAX]);
-        assert_eq!(
-            crate::support::next_free_number(&used, u64::MAX, u64::MAX),
-            1
-        );
+        assert_eq!(next_free_number(&used, u64::MAX, u64::MAX), 1);
         let used = HashSet::from([1, u64::MAX]);
-        assert_eq!(
-            crate::support::next_free_number(&used, u64::MAX, u64::MAX),
-            2
-        );
+        assert_eq!(next_free_number(&used, u64::MAX, u64::MAX), 2);
     }
 
     #[test]

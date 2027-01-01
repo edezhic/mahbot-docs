@@ -1380,6 +1380,35 @@ fn a_part_nested_past_the_bound_is_read_down_to_it_and_named() {
     assert!(notes.contains(&named), "{notes:?}");
 }
 
+#[test]
+fn a_sheet_at_the_depth_bound_is_read_and_one_past_it_names_the_part() {
+    let dir = scratch();
+    let at_bound = documents::DEPTH_BOUND_XLSX;
+    let path = document_in(dir.path(), at_bound);
+    let Reading::Text { text, notes, .. } = read(&path, at_bound.name, dir.path()) else {
+        panic!("a sheet nested to the depth bound is read");
+    };
+    assert!(text.contains("A1: 7"), "the cell above the bound: {text:?}");
+    let named = vocabulary().marks.format(
+        "part_too_deep",
+        &[
+            ("name", "xl/worksheets/sheet1.xml"),
+            (
+                "max",
+                &vocabulary().limits.xml_element_depth_max.to_string(),
+            ),
+        ],
+    );
+    assert!(!notes.contains(&named), "{notes:?}");
+    let past = documents::DEPTH_PAST_XLSX;
+    let path = document_in(dir.path(), past);
+    let Reading::Text { text, notes, .. } = read(&path, past.name, dir.path()) else {
+        panic!("a sheet nested past the bound is read down to it");
+    };
+    assert!(text.contains("A1: 7"), "the cell above the bound: {text:?}");
+    assert!(notes.contains(&named), "{notes:?}");
+}
+
 /// The notes of a reading whose document is delivered as text, asserting one names `part` and the
 /// fault a malformed part states.
 fn assert_part_malformed(document: Document, part: &str) {

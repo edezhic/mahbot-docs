@@ -1,13 +1,14 @@
 //! Structural edits on a Word table: inserting and deleting rows and columns, merging cells and
 //! splitting a merged cell back.
 
+use crate::writing::xml;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use serde_json::Value;
 
 use super::super::{
-    Editor, in_span, js_round, quoted, refuse_unknown_properties, span_bounds, stringified, xml,
+    Editor, in_span, js_round, quoted, refuse_unknown_properties, span_bounds, stringified,
 };
 use super::contents;
 use super::target::{self, CellRef, MergeState, RowRef, TableRef};
@@ -109,7 +110,7 @@ fn positive_field(edit: &Value, key: &str) -> Result<u64, Failure> {
     }
     .ok_or_else(|| {
         Failure::usage(vocabulary().marks.format(
-            "edit_docx_cell_number",
+            "edit_number_minimum",
             &[("what", key), ("value", &stringified(value))],
         ))
     })

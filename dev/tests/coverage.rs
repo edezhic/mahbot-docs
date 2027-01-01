@@ -176,6 +176,18 @@ const UNRECOGNISABLE: &[&str] = &[
     "edit_sheet_none",
     "pdf_form_catalogue_more",
     "surface_object_value",
+    "xlsx_phrase_alert_object",
+    "xlsx_phrase_color",
+    "xlsx_phrase_count",
+    "xlsx_phrase_formula",
+    "xlsx_phrase_list",
+    "xlsx_phrase_period",
+    "xlsx_phrase_text",
+    "xlsx_phrase_thresholds",
+    "xlsx_phrase_what_alert",
+    "xlsx_phrase_what_format",
+    "xlsx_phrase_what_hyperlink",
+    "xlsx_phrase_what_validation",
 ];
 
 /// Every mark only the writing half prints: the shared ones (a Word mark, a chart label) are

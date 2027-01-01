@@ -19,9 +19,9 @@ use std::fmt::Write as _;
 
 use super::super::super::js_round;
 use super::super::super::text::Markup;
-use super::super::super::xml;
 use super::super::draw::FONT_COLOR;
 use super::super::{HUNDREDTHS, SLIDE_LANG};
+use crate::writing::xml;
 
 /// The margin a bullet's text starts at: the library's own 27 points, in EMU, and the negative
 /// indent that pulls the bullet itself into it.

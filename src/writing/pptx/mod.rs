@@ -41,13 +41,14 @@ use std::sync::{Arc, LazyLock};
 use regex::Regex;
 use serde_json::Value;
 
+use super::opc;
 use super::package::CONTENT_TYPES;
 use super::text::tag_spans;
 use super::{Editor, edit_text, interpolated, quoted};
-use super::{opc, xml};
 use crate::operation::Failure;
 use crate::support::{numbered_parts, part_directory, rels_part_for, resolve_part};
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 use crate::package::family::{
     PPT_BASE, PPTX_MEDIA_PREFIX as MEDIA, PPTX_NOTES_CONTENT_TYPE as NOTES_CONTENT_TYPE,
@@ -520,14 +521,18 @@ fn add_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     );
     let part = next_slide_part(editor);
     let size = slide_size(editor);
+    let dialect = editor.part_dialect(PRESENTATION)?;
     editor.add(
         &part,
-        draw::new_slide_xml(title_shape, &bullets, size, &content),
+        draw::new_slide_xml(title_shape, &bullets, size, &content, dialect),
     )?;
     // A deck that carries no layout has nothing to relate the slide to: the engine placed the
     // slide itself, and the note said so.
     if let Some(layout_part) = layout.part() {
-        editor.add(&rels_part_for(&part), draw::new_slide_rels_xml(layout_part))?;
+        editor.add(
+            &rels_part_for(&part),
+            draw::new_slide_rels_xml(layout_part, dialect),
+        )?;
     }
     let id = opc::add_relationship(
         editor,
@@ -536,9 +541,15 @@ fn add_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         &part,
     )?
     .id;
-    let sld_id = format!("<p:sldId id=\"{}\" r:id=\"{id}\"/>", next_sld_id(editor));
-    editor.part_edit(PRESENTATION, |xml_text| {
-        with_sld_id(xml_text, &sld_id, after)
+    let sld_number = next_sld_id(editor);
+    editor.part_edit_with(PRESENTATION, |xml_text, editor| {
+        let (namespaced, rel_prefix) =
+            opc::with_relationship_namespace_charged(editor, xml_text, "p:presentation")?;
+        let sld_id = format!(
+            "<p:sldId id=\"{sld_number}\"{} {rel_prefix}:id=\"{id}\"/>",
+            rel_prefix.declaration()
+        );
+        with_sld_id(&namespaced, &sld_id, after)
     })?;
     editor.part_edit(CONTENT_TYPES, |xml_text| {
         opc::with_override(xml_text, &part, SLIDE_CONTENT_TYPE)
@@ -872,9 +883,15 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         &part,
     )?
     .id;
-    let sld_id = format!("<p:sldId id=\"{}\" r:id=\"{id}\"/>", next_sld_id(editor));
-    editor.part_edit(PRESENTATION, |xml_text| {
-        with_sld_id(xml_text, &sld_id, u64::try_from(at + 1).ok())
+    let sld_number = next_sld_id(editor);
+    editor.part_edit_with(PRESENTATION, |xml_text, editor| {
+        let (namespaced, rel_prefix) =
+            opc::with_relationship_namespace_charged(editor, xml_text, "p:presentation")?;
+        let sld_id = format!(
+            "<p:sldId id=\"{sld_number}\"{} {rel_prefix}:id=\"{id}\"/>",
+            rel_prefix.declaration()
+        );
+        with_sld_id(&namespaced, &sld_id, u64::try_from(at + 1).ok())
     })?;
     Ok(())
 }
@@ -951,10 +968,11 @@ fn create_notes_part(editor: &mut Editor, slide_part: &str, text: &str) -> Resul
     };
     let wired = declared.is_none();
     let part = declared.unwrap_or_else(|| next_notes_part(editor));
-    editor.add(&part, draw::new_notes_xml(text))?;
+    let dialect = editor.part_dialect(slide_part)?;
+    editor.add(&part, draw::new_notes_xml(text, dialect))?;
     editor.add(
         &rels_part_for(&part),
-        draw::new_notes_rels_xml(part_directory(&part), slide_part, &master),
+        draw::new_notes_rels_xml(part_directory(&part), slide_part, &master, dialect),
     )?;
     if wired {
         opc::add_relationship(
@@ -1125,6 +1143,94 @@ mod tests {
         assert_eq!(
             part(&outcome.outputs[0], "ppt/slides/slide1.xml"),
             part(&input, "ppt/slides/slide1.xml")
+        );
+    }
+
+    #[test]
+    fn a_strict_deck_adds_strict_slides_notes_and_relationships() {
+        let strict_p = vocabulary().namespaces.uri("p", 1);
+        let strict_a = vocabulary().namespaces.uri("a", 1);
+        let strict_r = vocabulary().namespaces.uri("r", 1);
+        let transitional_p = vocabulary().namespaces.uri("p", 0);
+        let transitional_a = vocabulary().namespaces.uri("a", 0);
+        let transitional_r = vocabulary().namespaces.uri("r", 0);
+        let deck = crate::testing::edited_package(&build::pptx_basic(), |parts| {
+            for (_, bytes) in parts.iter_mut() {
+                if let Ok(text) = String::from_utf8(bytes.clone()) {
+                    *bytes = text
+                        .replace(transitional_p, strict_p)
+                        .replace(transitional_a, strict_a)
+                        .replace(transitional_r, strict_r)
+                        .into_bytes();
+                }
+            }
+        });
+        let directory = scratch();
+        let input = fixture(directory.path(), "strict-deck.pptx", deck);
+        let outcome = execute(&Request {
+            operation: "pptx_edit".to_string(),
+            values: json!({
+                "input": input.to_string_lossy(),
+                "edits": [
+                    { "op": "add_slide", "title": "Strict slide", "bullets": ["one"] },
+                    { "op": "add_notes", "slide": 2, "text": "Strict note" },
+                ],
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+            destination: Destination {
+                directory: directory.path().to_path_buf(),
+                base_name: "edited".to_string(),
+            },
+        });
+        assert_eq!(outcome.failure, None, "{:?}", outcome.failure);
+        let output = &outcome.outputs[0];
+        let slide = part(output, "ppt/slides/slide4.xml");
+        assert!(
+            slide.contains(&format!(r#"xmlns:p="{strict_p}""#)),
+            "{slide}"
+        );
+        assert!(
+            slide.contains(&format!(r#"xmlns:a="{strict_a}""#)),
+            "{slide}"
+        );
+        assert!(
+            slide.contains(&format!(r#"xmlns:r="{strict_r}""#)),
+            "{slide}"
+        );
+        let slide_rels = part(output, "ppt/slides/_rels/slide4.xml.rels");
+        assert!(
+            slide_rels.contains(&format!(r#"Type="{strict_r}/slideLayout""#)),
+            "{slide_rels}"
+        );
+        let notes = part(output, "ppt/notesSlides/notesSlide2.xml");
+        assert!(
+            notes.contains(&format!(r#"xmlns:p="{strict_p}""#)),
+            "{notes}"
+        );
+        assert!(
+            notes.contains(&format!(r#"xmlns:a="{strict_a}""#)),
+            "{notes}"
+        );
+        let notes_rels = part(output, "ppt/notesSlides/_rels/notesSlide2.xml.rels");
+        assert!(
+            notes_rels.contains(&format!(r#"Type="{strict_r}/slide""#)),
+            "{notes_rels}"
+        );
+        assert!(
+            notes_rels.contains(&format!(r#"Type="{strict_r}/notesMaster""#)),
+            "{notes_rels}"
+        );
+        let slide_with_notes_rels = part(output, "ppt/slides/_rels/slide2.xml.rels");
+        assert!(
+            slide_with_notes_rels.contains(&format!(r#"Type="{strict_r}/notesSlide""#)),
+            "{slide_with_notes_rels}"
+        );
+        let presentation_rels = part(output, "ppt/_rels/presentation.xml.rels");
+        assert!(
+            presentation_rels.contains(&format!(r#"Type="{strict_r}/slide""#)),
+            "{presentation_rels}"
         );
     }
 }

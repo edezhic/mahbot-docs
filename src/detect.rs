@@ -174,7 +174,7 @@ fn zip_family(bytes: &[u8]) -> RealFamily {
     };
     if has(crate::reading::ooxml::DOCX_BODY_PART) {
         RealFamily::Docx
-    } else if has(crate::reading::ooxml::WORKBOOK_PART) {
+    } else if has(crate::package::family::WORKBOOK_PART) {
         RealFamily::Xlsx
     } else if has(crate::package::family::PRESENTATION) {
         RealFamily::Pptx

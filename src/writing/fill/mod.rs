@@ -97,12 +97,12 @@ fn canonicalise_xlsx(parts: &mut [(String, Vec<u8>)]) -> Result<(), Failure> {
         package::CONTENT_TYPES,
         crate::package::family::WORKBOOK_PART,
         crate::package::family::WORKBOOK_RELS_PART,
-        crate::reading::ooxml::SHARED_STRINGS_PART,
+        crate::package::family::SHARED_STRINGS_PART,
     ] {
         package::canonicalise_part(parts, part)?;
     }
     let shared = crate::formula::shared_strings_part(parts);
-    if shared != crate::reading::ooxml::SHARED_STRINGS_PART {
+    if shared != crate::package::family::SHARED_STRINGS_PART {
         package::canonicalise_part(parts, &shared)?;
     }
     let mut sheets = crate::formula::sheet_parts(parts);

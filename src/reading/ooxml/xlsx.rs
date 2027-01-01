@@ -1,7 +1,8 @@
 //! The Excel (`.xlsx`/`.xlsm`) reader: the workbook part, its shared-string table and the
-//! worksheet parts, the cell comments and hyperlinks they name and the workbook's defined
-//! names, plus the embedded media and charts. [`super`] owns the ZIP plumbing; this module is
-//! the whole Excel half, built on the package helpers there.
+//! worksheet parts, their annotations — hidden geometry, panes, filters, conditional formats and
+//! data validations ([`super::xlsx_features`]) — the cell comments and hyperlinks they name and
+//! the workbook's defined names, plus the embedded media and charts. [`super`] owns the ZIP
+//! plumbing; this module is the whole Excel half, built on the package helpers there.
 //!
 //! # Invariants
 //!
@@ -33,27 +34,32 @@
 //!   `crate::formula`'s rule, stated there and not here.
 
 use super::chart;
+use super::xlsx_features;
 use super::{
     DiagramCache, Part, Rels, VectorTexts, append_entity, bound_unreadable, discard_artifacts,
     malformed, note_once, part_malformed_note, part_note, read_relationships, relationships_noted,
     resolve_part, scan_names, unopened_parts, unreadable,
 };
-use crate::names::Scopes;
+use crate::names::{Fault, Scopes};
 use crate::package::address::{Accept, leading_column, parse_cell};
 use crate::package::content_types::ContentTypes;
-use crate::package::rels::{Relationship, related_part, targets};
+use crate::package::rels::{Relationship, related_part, target_where, targets};
+use crate::package::threaded::is_stub_of;
 use crate::package::{Entry, Package};
 use crate::reading::output::{
     column_letters, note, sheet_header, stated_number, text_block, text_lines,
 };
-use crate::reading::pictures::Placement;
+use crate::reading::pictures::{self, Placement};
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
 use crate::support::{
-    Step, attr, flatten, mark, one_line, part_directory, printed_x_string, rel_id, rels_part_for,
-    step, unescaped_x_string,
+    GRID_COLUMNS, Step, attr, cut_short, depth_first_by_parent, flatten, is_true, mark, note_depth,
+    note_ending, note_fault, one_line, part_cut_note, part_directory, part_lost_chunk_note,
+    part_unreadable_note, printed_x_string, rel_id, rels_part_for, scope_fault, sentence_value,
+    step, too_deep_note, truncate, unescaped_x_string,
 };
+use crate::symbols::symbols;
 use crate::unshown::{Unshown, UnshownKind};
-use crate::vocabulary::Family;
+use crate::vocabulary::{Family, vocabulary, xlsx_link_kind};
 use crate::{formula, number};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -65,13 +71,13 @@ use std::rc::Rc;
 
 use crate::package::family::{
     REL_CHART, REL_CHART_EX, REL_CHARTSHEET, REL_COMMENTS, REL_DRAWING, REL_PERSON,
-    REL_SHARED_STRINGS, REL_STYLES, REL_THREADED_COMMENT, WORKBOOK_RELS_PART, XLSX_BASE,
-    XLSX_CHARTS_PREFIX, XLSX_CHARTSHEETS_PREFIX, XLSX_DIAGRAMS_PREFIX, XLSX_EMBEDDINGS_PREFIX,
-    XLSX_MEDIA_PREFIX, XLSX_STYLES_PART as STYLES_PART,
+    REL_SHARED_STRINGS, REL_STYLES, REL_THREADED_COMMENT, SHARED_STRINGS_PART, WORKBOOK_PART,
+    WORKBOOK_RELS_PART, XLSX_BASE, XLSX_CHARTS_PREFIX, XLSX_CHARTSHEETS_PREFIX,
+    XLSX_DIAGRAMS_PREFIX, XLSX_EMBEDDINGS_PREFIX, XLSX_MEDIA_PREFIX,
+    XLSX_STYLES_PART as STYLES_PART, XLSX_WORKSHEETS_PREFIX,
 };
-pub(crate) use crate::package::family::{SHARED_STRINGS_PART, WORKBOOK_PART};
 /// Base a worksheet's relationships resolve against: a comment target is relative to it.
-const SHEET_BASE: &str = crate::package::family::XLSX_WORKSHEETS_PREFIX;
+const SHEET_BASE: &str = XLSX_WORKSHEETS_PREFIX;
 /// The tail of the relationship kind naming a chart sheet (`…/relationships/chartsheet`).
 const CHART_SHEET_REL: &str = REL_CHARTSHEET;
 
@@ -120,7 +126,7 @@ fn convert_xlsx_package<R: Read + Seek>(
     {
         Some(xml) => match workbook(&xml, &mut scopes) {
             Ok(workbook) => {
-                crate::support::note_depth(&mut notes, &scopes, WORKBOOK_PART);
+                note_depth(&mut notes, &scopes, WORKBOOK_PART);
                 workbook
             }
             // A workbook part that is present but not readable XML is refused with its own name
@@ -130,7 +136,7 @@ fn convert_xlsx_package<R: Read + Seek>(
             Err(PartFault::Malformed(reason)) => return malformed(WORKBOOK_PART, &reason),
             Err(PartFault::Cut) => {
                 return DocOutcome::Unreadable {
-                    reason: crate::support::part_cut_note(WORKBOOK_PART),
+                    reason: part_cut_note(WORKBOOK_PART),
                 };
             }
             Err(PartFault::NotThePart) => return unreadable(Family::Xlsx),
@@ -163,12 +169,12 @@ fn convert_xlsx_package<R: Read + Seek>(
         notes.push(mark("xlsx_note_rels").to_owned());
     }
     if workbook.cut {
-        notes.push(crate::support::part_cut_note(WORKBOOK_PART));
+        notes.push(part_cut_note(WORKBOOK_PART));
     } else if workbook.sheets.is_empty() {
         notes.push(mark("xlsx_note_no_sheets").to_owned());
     }
     if workbook.lost_chunk {
-        notes.push(crate::support::part_lost_chunk_note(WORKBOOK_PART));
+        notes.push(part_lost_chunk_note(WORKBOOK_PART));
     }
     // The formulas are computed once, over the package this reader already holds: a cell's line
     // shows the value the engine computed beside the formula, and the file's own value where the
@@ -218,7 +224,7 @@ fn convert_xlsx_package<R: Read + Seek>(
         &mut unshown,
         &mut notes,
     );
-    if let Some(block) = crate::reading::pictures::block(&statements) {
+    if let Some(block) = pictures::block(&statements) {
         blocks.push(block);
     }
     // Census after the sheets: a chart sheet draws one of its charts, and a chart printed
@@ -279,7 +285,7 @@ struct SheetWalk<'a> {
     diagrams: &'a mut DiagramCache,
     pictures: &'a mut Vec<Placement>,
     named_objects: &'a mut HashSet<String>,
-    content_types: &'a crate::package::content_types::ContentTypes,
+    content_types: &'a ContentTypes,
 }
 
 /// Walk every sheet the workbook declares, in workbook order: their blocks, the shared-string
@@ -343,6 +349,7 @@ fn sheet_blocks<R: Read + Seek>(
             chart_lines.insert(0, mark("xlsx_chart_sheet").to_owned());
         }
         let link_targets = targets(&sheet_rels);
+        let table_filters = xlsx_features::table_filters(archive, &sheet_rels, &part, notes);
         // A sheet part the package does not carry is a loss said the way a part that parses but
         // is no sheet is; one that is present but not readable XML is named with its part and
         // fault instead, and one cut short with the cut. A chart sheet's tab is known without its
@@ -357,6 +364,7 @@ fn sheet_blocks<R: Read + Seek>(
                     &xml,
                     book,
                     &link_targets,
+                    &table_filters,
                     computed.sheet(&entry.name),
                     &mut scopes,
                 )
@@ -376,11 +384,11 @@ fn sheet_blocks<R: Read + Seek>(
             // A part cut before its `<worksheet>` element states no cell: the cut is named with the
             // part, as the page view names it, and no block says the sheet held nothing.
             Some(Err(PartFault::Cut)) => {
-                notes.push(crate::support::part_cut_note(&part));
+                notes.push(part_cut_note(&part));
             }
             Some(Ok(read)) => {
-                crate::support::note_depth(notes, &scopes, &part);
-                crate::support::note_ending(notes, &part, read.cut, read.lost_chunk);
+                note_depth(notes, &scopes, &part);
+                note_ending(notes, &part, read.cut, read.lost_chunk);
                 lost += read.lost_strings;
                 sheet_losses(&name, &read, notes);
                 let mut lines = read.lines;
@@ -446,6 +454,21 @@ fn resolve_sheet(rels: &[Relationship], entry: &SheetEntry, index: usize) -> (St
     (part, chart_sheet)
 }
 
+/// Add one bounded-tail note for a sheet when `count` items were left out at `max`.
+fn left_out_note(notes: &mut Vec<String>, name: &str, count: usize, max: usize, mark: &str) {
+    if count == 0 {
+        return;
+    }
+    notes.push(note(
+        mark,
+        &[
+            ("name", name),
+            ("count", &count.to_string()),
+            ("max", &max.to_string()),
+        ],
+    ));
+}
+
 /// The notes one sheet's reading adds: the hyperlinks whose target it could not
 /// resolve, the merged ranges it could not mark, the range marks it could not
 /// afford, and the column definitions — the ones it read too late for them to reach
@@ -482,6 +505,42 @@ fn sheet_losses(name: &str, read: &SheetRead, notes: &mut Vec<String>) {
             &[("name", name), ("count", &read.partial_columns.to_string())],
         ));
     }
+    let limits = &vocabulary().limits;
+    left_out_note(
+        notes,
+        name,
+        read.hidden_rows_left_out,
+        limits.xlsx_hidden_lines_max,
+        "note_xlsx_hidden_rows_left_out",
+    );
+    left_out_note(
+        notes,
+        name,
+        read.hidden_columns_left_out,
+        limits.xlsx_hidden_lines_max,
+        "note_xlsx_hidden_columns_left_out",
+    );
+    left_out_note(
+        notes,
+        name,
+        read.conditional_formats_left_out,
+        limits.xlsx_conditional_formats_max,
+        "note_xlsx_conditional_formats_truncated",
+    );
+    left_out_note(
+        notes,
+        name,
+        read.validations_left_out,
+        limits.xlsx_validations_max,
+        "note_xlsx_validations_truncated",
+    );
+    left_out_note(
+        notes,
+        name,
+        read.truncated_link_targets,
+        limits.xlsx_hyperlink_target_chars_max,
+        "note_xlsx_link_target_truncated",
+    );
     if read.dropped_marks {
         notes.push(note("note_xlsx_marks_dropped", &[("name", name)]));
     }
@@ -546,6 +605,12 @@ impl PartFault {
     }
 }
 
+/// Whether a workbook part puts its dates in the 1904 system.
+pub(crate) fn workbook_date1904(xml: &[u8]) -> bool {
+    let mut scopes = Scopes::new();
+    workbook(xml, &mut scopes).is_ok_and(|book| book.date1904)
+}
+
 /// The workbook part, or why it did not read: [`PartFault::NotThePart`] when it carries no workbook
 /// element (an empty entry, an error page, bytes that are no document), [`PartFault::Cut`] when it
 /// is cut before that element, and [`PartFault::Malformed`] when its bytes are not readable XML.
@@ -587,7 +652,7 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
         // it and named by the caller; a declaration that cannot be unescaped leaves no name below it
         // resolvable, so the walk stops there.
         if let Err(fault) = scopes.advance(&event)
-            && let Some(reason) = crate::support::scope_fault(&fault)
+            && let Some(reason) = scope_fault(&fault)
         {
             return Err(PartFault::Malformed(reason));
         }
@@ -656,7 +721,7 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     // comes from the element that never opened, so a cut before it is declined whole and names the
     // cut with the part; a part cut short after it still yields the sheets and names it got to, with
     // `cut` saying so.
-    let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
+    let cut = cut_short(stopped, scopes, lost_chunk);
     if !read_workbook {
         return Err(PartFault::missing(cut));
     }
@@ -678,12 +743,6 @@ fn sheet_entry(scopes: &Scopes, event: &BytesStart<'_>) -> SheetEntry {
         id: rel_id(scopes, event).unwrap_or_default(),
         state: attr(scopes, event, "state"),
     }
-}
-
-/// Whether an XML boolean attribute is true: `1` or `true`, as Excel writes it. One spelling for the
-/// reading and the renderer, so a part that states a flag true states it true on both sides.
-pub(crate) fn is_true(value: &str) -> bool {
-    value == "1" || value.eq_ignore_ascii_case("true")
 }
 
 /// One workbook `<definedName>`: its name, the sheet its `localSheetId` names
@@ -766,7 +825,7 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool,
                 // bound is read down to it and named by the caller; a declaration that cannot be
                 // unescaped leaves no name below it resolvable, so the walk stops there.
                 if let Err(fault) = scopes.advance(&event)
-                    && let Some(reason) = crate::support::scope_fault(&fault)
+                    && let Some(reason) = scope_fault(&fault)
                 {
                     return Err(reason);
                 }
@@ -826,7 +885,7 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool,
         }
         buffer.clear();
     }
-    let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
+    let cut = cut_short(stopped, scopes, lost_chunk);
     Ok((strings, cut, lost_chunk))
 }
 
@@ -845,8 +904,8 @@ fn read_shared_strings<R: Read + Seek>(
     let mut scopes = Scopes::new();
     match shared_strings(&xml, &mut scopes) {
         Ok((strings, cut, lost_chunk)) => {
-            crate::support::note_ending(notes, part, cut, lost_chunk);
-            crate::support::note_depth(notes, &scopes, part);
+            note_ending(notes, part, cut, lost_chunk);
+            note_depth(notes, &scopes, part);
             strings
         }
         Err(reason) => {
@@ -858,7 +917,7 @@ fn read_shared_strings<R: Read + Seek>(
 
 /// The workbook's cell formats.
 #[derive(Default)]
-struct Styles {
+pub(crate) struct Styles {
     /// Declared `numFmt` code by id.
     num_fmts: HashMap<u32, String>,
     /// The `numFmtId` of each `cellXfs` entry, in order: a cell's `s` indexes this, and `None`
@@ -869,6 +928,9 @@ struct Styles {
     cell_fonts: Vec<Option<u32>>,
     /// Declared font names by id, in `<fonts>` order; `None` for a font stating no name.
     fonts: Vec<Option<String>>,
+    /// One description per `<dxfs>` entry, in order: a conditional format rule's `dxfId` indexes
+    /// this list.
+    dxfs: Vec<String>,
     /// Whether the workbook's formats were there to read and no table came back: the part is
     /// missing, will not parse, or declares a format but no cell format to name it from. Every
     /// cell then shows the value it has under a mark, not one of a workbook declaring no format.
@@ -876,6 +938,21 @@ struct Styles {
 }
 
 impl Styles {
+    /// The cell formats of a styles part, `Default` when the part does not read as a stylesheet.
+    pub(crate) fn from_styles_part(xml: &[u8]) -> Self {
+        let mut scopes = Scopes::new();
+        styles(xml, &mut scopes).map_or_else(|_| Self::default(), |(styles, _, _)| styles)
+    }
+
+    /// The number-format id and code a cell's style shows a number by; a style that states no
+    /// readable format, or no style at all, shows the workbook's general format.
+    pub(crate) fn number_format(&self, style: Option<usize>) -> (u32, Option<&str>) {
+        let id = style
+            .and_then(|index| self.cell_xfs.get(index).copied().flatten())
+            .unwrap_or(0);
+        (id, self.num_fmts.get(&id).map(String::as_str))
+    }
+
     /// The font name a cell's style names, or `None` when the style or the font states none.
     fn font_name(&self, style: Style) -> Option<&str> {
         let index = match style {
@@ -889,6 +966,16 @@ impl Styles {
             None => return None,
         };
         self.fonts.get(font as usize)?.as_deref()
+    }
+
+    /// The description of the `<dxfs>` entry a conditional format rule's `dxfId` names, or `None`
+    /// when that entry was not read or states nothing to describe.
+    pub(super) fn dxf_description(&self, id: &str) -> Option<&str> {
+        let index: usize = id.trim().parse().ok()?;
+        self.dxfs
+            .get(index)
+            .map(String::as_str)
+            .filter(|description| !description.is_empty())
     }
 }
 
@@ -915,6 +1002,8 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool, bool), PartF
     let mut base_fonts: Vec<Option<u32>> = Vec::new();
     let mut cell_xfs: Vec<CellXf> = Vec::new();
     let mut fonts: Vec<Option<String>> = Vec::new();
+    let mut dxfs = xlsx_features::DxfCollector::new();
+    let mut features_live = true;
     // Whether the stylesheet declares any format at all — a `numFmt` (a malformed one is still
     // a format the workbook claims), a cell-format list, or a base-style list.
     let mut declares_formats = false;
@@ -938,10 +1027,15 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool, bool), PartF
         // own name as well as to everything below it. A part nested past the bound is read down to
         // it and named by the caller; a declaration that cannot be unescaped leaves no name below it
         // resolvable, so the walk stops there.
-        if let Err(fault) = scopes.advance(&event)
-            && let Some(reason) = crate::support::scope_fault(&fault)
-        {
-            return Err(PartFault::Malformed(reason));
+        let advanced = scopes.advance(&event);
+        if let Err(fault) = &advanced {
+            if let Some(reason) = scope_fault(fault) {
+                return Err(PartFault::Malformed(reason));
+            }
+            features_live = false;
+        }
+        if features_live {
+            dxfs.advance(scopes, &event);
         }
         match event {
             Event::Start(event) => {
@@ -1026,7 +1120,7 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool, bool), PartF
         }
         buffer.clear();
     }
-    let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
+    let cut = cut_short(stopped, scopes, lost_chunk);
     // A cut styles part, or one carrying anything but a stylesheet element, would otherwise
     // leave every cell at the schema's default with nothing said.
     if !part.is_the_part() {
@@ -1054,6 +1148,7 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool, bool), PartF
             cell_xfs,
             cell_fonts,
             fonts,
+            dxfs: dxfs.finish(),
             lost: false,
         },
         cut,
@@ -1222,8 +1317,8 @@ fn read_styles<R: Read + Seek>(
     match read {
         Some(Ok((styles, cut, lost_chunk))) => {
             // A part cut short delivers the formats it reached; the loss is named with the part.
-            crate::support::note_ending(notes, &part, cut, lost_chunk);
-            crate::support::note_depth(notes, &scopes, &part);
+            note_ending(notes, &part, cut, lost_chunk);
+            note_depth(notes, &scopes, &part);
             styles
         }
         Some(Err(PartFault::Malformed(reason))) => {
@@ -1233,7 +1328,7 @@ fn read_styles<R: Read + Seek>(
         // A cut part before its stylesheet element, or one that declares formats but reached no
         // cell format, is named with its cut rather than as a workbook declaring no format.
         Some(Err(PartFault::Cut)) => {
-            notes.push(crate::support::part_cut_note(&part));
+            notes.push(part_cut_note(&part));
             lost()
         }
         Some(Err(PartFault::NotThePart)) | None => {
@@ -1266,7 +1361,7 @@ fn sheet_relationships<R: Read + Seek>(
             }
         }
         Err(fault) => {
-            crate::support::note_fault(notes, &rels_part, &fault);
+            note_fault(notes, &rels_part, &fault);
             Vec::new()
         }
     }
@@ -1405,19 +1500,14 @@ fn sheet_drawings(
             Ok(read) => {
                 if first {
                     if read.deep {
-                        note_once(reads.notes, crate::support::too_deep_note(&drawing.part));
+                        note_once(reads.notes, too_deep_note(&drawing.part));
                     }
-                    crate::support::note_ending(
-                        reads.notes,
-                        &drawing.part,
-                        read.cut,
-                        read.lost_chunk,
-                    );
+                    note_ending(reads.notes, &drawing.part, read.cut, read.lost_chunk);
                 }
                 lines.extend(read.lines);
             }
             Err(()) if first => {
-                let part = crate::support::sentence_value(drawing.part.clone());
+                let part = sentence_value(drawing.part.clone());
                 note_once(
                     reads.notes,
                     note("note_xlsx_drawing_unreadable", &[("part", &part)]),
@@ -1439,15 +1529,13 @@ fn read_persons<R: Read + Seek>(
     rels: &[Relationship],
     notes: &mut Vec<String>,
 ) -> HashMap<String, String> {
-    let Some(part) =
-        crate::package::rels::target_where(rels, XLSX_BASE, |kind| kind.ends_with(REL_PERSON))
-    else {
+    let Some(part) = target_where(rels, XLSX_BASE, |kind| kind.ends_with(REL_PERSON)) else {
         return HashMap::new();
     };
     let xml = match archive.read(&part).unwrap_or(Entry::Unreadable) {
         Entry::Bytes(xml) => xml,
         Entry::Unreadable => {
-            notes.push(crate::support::part_unreadable_note(&part));
+            notes.push(part_unreadable_note(&part));
             return HashMap::new();
         }
         Entry::Missing => return HashMap::new(),
@@ -1593,7 +1681,7 @@ struct Comments {
     reason = "one walk of a comments part, whose state is the authors, the entry and the text open \
               and the part's own scopes"
 )]
-fn legacy_comments(xml: &[u8]) -> Result<Option<Comments>, crate::names::Fault> {
+fn legacy_comments(xml: &[u8]) -> Result<Option<Comments>, Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -1623,7 +1711,7 @@ fn legacy_comments(xml: &[u8]) -> Result<Option<Comments>, crate::names::Fault> 
                 break;
             }
             Step::Malformed(reason) => {
-                return Err(crate::names::Fault::Malformed(reason));
+                return Err(Fault::Malformed(reason));
             }
         };
         if let Err(fault) = scopes.advance(&event) {
@@ -1707,7 +1795,7 @@ fn legacy_comments(xml: &[u8]) -> Result<Option<Comments>, crate::names::Fault> 
     // A part that is no comments document is declined whole — an error page parses as happily as
     // the real thing — while an empty entry declares none; a cut one delivers what it reached and
     // names the cut with the part.
-    let cut = crate::support::cut_short(stopped, &scopes, lost_chunk);
+    let cut = cut_short(stopped, &scopes, lost_chunk);
     if !part.is_the_part() && !cut {
         return Ok(None);
     }
@@ -1725,7 +1813,7 @@ fn legacy_comments(xml: &[u8]) -> Result<Option<Comments>, crate::names::Fault> 
 fn threaded_comments(
     xml: &[u8],
     persons: &HashMap<String, String>,
-) -> Result<Option<Comments>, crate::names::Fault> {
+) -> Result<Option<Comments>, Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -1750,7 +1838,7 @@ fn threaded_comments(
                 break;
             }
             Step::Malformed(reason) => {
-                return Err(crate::names::Fault::Malformed(reason));
+                return Err(Fault::Malformed(reason));
             }
         };
         if let Err(fault) = scopes.advance(&event) {
@@ -1813,7 +1901,7 @@ fn threaded_comments(
     }
     // As for the legacy part: a discussion that is no threaded-comment list is declined whole, and
     // one cut short delivers the entries it reached and names the cut with the part.
-    let cut = crate::support::cut_short(stopped, &scopes, lost_chunk);
+    let cut = cut_short(stopped, &scopes, lost_chunk);
     if !part.is_the_part() && !cut {
         return Ok(None);
     }
@@ -1837,9 +1925,7 @@ fn cell_comments<R: Read + Seek>(
     // Every comment of a cell is kept, in the order the parts read: a threaded
     // discussion is a thread, so its entries are all shown.
     let mut by_cell: BTreeMap<String, Vec<Comment>> = BTreeMap::new();
-    if let Some(part) =
-        crate::package::rels::target_where(rels, SHEET_BASE, |kind| kind.ends_with(REL_COMMENTS))
-    {
+    if let Some(part) = target_where(rels, SHEET_BASE, |kind| kind.ends_with(REL_COMMENTS)) {
         match archive.read(&part).unwrap_or(Entry::Unreadable) {
             Entry::Bytes(xml) => match legacy_comments(&xml) {
                 Ok(Some(Comments {
@@ -1847,7 +1933,7 @@ fn cell_comments<R: Read + Seek>(
                     cut,
                     lost_chunk,
                 })) => {
-                    crate::support::note_ending(notes, &part, cut, lost_chunk);
+                    note_ending(notes, &part, cut, lost_chunk);
                     for comment in entries {
                         by_cell
                             .entry(comment.reference.clone())
@@ -1863,10 +1949,10 @@ fn cell_comments<R: Read + Seek>(
             Entry::Missing => {
                 notes.push(note("note_xlsx_comments_unreadable", &[("name", name)]));
             }
-            Entry::Unreadable => notes.push(crate::support::part_unreadable_note(&part)),
+            Entry::Unreadable => notes.push(part_unreadable_note(&part)),
         }
     }
-    if let Some(part) = crate::package::rels::target_where(rels, SHEET_BASE, |kind| {
+    if let Some(part) = target_where(rels, SHEET_BASE, |kind| {
         kind.ends_with(REL_THREADED_COMMENT)
     }) {
         match archive.read(&part).unwrap_or(Entry::Unreadable) {
@@ -1876,7 +1962,7 @@ fn cell_comments<R: Read + Seek>(
                     cut,
                     lost_chunk,
                 })) => {
-                    crate::support::note_ending(notes, &part, cut, lost_chunk);
+                    note_ending(notes, &part, cut, lost_chunk);
                     let mut threaded: BTreeMap<String, Vec<Comment>> = BTreeMap::new();
                     for comment in entries {
                         threaded
@@ -1892,9 +1978,7 @@ fn cell_comments<R: Read + Seek>(
                         // A real workbook keeps the discussion's own text in the legacy
                         // part as a stub; a legacy comment the thread does not carry is a
                         // comment of its own, so it keeps its line.
-                        cell.retain(|comment| {
-                            !crate::package::threaded::is_stub_of(&comment.text, &thread_texts)
-                        });
+                        cell.retain(|comment| !is_stub_of(&comment.text, &thread_texts));
                         let offset = cell.len();
                         for mut comment in thread {
                             if let Some(parent) = comment.reply_to {
@@ -1914,7 +1998,7 @@ fn cell_comments<R: Read + Seek>(
                 "note_xlsx_threaded_comments_unreadable",
                 &[("name", name)],
             )),
-            Entry::Unreadable => notes.push(crate::support::part_unreadable_note(&part)),
+            Entry::Unreadable => notes.push(part_unreadable_note(&part)),
         }
     }
     by_cell.into_values().flatten().collect()
@@ -1940,7 +2024,7 @@ fn order_thread(entries: Vec<Comment>) -> Vec<Comment> {
                 .filter(|parent| *parent != index)
         })
         .collect();
-    let order = crate::support::depth_first_by_parent(&parents);
+    let order = depth_first_by_parent(&parents);
     let mut position = vec![0usize; entries.len()];
     for (index, (entry, _)) in order.iter().enumerate() {
         position[*entry] = index + 1;
@@ -2024,6 +2108,16 @@ struct SheetRead {
     /// The sheet declared more merged ranges and links than this reader could
     /// mark, so its later marks are missing — reported by the caller.
     dropped_marks: bool,
+    /// Hidden rows beyond the stated bound — reported by the caller.
+    hidden_rows_left_out: usize,
+    /// Hidden columns beyond the stated bound — reported by the caller.
+    hidden_columns_left_out: usize,
+    /// Conditional format rules beyond the stated bound — reported by the caller.
+    conditional_formats_left_out: usize,
+    /// Data validations beyond the stated bound — reported by the caller.
+    validations_left_out: usize,
+    /// Hyperlink targets cut to the stated character bound — reported by the caller.
+    truncated_link_targets: usize,
     /// The part stops before its own end: what it states is delivered, and the caller
     /// names the cut with the part.
     cut: bool,
@@ -2032,16 +2126,18 @@ struct SheetRead {
     lost_chunk: bool,
 }
 
-/// The lines of one worksheet: hidden-geometry annotations first, then one line per valued
-/// cell, then a line per hyperlink its cells do not show. [`PartFault::Malformed`] on an XML error
-/// that is not a cut, with the fault the reader found; [`PartFault::NotThePart`] when the part is
-/// not a worksheet — an error page a producer left in its place; [`PartFault::Cut`] for a part cut
+/// The lines of one worksheet: hidden-geometry, pane and filter annotations first, then the
+/// conditional formats and data validations, then the table filters, then one line per valued
+/// cell, then a line per hyperlink its cells do not show. [`PartFault::Malformed`] on an XML error that is not
+/// a cut, with the fault the reader found; [`PartFault::NotThePart`] when the part is not a
+/// worksheet — an error page a producer left in its place; [`PartFault::Cut`] for a part cut
 /// before its `<worksheet>` element, which states no cell.
 #[expect(clippy::too_many_lines)] // one arm per worksheet element, in a single streaming pass
 fn sheet_rows(
     xml: &[u8],
     book: Book<'_>,
     link_targets: &HashMap<String, String>,
+    table_filters: &[String],
     computed: Option<&formula::SheetComputed>,
     scopes: &mut Scopes,
 ) -> Result<SheetRead, PartFault> {
@@ -2061,16 +2157,21 @@ fn sheet_rows(
     // A phonetic run inside an inline string is a reading of the cell, not its text.
     let mut phonetic = 0usize;
     let (mut in_cols, mut in_merges, mut in_hyperlinks) = (false, false, false);
-    let mut hidden_rows = BTreeSet::new();
-    let mut column_ranges: Vec<ColumnRange> = Vec::new();
+    let hidden_max = vocabulary().limits.xlsx_hidden_lines_max;
+    let mut hidden_rows: BTreeSet<u32> = BTreeSet::new();
+    let mut hidden_rows_left_out = 0usize;
+    let mut column_state = ColumnIntervals::default();
     let mut columns: Option<Columns> = None;
-    // How many `<col>` definitions were written when the first cell settled them.
-    let mut settled_columns: Option<usize> = None;
+    // How many `<col>` definitions were written after the first cell settled the columns.
+    let mut late_columns = 0usize;
     let mut row_style: Option<Style> = None;
     let mut merges = Vec::new();
     let mut links = Vec::new();
     let (mut lost_links, mut lost_merges, mut lost_columns, mut partial_columns) =
         (0usize, 0usize, 0usize, 0usize);
+    let mut truncated_links = 0usize;
+    let mut features = xlsx_features::SheetFeatures::new(book.styles);
+    let mut features_live = true;
     loop {
         let event = match step(&mut reader, &mut buffer) {
             Step::Event(event) => event,
@@ -2090,10 +2191,15 @@ fn sheet_rows(
         // own name as well as to everything below it. A part nested past the bound is read down to
         // it and named by the caller; a declaration that cannot be unescaped leaves no name below it
         // resolvable, so the walk stops there.
-        if let Err(fault) = scopes.advance(&event)
-            && let Some(reason) = crate::support::scope_fault(&fault)
-        {
-            return Err(PartFault::Malformed(reason));
+        let advanced = scopes.advance(&event);
+        if let Err(fault) = &advanced {
+            if let Some(reason) = scope_fault(fault) {
+                return Err(PartFault::Malformed(reason));
+            }
+            features_live = false;
+        }
+        if features_live {
+            features.advance(scopes, &event);
         }
         match event {
             Event::Start(event) => match (
@@ -2114,18 +2220,25 @@ fn sheet_rows(
                         .as_deref()
                         .is_some_and(is_true)
                     {
-                        hidden_rows.insert(row_number);
+                        record_hidden_row(
+                            row_number,
+                            hidden_max,
+                            &mut hidden_rows,
+                            &mut hidden_rows_left_out,
+                        );
                     }
                 }
                 (Some("spreadsheetml"), "cols") => in_cols = true,
                 (Some("spreadsheetml"), "col") if in_cols => {
-                    collect_columns(
-                        scopes,
-                        &event,
-                        &mut column_ranges,
-                        &mut lost_columns,
-                        &mut partial_columns,
-                    );
+                    if let Some(range) =
+                        collect_columns(scopes, &event, &mut lost_columns, &mut partial_columns)
+                    {
+                        if columns.is_none() {
+                            column_state.add(&range);
+                        } else {
+                            late_columns = late_columns.saturating_add(1);
+                        }
+                    }
                 }
                 (Some("spreadsheetml"), "mergeCells") => in_merges = true,
                 (Some("spreadsheetml"), "mergeCell") if in_merges => {
@@ -2134,20 +2247,27 @@ fn sheet_rows(
                 // `<hyperlinks>` follows `<sheetData>`: collected here, applied after render.
                 (Some("spreadsheetml"), "hyperlinks") => in_hyperlinks = true,
                 (Some("spreadsheetml"), "hyperlink") if in_hyperlinks => {
-                    collect_link(scopes, &event, link_targets, &mut links, &mut lost_links);
+                    collect_link(
+                        scopes,
+                        &event,
+                        link_targets,
+                        &mut links,
+                        &mut lost_links,
+                        &mut truncated_links,
+                    );
                 }
                 // `<cols>` precedes `<sheetData>`: the ranges are settled when a cell asks.
                 (Some("spreadsheetml"), "c") => {
-                    let columns = columns.get_or_insert_with(|| {
-                        settled_columns = Some(column_ranges.len());
-                        resolve_columns(&column_ranges)
-                    });
+                    if columns.is_none() {
+                        columns = Some(column_state.resolve());
+                    }
+                    let settled = columns.as_ref().expect("a column state is resolved above");
                     cell = Some(Cell::start(
                         scopes,
                         &event,
                         row_number,
                         row_style,
-                        columns,
+                        settled,
                         &mut next_column,
                     ));
                 }
@@ -2180,23 +2300,37 @@ fn sheet_rows(
                         .as_deref()
                         .is_some_and(is_true)
                     {
-                        hidden_rows.insert(row_number);
+                        record_hidden_row(
+                            row_number,
+                            hidden_max,
+                            &mut hidden_rows,
+                            &mut hidden_rows_left_out,
+                        );
                     }
                 }
                 (Some("spreadsheetml"), "col") if in_cols => {
-                    collect_columns(
-                        scopes,
-                        &event,
-                        &mut column_ranges,
-                        &mut lost_columns,
-                        &mut partial_columns,
-                    );
+                    if let Some(range) =
+                        collect_columns(scopes, &event, &mut lost_columns, &mut partial_columns)
+                    {
+                        if columns.is_none() {
+                            column_state.add(&range);
+                        } else {
+                            late_columns = late_columns.saturating_add(1);
+                        }
+                    }
                 }
                 (Some("spreadsheetml"), "mergeCell") if in_merges => {
                     collect_merge(scopes, &event, &mut merges, &mut lost_merges);
                 }
                 (Some("spreadsheetml"), "hyperlink") if in_hyperlinks => {
-                    collect_link(scopes, &event, link_targets, &mut links, &mut lost_links);
+                    collect_link(
+                        scopes,
+                        &event,
+                        link_targets,
+                        &mut links,
+                        &mut lost_links,
+                        &mut truncated_links,
+                    );
                 }
                 // A valueless cell still occupies its column, so the counter
                 // advances even though there is nothing to emit for it.
@@ -2269,17 +2403,31 @@ fn sheet_rows(
     // part cut short states the rows it reached, and the caller names the cut with the part. One cut
     // before its `<worksheet>` element states no row at all: it answers `Err(PartFault::Cut)`, so the
     // caller names the cut rather than a sheet that held nothing.
-    let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
+    let cut = cut_short(stopped, scopes, lost_chunk);
     if !part.is_the_part() {
         return Err(PartFault::missing(cut));
     }
-    let columns = columns.unwrap_or_else(|| resolve_columns(&column_ranges));
+    let columns = columns.unwrap_or_else(|| column_state.resolve());
     // A `<col>` the sheet writes after its data reaches no cell of it: the columns
     // a cell shows are settled the first time a cell asks for them. Those
     // definitions are counted here and reported rather than dropped in silence.
-    let late_columns = settled_columns.map_or(0, |at| column_ranges.len() - at);
-    let (rendered, dropped_marks) =
-        render_lines(&cells, &hidden_rows, &columns.hidden, &merges, &links);
+    let hidden_columns_left_out = columns.hidden.len().saturating_sub(hidden_max);
+    let shown_hidden_rows = hidden_rows;
+    let shown_hidden_columns: BTreeSet<u32> =
+        columns.hidden.iter().copied().take(hidden_max).collect();
+    let features = features.finish();
+    let (rendered, dropped_marks) = render_lines(
+        &cells,
+        &shown_hidden_rows,
+        &shown_hidden_columns,
+        features.pane.as_deref(),
+        features.filter.as_deref(),
+        table_filters,
+        &features.conditional_formats,
+        &features.validations,
+        &merges,
+        &links,
+    );
     Ok(SheetRead {
         lines: rendered,
         lost_strings: lost,
@@ -2289,9 +2437,27 @@ fn sheet_rows(
         lost_columns,
         partial_columns,
         dropped_marks,
+        hidden_rows_left_out,
+        hidden_columns_left_out,
+        conditional_formats_left_out: features.conditional_formats_left_out,
+        validations_left_out: features.validations_left_out,
+        truncated_link_targets: truncated_links,
         cut,
         lost_chunk,
     })
+}
+
+/// Record one hidden-row entry within the reading's bound: a duplicate of a row already stated is
+/// the same line, and every entry past the bound is counted once.
+fn record_hidden_row(row: u32, max: usize, shown: &mut BTreeSet<u32>, left_out: &mut usize) {
+    if shown.contains(&row) {
+        return;
+    }
+    if shown.len() < max {
+        shown.insert(row);
+    } else {
+        *left_out = left_out.saturating_add(1);
+    }
 }
 
 /// The number of a `<row>`: its `r`, or one past `previous` when it has none.
@@ -2318,7 +2484,7 @@ fn row_default_style(scopes: &Scopes, event: &BytesStart<'_>) -> Option<Style> {
 }
 
 /// Where a cell's number format comes from.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Style {
     /// The cell format a cell shows: the index its own `s` names, else the one its
     /// row or its column gives it.
@@ -2342,12 +2508,108 @@ struct ColumnRange {
     style: Option<Style>,
 }
 
-/// A sheet's `<col>` elements once resolved: the columns hidden, and every column's default
-/// cell format by index — `None` where the sheet gives that column none.
+/// A sheet's `<col>` elements once resolved: the columns hidden, and the styled column ranges.
 #[derive(Default)]
 struct Columns {
     hidden: BTreeSet<u32>,
-    styles: Vec<Option<Style>>,
+    styles: Vec<(u32, u32, Style)>,
+}
+
+/// The column state a sheet's `<col>` entries build as they are read, bounded by the grid's width:
+/// hidden ranges merged as intervals and each column's last stated style.
+#[derive(Default)]
+struct ColumnIntervals {
+    hidden: BTreeMap<u32, u32>,
+    /// The style in effect from each boundary column on; `None` ends a styled run.
+    styles: BTreeMap<u32, Option<Style>>,
+}
+
+impl ColumnIntervals {
+    fn add(&mut self, range: &ColumnRange) {
+        if range.hidden {
+            let (mut min, mut max) = (range.min, range.max);
+            if let Some((&start, &end)) = self.hidden.range(..=min).next_back()
+                && end.saturating_add(1) >= min
+            {
+                self.hidden.remove(&start);
+                min = start;
+                max = max.max(end);
+            }
+            loop {
+                let next = self
+                    .hidden
+                    .range(min..)
+                    .next()
+                    .map(|(&start, &end)| (start, end));
+                match next {
+                    Some((start, end)) if start <= max.saturating_add(1) => {
+                        self.hidden.remove(&start);
+                        max = max.max(end);
+                    }
+                    _ => break,
+                }
+            }
+            self.hidden.insert(min, max);
+        }
+        let Some(style) = range.style else {
+            return;
+        };
+        let (min, max) = (range.min, range.max);
+        let styled = Some(style);
+        let value_at = |styles: &BTreeMap<u32, Option<Style>>, column: u32| {
+            styles
+                .range(..=column)
+                .next_back()
+                .and_then(|(_, value)| *value)
+        };
+        let before = if min > 1 {
+            value_at(&self.styles, min - 1)
+        } else {
+            None
+        };
+        let after = if max < GRID_COLUMNS {
+            value_at(&self.styles, max.saturating_add(1))
+        } else {
+            None
+        };
+        let replaced: Vec<u32> = self.styles.range(min..=max).map(|(&key, _)| key).collect();
+        for key in replaced {
+            self.styles.remove(&key);
+        }
+        if before != styled {
+            self.styles.insert(min, styled);
+        }
+        if max < GRID_COLUMNS {
+            if after == styled {
+                self.styles.remove(&max.saturating_add(1));
+            } else {
+                self.styles.insert(max.saturating_add(1), after);
+            }
+        }
+    }
+
+    fn resolve(&self) -> Columns {
+        let mut hidden = BTreeSet::new();
+        for (&min, &max) in &self.hidden {
+            for column in min..=max {
+                hidden.insert(column);
+            }
+        }
+        let mut styles = Vec::new();
+        let mut boundaries = self.styles.iter().peekable();
+        while let Some((&start, &value)) = boundaries.next() {
+            let Some(style) = value else {
+                continue;
+            };
+            let end = boundaries
+                .peek()
+                .map_or(GRID_COLUMNS, |peek| peek.0.saturating_sub(1));
+            if start <= end {
+                styles.push((start, end, style));
+            }
+        }
+        Columns { hidden, styles }
+    }
 }
 
 /// Record a `<col min max hidden="1" style="2"/>`: the 1-based columns it covers and the style
@@ -2358,30 +2620,29 @@ struct Columns {
 fn collect_columns(
     scopes: &Scopes,
     event: &BytesStart<'_>,
-    ranges: &mut Vec<ColumnRange>,
     lost: &mut usize,
     partial: &mut usize,
-) {
+) -> Option<ColumnRange> {
     let hidden = attr(scopes, event, "hidden")
         .as_deref()
         .is_some_and(is_true);
     let style = attr(scopes, event, "style")
         .map(|value| value.trim().parse().map_or(Style::Unread, Style::Index));
     if !hidden && style.is_none() {
-        return;
+        return None;
     }
     let Some(min) = attr(scopes, event, "min")
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|min| (1..=crate::support::GRID_COLUMNS).contains(min))
+        .filter(|min| (1..=GRID_COLUMNS).contains(min))
     else {
         *lost += 1;
-        return;
+        return None;
     };
     let max = match attr(scopes, event, "max") {
         None => min,
         Some(value) => {
             if let Ok(max) = value.trim().parse::<u32>() {
-                max.clamp(min, crate::support::GRID_COLUMNS)
+                max.clamp(min, GRID_COLUMNS)
             } else {
                 // `min` is placeable, so that column is hidden or styled; only the range's end,
                 // and the columns it would have covered beyond `min`, is left out.
@@ -2390,54 +2651,31 @@ fn collect_columns(
             }
         }
     };
-    ranges.push(ColumnRange {
+    Some(ColumnRange {
         min,
         max,
         hidden,
         style,
-    });
-}
-
-/// Resolve a sheet's `<col>` elements into the columns they hide and every column's default style.
-/// Every element may name the grid's whole width, so a column is settled once: a hidden element
-/// hides what it names, and a column's style is the last element's, hence the walk backwards.
-fn resolve_columns(ranges: &[ColumnRange]) -> Columns {
-    // A sheet with no `<col>` element hides nothing and styles nothing, which is
-    // the shape most sheets have.
-    if ranges.is_empty() {
-        return Columns::default();
-    }
-    let mut hidden = BTreeSet::new();
-    let mut styles = vec![None; crate::support::GRID_COLUMNS as usize];
-    let mut unhidden: BTreeSet<u32> = (1..=crate::support::GRID_COLUMNS).collect();
-    let mut unstyled: BTreeSet<u32> = (1..=crate::support::GRID_COLUMNS).collect();
-    // The columns of `range` not settled yet, taken out of `open`: a column is
-    // looked at once however many elements name it.
-    let settle = |open: &mut BTreeSet<u32>, range: &ColumnRange| {
-        let columns: Vec<u32> = open.range(range.min..=range.max).copied().collect();
-        for column in &columns {
-            open.remove(column);
-        }
-        columns
-    };
-    for range in ranges.iter().filter(|range| range.hidden) {
-        for column in settle(&mut unhidden, range) {
-            hidden.insert(column);
-        }
-    }
-    for range in ranges.iter().rev().filter(|range| range.style.is_some()) {
-        for column in settle(&mut unstyled, range) {
-            styles[column as usize - 1] = range.style;
-        }
-    }
-    Columns { hidden, styles }
+    })
 }
 
 /// The default style of the column a cell address sits in, or `None` when the
 /// sheet gives that column none.
 fn column_style(columns: &Columns, reference: &str) -> Option<Style> {
-    let column = leading_column(reference)?;
-    *columns.styles.get(column as usize)?
+    let column = leading_column(reference)?.saturating_add(1);
+    let index = columns
+        .styles
+        .binary_search_by(|&(min, max, _)| {
+            if max < column {
+                std::cmp::Ordering::Less
+            } else if min > column {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .ok()?;
+    Some(columns.styles[index].2)
 }
 
 /// Record a `<mergeCell ref="A1:C1"/>`. A merge is sheet structure, so one whose ref is missing
@@ -2462,17 +2700,18 @@ fn collect_merge(
     }
 }
 
-/// Record a `<hyperlink ref="A1" r:id="rId1" location="…" display="…"/>`: a link whose `r:id`
-/// the sheet does not declare, or whose `ref` is missing or unparsable, is counted as lost
-/// rather than rendered pointing nowhere.
+/// Record a `<hyperlink ref="A1" r:id="rId1" location="…" display="…" tooltip="…"/>`: a link
+/// whose `r:id` the sheet does not declare, or whose `ref` is missing or unparsable, is counted as
+/// lost rather than rendered pointing nowhere.
 fn collect_link(
     scopes: &Scopes,
     event: &BytesStart<'_>,
     targets: &HashMap<String, String>,
     links: &mut Vec<Link>,
     lost: &mut usize,
+    truncated: &mut usize,
 ) {
-    match Link::new(scopes, event, targets) {
+    match Link::new(scopes, event, targets, truncated) {
         Some(link) => links.push(link),
         None => *lost += 1,
     }
@@ -2559,15 +2798,35 @@ struct Merge {
     reference: String,
 }
 
-/// One `<hyperlink>`: the rectangle it covers, its ref and its display text and target with the
-/// part's escapes undone — a target is a URL or a file path, never a package part, kept verbatim
-/// otherwise. Display and target are one line ([`one_line`]), since they stand inside the cell's
-/// line.
+/// Where one hyperlink goes: an address outside the workbook, a file path, or a place inside it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkKind {
+    External,
+    File,
+    Location,
+}
+
+impl LinkKind {
+    fn word(self) -> &'static str {
+        xlsx_link_kind(match self {
+            Self::External => "external",
+            Self::File => "file",
+            Self::Location => "location",
+        })
+    }
+}
+
+/// One `<hyperlink>`: the rectangle it covers, its ref, its display text, where it goes and its
+/// tooltip, with the part's escapes undone — a target is a URL or a file path, never a package
+/// part, kept verbatim otherwise and cut to the stated character bound. Display, target and
+/// tooltip are one line ([`one_line`]), since they stand inside the cell's line.
 struct Link {
     rect: Rect,
     reference: String,
     display: Option<String>,
     target: String,
+    kind: LinkKind,
+    tooltip: Option<String>,
 }
 
 impl Link {
@@ -2577,18 +2836,55 @@ impl Link {
         scopes: &Scopes,
         event: &BytesStart<'_>,
         targets: &HashMap<String, String>,
+        truncated: &mut usize,
     ) -> Option<Self> {
         let reference = attr(scopes, event, "ref")?;
         let rect = Rect::parse(&reference)?;
-        let target = match rel_id(scopes, event) {
-            Some(id) => one_line(targets.get(&id)?.clone()),
-            None => printed_x_string(&attr(scopes, event, "location")?),
+        let location = attr(scopes, event, "location").filter(|location| !location.is_empty());
+        let linked = match rel_id(scopes, event) {
+            Some(id) => Some(one_line(targets.get(&id)?.clone())),
+            None => None,
         };
+        let (mut target, kind) = match (linked, location) {
+            (Some(target), location) => {
+                let target = match location {
+                    Some(location) => {
+                        let location = printed_x_string(&location);
+                        if location.starts_with('#') {
+                            format!("{target}{location}")
+                        } else {
+                            format!("{target}#{location}")
+                        }
+                    }
+                    None => target,
+                };
+                let kind = if target.starts_with('/') {
+                    LinkKind::File
+                } else {
+                    LinkKind::External
+                };
+                (target, kind)
+            }
+            (None, Some(location)) => (printed_x_string(&location), LinkKind::Location),
+            (None, None) => return None,
+        };
+        let hash = kind == LinkKind::Location && target.starts_with('#');
+        if hash && formula::Error::from_literal(&target).is_none() {
+            target = target[1..].to_owned();
+        }
+        let capped = truncate(&target, vocabulary().limits.xlsx_hyperlink_target_chars_max);
+        if capped != target {
+            *truncated += 1;
+        }
         Some(Self {
             rect,
             reference,
             display: attr(scopes, event, "display").map(|display| printed_x_string(&display)),
-            target,
+            target: capped,
+            kind,
+            tooltip: attr(scopes, event, "tooltip")
+                .map(|tooltip| printed_x_string(&tooltip))
+                .filter(|tooltip| !tooltip.is_empty()),
         })
     }
 }
@@ -2745,7 +3041,7 @@ fn cell_position(reference: &str) -> Option<(u32, u32)> {
 /// ranges over a million cells is marked up to here and the rest reported, rather than stalling
 /// the conversion every reader shares.
 fn max_range_probes() -> usize {
-    crate::vocabulary::vocabulary().limits.xlsx_range_probes_max
+    vocabulary().limits.xlsx_range_probes_max
 }
 
 /// What one sheet's range marks may spend, and whether they ran out.
@@ -2767,13 +3063,25 @@ impl ProbeBudget {
     }
 }
 
-/// The worksheet's lines: hidden-geometry annotations first, then one line per valued cell —
-/// carrying its merge mark, then its link mark — and finally a line per link no cell shows. The
-/// flag says the sheet's later range marks were left out over [`max_range_probes`].
+/// The worksheet's lines: hidden-geometry annotations and the pane first, then its worksheet
+/// filter, conditional formats and data validations, then its table filters, then one line per
+/// valued cell — carrying its merge mark, then its link mark and tooltip — and finally a line per
+/// link no cell shows. The flag says the sheet's later range marks were left out over
+/// [`max_range_probes`].
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one sheet's annotations, cells and links are laid out in a single pass"
+)]
 fn render_lines(
     cells: &[CellLine],
     hidden_rows: &BTreeSet<u32>,
     hidden_columns: &BTreeSet<u32>,
+    pane: Option<&str>,
+    filter: Option<&str>,
+    table_filters: &[String],
+    conditional_formats: &[String],
+    validations: &[String],
     merges: &[Merge],
     hyperlinks: &[Link],
 ) -> (Vec<String>, bool) {
@@ -2795,6 +3103,15 @@ fn render_lines(
             )],
         ));
     }
+    if let Some(pane) = pane {
+        lines.push(pane.to_owned());
+    }
+    if let Some(filter) = filter {
+        lines.push(filter.to_owned());
+    }
+    lines.extend(conditional_formats.iter().cloned());
+    lines.extend(validations.iter().cloned());
+    lines.extend(table_filters.iter().cloned());
     // Cells are marked in document order but swept in position order, so a mark costs only the
     // ranges a cell is really in, not every range declared before it.
     let mut order: Vec<(u32, u32, usize)> = Vec::with_capacity(cells.len());
@@ -2840,7 +3157,6 @@ fn render_lines(
             shown[link] = true;
             let link = &hyperlinks[link];
             text.push(' ');
-            text.push_str(mark("docx_link_prefix"));
             // A caption is named in front of the target when the two differ, so a caption this
             // reading would otherwise drop is still read.
             let caption = link.display.as_deref().filter(|caption| {
@@ -2852,12 +3168,21 @@ fn render_lines(
             if let Some(caption) = caption {
                 text.push_str(&note(
                     "xlsx_link_caption",
-                    &[("caption", caption), ("target", &link.target)],
+                    &[
+                        ("kind", link.kind.word()),
+                        ("caption", caption),
+                        ("target", &link.target),
+                    ],
                 ));
             } else {
-                text.push_str(&link.target);
+                text.push_str(&note(
+                    "xlsx_link",
+                    &[("kind", link.kind.word()), ("target", &link.target)],
+                ));
             }
-            text.push(')');
+            if let Some(tooltip) = &link.tooltip {
+                text.push_str(&note("xlsx_tooltip", &[("tooltip", tooltip)]));
+            }
         }
         lines.push(text);
     }
@@ -2867,20 +3192,28 @@ fn render_lines(
         if shown[index] {
             continue;
         }
-        let line = match &link.display {
+        let mut line = match &link.display {
             Some(display) if !display.is_empty() => note(
                 "xlsx_link_line",
                 &[
                     ("ref", &link.reference),
                     ("display", display),
+                    ("kind", link.kind.word()),
                     ("target", &link.target),
                 ],
             ),
             _ => note(
                 "xlsx_link_line_bare",
-                &[("ref", &link.reference), ("target", &link.target)],
+                &[
+                    ("ref", &link.reference),
+                    ("kind", link.kind.word()),
+                    ("target", &link.target),
+                ],
             ),
         };
+        if let Some(tooltip) = &link.tooltip {
+            line.push_str(&note("xlsx_tooltip", &[("tooltip", tooltip)]));
+        }
         lines.push(line);
     }
     (lines, budget.exhausted)
@@ -3163,7 +3496,7 @@ impl Cell {
     /// legacy symbol faces.
     fn symbol_face<'a>(&self, book: &'a Book<'_>) -> Option<(&'a str, &'static str)> {
         let name = book.styles.font_name(self.style)?;
-        let family = crate::symbols::symbols().family(name)?;
+        let family = symbols().family(name)?;
         Some((name, family))
     }
 
@@ -3173,7 +3506,7 @@ impl Cell {
         let raw = std::mem::take(&mut shown.text);
         let (folded, kept) = match self.symbol_face(&book) {
             Some((name, family)) => {
-                let mapped = crate::symbols::symbols().reading_run_family(name, family, &raw);
+                let mapped = symbols().reading_run_family(name, family, &raw);
                 if mapped == raw {
                     (one_line(raw), None)
                 } else {
@@ -3190,9 +3523,7 @@ impl Cell {
     /// one, then made one line.
     fn fold_text(&self, text: String, book: Book<'_>) -> String {
         let text = match self.symbol_face(&book) {
-            Some((name, family)) => {
-                crate::symbols::symbols().reading_run_family(name, family, &text)
-            }
+            Some((name, family)) => symbols().reading_run_family(name, family, &text),
             None => text,
         };
         one_line(text)
@@ -3611,8 +3942,8 @@ mod tests {
         let more: &[u8] =
             br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>2</v></c></row></sheetData></worksheet>"#;
         let two_sheet_rels: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#;
-        let workbook_cut = crate::support::part_cut_note(WORKBOOK_PART);
-        let styles_cut = crate::support::part_cut_note("xl/styles.xml");
+        let workbook_cut = part_cut_note(WORKBOOK_PART);
+        let styles_cut = part_cut_note("xl/styles.xml");
         let cases = [
             (
                 "a sheet part the package does not carry",
@@ -4099,7 +4430,7 @@ mod tests {
             "{:?}",
             unshown.lines()
         );
-        let chart = crate::vocabulary::vocabulary().marks.get("unshown_chart");
+        let chart = vocabulary().marks.get("unshown_chart");
         assert!(
             unshown.lines().iter().any(|line| line.contains(chart)),
             "the chart is reported, not only counted: {:?}",
@@ -4307,6 +4638,12 @@ mod tests {
                 br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><cols><col min="2" max="2" style="2"/><col min="4" max="4" style="1"/></cols><sheetData><row r="1" s="1" customFormat="1"><c r="A1"><v>45000</v></c><c r="B1"><v>45000</v></c><c r="C1" s="0"><v>45000</v></c></row><row r="2"><c r="A2"><v>45000</v></c><c><v>0.25</v></c><c r="D2"><v>45000</v></c></row><row r="3" s="1"><c r="A3"><v>45000</v></c></row><row r="4" customFormat="1"><c r="B4"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
                 "Sheet \"Data\":\n  A1: 45000 (03-15-23)\n  B1: 45000 (03-15-23)\n  C1: 45000\n  A2: 45000\n  B2: 0.25 (25%)\n  D2: 45000 (03-15-23)\n  A3: 45000\n  B4: 45000",
             ),
+            (
+                "overlapping column styles keep the last stated",
+                default_styles,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><cols><col min="2" max="5" style="2"/><col min="4" max="6" style="1"/></cols><sheetData><row r="1"><c r="A1"><v>45000</v></c><c r="B1"><v>0.25</v></c><c r="D1"><v>45000</v></c><c r="F1"><v>45000</v></c><c r="G1"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
+                "Sheet \"Data\":\n  A1: 45000\n  B1: 0.25 (25%)\n  D1: 45000 (03-15-23)\n  F1: 45000 (03-15-23)\n  G1: 45000",
+            ),
         ];
         for (label, styles, sheet, expected_text) in cases {
             let bytes = zip_fixture(&[
@@ -4340,7 +4677,7 @@ mod tests {
     fn xlsx_reports_styles_it_cannot_read() {
         // Each part with the note it raises: a part that is not readable XML is named with its
         // part and fault, and one that is missing or is no stylesheet keeps the formats-lost note.
-        let styles_cut = crate::support::part_cut_note("xl/styles.xml");
+        let styles_cut = part_cut_note("xl/styles.xml");
         let part_malformed = note(
             "part_malformed",
             &[
@@ -4624,6 +4961,41 @@ mod tests {
         assert_eq!(
             text,
             "Sheet \"Data\":\n  (hidden rows: 5, 12-14)\n  (hidden columns: C:E, G)\n  A1: 1\n  A5: 5\n\nSheet \"Hidden\" (hidden): (no values)\n\nSheet \"Secret\" (very hidden): (no values)"
+        );
+    }
+
+    #[test]
+    fn hidden_rows_and_columns_past_the_bound_count_entries() {
+        let max = vocabulary().limits.xlsx_hidden_lines_max;
+        let last = max.saturating_add(1);
+        let mut sheet = format!(
+            "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols><col min=\"1\" max=\"{last}\" hidden=\"1\"/><col min=\"{last}\" hidden=\"1\"/></cols><sheetData>"
+        );
+        for row in 1..=last {
+            let _ = write!(sheet, "<row r=\"{row}\" hidden=\"1\"/>");
+        }
+        let _ = write!(
+            sheet,
+            "<row r=\"{last}\" hidden=\"1\"/></sheetData></worksheet>"
+        );
+        let (text, notes) = read_sheet(sheet.as_bytes());
+        assert_eq!(
+            text,
+            format!(
+                "Sheet \"Data\":\n  (hidden rows: 1-{max})\n  (hidden columns: A:{})",
+                column_letters(max.saturating_sub(1))
+            )
+        );
+        assert_eq!(
+            notes,
+            [
+                format!(
+                    "sheet \"Data\": 2 hidden row(s) left out: the sheet hides more than the {max} this reading states"
+                ),
+                format!(
+                    "sheet \"Data\": 1 hidden column(s) left out: the sheet hides more than the {max} this reading states"
+                ),
+            ]
         );
     }
 
@@ -5068,10 +5440,113 @@ orphan reply</text></comment></commentList></comments>"#,
         // line covers — one over empty cells — follows every cell line.
         assert_eq!(
             text,
-            "Sheet \"Data\":\n  A1: Site (link: https://example.com/a)\n  B1: 2\n  \
-             E1: Report (link: Отчёт -> Sheet2!C3)\n  F1: 7 (link: Sheet2!D4)\n  \
-             C1: Go (link: Sheet2!A1)\n  D2: (link: Sheet2!B2)\n  \
-             H1: A (link: Sheet2!E5)"
+            "Sheet \"Data\":\n  A1: Site (link external: https://example.com/a)\n  B1: 2\n  \
+             E1: Report (link location: Отчёт -> Sheet2!C3)\n  F1: 7 (link location: Sheet2!D4)\n  \
+             C1: Go (link location: Sheet2!A1)\n  D2: (link location: Sheet2!B2)\n  \
+             H1: A (link location: Sheet2!E5)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A sheet's pane, worksheet filter and table filter stand before its cells, its links name
+    /// where they go and their tooltips follow them, and a table filter reads the table part its
+    /// relationship names.
+    #[test]
+    fn xlsx_states_panes_filters_table_filters_and_link_kinds() {
+        let bytes = zip_fixture(&[
+            ("xl/workbook.xml", WORKBOOK),
+            ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
+            (
+                "xl/worksheets/sheet1.xml",
+                br##"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView><pane xSplit="1" ySplit="1" state="frozen"/></sheetView></sheetViews><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Link</t></is></c></row></sheetData><autoFilter ref="B1:C5"><filterColumn colId="0"><filters><filter val="x"/></filters></filterColumn></autoFilter><hyperlinks><hyperlink ref="A1" r:id="rId1" tooltip="Go there"/><hyperlink ref="D1" location="#Sheet2!A1"/><hyperlink ref="E1" r:id="rId3"/></hyperlinks><tableParts count="1"><tablePart r:id="rId2"/></tableParts></worksheet>"##,
+            ),
+            (
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="/tmp/x" TargetMode="External"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/tables/table1.xml",
+                br#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Sales" displayName="Sales" ref="B1:C5"><autoFilter ref="B1:C5"><filterColumn colId="1"><top10 val="5"/></filterColumn></autoFilter></table>"#,
+            ),
+            (
+                "xl/worksheets/sheet2.xml",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  (frozen pane: 1 rows, 1 columns, top-left B2)\n  \
+             (filter on B1:C5: column B: values \"x\")\n  \
+             (table Sales filter on B1:C5: column C: top 5)\n  \
+             A1: Link (link external: https://example.com) (tooltip: Go there)\n  \
+             D1: (link location: Sheet2!A1)\n  E1: (link file: /tmp/x)\n\n\
+             Sheet \"More\": (no values)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    #[test]
+    fn xlsx_keeps_a_hyperlink_location_beside_its_relationship_target() {
+        let bytes = zip_fixture(&[
+            ("xl/workbook.xml", WORKBOOK),
+            ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Link</t></is></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1" location="Sheet2!A1"/></hyperlinks></worksheet>"#,
+            ),
+            (
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet2.xml",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert!(
+            text.contains("A1: Link (link external: https://example.com#Sheet2!A1)"),
+            "{text}"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A hyperlink location that is an error literal keeps its leading `#`: the format spells the
+    /// error with it, and stripping it would print a target the note around it contradicts.
+    #[test]
+    fn xlsx_keeps_an_error_literal_hyperlink_target() {
+        let bytes = zip_fixture(&[
+            ("xl/workbook.xml", WORKBOOK),
+            ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
+            (
+                "xl/worksheets/sheet1.xml",
+                br##"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Link</t></is></c></row></sheetData><hyperlinks><hyperlink ref="A1" location="#REF!"/></hyperlinks></worksheet>"##,
+            ),
+            (
+                "xl/worksheets/sheet2.xml",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: Link (link location: #REF!)\n\nSheet \"More\": (no values)"
         );
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
     }
@@ -5131,7 +5606,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
                         br#"<comments><authors><author>Ivan&#10;Petrov</author></authors><commentList><comment ref="A1" authorId="0"><text>note</text></comment></commentList></comments>"#.as_slice(),
                     ),
                 ],
-                "Sheet \"Data\\nSet\":\n  A1: x (link: Cap\\ntion -> Sheet2!A1)\n  \
+                "Sheet \"Data\\nSet\":\n  A1: x (link location: Cap\\ntion -> Sheet2!A1)\n  \
                  B1: 1 (=SUM(A1,\\nB1)) (the file's stored value) (not computed: a circular \
                  reference and the workbook does not iterate)\n  \
                  C1: 1 (1a\\nb)\n  \
@@ -5163,7 +5638,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
                 "a target the sheet does not declare",
                 declared,
                 br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/><hyperlink ref="B1" r:id="rId7"/></hyperlinks></worksheet>"#.as_slice(),
-                "Sheet \"Data\":\n  A1: 1 (link: https://example.com/a)",
+                "Sheet \"Data\":\n  A1: 1 (link external: https://example.com/a)",
             ),
             (
                 "a range whose minimum is past its maximum",
@@ -5301,7 +5776,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             text,
             "Sheet \"Отчёт\":\n  (hidden columns: C)\n  A1: Итого (merged A1:B1)\n  \
              C1: 46300 (10-05-26)\n  A2: Ставка\n  B2: 0.125 (12.50%)\n  C2: 1234.5 (1,234.50 ₽)\n  \
-             A4: Сайт (link: https://example.com)\n  B4: 2024-02-29T13:45:07Z\n  \
+             A4: Сайт (link external: https://example.com)\n  B4: 2024-02-29T13:45:07Z\n  \
              B2 comment (Иван Петров): Проверить ставку\n\n\
              Sheet \"Служебный\" (hidden):\n  B1: 1\n\n\
              Defined names:\n  Ставка: Отчёт!$B$2\n  Порог (sheet \"Служебный\"): Служебный!$B$1"
@@ -5648,9 +6123,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         let persons = read_persons(&mut archive, &rels, &mut notes);
         assert_eq!(persons.get("1").map(String::as_str), Some("Ann"));
         assert!(
-            notes.contains(&crate::support::part_lost_chunk_note(
-                "xl/persons/person.xml"
-            )),
+            notes.contains(&part_lost_chunk_note("xl/persons/person.xml")),
             "the part names its hole: {notes:?}"
         );
     }

@@ -165,6 +165,15 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
     ("Excel values", Some("xlsx/workbook"), None),
     ("Excel merged ranges", Some("xlsx/workbook"), None),
     ("Excel number formats", Some("xlsx/workbook"), None),
+    ("Excel hidden rows", Some("xlsx/hidden-filter"), None),
+    ("Excel filters", Some("xlsx/hidden-filter"), None),
+    (
+        "Excel frozen panes",
+        None,
+        Some(
+            "the export draws no frozen-pane boundary, so the record cannot judge a pane the engine keeps",
+        ),
+    ),
     ("Excel formulas", Some("xlsx/formulas"), None),
     (
         "Excel spills and array formulas",

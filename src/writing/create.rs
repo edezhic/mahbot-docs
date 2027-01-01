@@ -119,7 +119,7 @@ pub(crate) fn levels_listed() -> String {
         .iter()
         .map(u64::to_string)
         .collect();
-    super::xml::listed(&levels, "or")
+    crate::writing::xml::listed(&levels, "or")
 }
 
 /// A block's text. The cap an edit's text field carries does not apply: a block's text has none.

@@ -79,6 +79,16 @@ const XLSX_EDITS: &[&str] = &[
     "remove_comment",
     "set_page_setup",
     "set_print_area",
+    "add_conditional_format",
+    "edit_conditional_format",
+    "remove_conditional_format",
+    "add_validation",
+    "edit_validation",
+    "remove_validation",
+    "set_freeze",
+    "set_filter",
+    "remove_filter",
+    "set_hidden",
 ];
 const PPTX_EDITS: &[&str] = &[
     "replace_text",

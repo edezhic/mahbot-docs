@@ -10,26 +10,20 @@
 //! - Every part this module reads goes through the editor, so the walks it makes are charged like
 //!   the ones the edits themselves make.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
 use serde_json::Value;
 
 use super::Editor;
+use super::part_too_deep;
 use super::refs::{self, Edit};
-use super::xml;
 use super::{
-    COLUMN, ROW, insert_rows, materialize_addresses, remove_column, row_cells, sheet_edit,
-    sheet_part, sheet_row_max, sheet_rows, used_range,
+    COL, COLUMN, ROW, Rect, insert_rows, materialize_addresses, reference_rect, remove_column,
+    rewrite_sqref_child, row_cells, sheet_edit, sheet_part, sheet_row_max, sheet_rows, used_range,
 };
 use crate::operation::Failure;
 use crate::package::address::{Accept, column_value, parse, parse_cell};
 use crate::support::column_letters;
 use crate::vocabulary::vocabulary;
-
-static PANE_SELECTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"<(?:pane|selection)\b[^<>]*>").expect("a pane or selection tag must be a pattern")
-});
+use crate::writing::xml;
 
 /// Whether a line moves for an insert (a line at or after the point) or a delete (only the lines
 /// after it — the deleted line itself is gone).
@@ -194,7 +188,7 @@ fn delete_line_ref(reference: &str, kind: &str, at: u64) -> Option<Option<String
         .map(|part| {
             if kind == COLUMN {
                 let (marker, letters) = column_token(part)?;
-                let number = u64::try_from(crate::package::address::column_value(letters)?)
+                let number = u64::try_from(column_value(letters)?)
                     .ok()?
                     .saturating_add(1);
                 Some((marker, number))
@@ -397,8 +391,12 @@ fn range_gone_note(editor: &mut Editor, range: &str, what: &str, kind: &str) {
 }
 
 /// One element carrying an `sqref` attribute, its range moved: the element with its range
-/// rewritten, or `None` to drop it. An extended rule keeps its own `xm:sqref` child, so a
-/// nonstandard `sqref` attribute whose range vanishes is removed instead of dropping the rule.
+/// rewritten, or `None` to drop it. An element carrying its own `xm:sqref` child loses the
+/// nonstandard attribute instead of the whole element when the attribute's range vanishes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one element's shift carries its name, range, axis, line and namespace pattern"
+)]
 fn shifted_sqref(
     editor: &mut Editor,
     whole: &str,
@@ -407,11 +405,12 @@ fn shifted_sqref(
     kind: &str,
     at: u64,
     delta: i64,
+    has_xm_sqref: bool,
 ) -> Option<String> {
     let what = describe_range(name);
     let kept = match kept_range(value, kind, at, delta) {
         Some(kept) => kept,
-        None if xml::first_element(whole, "xm:sqref").is_some() => {
+        None if has_xm_sqref => {
             return Some(xml::set_xml_attribute(whole, "sqref", None));
         }
         None => {
@@ -426,6 +425,88 @@ fn shifted_sqref(
     Some(xml::set_xml_attribute(whole, "sqref", Some(&joined)))
 }
 
+/// One base `<conditionalFormatting>` block with any nested same-name containers: each container's
+/// own `sqref` moves, direct rules lose the range they inherit when their container's range is gone,
+/// and a container with no surviving child or range goes.
+fn shift_base_conditional(
+    editor: &mut Editor,
+    element: &str,
+    scopes: &mut Vec<Vec<(String, String)>>,
+    shift: &ExtShift,
+    what: &str,
+    inherited_alive: bool,
+    depth: usize,
+) -> Result<Option<String>, Failure> {
+    if depth >= vocabulary().limits.xml_element_depth_max {
+        return Err(part_too_deep(shift.part));
+    }
+    let base_local = "conditionalFormatting";
+    let (updated, attr_outcome) = shift_sqref_attribute(editor, element, base_local, what, shift);
+    let spans = xml::child_element_spans_sharing_containers(
+        &updated,
+        base_local,
+        "cfRule",
+        true,
+        scopes,
+        "spreadsheetml",
+        shift.root_prefix,
+    );
+    scopes.push(xml::namespace_layer(xml::open_of_local(
+        &updated, base_local,
+    )));
+    let direct_alive = if attr_outcome.had {
+        attr_outcome.survives
+    } else {
+        inherited_alive
+    };
+    let mut had = 0usize;
+    let mut kept = 0usize;
+    let mut failure: Option<Failure> = None;
+    let mapped = xml::replace_children(&updated, base_local, &spans, &mut |child| {
+        if failure.is_some() {
+            return Some(child.to_string());
+        }
+        had = had.saturating_add(1);
+        let local = xml::first_tag_name(child).map_or("", xml::local_of);
+        let next = if local == base_local {
+            match shift_base_conditional(
+                editor,
+                child,
+                scopes,
+                shift,
+                what,
+                direct_alive,
+                depth.saturating_add(1),
+            ) {
+                Ok(next) => next,
+                Err(error) => {
+                    failure = Some(error);
+                    return Some(child.to_string());
+                }
+            }
+        } else if direct_alive {
+            Some(child.to_string())
+        } else {
+            None
+        };
+        if next.is_some() {
+            kept = kept.saturating_add(1);
+        }
+        next
+    });
+    scopes.pop();
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if had > 0 && kept == 0 {
+        return Ok(None);
+    }
+    if had == 0 && (attr_outcome == CarrierOutcome::GONE || (!attr_outcome.had && !direct_alive)) {
+        return Ok(None);
+    }
+    Ok(Some(mapped))
+}
+
 /// The counted containers whose children carry an `sqref` themselves, with the name each child is
 /// known by. Their children are moved inside the container's own pass, NEVER by the bare-element
 /// pass: that is what lets a container the delete emptied go with its last child.
@@ -438,6 +519,7 @@ const SQUREF_CONTAINERS: &[(&str, &str)] = &[
 /// One element of `xml` starting at `start`, as its end, its name, whether it closes itself and the
 /// attributes it states. `None` for a position that does not start a tag whose name is one the
 /// shift's pattern reads.
+#[cfg(test)]
 fn open_tag_at(xml_text: &str, start: usize) -> Option<(usize, String, bool, &str)> {
     let bytes = xml_text.as_bytes();
     if bytes.get(start) != Some(&b'<') {
@@ -474,89 +556,144 @@ fn open_tag_at(xml_text: &str, start: usize) -> Option<(usize, String, bool, &st
     Some((tag_end, name, middle.trim_end().ends_with('/'), middle))
 }
 
-/// The end of the element `name` whose open tag ends at `from`, by the shared close-tag pattern.
-fn close_of(xml_text: &str, from: usize, name: &str) -> Option<usize> {
-    let close = xml::pattern(xml::close_tag(name));
-    close
-        .find(xml_text.get(from..)?)
-        .map(|found| from.saturating_add(found.end()))
-}
-
 /// A whole element that carries an `sqref` of addresses, with one line deleted: each token shrinks
 /// the way a merge range does and the rewritten element keeps every surviving token. When no token
 /// is left the element goes with them, and the note says what was dropped.
-fn shift_sqrefs(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i64) -> String {
-    let mut moved = String::with_capacity(sheet.len());
-    let mut copied = 0usize;
-    let mut position = 0usize;
-    while position < sheet.len() {
-        let Some(offset) = sheet.get(position..).and_then(|rest| rest.find('<')) else {
-            break;
-        };
-        let start = position.saturating_add(offset);
-        let Some((tag_end, name, self_closing, middle)) = open_tag_at(sheet, start) else {
-            position = start.saturating_add(1);
-            continue;
-        };
-        let Some(value) = xml::attribute_value(middle, "sqref") else {
-            position = start.saturating_add(1);
-            continue;
-        };
-        let end = if self_closing {
-            tag_end
-        } else {
-            let Some(end) = close_of(sheet, tag_end, &name) else {
-                position = start.saturating_add(1);
-                continue;
-            };
-            end
-        };
-        // A counted container's child is moved by that container's own pass below.
-        if SQUREF_CONTAINERS.iter().any(|(_, child)| *child == name) {
-            position = end;
-            continue;
-        }
-        let whole = &sheet[start..end];
-        let next = shifted_sqref(editor, whole, &name, value, kind, at, delta);
-        moved.push_str(&sheet[copied..start]);
-        if let Some(text) = next {
-            moved.push_str(&text);
-        }
-        copied = end;
-        position = end;
-    }
-    moved.push_str(&sheet[copied.min(sheet.len())..]);
+#[expect(
+    clippy::too_many_lines,
+    reason = "one shift moves every sqref carrier the two rule families state"
+)]
+fn shift_sqrefs(
+    editor: &mut Editor,
+    sheet: &str,
+    kind: &str,
+    at: u64,
+    delta: i64,
+    part: &str,
+) -> Result<String, Failure> {
+    let root_prefix = xml::root_prefix(sheet);
+    let mut failure: Option<Failure> = None;
+    let mut moved = xml::scoped_replace_elements(
+        sheet,
+        "spreadsheetml",
+        &root_prefix,
+        |local, open| {
+            local == "conditionalFormatting"
+                || (!SQUREF_CONTAINERS.iter().any(|(_, child)| *child == local)
+                    && xml::attribute_value(open, "sqref").is_some())
+        },
+        |element, layers| {
+            if failure.is_some() {
+                return Some(element.to_string());
+            }
+            let name = xml::first_tag_name(element)?;
+            let local = xml::local_of(name);
+            if local == "conditionalFormatting" {
+                let mut scopes = layers.to_vec();
+                let shift = ExtShift {
+                    kind,
+                    at,
+                    delta,
+                    root_prefix: &root_prefix,
+                    part,
+                };
+                let what = describe_range(local);
+                return match shift_base_conditional(
+                    editor,
+                    element,
+                    &mut scopes,
+                    &shift,
+                    &what,
+                    true,
+                    0,
+                ) {
+                    Ok(next) => next,
+                    Err(error) => {
+                        failure = Some(error);
+                        Some(element.to_string())
+                    }
+                };
+            }
+            let open_end = xml::open_tag_end(element).unwrap_or(element.len());
+            let open = &element[..open_end];
+            let value = xml::attribute_value(open, "sqref")?;
+            let has_xm =
+                !xml::scoped_element_spans_in(element, "sqref", "xm", &root_prefix, layers)
+                    .is_empty();
+            shifted_sqref(editor, element, local, value, kind, at, delta, has_xm)
+        },
+    );
     for &(container, child) in SQUREF_CONTAINERS {
-        let pattern = xml::element_pattern(container);
-        moved = pattern
-            .replace_all(&moved, |captures: &regex::Captures<'_>| {
-                let block = captures.get(0).map_or("", |found| found.as_str());
-                xml::counted_container(block, &xml::element_pattern(child), |entry| {
-                    let open = xml::open_tag_of(entry, child);
-                    let Some(value) = xml::attribute_value(open, "sqref") else {
-                        return Some(entry.to_string());
-                    };
-                    shifted_sqref(editor, entry, child, value, kind, at, delta)
-                })
-            })
-            .into_owned();
+        moved = xml::scoped_replace_elements(
+            &moved,
+            "spreadsheetml",
+            &root_prefix,
+            |local, _| local == container,
+            |block, layers| {
+                let mut held = 0usize;
+                let mut kept = 0usize;
+                let mut child_layers = layers.to_vec();
+                child_layers.push(xml::namespace_layer(xml::open_of_local(block, container)));
+                let updated = xml::map_children_in_scope(
+                    block,
+                    container,
+                    child,
+                    layers,
+                    "spreadsheetml",
+                    &root_prefix,
+                    &mut |entry| {
+                        held = held.saturating_add(1);
+                        let open = xml::open_of_local(entry, child);
+                        let Some(value) = xml::attribute_value(open, "sqref") else {
+                            kept = kept.saturating_add(1);
+                            return Some(entry.to_string());
+                        };
+                        let has_xm = !xml::scoped_element_spans_in(
+                            entry,
+                            "sqref",
+                            "xm",
+                            &root_prefix,
+                            &child_layers,
+                        )
+                        .is_empty();
+                        let next =
+                            shifted_sqref(editor, entry, child, value, kind, at, delta, has_xm);
+                        if next.is_some() {
+                            kept = kept.saturating_add(1);
+                        }
+                        next
+                    },
+                );
+                if held == 0 {
+                    return Some(block.to_string());
+                }
+                if kept == 0 {
+                    return None;
+                }
+                Some(xml::set_count_if_present(&updated, container, kept))
+            },
+        );
     }
-    moved
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(moved)
 }
 
 /// One `<col>` entry with a column operation applied: an insert shifts `min`/`max` the way a column
 /// address moves, a delete shrinks the range and drops the entry when its own column is the deleted
 /// one, leaving it would give two entries the same range.
 fn column_entry(tag: &str, at: u64, delta: i64) -> Option<String> {
-    let open = xml::element_edges(tag, "col").map_or(tag, |edges| edges.open);
+    let open = xml::element_edges_local(tag, COL).map_or(tag, |edges| edges.open);
     let number = |name: &str| {
         xml::attribute_value(open, name)
             .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|value| value.parse::<u64>().ok())
     };
-    let (Some(min), Some(max)) = (number("min"), number("max")) else {
+    let Some(min) = number("min") else {
         return Some(tag.to_string());
     };
+    let max = number("max").unwrap_or(min);
     let (low, high) = if delta > 0 {
         let max_column = u64::try_from(super::sheet_column_max()).unwrap_or(u64::MAX);
         (
@@ -577,20 +714,30 @@ fn column_entry(tag: &str, at: u64, delta: i64) -> Option<String> {
 /// The `<brk id>` page breaks of a `<rowBreaks>`/`<colBreaks>` block. A break's id is a BOUNDARY —
 /// the number of lines above it — not a line, so a break at or below the line that went moves up
 /// with it instead of keeping a number the data below it no longer sits at.
-fn shift_breaks(block: &str, at: u64, delta: i64, max: u64) -> String {
-    static BREAK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"<brk\b[^<>]*>").expect("a page break must be a pattern"));
-    BREAK
-        .replace_all(block, |captures: &regex::Captures<'_>| {
-            let tag = captures.get(0).map_or("", |found| found.as_str());
+fn shift_breaks(
+    block: &str,
+    layers: &[Vec<(String, String)>],
+    root_prefix: &str,
+    at: u64,
+    delta: i64,
+    max: u64,
+) -> String {
+    xml::scoped_replace_elements_in(
+        block,
+        "spreadsheetml",
+        root_prefix,
+        layers,
+        |local, _| local == "brk",
+        |element, _| {
+            let tag = xml::open_of_local(element, "brk");
             let Some(raw) = xml::attribute_value(tag, "id") else {
-                return tag.to_string();
+                return Some(element.to_string());
             };
             let Ok(value) = raw.parse::<u64>() else {
-                return tag.to_string();
+                return Some(element.to_string());
             };
             if value < at {
-                return tag.to_string();
+                return Some(element.to_string());
             }
             let next = if delta > 0 {
                 value
@@ -601,120 +748,540 @@ fn shift_breaks(block: &str, at: u64, delta: i64, max: u64) -> String {
                     .saturating_sub(u64::try_from(-delta).unwrap_or(0))
                     .max(1)
             };
-            xml::set_xml_attribute(tag, "id", Some(&next.to_string()))
-        })
-        .into_owned()
+            Some(xml::set_xml_attribute(
+                element,
+                "id",
+                Some(&next.to_string()),
+            ))
+        },
+    )
 }
 
-/// One extended rule, or `None` to drop it when the delete took its whole range.
-fn extended_rule(
-    editor: &mut Editor,
-    entry: &str,
-    what: &str,
-    kind: &str,
+/// One shift's axis, deletion point, part root prefix and directions, shared by the extended
+/// rule helpers.
+struct ExtShift<'a> {
+    kind: &'a str,
     at: u64,
     delta: i64,
-) -> Option<String> {
-    let mut entry = entry.to_string();
-    if let Some(sqref) = xml::first_element(&entry, "xm:sqref") {
-        let range =
-            xml::element_parts(&sqref.text, "xm:sqref").map_or_else(String::new, |p| p.body);
-        let Some(kept) = kept_range(&range, kind, at, delta) else {
-            range_gone_note(editor, &range, what, kind);
-            return None;
-        };
-        if !kept.is_empty() {
-            let range = format!("<xm:sqref>{}</xm:sqref>", kept.join(" "));
-            entry = format!("{}{range}{}", &entry[..sqref.start], &entry[sqref.end..]);
+    root_prefix: &'a str,
+    part: &'a str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CarrierOutcome {
+    had: bool,
+    survives: bool,
+}
+
+impl CarrierOutcome {
+    const NONE: Self = Self {
+        had: false,
+        survives: false,
+    };
+    const KEPT: Self = Self {
+        had: true,
+        survives: true,
+    };
+    const GONE: Self = Self {
+        had: true,
+        survives: false,
+    };
+}
+
+/// Shift the direct `xm:sqref` children of `element`, dropping each whose whole range vanished.
+fn shift_sqref_children(
+    editor: &mut Editor,
+    element: &str,
+    element_local: &str,
+    layers: &[Vec<(String, String)>],
+    what: &str,
+    shift: &ExtShift,
+) -> (String, CarrierOutcome) {
+    let mut had = false;
+    let mut survives = false;
+    let updated = xml::map_children_in_scope(
+        element,
+        element_local,
+        "sqref",
+        layers,
+        "xm",
+        shift.root_prefix,
+        &mut |child| {
+            let range = xml::element_body_text(child, "sqref").unwrap_or_default();
+            if range.trim().is_empty() {
+                return Some(child.to_string());
+            }
+            had = true;
+            match kept_range(&range, shift.kind, shift.at, shift.delta) {
+                None => {
+                    range_gone_note(editor, &range, what, shift.kind);
+                    None
+                }
+                Some(kept) => {
+                    survives = true;
+                    let joined = kept.join(" ");
+                    if joined == range {
+                        Some(child.to_string())
+                    } else {
+                        Some(rewrite_sqref_child(child, &joined))
+                    }
+                }
+            }
+        },
+    );
+    (updated, CarrierOutcome { had, survives })
+}
+
+/// Shift the `sqref` attribute of `element`, removing it when its whole range vanished.
+fn shift_sqref_attribute(
+    editor: &mut Editor,
+    element: &str,
+    local: &str,
+    what: &str,
+    shift: &ExtShift,
+) -> (String, CarrierOutcome) {
+    let open = xml::open_of_local(element, local);
+    let Some(value) = xml::x_string_attribute(open, "sqref") else {
+        return (element.to_string(), CarrierOutcome::NONE);
+    };
+    let range = value.trim().to_owned();
+    if range.is_empty() {
+        return (element.to_string(), CarrierOutcome::NONE);
+    }
+    match kept_range(&range, shift.kind, shift.at, shift.delta) {
+        None => {
+            range_gone_note(editor, &range, what, shift.kind);
+            (
+                xml::set_xml_attribute(element, "sqref", None),
+                CarrierOutcome::GONE,
+            )
+        }
+        Some(kept) => {
+            let joined = kept.join(" ");
+            let next = if joined == range {
+                element.to_string()
+            } else {
+                xml::set_xml_attribute(element, "sqref", Some(&joined))
+            };
+            (next, CarrierOutcome::KEPT)
         }
     }
-    Some(entry)
+}
+
+/// One extended rule: its own range children move, and the rule goes only when it had a range of
+/// its own and none of it survived, or it inherited an entry range that is gone.
+fn shift_conditional_rule(
+    editor: &mut Editor,
+    rule: &str,
+    layers: &[Vec<(String, String)>],
+    what: &str,
+    shift: &ExtShift,
+    inherited_alive: bool,
+) -> Option<String> {
+    let (updated, outcome) = shift_sqref_children(editor, rule, "cfRule", layers, what, shift);
+    if outcome.had {
+        outcome.survives.then_some(updated)
+    } else if inherited_alive {
+        Some(updated)
+    } else {
+        None
+    }
+}
+
+/// One extended conditional-format entry: its own range carriers and its rules' ranges move range
+/// by range; dropping the entry's own range never drops a rule that keeps its own range. A
+/// singular entry nested inside another moves with the same rule.
+fn shift_conditional_entry(
+    editor: &mut Editor,
+    entry: &str,
+    scopes: &mut Vec<Vec<(String, String)>>,
+    what: &str,
+    shift: &ExtShift,
+    container_alive: bool,
+    depth: usize,
+) -> Result<Option<String>, Failure> {
+    if depth >= vocabulary().limits.xml_element_depth_max {
+        return Err(part_too_deep(shift.part));
+    }
+    let entry_local = "conditionalFormatting";
+    let (updated, child_outcome) =
+        shift_sqref_children(editor, entry, entry_local, scopes, what, shift);
+    let (updated, attr_outcome) = shift_sqref_attribute(editor, &updated, entry_local, what, shift);
+    let had_own = child_outcome.had || attr_outcome.had;
+    let survives = child_outcome.survives || attr_outcome.survives;
+    let inherited_alive = if had_own { survives } else { container_alive };
+    let spans = xml::child_element_spans_sharing_containers(
+        &updated,
+        entry_local,
+        "cfRule",
+        true,
+        scopes,
+        "x14",
+        shift.root_prefix,
+    );
+    scopes.push(xml::namespace_layer(xml::open_of_local(
+        &updated,
+        entry_local,
+    )));
+    let mut had_rules = 0usize;
+    let mut kept_rules = 0usize;
+    let mut failure: Option<Failure> = None;
+    let mapped = xml::replace_children(&updated, entry_local, &spans, &mut |rule| {
+        if failure.is_some() {
+            return Some(rule.to_string());
+        }
+        had_rules = had_rules.saturating_add(1);
+        let local = xml::first_tag_name(rule).map_or("", xml::local_of);
+        let next = if local == entry_local {
+            match shift_conditional_entry(
+                editor,
+                rule,
+                scopes,
+                what,
+                shift,
+                inherited_alive,
+                depth.saturating_add(1),
+            ) {
+                Ok(next) => next,
+                Err(error) => {
+                    failure = Some(error);
+                    return Some(rule.to_string());
+                }
+            }
+        } else {
+            shift_conditional_rule(editor, rule, scopes, what, shift, inherited_alive)
+        };
+        if next.is_some() {
+            kept_rules = kept_rules.saturating_add(1);
+        }
+        next
+    });
+    scopes.pop();
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if had_rules > 0 {
+        Ok((kept_rules > 0).then_some(mapped))
+    } else if had_own && !survives {
+        Ok(None)
+    } else {
+        Ok(Some(mapped))
+    }
+}
+
+/// One extended data validation: its own range children and attribute move together, and the
+/// validation goes only when it had a range of its own and none survived, or its container's range
+/// is gone.
+fn shift_validation_rule(
+    editor: &mut Editor,
+    rule: &str,
+    layers: &[Vec<(String, String)>],
+    what: &str,
+    shift: &ExtShift,
+    inherited_alive: bool,
+) -> Option<String> {
+    let local = "dataValidation";
+    let (updated, child_outcome) = shift_sqref_children(editor, rule, local, layers, what, shift);
+    let (updated, attr_outcome) = shift_sqref_attribute(editor, &updated, local, what, shift);
+    let had_own = child_outcome.had || attr_outcome.had;
+    let survives = child_outcome.survives || attr_outcome.survives;
+    if had_own {
+        survives.then_some(updated)
+    } else if inherited_alive {
+        Some(updated)
+    } else {
+        None
+    }
+}
+
+/// One extended rule container: its own fallback range and its entries or rules move; an emptied
+/// container goes and a `count` it states follows what remains. A conditional container holds
+/// same-name nested containers, whose entries resolve their own nearest container's range.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one container carries its name, child kind, scopes, range kind and shift"
+)]
+fn shift_extended_container(
+    editor: &mut Editor,
+    container: &str,
+    container_local: &str,
+    child_local: &str,
+    scopes: &mut Vec<Vec<(String, String)>>,
+    entries: bool,
+    what: &str,
+    shift: &ExtShift,
+    parent_alive: bool,
+    depth: usize,
+) -> Result<Option<String>, Failure> {
+    if depth >= vocabulary().limits.xml_element_depth_max {
+        return Err(part_too_deep(shift.part));
+    }
+    let (updated, attr_outcome) =
+        shift_sqref_attribute(editor, container, container_local, what, shift);
+    let inherited_alive = if attr_outcome.had {
+        attr_outcome.survives
+    } else {
+        parent_alive
+    };
+    let spans = xml::child_element_spans_sharing_containers(
+        &updated,
+        container_local,
+        child_local,
+        entries,
+        scopes,
+        "x14",
+        shift.root_prefix,
+    );
+    scopes.push(xml::namespace_layer(xml::open_of_local(
+        &updated,
+        container_local,
+    )));
+    let mut had = 0usize;
+    let mut kept = 0usize;
+    let mut failure: Option<Failure> = None;
+    let mapped = xml::replace_children(&updated, container_local, &spans, &mut |child| {
+        if failure.is_some() {
+            return Some(child.to_string());
+        }
+        had = had.saturating_add(1);
+        let local = xml::first_tag_name(child).map_or("", xml::local_of);
+        let next = if entries && local == container_local {
+            match shift_extended_container(
+                editor,
+                child,
+                container_local,
+                child_local,
+                scopes,
+                entries,
+                what,
+                shift,
+                inherited_alive,
+                depth.saturating_add(1),
+            ) {
+                Ok(next) => next,
+                Err(error) => {
+                    failure = Some(error);
+                    return Some(child.to_string());
+                }
+            }
+        } else if entries {
+            match shift_conditional_entry(
+                editor,
+                child,
+                scopes,
+                what,
+                shift,
+                inherited_alive,
+                depth.saturating_add(1),
+            ) {
+                Ok(next) => next,
+                Err(error) => {
+                    failure = Some(error);
+                    return Some(child.to_string());
+                }
+            }
+        } else {
+            shift_validation_rule(editor, child, scopes, what, shift, inherited_alive)
+        };
+        if next.is_some() {
+            kept = kept.saturating_add(1);
+        }
+        next
+    });
+    scopes.pop();
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if had > 0 && kept == 0 {
+        return Ok(None);
+    }
+    if had == 0 && (attr_outcome == CarrierOutcome::GONE || (!attr_outcome.had && !inherited_alive))
+    {
+        return Ok(None);
+    }
+    if had > 0 {
+        Ok(Some(xml::set_count_if_present(
+            &mapped,
+            container_local,
+            kept,
+        )))
+    } else {
+        Ok(Some(mapped))
+    }
 }
 
 /// `xml` with the extended rules' ranges narrowed. An extended conditional format keeps its range
-/// beside its own `<x14:cfRule>` children, an extended data validation holds its own: each goes
-/// whole when the range is gone, and a container the delete emptied goes with it.
-fn extended_rules(editor: &mut Editor, sheet: &str, kind: &str, at: u64, delta: i64) -> String {
-    let shift = |block: &str, editor: &mut Editor| -> String {
-        let conditional = xml::element_pattern("x14:conditionalFormattings").replace_all(
-            block,
-            |captures: &regex::Captures<'_>| {
-                let container = captures.get(0).map_or("", |found| found.as_str());
-                let what = vocabulary()
-                    .marks
-                    .get("edit_range_extended_conditional_format")
-                    .to_string();
-                xml::counted_container(
-                    container,
-                    &xml::element_pattern("x14:conditionalFormatting"),
-                    |entry| extended_rule(editor, entry, &what, kind, at, delta),
-                )
-            },
-        );
-        let validation = xml::element_pattern("x14:dataValidations").replace_all(
-            &conditional,
-            |captures: &regex::Captures<'_>| {
-                let container = captures.get(0).map_or("", |found| found.as_str());
-                let what = vocabulary()
-                    .marks
-                    .get("edit_range_extended_data_validation")
-                    .to_string();
-                xml::counted_container(
-                    container,
-                    &xml::element_pattern("x14:dataValidation"),
-                    |entry| extended_rule(editor, entry, &what, kind, at, delta),
-                )
-            },
-        );
-        validation.into_owned()
+/// beside its own `<x14:cfRule>` children, an extended data validation holds its own: each carrier
+/// moves range by range, a rule goes only when its own range is gone, and a container the delete
+/// emptied goes with it.
+///
+/// # Errors
+///
+/// The sheet's extension list is malformed, its markup is opened and never closed, or the sheet
+/// nests past the element-depth bound.
+fn extended_rules(
+    editor: &mut Editor,
+    sheet: &str,
+    kind: &str,
+    at: u64,
+    delta: i64,
+    part: &str,
+) -> Result<String, Failure> {
+    let root_prefix = xml::root_prefix(sheet);
+    let Some((ext_start, ext_end)) = super::rules::ext_lst_span(sheet, part)? else {
+        return Ok(sheet.to_string());
     };
-    let wrapper = |block: &str, editor: &mut Editor| -> String {
-        let shifted = shift(block, editor);
-        if !holds_rule_container(block) {
-            return shifted;
-        }
-        // The wrapper's own open tag is not payload: a wrapper whose shift left no element inside
-        // it held one of the two containers and nothing else, so it goes with them.
-        let body_start = xml::element_edges(&shifted, "ext").map_or(0, |edges| edges.body_start);
-        if shifted.get(body_start..).is_some_and(holds_an_element) {
-            shifted
-        } else {
-            String::new()
-        }
+    let ext_text = &sheet[ext_start..ext_end];
+    let outer = xml::namespace_layers_at(sheet, ext_start).map_err(|_| part_too_deep(part))?;
+    let mut ext_outer = outer.clone();
+    ext_outer.push(xml::namespace_layer(xml::open_of_local(ext_text, "extLst")));
+    let rule_shift = ExtShift {
+        kind,
+        at,
+        delta,
+        root_prefix: &root_prefix,
+        part,
     };
-    EXTENSION_LIST
-        .replace_all(sheet, |captures: &regex::Captures<'_>| {
-            let block = captures.get(0).map_or("", |found| found.as_str());
-            if !EXT_ELEMENT.is_match(block) {
-                return block.to_string();
+    let mut failure: Option<Failure> = None;
+    let shifted = xml::map_children_in_scope(
+        ext_text,
+        "extLst",
+        "ext",
+        &outer,
+        "spreadsheetml",
+        &root_prefix,
+        &mut |ext| {
+            if failure.is_some() {
+                return Some(ext.to_string());
             }
-            let shifted =
-                xml::element_pattern("ext").replace_all(block, |inner: &regex::Captures<'_>| {
-                    wrapper(inner.get(0).map_or("", |found| found.as_str()), editor)
-                });
-            if EXT_ELEMENT.is_match(&shifted) {
-                shifted.into_owned()
+            let mut ext_layers = ext_outer.clone();
+            ext_layers.push(xml::namespace_layer(xml::open_of_local(ext, "ext")));
+            let conditional_what = vocabulary()
+                .marks
+                .get("edit_range_extended_conditional_format");
+            let updated = match shift_extended_child_containers(
+                editor,
+                ext,
+                "conditionalFormattings",
+                "conditionalFormatting",
+                &ext_outer,
+                &ext_layers,
+                true,
+                conditional_what,
+                &rule_shift,
+            ) {
+                Ok(updated) => updated,
+                Err(error) => {
+                    failure = Some(error);
+                    return Some(ext.to_string());
+                }
+            };
+            let validation_what = vocabulary()
+                .marks
+                .get("edit_range_extended_data_validation");
+            let updated = match shift_extended_child_containers(
+                editor,
+                &updated,
+                "dataValidations",
+                "dataValidation",
+                &ext_outer,
+                &ext_layers,
+                false,
+                validation_what,
+                &rule_shift,
+            ) {
+                Ok(updated) => updated,
+                Err(error) => {
+                    failure = Some(error);
+                    return Some(ext.to_string());
+                }
+            };
+            if updated == ext {
+                return Some(ext.to_string());
+            }
+            let body_start =
+                xml::element_edges_local(&updated, "ext").map_or(0, |edges| edges.body_start);
+            if updated.get(body_start..).is_some_and(holds_an_element) {
+                Some(updated)
             } else {
-                String::new()
+                None
             }
-        })
-        .into_owned()
+        },
+    );
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if shifted == ext_text {
+        return Ok(sheet.to_string());
+    }
+    let replacement = if xml::body_is_empty(&shifted, "extLst") {
+        String::new()
+    } else {
+        shifted
+    };
+    Ok(format!(
+        "{}{}{}",
+        &sheet[..ext_start],
+        replacement,
+        &sheet[ext_end..]
+    ))
 }
 
-/// An `<ext>` wrapper, the element an `<extLst>` holds.
-static EXT_ELEMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"<ext\b").expect("an extension element must be a pattern"));
-
-/// One `<extLst>` block: an extension list whose own open tag may carry attributes, read whole so
-/// its `<ext>` children are the elements a shift moves.
-static EXTENSION_LIST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        "{}[\\s\\S]*?{}",
-        xml::open_tag_with("extLst", r"\b[^<>]*"),
-        xml::close_tag("extLst")
-    ))
-    .expect("an extension list must be a pattern")
-});
+/// Every `container_local` child of `element` shifted as an extended rule container, stopping at
+/// the first refusal so a partially shifted container is not written.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one wrapper carries the container pair, scope layers and shift it delegates to"
+)]
+fn shift_extended_child_containers(
+    editor: &mut Editor,
+    element: &str,
+    container_local: &str,
+    child_local: &str,
+    outer_layers: &[Vec<(String, String)>],
+    layers: &[Vec<(String, String)>],
+    entries: bool,
+    what: &str,
+    shift: &ExtShift,
+) -> Result<String, Failure> {
+    let mut failure: Option<Failure> = None;
+    let updated = xml::map_children_in_scope(
+        element,
+        "ext",
+        container_local,
+        outer_layers,
+        "x14",
+        shift.root_prefix,
+        &mut |container| {
+            if failure.is_some() {
+                return Some(container.to_string());
+            }
+            let mut scopes = layers.to_vec();
+            match shift_extended_container(
+                editor,
+                container,
+                container_local,
+                child_local,
+                &mut scopes,
+                entries,
+                what,
+                shift,
+                true,
+                0,
+            ) {
+                Ok(next) => next,
+                Err(error) => {
+                    failure = Some(error);
+                    Some(container.to_string())
+                }
+            }
+        },
+    );
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(updated),
+    }
+}
 
 /// Whether a fragment holds an element of its own: a `<` followed by a letter, never the `</` of a
 /// close tag the wrapper's own payload ends with.
@@ -725,20 +1292,11 @@ fn holds_an_element(fragment: &str) -> bool {
         .any(|pair| pair[0] == b'<' && pair[1].is_ascii_alphabetic())
 }
 
-/// Whether a block holds one of the two containers an extended rule lives in.
-fn holds_rule_container(block: &str) -> bool {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"<x14:(?:conditionalFormattings|dataValidations)\b")
-            .expect("an extended rule container must be a pattern")
-    });
-    PATTERN.is_match(block)
-}
-
 /// A whole element that names a range in its own `ref` — the sheet's own `<dimension>` extent, its
 /// `<autoFilter>` range — with the ref narrowed on the deleted axis the way the merges are. A ref
 /// the delete covered whole takes the element with it rather than leaving an empty `ref`.
 fn ref_element(element: &str, name: &str, kind: &str, at: u64, delta: i64) -> Option<String> {
-    let open = xml::open_tag_of(element, name);
+    let open = xml::open_of_local(element, name);
     let Some(reference) = xml::attribute_value(open, "ref") else {
         return Some(element.to_string());
     };
@@ -760,6 +1318,10 @@ pub(super) struct ShiftOptions {
 /// # Errors
 ///
 /// A walk over a part takes the call past its work budget.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one shift moves every carrier the sheet itself states in document order"
+)]
 fn shift_sheet(
     editor: &mut Editor,
     sheet: &str,
@@ -767,22 +1329,29 @@ fn shift_sheet(
     at: u64,
     delta: i64,
     options: &ShiftOptions,
+    part: &str,
 ) -> Result<String, Failure> {
     let materialized = if options.addressed {
         sheet.to_string()
     } else {
-        materialize_addresses(sheet)?
+        materialize_addresses(sheet, part)?
     };
-    let mut shifted = super::shift_sheet_data(&materialized, kind, at, delta);
-    shifted = replace_elements(&shifted, "dimension", |element| {
+    let mut shifted = super::shift_sheet_data(&materialized, kind, at, delta, part);
+    let root_prefix = xml::root_prefix(&shifted);
+    shifted = replace_elements(&shifted, "dimension", |element, _| {
         ref_element(element, "dimension", kind, at, delta)
     });
-    shifted = replace_elements(&shifted, "mergeCells", |block| {
-        Some(xml::counted_container(
+    xml::ensure_local_closed(&shifted, "mergeCell", "the sheet part")?;
+    shifted = replace_elements(&shifted, "mergeCells", |block, layers| {
+        Some(xml::counted_container_in_scope(
             block,
-            &xml::element_pattern("mergeCell"),
+            "mergeCells",
+            "mergeCell",
+            layers,
+            "spreadsheetml",
+            &root_prefix,
             |cell| {
-                let open = xml::open_tag_of(cell, "mergeCell");
+                let open = xml::open_of_local(cell, "mergeCell");
                 let Some(reference) = xml::attribute_value(open, "ref") else {
                     return Some(cell.to_string());
                 };
@@ -792,35 +1361,40 @@ fn shift_sheet(
         ))
     });
     // An `<autoFilter ref>` names the range the filter covers, so it narrows or goes with a delete
-    // exactly as the merges above do.
-    shifted = replace_elements(&shifted, "autoFilter", |element| {
-        ref_element(element, "autoFilter", kind, at, delta)
+    // exactly as the merges above do, and its column criteria follow the columns shifted.
+    shifted = replace_elements(&shifted, "autoFilter", |element, layers| {
+        let old = xml::x_string_attribute(xml::open_of_local(element, "autoFilter"), "ref")
+            .and_then(|reference| reference_rect(&reference));
+        let updated = ref_element(element, "autoFilter", kind, at, delta)?;
+        if kind != COLUMN {
+            return Some(updated);
+        }
+        let new = xml::x_string_attribute(xml::open_of_local(&updated, "autoFilter"), "ref")
+            .and_then(|reference| reference_rect(&reference));
+        Some(match (old, new) {
+            (Some(old), Some(new)) => {
+                shift_filter_columns(&updated, &old, &new, at, delta, layers, &root_prefix)
+            }
+            _ => updated,
+        })
     });
     for name in ["sortState", "sortCondition"] {
-        shifted = replace_elements(&shifted, name, |element| {
+        shifted = replace_elements(&shifted, name, |element, _| {
             ref_element(element, name, kind, at, delta)
         });
     }
-    // A pane's `topLeftCell` and a selection's `activeCell` name a cursor POSITION in the grid
-    // rather than a range of content, so a position after the deleted line moves up and an insert
-    // pushes a position at or after the point down.
-    shifted = PANE_SELECTION
-        .replace_all(&shifted, |captures: &regex::Captures<'_>| {
-            let tag = captures.get(0).map_or("", |found| found.as_str());
-            let with_top = replace_attribute_value(tag, "topLeftCell", |value| {
-                shift_ref(value, kind, at, delta)
-            });
-            replace_attribute_value(&with_top, "activeCell", |value| {
-                shift_ref(value, kind, at, delta)
-            })
-        })
-        .into_owned();
-    shifted = replace_elements(&shifted, "hyperlinks", |block| {
-        Some(xml::counted_container(
+    shifted = shift_positioned(&shifted, kind, at, delta);
+    xml::ensure_local_closed(&shifted, "hyperlink", "the sheet part")?;
+    shifted = replace_elements(&shifted, "hyperlinks", |block, layers| {
+        Some(xml::counted_container_in_scope(
             block,
-            &xml::element_pattern("hyperlink"),
+            "hyperlinks",
+            "hyperlink",
+            layers,
+            "spreadsheetml",
+            &root_prefix,
             |link| {
-                let open = xml::open_tag_of(link, "hyperlink");
+                let open = xml::open_of_local(link, "hyperlink");
                 let Some(reference) = xml::attribute_value(open, "ref") else {
                     return Some(link.to_string());
                 };
@@ -831,12 +1405,17 @@ fn shift_sheet(
     });
     // `conditionalFormatting`, `dataValidation` and `pane`/`selection` all carry a `sqref` of
     // addresses; each token shrinks or drops the way the merges above do.
-    let mut sqrefs = shift_sqrefs(editor, &shifted, kind, at, delta);
+    let mut sqrefs = shift_sqrefs(editor, &shifted, kind, at, delta, part)?;
     if kind == COLUMN {
-        sqrefs = replace_elements(&sqrefs, "cols", |block| {
-            Some(xml::counted_container(
+        xml::ensure_local_closed(&sqrefs, COL, "the sheet part")?;
+        sqrefs = replace_elements(&sqrefs, "cols", |block, layers| {
+            Some(xml::counted_container_in_scope(
                 block,
-                &xml::element_pattern("col"),
+                "cols",
+                COL,
+                layers,
+                "spreadsheetml",
+                &root_prefix,
                 |entry| column_entry(entry, at, delta),
             ))
         });
@@ -847,22 +1426,45 @@ fn shift_sheet(
         u64::try_from(super::sheet_column_max()).unwrap_or(u64::MAX)
     };
     if kind == ROW {
-        sqrefs = replace_elements(&sqrefs, "rowBreaks", |block| {
-            Some(shift_breaks(block, at, delta, break_max))
+        sqrefs = replace_elements(&sqrefs, "rowBreaks", |block, layers| {
+            Some(shift_breaks(
+                block,
+                layers,
+                &root_prefix,
+                at,
+                delta,
+                break_max,
+            ))
         });
     } else {
-        sqrefs = replace_elements(&sqrefs, "colBreaks", |block| {
-            Some(shift_breaks(block, at, delta, break_max))
+        sqrefs = replace_elements(&sqrefs, "colBreaks", |block, layers| {
+            Some(shift_breaks(
+                block,
+                layers,
+                &root_prefix,
+                at,
+                delta,
+                break_max,
+            ))
         });
     }
     // The extended forms of the same two rules live in an `<extLst>` beside them.
-    let moved = extended_rules(editor, &sqrefs, kind, at, delta);
+    let extended = extended_rules(editor, &sqrefs, kind, at, delta, part)?;
+    let (moved, split_pane) = adjust_panes(&extended, kind, at, delta);
     // What owes a content change is the sheet having changed: a shift that moved a surviving
     // address, or a delete that took cells without moving one (the last line of a sheet). An
     // insert past the used range did neither.
     let shifted_part = moved != materialized;
     if !shifted_part && !options.removed {
         return Ok(sheet.to_string());
+    }
+    if let Some((x, y)) = split_pane {
+        editor.note(
+            vocabulary()
+                .marks
+                .format("edit_shift_split_pane", &[("x", &x), ("y", &y)]),
+            false,
+        );
     }
     editor.mark_content();
     Ok(if shifted_part {
@@ -872,17 +1474,177 @@ fn shift_sheet(
     })
 }
 
-/// `text` with every element `name` passed through `change`, an element it drops removed.
+/// A frozen pane's split count moved by one row or column operation: a line inserted at or above
+/// the frozen region grows it, and a deleted line inside it shrinks it.
+fn shift_split_count(count: u64, at: u64, delta: i64) -> u64 {
+    if delta > 0 {
+        if at <= count {
+            count.saturating_add(u64::try_from(delta).unwrap_or(0))
+        } else {
+            count
+        }
+    } else if at <= count {
+        count.saturating_sub(u64::try_from(-delta).unwrap_or(0))
+    } else {
+        count
+    }
+}
+
+/// Move each `<filterColumn>` of an `<autoFilter>` to the column it filtered after a column shift;
+/// a criterion whose column the shift deletes is dropped.
+pub(super) fn shift_filter_columns(
+    element: &str,
+    old: &Rect,
+    new: &Rect,
+    at: u64,
+    delta: i64,
+    outer_layers: &[Vec<(String, String)>],
+    root_prefix: &str,
+) -> String {
+    xml::map_children_in_scope(
+        element,
+        "autoFilter",
+        "filterColumn",
+        outer_layers,
+        "spreadsheetml",
+        root_prefix,
+        &mut |column| {
+            let id = xml::attribute_value(xml::open_of_local(column, "filterColumn"), "colId")
+                .and_then(|value| value.trim().parse::<usize>().ok())?;
+            let absolute = old.first_column.saturating_add(id);
+            let at = usize::try_from(at).unwrap_or(usize::MAX).saturating_sub(1);
+            let moved = match delta.cmp(&0) {
+                std::cmp::Ordering::Greater => Some(if absolute >= at {
+                    absolute.saturating_add(1)
+                } else {
+                    absolute
+                }),
+                std::cmp::Ordering::Less => match absolute.cmp(&at) {
+                    std::cmp::Ordering::Equal => None,
+                    std::cmp::Ordering::Greater => Some(absolute.saturating_sub(1)),
+                    std::cmp::Ordering::Less => Some(absolute),
+                },
+                std::cmp::Ordering::Equal => Some(absolute),
+            };
+            let moved =
+                moved.filter(|column| *column >= new.first_column && *column <= new.last_column)?;
+            Some(xml::set_xml_attribute(
+                column,
+                "colId",
+                Some(&moved.saturating_sub(new.first_column).to_string()),
+            ))
+        },
+    )
+}
+
+/// A pane's `topLeftCell` and a selection's `activeCell` name a cursor position in the grid rather
+/// than a range of content, so a position after the deleted line moves up and an insert pushes a
+/// position at or after the point down.
+fn shift_positioned(text: &str, kind: &str, at: u64, delta: i64) -> String {
+    let root_prefix = xml::root_prefix(text);
+    let mut shifted = text.to_string();
+    for name in ["pane", SELECTION] {
+        shifted = xml::scoped_replace_elements(
+            &shifted,
+            "spreadsheetml",
+            &root_prefix,
+            |local, _| local == name,
+            |element, _| {
+                let open = xml::open_of_local(element, name);
+                let with_top = replace_attribute_value(open, "topLeftCell", |value| {
+                    shift_ref(value, kind, at, delta)
+                });
+                let mapped = replace_attribute_value(&with_top, "activeCell", |value| {
+                    shift_ref(value, kind, at, delta)
+                });
+                Some(if mapped == open {
+                    element.to_string()
+                } else {
+                    format!("{mapped}{}", &element[open.len()..])
+                })
+            },
+        );
+    }
+    shifted
+}
+
+/// Move a frozen pane's split counts with the lines they freeze, leaving a split pane's twip
+/// offsets untouched; the latter's offsets are returned so the caller can say so.
+fn adjust_panes(text: &str, kind: &str, at: u64, delta: i64) -> (String, Option<(String, String)>) {
+    let mut split = None;
+    let root_prefix = xml::root_prefix(text);
+    let adjusted = xml::scoped_replace_elements(
+        text,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == "pane",
+        |element, _| {
+            let tag = xml::open_of_local(element, "pane");
+            let state = xml::attribute_value(tag, "state").unwrap_or_default();
+            if state == "frozen" || state == "frozenSplit" {
+                let mut next = tag.to_string();
+                if kind == COLUMN
+                    && let Some(raw) = xml::attribute_value(tag, "xSplit")
+                    && let Ok(count) = raw.trim().parse::<u64>()
+                {
+                    let moved = shift_split_count(count, at, delta);
+                    next = xml::set_xml_attribute(&next, "xSplit", Some(&moved.to_string()));
+                }
+                if kind == ROW
+                    && let Some(raw) = xml::attribute_value(tag, "ySplit")
+                    && let Ok(count) = raw.trim().parse::<u64>()
+                {
+                    let moved = shift_split_count(count, at, delta);
+                    next = xml::set_xml_attribute(&next, "ySplit", Some(&moved.to_string()));
+                }
+                let x = xml::attribute_value(&next, "xSplit")
+                    .and_then(|value| value.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                let y = xml::attribute_value(&next, "ySplit")
+                    .and_then(|value| value.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                if x == 0 && y == 0 {
+                    return None;
+                }
+                return Some(if next == tag {
+                    element.to_string()
+                } else {
+                    format!("{next}{}", &element[tag.len()..])
+                });
+            }
+            if xml::attribute_value(tag, "xSplit").is_some()
+                || xml::attribute_value(tag, "ySplit").is_some()
+            {
+                split = Some((
+                    xml::attribute_value(tag, "xSplit")
+                        .unwrap_or("0")
+                        .to_string(),
+                    xml::attribute_value(tag, "ySplit")
+                        .unwrap_or("0")
+                        .to_string(),
+                ));
+            }
+            Some(element.to_string())
+        },
+    );
+    (adjusted, split)
+}
+
+/// `text` with every spreadsheetml element `name` passed through `change`, an element it drops
+/// removed.
 fn replace_elements(
     text: &str,
     name: &str,
-    mut change: impl FnMut(&str) -> Option<String>,
+    mut change: impl FnMut(&str, &[Vec<(String, String)>]) -> Option<String>,
 ) -> String {
-    xml::element_pattern(name)
-        .replace_all(text, |captures: &regex::Captures<'_>| {
-            change(captures.get(0).map_or("", |found| found.as_str())).unwrap_or_default()
-        })
-        .into_owned()
+    let root_prefix = xml::root_prefix(text);
+    xml::scoped_replace_elements(
+        text,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == name,
+        |element, layers| change(element, layers),
+    )
 }
 
 /// `tag` with the value of its first `name` attribute passed through `change`.
@@ -910,9 +1672,9 @@ pub(super) fn insert_row(editor: &mut Editor, edit: &Value) -> Result<(), Failur
     let row = super::row_number(edit.get(ROW))?;
     let name = sheet.name;
     let part = sheet.part;
-    sheet_edit(editor, &part, |xml_text, editor| {
+    sheet_edit(editor, &part, &name, |xml_text, editor| {
         let marks = &vocabulary().marks;
-        let (row_max, _) = used_range(xml_text)?;
+        let (row_max, _) = used_range(xml_text, &part)?;
         if row_max == 0 {
             return Err(Failure::usage(marks.format(
                 "edit_sheet_no_rows_insert",
@@ -936,13 +1698,18 @@ pub(super) fn insert_row(editor: &mut Editor, edit: &Value) -> Result<(), Failur
                 ],
             )));
         }
-        refs::check_shift_cut(xml_text, ROW, row, 1)?;
+        refs::check_shift_cut(xml_text, ROW, row, 1, &part)?;
         let options = ShiftOptions {
             removed: false,
             addressed: false,
         };
-        let shifted = shift_sheet(editor, xml_text, ROW, row, 1, &options)?;
-        insert_rows(&shifted, &[(row, format!("<row r=\"{row}\"/>"))])
+        let shifted = shift_sheet(editor, xml_text, ROW, row, 1, &options, &part)?;
+        let row_name = xml::qualified_local(&xml::root_prefix(&shifted), ROW);
+        insert_rows(
+            &shifted,
+            &[(row, format!("<{row_name} r=\"{row}\"/>"))],
+            &part,
+        )
     })?;
     let outcome = refs::rewrite_workbook(
         editor,
@@ -968,9 +1735,9 @@ pub(super) fn delete_row(editor: &mut Editor, edit: &Value) -> Result<(), Failur
     let row = super::row_number(edit.get(ROW))?;
     let name = sheet.name;
     let part = sheet.part;
-    sheet_edit(editor, &part, |xml_text, editor| {
+    sheet_edit(editor, &part, &name, |xml_text, editor| {
         let marks = &vocabulary().marks;
-        let (row_max, _) = used_range(xml_text)?;
+        let (row_max, _) = used_range(xml_text, &part)?;
         if row_max == 0 {
             return Err(Failure::usage(
                 marks.format("edit_sheet_no_rows", &[("sheet", &super::quoted(&name))]),
@@ -982,11 +1749,11 @@ pub(super) fn delete_row(editor: &mut Editor, edit: &Value) -> Result<(), Failur
                 &[(ROW, &row.to_string()), ("max", &row_max.to_string())],
             )));
         }
-        refs::check_shift_cut(xml_text, ROW, row, -1)?;
+        refs::check_shift_cut(xml_text, ROW, row, -1, &part)?;
         // The addresses a writer left implicit are materialized BEFORE the line goes, so a line
         // taken out from above an addressless row does not renumber it.
-        let materialized = materialize_addresses(xml_text)?;
-        let target = sheet_rows(&materialized)?
+        let materialized = materialize_addresses(xml_text, &part)?;
+        let target = sheet_rows(&materialized, &part)?
             .into_iter()
             .find(|candidate| candidate.number == row);
         let without = match &target {
@@ -1000,12 +1767,12 @@ pub(super) fn delete_row(editor: &mut Editor, edit: &Value) -> Result<(), Failur
         // The delete takes the content the line held, whether or not it moves a surviving address.
         let took_cells = target
             .as_ref()
-            .is_some_and(|target| row_cells(&target.xml).is_ok_and(|cells| !cells.is_empty()));
+            .is_some_and(|target| row_cells(target, &part).is_ok_and(|cells| !cells.is_empty()));
         let options = ShiftOptions {
             removed: took_cells,
             addressed: true,
         };
-        shift_sheet(editor, &without, ROW, row, -1, &options)
+        shift_sheet(editor, &without, ROW, row, -1, &options, &part)
     })?;
     let outcome = refs::rewrite_workbook(
         editor,
@@ -1033,9 +1800,9 @@ pub(super) fn insert_column(editor: &mut Editor, edit: &Value) -> Result<(), Fai
     let name = sheet.name;
     let part = sheet.part;
     let written = super::interpolated(edit.get(COLUMN));
-    sheet_edit(editor, &part, |xml_text, editor| {
+    sheet_edit(editor, &part, &name, |xml_text, editor| {
         let marks = &vocabulary().marks;
-        let (_, column_max) = used_range(xml_text)?;
+        let (_, column_max) = used_range(xml_text, &part)?;
         if column_max == 0 {
             return Err(Failure::usage(marks.format(
                 "edit_sheet_no_columns_insert",
@@ -1064,12 +1831,12 @@ pub(super) fn insert_column(editor: &mut Editor, edit: &Value) -> Result<(), Fai
                 ],
             )));
         }
-        refs::check_shift_cut(xml_text, COLUMN, column, 1)?;
+        refs::check_shift_cut(xml_text, COLUMN, column, 1, &part)?;
         let options = ShiftOptions {
             removed: false,
             addressed: false,
         };
-        shift_sheet(editor, xml_text, COLUMN, column, 1, &options)
+        shift_sheet(editor, xml_text, COLUMN, column, 1, &options, &part)
     })?;
     let outcome = refs::rewrite_workbook(
         editor,
@@ -1097,9 +1864,9 @@ pub(super) fn delete_column(editor: &mut Editor, edit: &Value) -> Result<(), Fai
     let name = sheet.name;
     let part = sheet.part;
     let written = super::interpolated(edit.get(COLUMN));
-    sheet_edit(editor, &part, |xml_text, editor| {
+    sheet_edit(editor, &part, &name, |xml_text, editor| {
         let marks = &vocabulary().marks;
-        let (_, column_max) = used_range(xml_text)?;
+        let (_, column_max) = used_range(xml_text, &part)?;
         if column_max == 0 {
             return Err(Failure::usage(marks.format(
                 "edit_sheet_no_columns",
@@ -1115,16 +1882,16 @@ pub(super) fn delete_column(editor: &mut Editor, edit: &Value) -> Result<(), Fai
                 ],
             )));
         }
-        refs::check_shift_cut(xml_text, COLUMN, column, -1)?;
+        refs::check_shift_cut(xml_text, COLUMN, column, -1, &part)?;
         // The addresses a writer left implicit are materialized before the column is removed, so
         // the cell that sits in the deleted column by position is found rather than left behind.
-        let materialized = materialize_addresses(xml_text)?;
-        let stripped = remove_column(&materialized, column)?;
+        let materialized = materialize_addresses(xml_text, &part)?;
+        let stripped = remove_column(&materialized, column, &part)?;
         let options = ShiftOptions {
             removed: stripped != materialized,
             addressed: true,
         };
-        shift_sheet(editor, &stripped, COLUMN, column, -1, &options)
+        shift_sheet(editor, &stripped, COLUMN, column, -1, &options, &part)
     })?;
     let outcome = refs::rewrite_workbook(
         editor,
@@ -1255,12 +2022,51 @@ mod tests {
     }
 
     #[test]
-    fn a_worksheet_sort_state_moves_with_its_rows() {
-        let part = r#"<sortState ref="A2:B5"><sortCondition ref="A2:A5"/></sortState>"#;
-        let moved = replace_elements(part, "sortState", |element| {
+    fn a_nested_singular_extended_rule_shifts_its_inner_range() {
+        let main = vocabulary().namespaces.uri("spreadsheetml", 0);
+        let x14 = vocabulary().namespaces.uri("x14", 0);
+        let xm = vocabulary().namespaces.uri("xm", 0);
+        let sheet = format!(
+            r#"<worksheet xmlns="{main}" xmlns:x14="{x14}" xmlns:xm="{xm}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData><extLst><ext uri="x"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="expression" priority="1"><xm:sqref>A2</xm:sqref></x14:cfRule><x14:conditionalFormatting><x14:cfRule type="expression" priority="2"><xm:sqref>B3</xm:sqref></x14:cfRule></x14:conditionalFormatting></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"#
+        );
+        let book =
+            crate::testing::edited_package(&crate::test_support::build::xlsx_basic(), |parts| {
+                for (name, bytes) in parts.iter_mut() {
+                    if name == "xl/worksheets/sheet1.xml" {
+                        *bytes = sheet.clone().into_bytes();
+                    }
+                }
+            });
+        let (mut editor, _directory) = crate::testing::opened_workbook_bytes(book);
+        delete_row(
+            &mut editor,
+            &serde_json::json!({ "sheet": "First", "row": 2 }),
+        )
+        .expect("a row delete");
+        let after = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert!(after.contains("<xm:sqref>B2</xm:sqref>"), "{after}");
+        assert!(!after.contains("<xm:sqref>B3</xm:sqref>"), "{after}");
+    }
+
+    #[test]
+    fn only_elements_in_the_main_namespace_are_rewritten() {
+        let sheet = r#"<s:worksheet xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><s:sortState ref="A2:B3"/><sortState ref="A2:B3"/><wrap xmlns="urn:other"><sortState ref="A2:B3"/></wrap><wrap xmlns=""><sortState ref="A2:B3"/></wrap></s:worksheet>"#;
+        let moved = replace_elements(sheet, "sortState", |element, _| {
             ref_element(element, "sortState", ROW, 2, 1)
         });
-        let moved = replace_elements(&moved, "sortCondition", |element| {
+        assert_eq!(
+            moved,
+            r#"<s:worksheet xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><s:sortState ref="A3:B4"/><sortState ref="A2:B3"/><wrap xmlns="urn:other"><sortState ref="A2:B3"/></wrap><wrap xmlns=""><sortState ref="A2:B3"/></wrap></s:worksheet>"#
+        );
+    }
+
+    #[test]
+    fn a_worksheet_sort_state_moves_with_its_rows() {
+        let part = r#"<sortState ref="A2:B5"><sortCondition ref="A2:A5"/></sortState>"#;
+        let moved = replace_elements(part, "sortState", |element, _| {
+            ref_element(element, "sortState", ROW, 2, 1)
+        });
+        let moved = replace_elements(&moved, "sortCondition", |element, _| {
             ref_element(element, "sortCondition", ROW, 2, 1)
         });
         assert_eq!(
@@ -1291,5 +2097,22 @@ mod tests {
         assert_eq!(column_token("$b"), Some(("$", "b")));
         assert_eq!(row_token("$7"), Some(("$", "7")));
         assert!(row_token("0").is_some(), "no grid bound here");
+    }
+
+    #[test]
+    fn page_breaks_resolve_under_their_enclosing_default_namespace() {
+        let layers = vec![vec![(
+            String::new(),
+            "http://schemas.openxmlformats.org/spreadsheetml/2006/main".to_string(),
+        )]];
+        let shifted = shift_breaks(
+            r#"<rowBreaks><brk id="2"/></rowBreaks>"#,
+            &layers,
+            "x",
+            1,
+            -1,
+            100,
+        );
+        assert!(shifted.contains(r#"<brk id="1"/>"#), "{shifted}");
     }
 }

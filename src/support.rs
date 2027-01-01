@@ -91,10 +91,10 @@ pub(crate) fn tag_start(xml_text: &str, from: usize, to: usize) -> usize {
         .map_or(from, |at| from.saturating_add(at))
 }
 
-/// One compiled pattern per distinct pattern text. Every text is built from a format's own words —
-/// an element or attribute name the code states — and never from a document's bytes, so the map
-/// holds one entry per distinct call shape and stays bounded; without it a per-cell read recompiles
-/// the same expression on every row.
+/// One compiled pattern per distinct pattern text, bounded to a cache that clears when full. Most
+/// texts are built from a format's own words, but a document's own prefix or tag name can reach it,
+/// so the map is capped rather than growing with what a caller's documents name; without it a
+/// per-cell read recompiles the same expression on every row.
 ///
 /// The compile happens before the guard is taken, so the lock is never held across a panic and a
 /// pattern text that does not build an expression cannot poison the cache for every later call. Two
@@ -102,12 +102,12 @@ pub(crate) fn tag_start(xml_text: &str, from: usize, to: usize) -> usize {
 ///
 /// # Panics
 ///
-/// The pattern text does not build a regular expression: a defect here, since the text is built
-/// from a format's own names rather than from a document's bytes.
+/// The pattern text does not build a regular expression: every caller escapes the names it embeds.
 #[must_use]
 pub(crate) fn pattern(text: String) -> Arc<Regex> {
     static CACHE: LazyLock<Mutex<HashMap<String, Arc<Regex>>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
+    const MAX: usize = 256;
     if let Some(compiled) = CACHE
         .lock()
         .expect("the pattern cache's lock is never poisoned")
@@ -116,13 +116,16 @@ pub(crate) fn pattern(text: String) -> Arc<Regex> {
         return Arc::clone(compiled);
     }
     let compiled = Arc::new(
-        Regex::new(&text).expect("a pattern built from a format's own names must compile"),
+        Regex::new(&text)
+            .expect("a pattern built from format words and escaped names must compile"),
     );
-    CACHE
+    let mut cache = CACHE
         .lock()
-        .expect("the pattern cache's lock is never poisoned")
-        .entry(text)
-        .or_insert_with(|| Arc::clone(&compiled));
+        .expect("the pattern cache's lock is never poisoned");
+    if cache.len() >= MAX {
+        cache.clear();
+    }
+    cache.insert(text, Arc::clone(&compiled));
     compiled
 }
 
@@ -894,6 +897,32 @@ pub(crate) fn flatten(text: &str) -> String {
 pub(crate) fn local_name(name: &str) -> &str {
     let name = name.rsplit('}').next().unwrap_or(name);
     name.rsplit(':').next().unwrap_or(name)
+}
+
+/// Whether an XML boolean attribute is true: `1` or `true`, as Excel writes it.
+pub(crate) fn is_true(value: &str) -> bool {
+    value == "1" || value.eq_ignore_ascii_case("true")
+}
+
+/// A spreadsheet `sqref` range list in canonical form: whitespace and comma separators folded to
+/// one space, `$` markers removed and letters upper-cased.
+pub(crate) fn canonical_sqref(sqref: &str) -> String {
+    sqref
+        .split(|character: char| character.is_whitespace() || character == ',')
+        .filter(|token| !token.is_empty())
+        .map(|token| token.replace('$', "").to_ascii_uppercase())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The first range token of an `sqref`, canonicalised.
+pub(crate) fn sqref_first_token(sqref: &str) -> String {
+    sqref
+        .split(|character: char| character.is_whitespace() || character == ',')
+        .find(|token| !token.is_empty())
+        .unwrap_or_default()
+        .replace('$', "")
+        .to_ascii_uppercase()
 }
 
 /// `text` as one line: every break a text stack may take becomes `\n`. A line of a reading's own text

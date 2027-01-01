@@ -18,17 +18,18 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use super::super::Dialect;
 use super::super::image::{PX_TO_EMU, Pixels, image_size, read_image};
 use super::super::js_round;
 use super::super::opc::{
-    add_relationship, drawing_ns, next_media_part, rel_ns, relationship_id, relationship_map,
-    remove_override, with_namespace, with_override, with_relationship_namespace,
-    without_relationship,
+    NamespaceUse, add_relationship, drawing_ns, next_media_part, rel_ns, relationship_id,
+    relationship_map, remove_override, with_namespaces_charged, with_override,
+    with_relationship_namespace_charged, without_relationship,
 };
 use super::super::package::CONTENT_TYPES;
 use super::Editor;
+use super::part_too_deep;
 use super::refs::{self, Edit};
-use super::xml;
 use super::{
     DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, DRAWINGS_DIRECTORY, MEDIA_DIRECTORY, RANGE, SheetList,
     WORKBOOK, WORKBOOK_RELS, WORKSHEET_CONTENT_TYPE, WORKSHEET_REL_TYPE, WorkbookSheet,
@@ -38,9 +39,10 @@ use super::{
 use crate::operation::Failure;
 use crate::package::family::{REL_BASE, REL_IMAGE, XLSX_WORKSHEETS_PREFIX};
 use crate::support::{
-    escaped_x_string_attribute, numbered_parts, part_directory, rels_part_for, resolve_part,
+    escaped_x_string_attribute, numbered_parts, part_directory, plural, rels_part_for, resolve_part,
 };
-use crate::vocabulary::vocabulary;
+use crate::vocabulary::{dimension_points, vocabulary};
+use crate::writing::xml;
 
 /// The workbook's sheet list close, the picture id a drawing numbers, and the drawing root's close:
 /// the three patterns the sheet arms read a position or an identifier out of.
@@ -54,12 +56,12 @@ static DRAWING_CLOSE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&xml::close_tag("xdr:wsDr")).expect("the drawing root's close must be a pattern")
 });
 
-/// The worksheet part a sheet this edit adds is written with: a created workbook's sheet holds only
-/// `<sheetData>`, and this is the same shape.
-fn new_worksheet() -> String {
+/// The worksheet part a sheet this edit adds is written with, in the workbook's own dialect: a
+/// created workbook's sheet holds only `<sheetData>`, and this is the same shape.
+fn new_worksheet(dialect: Dialect) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"{}\"><sheetData/></worksheet>",
-        super::create::main_ns()
+        dialect.uri("spreadsheetml")
     )
 }
 
@@ -75,8 +77,10 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
     let rect = merge_rect(edit.get(RANGE), "")?;
     let label = rect_label(&rect);
     let name = sheet.name;
-    sheet_edit(editor, &sheet.part, |sheet_text, _| {
+    sheet_edit(editor, &sheet.part, &name, |sheet_text, _| {
         let marks = &vocabulary().marks;
+        xml::ensure_local_closed(sheet_text, "mergeCells", "the sheet part")?;
+        xml::ensure_local_closed(sheet_text, "mergeCell", "the sheet part")?;
         let merges = sheet_merges(sheet_text);
         if let Some(overlap) = merges
             .merges
@@ -117,7 +121,7 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
                 &format!("<mergeCells count=\"1\"><mergeCell ref=\"{label}\"/></mergeCells>"),
             );
         };
-        let parts = xml::element_parts(&block.text, "mergeCells").ok_or_else(|| {
+        let parts = xml::element_parts_local(&block.text, "mergeCells").ok_or_else(|| {
             Failure::internal(marks.format("edit_worksheet_no_close", &[("name", "mergeCells")]))
         })?;
         let count = xml::attribute_value(&parts.open, "count")
@@ -133,8 +137,10 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
                 )
             },
         );
+        let cell_name = xml::qualified_local(&xml::root_prefix(sheet_text), "mergeCell");
+        let close = xml::first_tag_name(&parts.open).unwrap_or("mergeCells");
         Ok(format!(
-            "{}{next_open}{}<mergeCell ref=\"{label}\"/></mergeCells>{}",
+            "{}{next_open}{}<{cell_name} ref=\"{label}\"/></{close}>{}",
             &sheet_text[..block.start],
             parts.body,
             &sheet_text[block.end..]
@@ -147,14 +153,16 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
 ///
 /// # Errors
 ///
-/// The sheet cannot be read, or the range is not a merge in it.
+/// The sheet cannot be read, nests past the element-depth bound, or the range is not a merge in it.
 pub(super) fn unmerge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let rect = grid_rect(edit.get(RANGE)).map_err(Failure::usage)?;
     let label = rect_label(&rect);
     let name = sheet.name;
-    sheet_edit(editor, &sheet.part, |sheet_text, _| {
+    sheet_edit(editor, &sheet.part, &name, |sheet_text, _| {
         let marks = &vocabulary().marks;
+        xml::ensure_local_closed(sheet_text, "mergeCells", "the sheet part")?;
+        xml::ensure_local_closed(sheet_text, "mergeCell", "the sheet part")?;
         let merges = sheet_merges(sheet_text);
         let target = merges
             .merges
@@ -181,14 +189,24 @@ pub(super) fn unmerge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Fai
         };
         let target_text = target.text.clone();
         let mut gone = false;
-        let rewritten =
-            xml::counted_container(&block.text, &xml::element_pattern("mergeCell"), |entry| {
+        let root_prefix = xml::root_prefix(sheet_text);
+        let outer = xml::namespace_layers_at(sheet_text, block.start)
+            .map_err(|_| part_too_deep(&sheet.part))?;
+        let rewritten = xml::counted_container_in_scope(
+            &block.text,
+            "mergeCells",
+            "mergeCell",
+            &outer,
+            "spreadsheetml",
+            &root_prefix,
+            |entry| {
                 if !gone && entry == target_text {
                     gone = true;
                     return None;
                 }
                 Some(entry.to_string())
-            });
+            },
+        );
         Ok(format!(
             "{}{rewritten}{}",
             &sheet_text[..block.start],
@@ -217,9 +235,11 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
             marks.format("edit_sheet_exists", &[("name", &quoted(&name))]),
         ));
     }
-    let list = workbook
-        .as_deref()
-        .and_then(|workbook| xml::first_element(workbook, "sheets"));
+    let workbook = workbook.unwrap_or_default();
+    let dialect = Dialect::of(&workbook);
+    let (workbook, rel_prefix) =
+        with_relationship_namespace_charged(editor, &workbook, "workbook")?;
+    let list = xml::first_element(&workbook, "sheets");
     let Some(list) = list else {
         return Err(Failure::usage(
             marks.get("edit_sheet_list_missing").to_string(),
@@ -233,7 +253,7 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         .unwrap_or(0)
         .saturating_add(1);
     let part = format!("{XLSX_WORKSHEETS_PREFIX}sheet{number}.xml");
-    editor.add(&part, new_worksheet())?;
+    editor.add(&part, new_worksheet(dialect))?;
     editor.part_edit(CONTENT_TYPES, |types| {
         with_override(types, &part, WORKSHEET_CONTENT_TYPE)
     })?;
@@ -248,10 +268,10 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         Failure::internal(marks.format("edit_worksheet_no_close", &[("name", "sheets")]))
     })?;
     let element = format!(
-        "<sheet name=\"{}\" sheetId=\"{sheet_id}\" r:id=\"{id}\"/>",
-        escaped_x_string_attribute(&name)
+        "<sheet name=\"{}\" sheetId=\"{sheet_id}\"{} {rel_prefix}:id=\"{id}\"/>",
+        escaped_x_string_attribute(&name),
+        rel_prefix.declaration()
     );
-    let workbook = workbook.unwrap_or_default();
     let written = format!(
         "{}{}{}{element}</sheets>{}",
         &workbook[..list.start],
@@ -496,7 +516,7 @@ pub(super) fn move_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failur
             &[
                 ("to", &stringified(edit.get("to"))),
                 ("count", &total.to_string()),
-                ("s", crate::support::plural(entries.len())),
+                ("s", plural(entries.len())),
             ],
         )));
     };
@@ -583,7 +603,7 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
     let address = super::cell_address(edit.get("cell"), "cell")?;
     let image = read_image(edit.get("image"))?;
-    let span = crate::vocabulary::dimension_points();
+    let span = dimension_points();
     let size = image_size(
         Pixels {
             width: f64::from(image.width),
@@ -596,14 +616,21 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
     )?;
     let cx = js_number(js_round(size.width * PX_TO_EMU).max(1.0));
     let cy = js_number(js_round(size.height * PX_TO_EMU).max(1.0));
+    let sheet_xml = editor.read(&sheet.part)?.unwrap_or_default();
+    super::ensure_unprotected(&sheet_xml, &sheet.name)?;
     let names = editor.part_names();
     let media = next_media_part(&names, MEDIA_DIRECTORY, image.kind);
     editor.add_bytes(&media, image.bytes)?;
     editor.part_edit(CONTENT_TYPES, |types| {
         with_override(types, &media, image.content_type)
     })?;
-    let sheet_xml = editor.read(&sheet.part)?.unwrap_or_default();
-    let declared = xml::writable_element(&sheet_xml, "drawing", "the sheet part")?;
+    let declared = xml::writable_root_child_in_scope(
+        &sheet_xml,
+        "drawing",
+        "spreadsheetml",
+        &xml::root_prefix(&sheet_xml),
+        "the sheet part",
+    )?;
     let drawing_part = if let Some(declared) = &declared {
         let target = match relationship_id(&declared.text) {
             Some(id) => {
@@ -636,13 +663,20 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         editor.part_edit(CONTENT_TYPES, |types| {
             with_override(types, &part, DRAWING_CONTENT_TYPE)
         })?;
+        editor.add(&part, new_drawing_root(&sheet_xml))?;
         let drawing_id = add_relationship(editor, &sheet.part, DRAWING_REL_TYPE, &part)?.id;
-        let namespaced = with_relationship_namespace(&sheet_xml, "worksheet");
+        let (namespaced, rel_prefix) =
+            with_relationship_namespace_charged(editor, &sheet_xml, "worksheet")?;
         let with_element = insert_worksheet_child(
             &namespaced,
             "drawing",
-            &format!("<drawing r:id=\"{drawing_id}\"/>"),
+            &format!(
+                "<drawing{} {rel_prefix}:id=\"{drawing_id}\"/>",
+                rel_prefix.declaration()
+            ),
         )?;
+        let with_element =
+            super::rules::normalize_sheet_charged(editor, &with_element, &sheet.part)?;
         editor.rewrite(&sheet.part, &sheet_xml, &with_element);
         part
     };
@@ -653,39 +687,30 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         &media,
     )?
     .id;
-    let existing = editor.read(&drawing_part)?;
+    let existing = editor.read(&drawing_part)?.unwrap_or_default();
     // One past the highest picture id the drawing already numbers, so the picture never renames one
     // the part holds.
     let picture_id = PICTURE
-        .captures_iter(existing.as_deref().unwrap_or_default())
+        .captures_iter(&existing)
         .filter_map(|captures| captures.get(1))
         .filter_map(|found| found.as_str().parse::<u64>().ok())
         .max()
         .unwrap_or(0)
         .saturating_add(1)
         .max(2);
-    let anchor = format!(
-        "<xdr:oneCellAnchor><xdr:from><xdr:col>{}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx=\"{cx}\" cy=\"{cy}\"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{picture_id}\" name=\"Picture {picture_id}\"/><xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed=\"{relationship}\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>",
-        address.column,
-        address.row.saturating_sub(1)
+    let requests = [("xdr", xdr_ns()), ("r", rel_ns()), ("a", drawing_ns())];
+    let (namespaced, prefixes) = with_namespaces_charged(editor, &existing, "xdr:wsDr", &requests)?;
+    let [xdr, rel, a]: [NamespaceUse; 3] = prefixes.try_into().map_err(|_| Failure::engine())?;
+    let declarations = format!(
+        "{}{}{}",
+        xdr.declaration(),
+        rel.declaration(),
+        a.declaration()
     );
-    let Some(existing) = existing else {
-        editor.add(
-            &drawing_part,
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><xdr:wsDr xmlns:xdr=\"{}\" xmlns:a=\"{}\" xmlns:r=\"{}\">{anchor}</xdr:wsDr>",
-                xdr_ns(),
-                drawing_ns(),
-                rel_ns()
-            ),
-        )?;
-        return Ok(());
-    };
-    let namespaced = with_namespace(
-        &with_relationship_namespace(&existing, "xdr:wsDr"),
-        "xdr:wsDr",
-        "a",
-        drawing_ns(),
+    let column = address.column;
+    let row = address.row.saturating_sub(1);
+    let anchor = format!(
+        "<{xdr}:oneCellAnchor{declarations}><{xdr}:from><{xdr}:col>{column}</{xdr}:col><{xdr}:colOff>0</{xdr}:colOff><{xdr}:row>{row}</{xdr}:row><{xdr}:rowOff>0</{xdr}:rowOff></{xdr}:from><{xdr}:ext cx=\"{cx}\" cy=\"{cy}\"/><{xdr}:pic><{xdr}:nvPicPr><{xdr}:cNvPr id=\"{picture_id}\" name=\"Picture {picture_id}\"/><{xdr}:cNvPicPr><{a}:picLocks noChangeAspect=\"1\"/></{xdr}:cNvPicPr></{xdr}:nvPicPr><{xdr}:blipFill><{a}:blip {rel}:embed=\"{relationship}\"/><{a}:stretch><{a}:fillRect/></{a}:stretch></{xdr}:blipFill><{xdr}:spPr><{a}:xfrm><{a}:off x=\"0\" y=\"0\"/><{a}:ext cx=\"{cx}\" cy=\"{cy}\"/></{a}:xfrm><{a}:prstGeom prst=\"rect\"><{a}:avLst/></{a}:prstGeom></{xdr}:spPr></{xdr}:pic><{xdr}:clientData/></{xdr}:oneCellAnchor>"
     );
     let Some(close) = DRAWING_CLOSE.find(&namespaced) else {
         return Err(Failure::usage(
@@ -699,6 +724,21 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
     );
     editor.rewrite(&drawing_part, &existing, &written);
     Ok(())
+}
+
+/// An empty drawing root in the sheet's own dialect, so a picture added to a sheet that has no
+/// drawing yet writes its relationship and its markup in the same spelling.
+fn new_drawing_root(sheet_xml: &str) -> String {
+    let (xdr_uri, a_uri, rel_uri) = match xml::root_element(sheet_xml) {
+        Some(root) => {
+            let dialect = Dialect::of_root(&root);
+            (dialect.uri("xdr"), dialect.uri("a"), dialect.uri("r"))
+        }
+        None => (xdr_ns(), drawing_ns(), rel_ns()),
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><xdr:wsDr xmlns:xdr=\"{xdr_uri}\" xmlns:a=\"{a_uri}\" xmlns:r=\"{rel_uri}\"></xdr:wsDr>"
+    )
 }
 
 #[cfg(test)]

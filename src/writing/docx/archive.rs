@@ -3,11 +3,11 @@
 //! A story part or a relationship part read from the editor joins the working set, so the edit
 //! does not read and charge it again.
 
-use super::super::{Editor, code_units};
+use super::super::{Editor, code_units_of};
 use super::target::Working;
 use crate::operation::Failure;
 use crate::package::{Entry, Head, PartSource};
-use crate::support::is_rels_part;
+use crate::support::{is_rels_part, part_unreadable_note};
 
 pub(super) struct EditorArchive<'a> {
     editor: &'a mut Editor,
@@ -68,7 +68,8 @@ impl PartSource for EditorArchive<'_> {
         }
         if self.editor.held_failure(name).is_none()
             && let Ok(text) = std::str::from_utf8(&bytes)
-            && (super::story_kind_of_root(super::super::xml::root_local(text).as_deref()).is_some()
+            && (super::story_kind_of_root(crate::writing::xml::root_local(text).as_deref())
+                .is_some()
                 || is_rels_part(name))
         {
             self.working.remember(name, text.to_owned());
@@ -77,10 +78,8 @@ impl PartSource for EditorArchive<'_> {
     }
 
     fn unreadable_note(&self, name: &str) -> String {
-        self.unsafe_held(name).map_or_else(
-            || crate::support::part_unreadable_note(name),
-            |failure| failure.reason,
-        )
+        self.unsafe_held(name)
+            .map_or_else(|| part_unreadable_note(name), |failure| failure.reason)
     }
 
     fn read_head(&mut self, name: &str, head: usize, accept: impl FnOnce(&[u8]) -> bool) -> Head {
@@ -125,10 +124,6 @@ fn head_answer(accepted: bool, bytes: Vec<u8>) -> Head {
     } else {
         Head::Declined(bytes)
     }
-}
-
-fn code_units_of(bytes: &[u8]) -> usize {
-    std::str::from_utf8(bytes).map_or(bytes.len(), code_units)
 }
 
 #[cfg(test)]

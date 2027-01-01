@@ -429,6 +429,7 @@ pub fn documents() -> &'static [Document] {
         PPTX_COMMENT_SLIDE,
         XLSX_PRINT_AREA_HEADER,
         WORKBOOK,
+        HIDDEN_FILTER,
         FORMULAS,
         FORMULAS_DATES,
         FORMULAS_TABLES,
@@ -1749,6 +1750,67 @@ pub const WORKBOOK: Document = Document {
         "row and column headings and gridlines: the export draws the page as printed, without them",
         "hidden sheets: the export prints the sheets the workbook states as visible, and a created workbook states none",
         "a formula's own text: the export shows the value the reference computed from it",
+    ],
+    engine_computed: &[],
+};
+
+/// A workbook that hides a row, keeps a header frozen and applies a filter, so the reference's
+/// export shows only the rows a person sees. Its Score cells are formulas, so the cell comparison
+/// judges computed values rather than only literals.
+pub const HIDDEN_FILTER: Document = Document {
+    id: "xlsx/hidden-filter",
+    format: Format::Xlsx,
+    source: Source::Writer,
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[
+        Step {
+            operation: "create",
+            values: || {
+                serde_json::json!({
+                    "format": "xlsx",
+                    "sheets": [
+                        {
+                            "name": "Sheet",
+                            "rows": [
+                                ["Name", "Score"],
+                                ["Alpha", {"formula": "=1+2"}],
+                                ["Beta", {"formula": "=4+5"}],
+                                ["Gamma", {"formula": "=3*2"}],
+                                ["Delta", {"formula": "=1"}]
+                            ]
+                        }
+                    ]
+                })
+            },
+        },
+        Step {
+            operation: "xlsx_edit",
+            values: || {
+                serde_json::json!({
+                    "input": "$previous",
+                    "edits": [
+                        {"op": "set_hidden", "sheet": "Sheet", "rows": [5], "hidden": true},
+                        {"op": "set_freeze", "sheet": "Sheet", "cell": "B2"},
+                        {
+                            "op": "set_filter",
+                            "sheet": "Sheet",
+                            "range": "A1:B5",
+                            "criteria": [
+                                {"column": "B", "operator": "greaterThan", "value": 4}
+                            ],
+                            "apply": true
+                        }
+                    ]
+                })
+            },
+        },
+    ],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[
+        "hidden rows and filters: the export prints only the rows the filter leaves visible, as the engine does",
+        "a frozen pane: the export draws no pane boundary, so the record cannot judge it",
     ],
     engine_computed: &[],
 };

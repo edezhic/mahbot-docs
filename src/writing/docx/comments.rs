@@ -9,7 +9,6 @@ use serde_json::Value;
 use super::super::comments::{self, CommentFields, HEADER, UsedIds, hex_id};
 use super::super::opc;
 use super::super::positive_integer;
-use super::super::xml;
 use super::super::{Editor, edit_text, interpolated};
 use super::{Dialect, find, text};
 use crate::operation::Failure;
@@ -24,10 +23,11 @@ use crate::package::family::{
 use crate::package::rels::Relationship;
 use crate::reading::ooxml::{ContainerKind, PartAddresses};
 use crate::support::{
-    Step, part_directory, reader_position, rels_part_for, resolve_part, step, tag_start,
-    too_deep_note,
+    Step, attr, events, next_free_number, part_directory, reader_position, rels_owner,
+    rels_part_for, resolve_part, step, tag_start, too_deep_note, value,
 };
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 const W16CID_NS: &str = "http://schemas.microsoft.com/office/word/2016/wordml/cid";
 
@@ -174,7 +174,7 @@ fn scan_entries<T>(
     let mut nested = Vec::new();
     let mut depth = 0usize;
     let mut root_seen = false;
-    let (ending, _) = crate::support::events(xml_text.as_bytes(), |scopes, event| {
+    let (ending, _) = events(xml_text.as_bytes(), |scopes, event| {
         match &event {
             Event::Start(start) => {
                 let parent_depth = depth;
@@ -310,7 +310,7 @@ fn attr_in_namespace(
             attribute.key.local_name().as_ref() == local
                 && comments::attribute_namespace(scopes, attribute.key.as_ref()) == Some(namespace)
         })
-        .and_then(|attribute| crate::support::value(&attribute))
+        .and_then(|attribute| value(&attribute))
 }
 
 fn parse_extended_checked(xml_text: &str) -> Option<CompanionPart<ExtendedEntry>> {
@@ -320,10 +320,9 @@ fn parse_extended_checked(xml_text: &str) -> Option<CompanionPart<ExtendedEntry>
         w15_ns(),
         "commentEx",
         |scopes, event| {
-            let para_id = crate::support::attr(scopes, event, "w15:paraId")?;
-            let parent = crate::support::attr(scopes, event, "w15:paraIdParent");
-            let done =
-                crate::support::attr(scopes, event, "w15:done").unwrap_or_else(|| "0".to_string());
+            let para_id = attr(scopes, event, "w15:paraId")?;
+            let parent = attr(scopes, event, "w15:paraIdParent");
+            let done = attr(scopes, event, "w15:done").unwrap_or_else(|| "0".to_string());
             Some(ExtendedEntry {
                 para_id,
                 parent,
@@ -439,7 +438,7 @@ fn ids_xml(root: &mut comments::PartRoot, entries: &[IdEntry]) -> String {
 fn parse_people_checked(xml_text: &str) -> Option<Vec<String>> {
     let (mut authors, nested) =
         scan_entries(xml_text, "people", w15_ns(), "person", |scopes, event| {
-            crate::support::attr(scopes, event, "w15:author")
+            attr(scopes, event, "w15:author")
         })?;
     authors.extend(nested);
     comments::PartRoot::capture(xml_text, "people", w15_ns(), &[])?;
@@ -518,10 +517,6 @@ fn write_part_added(
     }
     comments::ensure_override(editor, part, content_type)?;
     Ok(())
-}
-
-fn comments_relationship_type(dialect: Dialect) -> String {
-    format!("{}{REL_COMMENTS}", dialect.relationship_ns())
 }
 
 fn related(rels: &[Relationship], suffix: &str, conventional: &str) -> String {
@@ -643,7 +638,7 @@ fn marker_removed(
     start: &BytesStart<'_>,
     ids: &HashSet<String>,
 ) -> bool {
-    let Some(raw) = crate::support::attr(scopes, start, "w:id") else {
+    let Some(raw) = attr(scopes, start, "w:id") else {
         return false;
     };
     let id = crate::numbering::note_id(&raw);
@@ -851,7 +846,7 @@ fn first_free_id(comments: &[ParsedComment]) -> String {
         .filter_map(|comment| comment.id.parse::<u64>().ok())
         .collect();
     let ceiling = u64::try_from(i64::MAX).unwrap_or(u64::MAX);
-    crate::support::next_free_number(&used, ceiling, 1).to_string()
+    next_free_number(&used, ceiling, 1).to_string()
 }
 
 fn all_para_ids(comments: &[ParsedComment]) -> Vec<String> {
@@ -1211,7 +1206,7 @@ impl CommentParts {
         document_dialect: Dialect,
     ) -> Result<(), Failure> {
         let [comments, extended, ids, people] = contents;
-        let comments_rel_type = comments_relationship_type(document_dialect);
+        let comments_rel_type = document_dialect.relationship_type(REL_COMMENTS);
         for (part, content, rel_type, suffix, content_type) in [
             (
                 &self.comments,
@@ -1755,7 +1750,7 @@ pub(super) fn edit_comment(
     let comments_out = replace_comment(&comments_xml, comment, &rebuilt);
     let parsed_after = parse_comments_in(editor, working, &comments_out, &parts.comments)?;
     write_edited_companions(editor, working, &parts, &parsed_after)?;
-    let comments_rel_type = comments_relationship_type(Dialect::of(document));
+    let comments_rel_type = Dialect::of(document).relationship_type(REL_COMMENTS);
     write_part_added(
         editor,
         working,
@@ -1894,7 +1889,7 @@ fn remove_orphaned_targets(
     let mut queue: Vec<String> = Vec::new();
     let mut roots: Vec<String> = Vec::new();
     for name in editor.part_names() {
-        if let Some(owner) = crate::support::rels_owner(&name)
+        if let Some(owner) = rels_owner(&name)
             && !candidates.contains(&owner)
         {
             roots.push(owner);
@@ -2042,7 +2037,7 @@ fn retain_extended_after_removal(
         COMMENTS_EXTENDED_ROOT,
         w15_ns(),
         &["commentEx"],
-        |scopes, start| crate::support::attr(scopes, start, "w15:paraId"),
+        |scopes, start| attr(scopes, start, "w15:paraId"),
         parse_extended_checked,
         extended_xml,
         |entry| {

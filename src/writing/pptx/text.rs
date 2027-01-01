@@ -23,7 +23,6 @@ use super::super::text::{
     Markup, Run, Runs, Slot, break_reason, joined, locate_slot, occurrences, replace_occurrences,
     require_no_bridged_markup, splice, tag_spans, without_indent,
 };
-use super::super::xml;
 use super::super::{
     Editor, edit_text, hex_digits, in_span, interpolated, js_round, quoted, span_bounds,
     stringified,
@@ -36,6 +35,7 @@ use crate::vocabulary::{
     Marks, diagram_marks, ppt_marks, ppt_slide_labels, slide_alignments, slide_text_size_points,
     vocabulary,
 };
+use crate::writing::xml;
 
 /// A `<a:p>` paragraph and an `<a:r>` run of a slide part. `<a:pPr>` and `<a:rPr>` are not
 /// paragraph or run starts: the character after `a:p`/`a:r` is `P`, which the optional

@@ -20,6 +20,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "(values only in the attached table)",
     ),
     (
+        "create_cell_shape",
+        "a created cell must be a value, a formula object or an object carrying a value or formula and a hyperlink, got: {value}",
+    ),
+    (
         "create_heading_level",
         "a heading's level must be {levels}, got: {value}",
     ),
@@ -157,6 +161,34 @@ const SENTENCES: &[(&str, &str)] = &[
         "[the comment is written in the family's current comment encoding]",
     ),
     (
+        "edit_conditional_format_criteria",
+        "the {kind} conditional format needs {needs}",
+    ),
+    (
+        "edit_conditional_format_icon_set",
+        "icon set name must be one of {sets}, got: {value}",
+    ),
+    (
+        "edit_conditional_format_kind",
+        "conditional format kind must be one of {kinds}, got: {kind}",
+    ),
+    (
+        "edit_conditional_format_limit",
+        "the sheet already states {count} conditional format rule(s), at the {max} one sheet may state",
+    ),
+    (
+        "edit_conditional_format_operator",
+        "conditional format operator must be one of {operators}, got: {operator}",
+    ),
+    (
+        "edit_conditional_format_position",
+        "no conditional format rule {position} on {range}: the range has {count} rule(s)",
+    ),
+    (
+        "edit_conditional_format_threshold",
+        "a conditional format threshold must be one of {thresholds}, got: {value}",
+    ),
+    (
         "edit_content_types_no_close",
         "[Content_Types].xml has no <Types> close to hold a part's content type",
     ),
@@ -227,7 +259,7 @@ const SENTENCES: &[(&str, &str)] = &[
         "the text {find} reaches across a {markup} in the file: a {markup} is markup of its own, not text an edit addresses, so writing across it would leave it with nothing to belong to — name a fragment on one side of it",
     ),
     (
-        "edit_docx_cell_number",
+        "edit_number_minimum",
         "{what} must be a whole number of at least 1, got: {value}",
     ),
     (
@@ -583,6 +615,31 @@ const SENTENCES: &[(&str, &str)] = &[
         "edit_element_unclosed",
         "{what} holds <{name}> opened and never closed, so it cannot be edited safely",
     ),
+    (
+        "edit_filter_column_outside",
+        "filter column {column} is outside the range {range}",
+    ),
+    (
+        "edit_filter_criteria",
+        "a filter criterion must be a value list, a custom comparison or a top-N, got: {value}",
+    ),
+    (
+        "edit_filter_duplicate_column",
+        "filter column {column} appears more than once in the range {range}",
+    ),
+    (
+        "edit_filter_removed_note",
+        "the filter was removed; rows it hid stay hidden",
+    ),
+    ("edit_filter_shape", "a filter needs a range or a table"),
+    (
+        "edit_filter_table_missing",
+        "no table on {sheet} has the range {range}",
+    ),
+    (
+        "edit_filter_table_name_missing",
+        "no table on {sheet} is named {name}",
+    ),
     ("edit_find_field", "a field's cached result"),
     ("edit_find_layout", "layout or master text"),
     (
@@ -640,8 +697,60 @@ const SENTENCES: &[(&str, &str)] = &[
         "a computed value could not be written, so the workbook asks for a recalculation",
     ),
     (
+        "edit_freeze_shape",
+        "a freeze needs a cell, rows and columns, or split offsets",
+    ),
+    (
         "edit_height_span",
         "height_points must be {bounds} points, got: {value}",
+    ),
+    (
+        "edit_hidden_columns_limit",
+        "hiding {count} columns passes the {max} columns one edit may hide",
+    ),
+    (
+        "edit_hidden_rows_limit",
+        "hiding {count} rows passes the {max} rows one edit may hide",
+    ),
+    (
+        "edit_hide_all_rows",
+        "hiding these rows would leave every row of {sheet} hidden",
+    ),
+    (
+        "edit_hidden_selection",
+        "set_hidden needs rows or columns, got none",
+    ),
+    (
+        "edit_hyperlink_alone",
+        "a created cell with a hyperlink also needs a value or a formula",
+    ),
+    (
+        "edit_hyperlink_kind",
+        "hyperlink kind must be external, file or location, got: {kind}",
+    ),
+    (
+        "edit_hyperlink_range_partial",
+        "a hyperlink covering {range} must name the whole range, got: {target}",
+    ),
+    (
+        "edit_hyperlink_shape",
+        "a hyperlink must be an object carrying kind and target, got: {value}",
+    ),
+    (
+        "edit_hyperlink_split",
+        "clearing {cell} split link {range} into {count} hyperlink(s) over {ranges}",
+    ),
+    (
+        "edit_hyperlink_target_control",
+        "a hyperlink target cannot carry a control character",
+    ),
+    (
+        "edit_hyperlink_target_empty",
+        "a hyperlink target cannot be empty",
+    ),
+    (
+        "edit_hyperlink_target_file_path",
+        "an external hyperlink target cannot start with '/': that spelling is a file target",
     ),
     (
         "edit_image_extension",
@@ -1139,6 +1248,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "set_cell needs a value — hint: use the format_cells op to change only a cell's formatting",
     ),
     (
+        "edit_set_cell_range",
+        "set_cell names one cell; a range needs a hyperlink, got: {cell}",
+    ),
+    (
         "edit_sheet_exists",
         "a sheet named {name} already exists — hint: pick a name no sheet uses, ignoring case",
     ),
@@ -1234,6 +1347,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "the sheet {name} names the part {part}, which the package does not have",
     ),
     (
+        "edit_sheet_protected",
+        "sheet {name} is protected and refuses content edits",
+    ),
+    (
         "edit_sheet_repeat_address",
         "{address} would be stated twice in the sheet part — two elements claiming one address is a part a reader offers to repair, so this edit was refused rather than written",
     ),
@@ -1256,6 +1373,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_shift_shared_part",
         "the shift cannot move the shared part {name}: more than one sheet references it, so its comments cannot be attributed",
+    ),
+    (
+        "edit_shift_split_pane",
+        "the sheet's split pane keeps its {x} by {y} twip offsets: a row or column count does not move them",
     ),
     (
         "edit_signature_note",
@@ -1302,6 +1423,26 @@ const SENTENCES: &[(&str, &str)] = &[
         "the range {label} is not a merge in sheet {sheet}: it has {refs}",
     ),
     (
+        "edit_validation_criteria",
+        "a {type} validation needs {needs}",
+    ),
+    (
+        "edit_validation_index",
+        "no validation {index} on {range}: the range has {count} validation(s)",
+    ),
+    (
+        "edit_validation_limit",
+        "the sheet already states {count} validation(s), at the {max} one sheet may state",
+    ),
+    (
+        "edit_validation_operator",
+        "validation operator must be one of {operators}, got: {operator}",
+    ),
+    (
+        "edit_validation_type",
+        "validation type must be one of {types}, got: {type}",
+    ),
+    (
         "edit_value_kind",
         "{what} must be text, a number or a boolean",
     ),
@@ -1324,6 +1465,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_worksheet_order",
         "<{name}> has no place in the engine's worksheet order, so nothing was written",
+    ),
+    (
+        "edit_worksheet_root",
+        "the sheet part's <worksheet> root is missing or is not the root element",
     ),
     ("edit_wrap_boolean", "wrap must be true or false"),
     (
@@ -1867,6 +2012,45 @@ const SENTENCES: &[(&str, &str)] = &[
         "write_part_duplicate",
         "the package states the part {name} twice",
     ),
+    ("xlsx_phrase_alert_message", "text alert message"),
+    ("xlsx_phrase_alert_object", "an alert object"),
+    ("xlsx_phrase_alert_style", "an alert style of {styles}"),
+    ("xlsx_phrase_alert_title", "a text alert title"),
+    ("xlsx_phrase_bool", "a true or false {name}"),
+    ("xlsx_phrase_color", "a color"),
+    ("xlsx_phrase_count", "a count"),
+    ("xlsx_phrase_formula", "a formula"),
+    ("xlsx_phrase_icon_set_name", "an icon_set name"),
+    (
+        "xlsx_phrase_input_message_object",
+        "an input_message object",
+    ),
+    ("xlsx_phrase_input_message_text", "text input_message text"),
+    (
+        "xlsx_phrase_input_message_title",
+        "a text input_message title",
+    ),
+    ("xlsx_phrase_list", "a list"),
+    ("xlsx_phrase_list_values", "a list of values"),
+    ("xlsx_phrase_one_or_two_operands", "one or two operands"),
+    (
+        "xlsx_phrase_operator_operands",
+        "operator and one or two operands",
+    ),
+    ("xlsx_phrase_period", "a period"),
+    ("xlsx_phrase_text", "a text"),
+    ("xlsx_phrase_thresholds", "thresholds"),
+    ("xlsx_phrase_thresholds_colors", "thresholds and colors"),
+    ("xlsx_phrase_what_alert", "the alert"),
+    (
+        "xlsx_phrase_what_conditional_format",
+        "the conditional format",
+    ),
+    ("xlsx_phrase_what_format", "the format"),
+    ("xlsx_phrase_what_hyperlink", "the hyperlink"),
+    ("xlsx_phrase_what_hyperlink_target", "a hyperlink target"),
+    ("xlsx_phrase_what_input_message", "the input_message"),
+    ("xlsx_phrase_what_validation", "the validation"),
 ];
 
 /// Sentences two keys state word for word, with why that is legitimate.

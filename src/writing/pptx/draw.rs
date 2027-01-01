@@ -14,6 +14,7 @@
 //! named verbatim can put the shape partly outside the slide, which is the documented contract: the
 //! answer says so rather than reporting a plain success.
 
+use crate::writing::xml;
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
 
@@ -24,8 +25,8 @@ use super::super::image::{PX_TO_EMU, Picture, read_image};
 use super::super::package::CONTENT_TYPES;
 use super::super::text::{Markup, TagSpan, tag_spans};
 use super::super::{
-    Editor, TableCell, in_span, js_number, js_round, js_trim, opc, pptx_anchor_attr,
-    pptx_solid_fill, span_bounds, stringified, table_cell, xml,
+    Dialect, Editor, TableCell, in_span, js_number, js_round, js_trim, opc, pptx_anchor_attr,
+    pptx_solid_fill, span_bounds, stringified, table_cell,
 };
 use super::layout::Placeholder;
 use super::{
@@ -350,6 +351,7 @@ pub(super) fn new_slide_xml(
     bullets: &[String],
     slide: Slide,
     content: &[&Placeholder],
+    dialect: Dialect,
 ) -> String {
     let mut shapes = String::new();
     if let Some((placeholder, text)) = title {
@@ -375,18 +377,19 @@ pub(super) fn new_slide_xml(
             "{shapes}",
             r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"#,
         ),
-        vocabulary().namespaces.uri("a", 0),
-        vocabulary().namespaces.uri("r", 0),
-        vocabulary().namespaces.uri("p", 0),
+        dialect.uri("a"),
+        dialect.relationship_ns(),
+        dialect.uri("p"),
         shapes = shapes,
     )
 }
 
 /// A new slide's relationships part: one relationship to the layout it is built on. The target is
 /// a name the deck's own package states, so it is escaped rather than written raw.
-pub(super) fn new_slide_rels_xml(layout: &str) -> String {
+pub(super) fn new_slide_rels_xml(layout: &str, dialect: Dialect) -> String {
+    let rel_type = dialect.relationship_type(REL_SLIDE_LAYOUT);
     format!(
-        "{}<Relationship Id=\"rId1\" Type=\"{REL_BASE}{REL_SLIDE_LAYOUT}\" Target=\"{target}\"/></Relationships>",
+        "{}<Relationship Id=\"rId1\" Type=\"{rel_type}\" Target=\"{target}\"/></Relationships>",
         relationships_open(),
         target = xml::xml_escape(&opc::relative_target(SLIDES, layout)),
     )
@@ -394,7 +397,7 @@ pub(super) fn new_slide_rels_xml(layout: &str) -> String {
 
 /// The `<p:notes>` part a slide with no notes is given: the slide image and notes body placeholders
 /// every notes slide holds, the body carrying `text`.
-pub(super) fn new_notes_xml(text: &str) -> String {
+pub(super) fn new_notes_xml(text: &str, dialect: Dialect) -> String {
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
@@ -413,18 +416,25 @@ pub(super) fn new_notes_xml(text: &str) -> String {
             r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{paragraph}</p:txBody></p:sp>"#,
             r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>"#,
         ),
-        vocabulary().namespaces.uri("a", 0),
-        vocabulary().namespaces.uri("r", 0),
-        vocabulary().namespaces.uri("p", 0),
+        dialect.uri("a"),
+        dialect.relationship_ns(),
+        dialect.uri("p"),
         paragraph = super::text::notes_paragraph(text),
     )
 }
 
 /// A notes part's relationships, written relative to its own directory: back to the slide whose
 /// notes it holds, and to the master it draws through.
-pub(super) fn new_notes_rels_xml(base: &str, slide_part: &str, master: &str) -> String {
+pub(super) fn new_notes_rels_xml(
+    base: &str,
+    slide_part: &str,
+    master: &str,
+    dialect: Dialect,
+) -> String {
+    let slide_type = dialect.relationship_type(REL_SLIDE);
+    let master_type = dialect.relationship_type(REL_NOTES_MASTER);
     format!(
-        "{}<Relationship Id=\"rId1\" Type=\"{REL_BASE}{REL_SLIDE}\" Target=\"{slide}\"/><Relationship Id=\"rId2\" Type=\"{REL_BASE}{REL_NOTES_MASTER}\" Target=\"{master}\"/></Relationships>",
+        "{}<Relationship Id=\"rId1\" Type=\"{slide_type}\" Target=\"{slide}\"/><Relationship Id=\"rId2\" Type=\"{master_type}\" Target=\"{master}\"/></Relationships>",
         relationships_open(),
         slide = opc::relative_target(base, slide_part),
         master = opc::relative_target(base, master),
@@ -532,7 +542,22 @@ pub(super) fn add_slide_image(editor: &mut Editor, edit: &Value) -> Result<(), F
     })?;
     let id = opc::add_relationship(editor, &part, &format!("{REL_BASE}{REL_IMAGE}"), &media)?.id;
     editor.part_edit_with(&part, |xml_text, editor| {
-        let namespaced = opc::with_relationship_namespace(xml_text, "p:sld");
+        let dialect = Dialect::of(xml_text);
+        let requests = [
+            ("p", dialect.uri("p")),
+            ("a", dialect.uri("a")),
+            ("r", dialect.relationship_ns()),
+        ];
+        let (namespaced, prefixes) = opc::with_namespaces_charged(editor, xml_text, "p:sld", &requests)?;
+        let [p_prefix, a_prefix, rel_prefix]: [opc::NamespaceUse; 3] = prefixes
+            .try_into()
+            .map_err(|_| Failure::engine())?;
+        let declarations = format!(
+            "{}{}{}",
+            p_prefix.declaration(),
+            a_prefix.declaration(),
+            rel_prefix.declaration()
+        );
         let Some(at) = shape_tree_end(&namespaced) else {
             return Err(Failure::usage(
                 vocabulary()
@@ -549,12 +574,16 @@ pub(super) fn add_slide_image(editor: &mut Editor, edit: &Value) -> Result<(), F
         }
         let picture = format!(
             concat!(
-                r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Image {id}"/>"#,
-                r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
-                r#"<p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
-                r#"<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>"#,
-                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+                r#"<{p}:pic{declarations}><{p}:nvPicPr><{p}:cNvPr id="{id}" name="Image {id}"/>"#,
+                r#"<{p}:cNvPicPr><{a}:picLocks noChangeAspect="1"/></{p}:cNvPicPr><{p}:nvPr/></{p}:nvPicPr>"#,
+                r#"<{p}:blipFill><{a}:blip {r}:embed="{rid}"/><{a}:stretch><{a}:fillRect/></{a}:stretch></{p}:blipFill>"#,
+                r#"<{p}:spPr><{a}:xfrm><{a}:off x="{x}" y="{y}"/><{a}:ext cx="{cx}" cy="{cy}"/></{a}:xfrm>"#,
+                r#"<{a}:prstGeom prst="rect"><{a}:avLst/></{a}:prstGeom></{p}:spPr></{p}:pic>"#,
             ),
+            p = p_prefix,
+            a = a_prefix,
+            r = rel_prefix,
+            declarations = declarations,
             id = shape_id,
             rid = id,
             x = js_number(placement.x),
@@ -789,6 +818,75 @@ mod tests {
         assert!(
             shape.contains("<a:lstStyle/><a:p/></p:txBody>"),
             "the spare placeholder's text body holds no paragraph: {shape}"
+        );
+    }
+
+    #[test]
+    fn a_strict_slide_writes_strict_image_namespaces_and_relationship_type() {
+        let strict_p = vocabulary().namespaces.uri("p", 1);
+        let strict_a = vocabulary().namespaces.uri("a", 1);
+        let strict_r = vocabulary().namespaces.uri("r", 1);
+        let transitional_p = vocabulary().namespaces.uri("p", 0);
+        let transitional_a = vocabulary().namespaces.uri("a", 0);
+        let transitional_r = vocabulary().namespaces.uri("r", 0);
+        let deck = crate::testing::edited_package(&(RICH_PPTX.build)(), |parts| {
+            for (name, bytes) in parts.iter_mut() {
+                if name.starts_with("ppt/slides/slide") {
+                    let text = String::from_utf8(bytes.clone()).expect("utf8");
+                    let text = text
+                        .replace(transitional_p, strict_p)
+                        .replace(transitional_a, strict_a)
+                        .replace(transitional_r, strict_r);
+                    *bytes = text.into_bytes();
+                }
+            }
+        });
+        let directory = crate::testing::scratch();
+        let input = crate::testing::fixture(directory.path(), "strict.pptx", deck);
+        let picture = directory.path().join("picture.png");
+        std::fs::write(&picture, crate::test_support::build::png()).expect("a picture");
+        let outcome = crate::operation::execute(&crate::operation::Request {
+            operation: "pptx_edit".to_string(),
+            values: serde_json::json!({
+                "input": input.to_string_lossy(),
+                "edits": [{
+                    "op": "add_image",
+                    "slide": 1,
+                    "image": picture.to_string_lossy(),
+                }],
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+            destination: crate::operation::Destination {
+                directory: directory.path().to_path_buf(),
+                base_name: "edited".to_string(),
+            },
+        });
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let written = crate::test_support::part(
+            &directory.path().join("edited.pptx"),
+            "ppt/slides/slide1.xml",
+        );
+        assert!(
+            written.contains(&format!(r#"xmlns:p="{strict_p}""#)),
+            "{written}"
+        );
+        assert!(
+            written.contains(&format!(r#"xmlns:a="{strict_a}""#)),
+            "{written}"
+        );
+        assert!(
+            written.contains(&format!(r#"xmlns:r="{strict_r}""#)),
+            "{written}"
+        );
+        let rels = crate::test_support::part(
+            &directory.path().join("edited.pptx"),
+            "ppt/slides/_rels/slide1.xml.rels",
+        );
+        assert!(
+            rels.contains(&format!(r#"Type="{strict_r}/image""#)),
+            "{rels}"
         );
     }
 

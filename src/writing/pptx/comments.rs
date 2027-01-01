@@ -12,8 +12,7 @@ use serde_json::Value;
 use super::super::comments::{self, UsedIds, guid, remove_relationships};
 use super::super::opc;
 use super::super::positive_integer;
-use super::super::xml;
-use super::super::{Editor, in_span, js_number, js_round, span_bounds, stringified};
+use super::super::{Dialect, Editor, in_span, js_number, js_round, span_bounds, stringified};
 use super::{addressed_slide, slide_parts, slide_size};
 use crate::names::Scopes;
 use crate::operation::Failure;
@@ -26,10 +25,11 @@ use crate::package::family::{
 };
 use crate::package::rels::Relationship;
 use crate::support::{
-    Step, append_entity, attr, next_free_number, part_directory, reader_position, rels_part_for,
-    resolve_part, tag_start,
+    Step, any_prefix, append_entity, attr, next_free_number, part_directory, reader_position,
+    rels_part_for, resolve_part, step, tag_start, value,
 };
 use crate::vocabulary::{slide_position_fraction, vocabulary};
+use crate::writing::xml;
 
 const P188_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
 
@@ -42,7 +42,8 @@ fn a_ns() -> &'static str {
 }
 
 static A_T_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"<(?:[A-Za-z_][\w.-]*:)?t\b[^>]*>([\s\S]*?)</(?:[A-Za-z_][\w.-]*:)?t\s*>")
+    let name = any_prefix("t");
+    Regex::new(&format!("<{name}\\b[^>]*>([\\s\\S]*?)</{name}\\s*>"))
         .expect("an a:t run must be a pattern")
 });
 static STRIP_TAGS: LazyLock<Regex> =
@@ -198,7 +199,7 @@ fn insert_before_root_close(tx_body: &str, paragraph: &str) -> Option<String> {
     let mut previous = 0usize;
     let mut depth = 0usize;
     loop {
-        let event = match crate::support::step(&mut reader, &mut buffer) {
+        let event = match step(&mut reader, &mut buffer) {
             Step::Event(event) => event,
             Step::LostChunk | Step::Malformed(_) | Step::Cut => return None,
         };
@@ -252,7 +253,7 @@ fn tx_body_prefix_for(tx_body: &str, uri: &str, fallback: &str) -> (String, bool
         let Some(prefix) = key.strip_prefix("xmlns:") else {
             continue;
         };
-        if crate::support::value(&attribute).as_deref() == Some(uri) {
+        if value(&attribute).as_deref() == Some(uri) {
             found.get_or_insert_with(|| format!("{prefix}:"));
         } else if prefix == fallback_name {
             fallback_shadowed = true;
@@ -301,7 +302,7 @@ fn parse_modern_part_checked(xml_text: &str) -> Option<ModernPart> {
     let mut unknown: Vec<String> = Vec::new();
     let mut unknown_owner: Option<(usize, usize)> = None;
     loop {
-        let event = match crate::support::step(&mut reader, &mut buffer) {
+        let event = match step(&mut reader, &mut buffer) {
             Step::Event(event) => event,
             Step::LostChunk | Step::Malformed(_) => return None,
             Step::Cut => break,
@@ -581,7 +582,7 @@ fn parse_legacy_part_checked(xml_text: &str) -> Option<LegacyPart> {
     let mut unknown_owner: Option<(usize, usize)> = None;
     let mut previous = 0usize;
     loop {
-        let event = match crate::support::step(&mut reader, &mut buffer) {
+        let event = match step(&mut reader, &mut buffer) {
             Step::Event(event) => event,
             Step::LostChunk | Step::Malformed(_) => return None,
             Step::Cut => break,
@@ -767,7 +768,7 @@ fn parse_author_entries(
     let mut pending: Vec<(usize, ParsedAuthor, usize)> = Vec::new();
     let mut previous = 0usize;
     loop {
-        let event = match crate::support::step(&mut reader, &mut buffer) {
+        let event = match step(&mut reader, &mut buffer) {
             Step::Event(event) => event,
             Step::LostChunk | Step::Malformed(_) => return None,
             Step::Cut => break,
@@ -944,12 +945,13 @@ fn author_element(
     }
 }
 
-fn legacy_authors_xml(authors: &LegacyAuthors) -> String {
+fn legacy_authors_xml_in(authors: &LegacyAuthors, dialect: Dialect) -> String {
+    let name = dialect.uri("p");
     let mut root = authors.root.clone().or_fresh(
-        &format!("<p:cmAuthorLst xmlns:p=\"{}\">", p_ns()),
+        &format!("<p:cmAuthorLst xmlns:p=\"{name}\">"),
         "p:cmAuthorLst",
     );
-    let prefix = root.prefix(p_ns(), "p");
+    let prefix = root.prefix(name, "p");
     let prefix = prefix.trim_end_matches(':');
     let mut out = String::new();
     for author in &authors.entries {
@@ -992,12 +994,13 @@ fn modern_authors_xml(authors: &ModernAuthors) -> String {
     clippy::format_push_string,
     reason = "the legacy comment markup reads plainly as it stands"
 )]
-fn legacy_part_xml(part: &LegacyPart) -> String {
+fn legacy_part_xml_in(part: &LegacyPart, dialect: Dialect) -> String {
+    let name = dialect.uri("p");
     let mut root = part
         .root
         .clone()
-        .or_fresh(&format!("<p:cmLst xmlns:p=\"{}\">", p_ns()), "p:cmLst");
-    let prefix = root.ensure("p", p_ns());
+        .or_fresh(&format!("<p:cmLst xmlns:p=\"{name}\">"), "p:cmLst");
+    let prefix = root.ensure("p", name);
     let mut out = String::new();
     for entry in &part.entries {
         let mut attrs = String::new();
@@ -1088,7 +1091,7 @@ fn append_replies_xml(
     clippy::format_push_string,
     reason = "the comment markup reads plainly as it stands"
 )]
-fn modern_part_xml(part: &ModernPart) -> String {
+fn modern_part_xml_in(part: &ModernPart, dialect: Dialect) -> String {
     let comments = &part.entries;
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); comments.len()];
     let mut roots = Vec::new();
@@ -1098,15 +1101,13 @@ fn modern_part_xml(part: &ModernPart) -> String {
             _ => roots.push(index),
         }
     }
+    let a_name = dialect.uri("a");
     let mut root = part.root.clone().or_fresh(
-        &format!(
-            "<p188:cmLst xmlns:p188=\"{P188_NS}\" xmlns:a=\"{}\">",
-            a_ns()
-        ),
+        &format!("<p188:cmLst xmlns:p188=\"{P188_NS}\" xmlns:a=\"{a_name}\">"),
         "p188:cmLst",
     );
     let prefix = root.ensure("p188", P188_NS);
-    let a_prefix = root.ensure("a", a_ns());
+    let a_prefix = root.ensure("a", a_name);
     let mut out = String::new();
     for index in roots {
         let comment = &comments[index];
@@ -1531,7 +1532,8 @@ fn write_legacy_authors(editor: &mut Editor, state: &mut SlideState) -> Result<(
         state.legacy_authors_part = Some(part.clone());
         part
     };
-    let content = legacy_authors_xml(&state.legacy_authors);
+    let dialect = editor.part_dialect(PRESENTATION)?;
+    let content = legacy_authors_xml_in(&state.legacy_authors, dialect);
     comments::write_part(
         editor,
         PRESENTATION,
@@ -1584,15 +1586,16 @@ fn write_part(editor: &mut Editor, state: &SlideState, index: usize) -> Result<(
     if !part.is_readable() {
         return Err(super::super::package::unreadable_failure(part.part()));
     }
+    let dialect = editor.part_dialect(&state.slide_part)?;
     let (path, content, content_type) = match part {
         CommentsPart::Legacy { part, entries, .. } => (
             part.clone(),
-            legacy_part_xml(entries),
+            legacy_part_xml_in(entries, dialect),
             PPTX_LEGACY_COMMENTS_CONTENT_TYPE,
         ),
         CommentsPart::Modern { part, comments, .. } => (
             part.clone(),
-            modern_part_xml(comments),
+            modern_part_xml_in(comments, dialect),
             PPTX_MODERN_COMMENTS_CONTENT_TYPE,
         ),
     };
@@ -2258,6 +2261,16 @@ pub(super) fn remove_comment(editor: &mut Editor, edit: &Value) -> Result<(), Fa
     }
     cleanup_deck_authors(editor)?;
     Ok(())
+}
+
+#[cfg(test)]
+fn legacy_part_xml(part: &LegacyPart) -> String {
+    legacy_part_xml_in(part, Dialect::Transitional)
+}
+
+#[cfg(test)]
+fn modern_part_xml(part: &ModernPart) -> String {
+    modern_part_xml_in(part, Dialect::Transitional)
 }
 
 #[cfg(test)]

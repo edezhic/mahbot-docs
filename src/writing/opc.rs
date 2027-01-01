@@ -17,15 +17,19 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::Editor;
 use super::package::CONTENT_TYPES;
-use super::xml;
+use super::{Dialect, Editor};
+use crate::names::declaration;
 use crate::operation::Failure;
 use crate::package::family::{
     IMAGE_JPEG_CONTENT_TYPE, IMAGE_PNG_CONTENT_TYPE, IMAGE_WEBP_CONTENT_TYPE,
 };
-use crate::support::{part_directory, rels_part_for};
+use crate::support::{
+    attribute_any_quote_matching, file_name_or_path, next_free_number, numbered_parts,
+    part_directory, rels_part_for, value,
+};
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The relationship namespace a part writes relationship ids and types in: the vocabulary's own
 /// spelling of it, so the table is the one home of the URI.
@@ -139,7 +143,7 @@ pub(super) fn rels_writable(rels: Option<&str>) -> bool {
 /// never the element's own unprefixed one, read with either quote style and whitespace around `=`.
 #[must_use]
 pub(super) fn relationship_id(tag: &str) -> Option<&str> {
-    crate::support::attribute_any_quote_matching(tag, |attribute| {
+    attribute_any_quote_matching(tag, |attribute| {
         attribute != "xmlns"
             && !attribute.starts_with("xmlns:")
             && attribute
@@ -154,7 +158,7 @@ pub(super) fn relationship_id(tag: &str) -> Option<&str> {
 /// `slideLayout1.xml`, so the name answered is the one the package really has.
 #[must_use]
 pub(super) fn first_part_name(names: &[String], base: &str) -> Option<String> {
-    crate::support::numbered_parts(names, base)
+    numbered_parts(names, base)
         .into_iter()
         .min_by_key(|(number, name)| (*number, name.clone()))
         .map(|(_, name)| name)
@@ -251,7 +255,7 @@ pub(super) fn relationship_id_numbers(rels: &str) -> HashSet<u64> {
 pub(super) fn next_relationship_id(rels: &str) -> String {
     format!(
         "rId{}",
-        crate::support::next_free_number(&relationship_id_numbers(rels), u64::MAX, 1)
+        next_free_number(&relationship_id_numbers(rels), u64::MAX, 1)
     )
 }
 
@@ -271,7 +275,7 @@ pub(super) fn prefixed_relationship_id_numbers(xml_text: &str) -> HashSet<u64> {
                     if at == 0 || &key[..at] == "xmlns" || &key[at + 1..] != "id" {
                         continue;
                     }
-                    if let Some(value) = crate::support::value(&attribute)
+                    if let Some(value) = value(&attribute)
                         && let Some(number) = value
                             .strip_prefix("rId")
                             .and_then(|number| number.parse::<u64>().ok())
@@ -320,7 +324,7 @@ pub(super) fn fresh_relationship(
     target: &str,
     used: &HashSet<u64>,
 ) -> (String, Relationship) {
-    let id = format!("rId{}", crate::support::next_free_number(used, u64::MAX, 1));
+    let id = format!("rId{}", next_free_number(used, u64::MAX, 1));
     let target = relative_target(part_directory(part), target);
     let element = relationship_element(&id, rel_type, &target);
     (
@@ -387,7 +391,8 @@ pub(super) fn add_relationship_to(
     rel_type: &str,
     target: &str,
 ) -> Result<Relationship, Failure> {
-    let (updated, relationship) = with_added_relationship(part, rels, rel_type, target)?;
+    let rel_type = relationship_type(editor, part, rel_type)?;
+    let (updated, relationship) = with_added_relationship(part, rels, &rel_type, target)?;
     editor.rewrite(rels_part, rels, &updated);
     Ok(relationship)
 }
@@ -408,7 +413,8 @@ pub(super) fn add_relationship(
     let rels = rels_part_for(part);
     if !editor.holds(&rels) {
         let holder = editor.read(part)?.unwrap_or_default();
-        let (content, relationship) = fresh_relationship_part(&holder, part, rel_type, target);
+        let rel_type = Dialect::of(&holder).relationship_type(rel_type);
+        let (content, relationship) = fresh_relationship_part(&holder, part, &rel_type, target);
         editor.add(&rels, content)?;
         return Ok(relationship);
     }
@@ -524,31 +530,326 @@ pub(super) fn next_media_part(names: &[String], directory: &str, extension: &str
     format!("{directory}image{}.{extension}", used.saturating_add(1))
 }
 
-/// The part's root declaring `prefix` when it does not already: the picture reaches its media part
-/// through `r:embed`, and an undeclared prefix is not XML in a part this engine did not write itself.
-pub(super) fn with_namespace(xml_text: &str, root: &str, prefix: &str, uri: &str) -> String {
-    let local = root.rsplit(':').next().unwrap_or(root);
-    let Some(found) = xml::local_element_pattern(local)
-        .find(xml_text)
-        .filter(|found| !found.as_str().starts_with("</"))
-    else {
-        return xml_text.to_string();
-    };
-    let tag = found.as_str();
-    if xml::attribute_value(tag, &format!("xmlns:{prefix}")).is_some() {
-        return xml_text.to_string();
+/// A prefix a caller writes a requested namespace under, and the declaration to put on the element
+/// written with it when a root declaration cannot serve: the part already binds the conventional
+/// prefix elsewhere, so only an element-local declaration shadows it without relabelling the part.
+#[derive(Debug)]
+pub(super) struct NamespaceUse {
+    prefix: String,
+    local_uri: Option<String>,
+}
+
+impl NamespaceUse {
+    pub(super) fn prefix(&self) -> &str {
+        &self.prefix
     }
-    let written = xml::set_xml_attribute(tag, &format!("xmlns:{prefix}"), Some(uri));
-    format!(
-        "{}{written}{}",
-        &xml_text[..found.start()],
-        &xml_text[found.end()..]
+
+    /// The `xmlns` attribute to write on the element this prefix is used on, or empty when the
+    /// root declaration already serves.
+    pub(super) fn declaration(&self) -> String {
+        self.local_uri.as_deref().map_or_else(String::new, |uri| {
+            format!(" xmlns:{}=\"{}\"", self.prefix, xml::xml_escape(uri))
+        })
+    }
+}
+
+impl std::fmt::Display for NamespaceUse {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.prefix)
+    }
+}
+
+/// The part's root naming `root` (its local name) declaring each `(preferred, uri)` namespace,
+/// answering the rewritten text and each request's prefix in the same order. A prefix the root
+/// binds to exactly a requested URI is reused when no declaration in the part rebinds it, its
+/// conventional spelling does not conflict with one, and another request in the same call does not
+/// prefer it for a local declaration; otherwise `preferred` is declared on the root when no
+/// declaration anywhere in the part carries it, and when one does the request answers `preferred`
+/// with an element-local declaration, since a root declaration under another prefix would be
+/// respelled to the conventional one and conflict. `root`'s own first element naming another local
+/// leaves the part unchanged with each request answered locally.
+pub(super) fn with_namespaces(
+    xml_text: &str,
+    root: &str,
+    requests: &[(&str, &str)],
+) -> (String, Vec<NamespaceUse>) {
+    let local = root.rsplit(':').next().unwrap_or(root);
+    let Some(element) = xml::root_element(xml_text) else {
+        return unchanged_namespaces(xml_text, requests);
+    };
+    if xml::local_of(element.name) != local {
+        return unchanged_namespaces(xml_text, requests);
+    }
+    with_namespaces_on_root(xml_text, &element, requests)
+}
+
+/// [`with_namespaces`] answering each request locally when the part is left as is.
+fn unchanged_namespaces(xml_text: &str, requests: &[(&str, &str)]) -> (String, Vec<NamespaceUse>) {
+    (
+        xml_text.to_string(),
+        requests
+            .iter()
+            .map(|(preferred, uri)| NamespaceUse {
+                prefix: (*preferred).to_string(),
+                local_uri: Some((*uri).to_string()),
+            })
+            .collect(),
     )
 }
 
-/// The part's root declaring the relationships prefix.
-pub(super) fn with_relationship_namespace(xml_text: &str, root: &str) -> String {
+/// The non-empty prefix an `xmlns:` attribute name declares, or `None`.
+fn declared_prefix(name: &str) -> Option<&str> {
+    let prefix = name.strip_prefix("xmlns:")?;
+    (!prefix.is_empty()).then_some(prefix)
+}
+
+/// The declarations a part states for [`with_namespaces_on_root`]: every prefix declared anywhere,
+/// and for each request whether its preferred prefix is declared elsewhere and which root-bound
+/// prefixes are rebound.
+struct PartDeclarations {
+    declared: HashSet<String>,
+    preferred_any: Vec<bool>,
+    preferred_other: Vec<bool>,
+    bound_other: Vec<HashSet<String>>,
+}
+
+fn declarations_in_part(
+    xml_text: &str,
+    requests: &[(&str, &str)],
+    root_bound: &[Vec<String>],
+) -> PartDeclarations {
+    let mut result = PartDeclarations {
+        declared: HashSet::new(),
+        preferred_any: vec![false; requests.len()],
+        preferred_other: vec![false; requests.len()],
+        bound_other: vec![HashSet::new(); requests.len()],
+    };
+    for token in xml::tag_token_iter(xml_text) {
+        if matches!(token.kind, xml::TagKind::Close) {
+            continue;
+        }
+        let tag = &xml_text[token.start..token.end];
+        xml::for_each_attribute(tag, |name, raw| {
+            let Some(prefix) = declared_prefix(name) else {
+                return;
+            };
+            result.declared.insert(prefix.to_string());
+            for (index, (preferred, uri)) in requests.iter().enumerate() {
+                let same = declaration_is(raw, uri);
+                if prefix == *preferred {
+                    result.preferred_any[index] = true;
+                    if !same {
+                        result.preferred_other[index] = true;
+                    }
+                }
+                if !same && root_bound[index].iter().any(|bound| bound == prefix) {
+                    result.bound_other[index].insert(prefix.to_string());
+                }
+            }
+        });
+    }
+    result
+}
+
+/// [`with_namespaces`] with the part's root element already read from `xml_text`. A request naming
+/// a vocabulary namespace's transitional URI is written in the strict spelling when the root is
+/// strict, so a strict part never gains a transitional declaration beside its own.
+fn with_namespaces_on_root(
+    xml_text: &str,
+    root: &xml::RootElement<'_>,
+    requests: &[(&str, &str)],
+) -> (String, Vec<NamespaceUse>) {
+    let dialect = Dialect::of_root(root);
+    let resolved: Vec<(&str, &str)> = requests
+        .iter()
+        .map(|(preferred, uri)| (*preferred, dialect.spelling(uri)))
+        .collect();
+    let requests = resolved.as_slice();
+    let mut root_bound: Vec<Vec<String>> = vec![Vec::new(); requests.len()];
+    xml::for_each_attribute(root.edges.open, |name, raw| {
+        let Some(prefix) = declared_prefix(name) else {
+            return;
+        };
+        for (index, (_, uri)) in requests.iter().enumerate() {
+            if declaration_is(raw, uri) && !root_bound[index].iter().any(|held| held == prefix) {
+                root_bound[index].push(prefix.to_string());
+            }
+        }
+    });
+    let PartDeclarations {
+        declared,
+        preferred_any,
+        preferred_other,
+        bound_other,
+    } = declarations_in_part(xml_text, requests, &root_bound);
+    let mut chosen: Vec<NamespaceUse> = Vec::with_capacity(requests.len());
+    let mut additions: Vec<(String, String)> = Vec::new();
+    let mut added: HashSet<String> = HashSet::new();
+    for (index, (preferred, uri)) in requests.iter().enumerate() {
+        let reusable = root_bound[index]
+            .iter()
+            .find(|bound| {
+                let shadowed = requests
+                    .iter()
+                    .enumerate()
+                    .any(|(other, (preferred, _))| other != index && *preferred == bound.as_str());
+                if shadowed {
+                    return false;
+                }
+                if bound.as_str() == *preferred {
+                    !preferred_other[index]
+                } else {
+                    !preferred_any[index] && !bound_other[index].contains(bound.as_str())
+                }
+            })
+            .cloned();
+        if let Some(prefix) = reusable {
+            chosen.push(NamespaceUse {
+                prefix,
+                local_uri: None,
+            });
+            continue;
+        }
+        if preferred_any[index] {
+            chosen.push(NamespaceUse {
+                prefix: (*preferred).to_string(),
+                local_uri: Some((*uri).to_string()),
+            });
+            continue;
+        }
+        let taken = |prefix: &str| declared.contains(prefix) || added.contains(prefix);
+        let mut pick = (*preferred).to_string();
+        if taken(preferred) {
+            let mut number = 1u64;
+            loop {
+                let candidate = format!("{preferred}{number}");
+                if !taken(&candidate) {
+                    pick = candidate;
+                    break;
+                }
+                number = number.saturating_add(1);
+            }
+        }
+        added.insert(pick.clone());
+        additions.push((pick.clone(), (*uri).to_string()));
+        chosen.push(NamespaceUse {
+            prefix: pick,
+            local_uri: None,
+        });
+    }
+    let mut open = root.edges.open.to_string();
+    for (prefix, uri) in &additions {
+        open = xml::set_xml_attribute(&open, &format!("xmlns:{prefix}"), Some(uri));
+    }
+    if open == root.edges.open {
+        return (xml_text.to_string(), chosen);
+    }
+    let start = root.edges.body_start.saturating_sub(root.edges.open.len());
+    let end = start.saturating_add(root.edges.open.len());
+    (
+        format!("{}{open}{}", &xml_text[..start], &xml_text[end..]),
+        chosen,
+    )
+}
+
+/// [`with_namespaces`] for one namespace, answering its prefix.
+pub(super) fn with_namespace(
+    xml_text: &str,
+    root: &str,
+    preferred: &str,
+    uri: &str,
+) -> (String, NamespaceUse) {
+    let (text, prefixes) = with_namespaces(xml_text, root, &[(preferred, uri)]);
+    (
+        text,
+        prefixes
+            .into_iter()
+            .next()
+            .expect("one namespace request yields one answer"),
+    )
+}
+
+/// Whether a raw attribute value unescapes to `uri`; an undecodable value matches only verbatim.
+fn declaration_is(raw: &str, uri: &str) -> bool {
+    match declaration(raw) {
+        Ok(value) => value == uri,
+        Err(_) => raw == uri,
+    }
+}
+
+/// The relationship `Type` URI `rel_type` takes when written into `part`: a transitional
+/// relationship type is spelled in the part's own dialect.
+///
+/// # Errors
+///
+/// The walk reading the part's root takes the call past its work budget.
+pub(super) fn relationship_type(
+    editor: &mut Editor,
+    part: &str,
+    rel_type: &str,
+) -> Result<String, Failure> {
+    Ok(editor.part_dialect(part)?.relationship_type(rel_type))
+}
+
+/// The part's root declaring the relationships namespace, with the prefix it names it by.
+#[cfg(test)]
+pub(super) fn with_relationship_namespace(xml_text: &str, root: &str) -> (String, NamespaceUse) {
     with_namespace(xml_text, root, "r", rel_ns())
+}
+
+/// [`with_namespace`] charging the walk over the part to `editor`'s work budget.
+pub(super) fn with_namespace_charged(
+    editor: &mut Editor,
+    xml_text: &str,
+    root: &str,
+    preferred: &str,
+    uri: &str,
+) -> Result<(String, NamespaceUse), Failure> {
+    editor.charge(super::code_units(xml_text))?;
+    Ok(with_namespace(xml_text, root, preferred, uri))
+}
+
+/// [`with_namespace_charged`] with the part's root element already read from `xml_text`.
+///
+/// # Errors
+///
+/// The walk over the part takes the call past its work budget.
+pub(super) fn with_namespace_on_root_charged(
+    editor: &mut Editor,
+    xml_text: &str,
+    root: &xml::RootElement<'_>,
+    preferred: &str,
+    uri: &str,
+) -> Result<(String, NamespaceUse), Failure> {
+    editor.charge(super::code_units(xml_text))?;
+    let (text, prefixes) = with_namespaces_on_root(xml_text, root, &[(preferred, uri)]);
+    Ok((
+        text,
+        prefixes
+            .into_iter()
+            .next()
+            .expect("one namespace request yields one answer"),
+    ))
+}
+
+/// [`with_namespaces`] charging the walk over the part to `editor`'s work budget.
+pub(super) fn with_namespaces_charged(
+    editor: &mut Editor,
+    xml_text: &str,
+    root: &str,
+    requests: &[(&str, &str)],
+) -> Result<(String, Vec<NamespaceUse>), Failure> {
+    editor.charge(super::code_units(xml_text))?;
+    Ok(with_namespaces(xml_text, root, requests))
+}
+
+/// [`with_relationship_namespace`] charging the walk over the part to `editor`'s work budget.
+pub(super) fn with_relationship_namespace_charged(
+    editor: &mut Editor,
+    xml_text: &str,
+    root: &str,
+) -> Result<(String, NamespaceUse), Failure> {
+    with_namespace_charged(editor, xml_text, root, "r", rel_ns())
 }
 
 /// Whether `path` names a file this tool can embed, and the kind and content type it becomes.
@@ -565,10 +866,7 @@ pub(super) fn image_type(path: &Path) -> Result<(&'static str, &'static str), Fa
     let Some(extension) = extension else {
         return Err(Failure::usage(vocabulary().marks.format(
             "edit_image_extension",
-            &[(
-                "name",
-                crate::support::file_name_or_path(&path.to_string_lossy()),
-            )],
+            &[("name", file_name_or_path(&path.to_string_lossy()))],
         )));
     };
     Ok(match extension {
@@ -621,11 +919,131 @@ mod tests {
         );
     }
 
+    fn names(uses: &[NamespaceUse]) -> Vec<&str> {
+        uses.iter().map(NamespaceUse::prefix).collect()
+    }
+
+    #[test]
+    fn with_namespaces_does_not_reuse_a_prefix_another_request_shadows() {
+        let xml = r#"<worksheet xmlns:a="urn:xdr"/>"#;
+        let (out, prefixes) =
+            with_namespaces(xml, "worksheet", &[("xdr", "urn:xdr"), ("a", "urn:a")]);
+        assert_eq!(names(&prefixes), ["xdr", "a"]);
+        assert_eq!(prefixes[0].declaration(), "");
+        assert!(out.contains(r#"xmlns:xdr="urn:xdr""#), "{out}");
+        assert!(prefixes[1].declaration().contains(r#"xmlns:a="urn:a""#));
+        assert_eq!(out, r#"<worksheet xmlns:a="urn:xdr" xmlns:xdr="urn:xdr"/>"#);
+    }
+
+    #[test]
+    fn with_namespaces_declares_each_requested_namespace_once() {
+        let xml = r#"<worksheet xmlns="urn:m"><sheetData/></worksheet>"#;
+        let (out, prefixes) = with_namespaces(
+            xml,
+            "worksheet",
+            &[("a", "urn:a"), ("r", "urn:r"), ("xdr", "urn:xdr")],
+        );
+        assert_eq!(names(&prefixes), ["a", "r", "xdr"]);
+        for (prefix, uri) in [("a", "urn:a"), ("r", "urn:r"), ("xdr", "urn:xdr")] {
+            assert!(out.contains(&format!(r#"xmlns:{prefix}="{uri}""#)), "{out}");
+        }
+        for use_ in &prefixes {
+            assert_eq!(use_.declaration(), "");
+        }
+    }
+
     #[test]
     fn with_namespace_finds_a_root_spelled_with_another_prefix() {
         let xml = r#"<x:comments xmlns:x="urn:x"><x:comment/></x:comments>"#;
-        let out = with_namespace(xml, "w:comments", "w14", "urn:w14");
+        let (out, prefix) = with_namespace(xml, "w:comments", "w14", "urn:w14");
+        assert_eq!(prefix.prefix(), "w14");
+        assert_eq!(prefix.declaration(), "");
         assert!(out.contains(r#"xmlns:w14="urn:w14""#), "{out}");
+    }
+
+    #[test]
+    fn with_namespace_declares_locally_where_the_conventional_prefix_is_taken() {
+        let root_bound = format!(
+            r#"<worksheet xmlns:r="{}"><row xmlns:r="urn:other"/></worksheet>"#,
+            rel_ns()
+        );
+        let (out, prefix) = with_relationship_namespace(&root_bound, "worksheet");
+        assert_eq!(prefix.prefix(), "r");
+        assert!(
+            prefix
+                .declaration()
+                .contains(&format!(r#"xmlns:r="{}""#, rel_ns()))
+        );
+        assert_eq!(out, root_bound);
+        let shadowing = r#"<worksheet><row xmlns:r="urn:other"/></worksheet>"#;
+        let (out, prefix) = with_relationship_namespace(shadowing, "worksheet");
+        assert_eq!(prefix.prefix(), "r");
+        assert!(
+            prefix
+                .declaration()
+                .contains(&format!(r#"xmlns:r="{}""#, rel_ns()))
+        );
+        assert_eq!(out, shadowing);
+        let same = format!(
+            r#"<worksheet xmlns:r="{0}"><row xmlns:r="{0}"/></worksheet>"#,
+            rel_ns()
+        );
+        let (out, prefix) = with_relationship_namespace(&same, "worksheet");
+        assert_eq!(prefix.prefix(), "r");
+        assert_eq!(prefix.declaration(), "");
+        assert_eq!(out, same);
+    }
+
+    #[test]
+    fn with_namespace_declares_locally_when_the_conventional_prefix_is_bound_elsewhere() {
+        let xml = r#"<worksheet xmlns:r="urn:other"/>"#;
+        let (out, prefix) = with_relationship_namespace(xml, "worksheet");
+        assert_eq!(prefix.prefix(), "r");
+        assert!(
+            prefix
+                .declaration()
+                .contains(&format!(r#"xmlns:r="{}""#, rel_ns()))
+        );
+        assert_eq!(out, xml);
+        let (same, prefix) = with_relationship_namespace(&out, "worksheet");
+        assert_eq!(same, out);
+        assert_eq!(prefix.prefix(), "r");
+        assert!(
+            prefix
+                .declaration()
+                .contains(&format!(r#"xmlns:r="{}""#, rel_ns()))
+        );
+        let strict = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+        let other_spelling = format!(r#"<worksheet xmlns:r="{strict}"/>"#);
+        let (out, prefix) = with_relationship_namespace(&other_spelling, "worksheet");
+        assert_eq!(prefix.prefix(), "r");
+        assert!(
+            prefix
+                .declaration()
+                .contains(&format!(r#"xmlns:r="{}""#, rel_ns()))
+        );
+        assert_eq!(out, other_spelling);
+    }
+
+    #[test]
+    fn a_strict_root_takes_strict_spellings_for_transitional_requests() {
+        let strict_main = vocabulary().namespaces.uri("spreadsheetml", 1);
+        let strict_rel = vocabulary().namespaces.uri("r", 1);
+        let strict_drawing = vocabulary().namespaces.uri("a", 1);
+        let xml = format!(r#"<worksheet xmlns="{strict_main}"><sheetData/></worksheet>"#);
+        let (out, prefixes) =
+            with_namespaces(&xml, "worksheet", &[("r", rel_ns()), ("a", drawing_ns())]);
+        assert_eq!(names(&prefixes), ["r", "a"]);
+        assert!(prefixes.iter().all(|use_| use_.declaration().is_empty()));
+        assert!(out.contains(&format!(r#"xmlns:r="{strict_rel}""#)), "{out}");
+        assert!(
+            out.contains(&format!(r#"xmlns:a="{strict_drawing}""#)),
+            "{out}"
+        );
+        assert!(
+            !out.contains(&format!(r#"xmlns:r="{}""#, rel_ns())),
+            "{out}"
+        );
     }
 
     #[test]

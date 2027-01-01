@@ -14,12 +14,13 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::super::super::{js_trim, xml};
+use super::super::super::js_trim;
 use super::super::PRESENTATION;
 use super::super::draw::{TITLE_FONTS, TITLE_PLACEHOLDER, TITLE_SHAPE};
 use super::super::text as slide_text;
 use crate::package::family::APP_PART;
 use crate::writing::package::CONTENT_TYPES;
+use crate::writing::xml;
 
 /// The name the writer gives the group of slide titles in the application properties.
 const SLIDE_TITLES_GROUP: &str = "Slide Titles";

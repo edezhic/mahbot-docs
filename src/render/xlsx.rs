@@ -113,22 +113,28 @@ use super::symbol;
 use super::table::{self, BorderForm, Edge, VerticalAlign};
 use super::xml::Node;
 use crate::font::order::{self, Direction};
-use crate::font::set::{Faces, Named, Run};
+use crate::font::set::{Faces, Metrics, Named, Run, places};
 use crate::formula;
 use crate::names::{Fault, Scopes};
 use crate::operation::Failure;
 use crate::package::address::{Accept, leading_column, parse, parse_cell};
 use crate::package::family::{
-    REL_STYLES, SHARED_STRINGS_PART, WORKBOOK_PART, XLSX_BASE, XLSX_CHARTSHEETS_PREFIX,
-    XLSX_STYLES_PART as STYLES_PART, XLSX_THEME_PART, XLSX_WORKSHEETS_PREFIX,
+    REL_CHART, REL_CHART_EX, REL_CHARTSHEET, REL_DRAWING, REL_STYLES, SHARED_STRINGS_PART,
+    WORKBOOK_PART, XLSX_BASE, XLSX_CHARTSHEETS_PREFIX, XLSX_STYLES_PART as STYLES_PART,
+    XLSX_THEME_PART, XLSX_WORKSHEETS_PREFIX,
 };
-use crate::reading::ooxml::is_true;
 use crate::support::{
-    Step, attr, folded_lines, local_name, mark, rel_id, sentence_value, step, unescaped_x_string,
+    GRID_COLUMNS, GRID_ROWS, Step, attr, canonical_sqref, column_letters, cut_short, fault_text,
+    folded_lines, is_true, is_xml, local_name, mark, note_ending, one_line, plural, rel_id,
+    sentence_value, step, unescaped_x_string,
 };
 use crate::unshown::UnshownKind;
-use crate::vocabulary::vocabulary;
-use crate::writing::page::FIT;
+use crate::vocabulary::{vocabulary, xlsx_data_bar_color_default};
+use crate::writing::page::{FIT, held, size_pt};
+use crate::xlsx_rule::{
+    CfBuilder as CanonicalCfBuilder, CfRule as CanonicalCfRule, ExtKind, ExtRole, ExtWalk,
+    RuleFingerprint, nearest_stated_sqref, resolve_sqref, walk_namespace_uri,
+};
 
 use super::page::{self, Canvas, Colour, EMU_PER_POINT, POINTS_PER_PIXEL, ROTATION_UNITS, Size};
 use super::{Item, Laid, Page, Rule, Text, parsed};
@@ -161,9 +167,15 @@ const GRIDLINE_PT: f64 = 0.25;
 /// The grey a printed gridline is drawn in.
 const GRIDLINE_COLOUR: Colour = [0.75, 0.75, 0.75];
 
-/// The blue a data bar or sparkline uses when its rule states no colour.
-const DATA_BAR_BLUE: Colour = [0.388, 0.557, 0.776];
+/// The blue a sparkline uses when its group states no colour.
 const SPARKLINE_BLUE: Colour = [0.215, 0.376, 0.573];
+
+/// The blue a data bar uses when its rule states no colour, from the vocabulary's own value.
+fn data_bar_blue() -> Colour {
+    argb(xlsx_data_bar_color_default())
+        .expect("the vocabulary's default data-bar colour is six hex digits")
+        .0
+}
 
 /// The heading bands printed when `printOptions@headings` is true: the width of the row-number
 /// band and the height of the column-letter band, in points.
@@ -188,7 +200,7 @@ const DEFAULT_PRINT_DPI: f64 = 600.0;
 /// rather than a second statement of it, and a code the table does not hold is stated as unknown and
 /// drawn on that page.
 fn paper_size(code: u32) -> Option<Size> {
-    crate::writing::page::size_pt(code).map(|(width, height)| Size { width, height })
+    size_pt(code).map(|(width, height)| Size { width, height })
 }
 
 /// The width of a spreadsheet column that states none, in points: the vocabulary's twips over the
@@ -362,7 +374,7 @@ fn book(package: &Package<'_>) -> Option<Book> {
             _ => {}
         }
         if matches!(event, Event::Eof) {
-            if crate::support::cut_short(false, &scopes, lost_chunk) {
+            if cut_short(false, &scopes, lost_chunk) {
                 package.reach(WORKBOOK_PART, super::PartBound::CutShort);
             }
             break;
@@ -644,11 +656,7 @@ fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool, bool), super::PartBo
         }
         buffer.clear();
     }
-    Ok((
-        strings,
-        crate::support::cut_short(stopped, &scopes, lost_chunk),
-        lost_chunk,
-    ))
+    Ok((strings, cut_short(stopped, &scopes, lost_chunk), lost_chunk))
 }
 
 // ── the styles ────────────────────────────────────────────────────────────────────────────────
@@ -1075,7 +1083,7 @@ impl StyleWalk {
             }
             buffer.clear();
         }
-        let cut = crate::support::cut_short(stopped, &walk.scopes, lost_chunk);
+        let cut = cut_short(stopped, &walk.scopes, lost_chunk);
         // A stylesheet declaring a format but no cell format to name it from loses its formats, as
         // the reading treats it: no cell takes a face or number format from it.
         let blank = xml
@@ -1771,6 +1779,10 @@ struct CfRule {
     cfvos: Vec<Cfvo>,
     colours: Vec<ColourElement>,
     icon_set: Option<String>,
+    canonical: CanonicalCfRule,
+    /// The rule's place in the worksheet's document order, so the rules the page does not draw
+    /// are named in the order the reader lists them.
+    sequence: u64,
 }
 
 /// One `<conditionalFormatting>` block and the rules it states.
@@ -1818,20 +1830,21 @@ struct SparklineWalk {
 impl SparklineWalk {
     /// One opening element in the extension list, answering whether it was a sparkline element.
     fn start(&mut self, scopes: &Scopes, event: &BytesStart<'_>, empty: bool) -> bool {
-        match event.local_name().as_ref() {
-            "sparklineGroups" => {
+        let namespace = scopes.namespace(event.name().as_ref());
+        match (namespace, event.local_name().as_ref()) {
+            (Some("x14"), "sparklineGroups") => {
                 let _ = empty;
                 self.in_groups = true;
                 true
             }
-            "sparklineGroup" if self.in_groups => {
+            (Some("x14"), "sparklineGroup") if self.in_groups => {
                 self.group = Some(SparklineGroup::default());
                 if empty && let Some(group) = self.group.take() {
                     self.output.push(group);
                 }
                 true
             }
-            "sparkline" if self.group.is_some() => {
+            (Some("x14"), "sparkline") if self.group.is_some() => {
                 self.sparkline = Some(Sparkline::default());
                 if empty
                     && let Some(sparkline) = self.sparkline.take()
@@ -1841,7 +1854,7 @@ impl SparklineWalk {
                 }
                 true
             }
-            "colorSeries" if self.group.is_some() => {
+            (Some("x14"), "colorSeries") if self.group.is_some() => {
                 if let Some(colour) = colour_element(scopes, event)
                     && let Some(group) = self.group.as_mut()
                 {
@@ -1849,11 +1862,11 @@ impl SparklineWalk {
                 }
                 true
             }
-            "f" if self.sparkline.is_some() => {
+            (Some("xm"), "f") if self.sparkline.is_some() => {
                 self.capture = Some(SparklineField::Data);
                 true
             }
-            "sqref" if self.sparkline.is_some() => {
+            (Some("xm"), "sqref") if self.sparkline.is_some() => {
                 self.capture = Some(SparklineField::Location);
                 true
             }
@@ -1881,25 +1894,334 @@ impl SparklineWalk {
     }
 
     /// One closing element in the extension list.
-    fn end(&mut self, local: &str) {
-        match local {
-            "f" if self.capture == Some(SparklineField::Data) => self.capture = None,
-            "sqref" if self.capture == Some(SparklineField::Location) => self.capture = None,
-            "sparkline" => {
+    fn end(&mut self, scopes: &Scopes, event: &BytesEnd<'_>) {
+        let namespace = scopes.namespace(event.name().as_ref());
+        match (namespace, event.local_name().as_ref()) {
+            (Some("xm"), "f") if self.capture == Some(SparklineField::Data) => {
+                self.capture = None;
+            }
+            (Some("xm"), "sqref") if self.capture == Some(SparklineField::Location) => {
+                self.capture = None;
+            }
+            (Some("x14"), "sparkline") => {
                 if let Some(sparkline) = self.sparkline.take()
                     && let Some(group) = self.group.as_mut()
                 {
                     group.sparklines.push(sparkline);
                 }
             }
-            "sparklineGroup" => {
+            (Some("x14"), "sparklineGroup") => {
                 if let Some(group) = self.group.take() {
                     self.output.push(group);
                 }
             }
-            "sparklineGroups" => self.in_groups = false,
+            (Some("x14"), "sparklineGroups") => self.in_groups = false,
             _ => {}
         }
+    }
+}
+
+/// Which capture an extended conditional-format element is filling.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExtendedCapture {
+    EntrySqref,
+    RuleSqref,
+}
+
+fn begin_capture(
+    capture: &mut Option<ExtendedCapture>,
+    buffer: &mut String,
+    kind: ExtendedCapture,
+) {
+    if capture.is_none() {
+        *capture = Some(kind);
+        buffer.clear();
+    }
+}
+
+/// The extended (`x14`) conditional-format rules of a worksheet's extension list, read by the
+/// same walk as the base rules so the page draws or names them alike.
+#[derive(Default)]
+struct ExtendedConditionalWalk {
+    output: Vec<ConditionalFormat>,
+    canonical: Option<CanonicalCfBuilder>,
+    container_sqref: Vec<Option<String>>,
+    entry_attr: String,
+    entry_child: String,
+    entry_rules: Vec<(CfRule, Option<String>)>,
+    rule_depth: usize,
+    rule: Option<CfRule>,
+    rule_sqref: Option<String>,
+    capture: Option<ExtendedCapture>,
+    capture_buf: String,
+    cfvo: Option<Cfvo>,
+    cfvo_buf: String,
+    cfvo_depth: usize,
+}
+
+/// The next document-order number a conditional rule takes.
+fn next_cf_sequence(sequence: &mut u64) -> u64 {
+    let current = *sequence;
+    *sequence = sequence.saturating_add(1);
+    current
+}
+
+impl ExtendedConditionalWalk {
+    fn start(
+        &mut self,
+        scopes: &Scopes,
+        event: &BytesStart<'_>,
+        empty: bool,
+        ext_role: Option<ExtRole>,
+        sequence: &mut u64,
+    ) {
+        let namespace = scopes.namespace(event.name().as_ref());
+        let local = event.local_name();
+        let local = local.as_ref();
+        let rule_root = matches!(ext_role, Some(ExtRole::Rule(ExtKind::Conditional)));
+        match ext_role {
+            Some(ExtRole::Container(ExtKind::Conditional)) if !empty => {
+                let own = attr(scopes, event, "sqref").filter(|range| !range.trim().is_empty());
+                self.container_sqref.push(own);
+            }
+            Some(ExtRole::Entry) if !empty => {
+                self.entry_attr = attr(scopes, event, "sqref").unwrap_or_default();
+                self.entry_child.clear();
+                self.entry_rules.clear();
+            }
+            Some(ExtRole::Rule(ExtKind::Conditional)) => {
+                if empty {
+                    let mut rule = cf_rule_of(scopes, event);
+                    rule.sequence = next_cf_sequence(sequence);
+                    rule.canonical = CanonicalCfBuilder::new(scopes, event, true, String::new())
+                        .finish()
+                        .1;
+                    self.entry_rules.push((rule, None));
+                } else {
+                    let mut rule = cf_rule_of(scopes, event);
+                    rule.sequence = next_cf_sequence(sequence);
+                    self.rule = Some(rule);
+                    self.canonical =
+                        Some(CanonicalCfBuilder::new(scopes, event, true, String::new()));
+                    self.rule_sqref = None;
+                    self.rule_depth = 1;
+                }
+            }
+            Some(ExtRole::EntrySqref) if !empty => begin_capture(
+                &mut self.capture,
+                &mut self.capture_buf,
+                ExtendedCapture::EntrySqref,
+            ),
+            Some(ExtRole::RuleSqref) if !empty => begin_capture(
+                &mut self.capture,
+                &mut self.capture_buf,
+                ExtendedCapture::RuleSqref,
+            ),
+            _ => {
+                if self.rule_depth > 0 && namespace == Some("x14") && local == "cfRule" && !empty {
+                    self.rule_depth = self.rule_depth.saturating_add(1);
+                }
+                match (namespace, local) {
+                    (Some("x14"), "cfvo") if self.rule_depth == 1 => {
+                        let cfvo = cfvo_of(scopes, event);
+                        if empty {
+                            if let Some(rule) = self.rule.as_mut() {
+                                rule.cfvos.push(cfvo);
+                            }
+                        } else {
+                            self.cfvo = Some(cfvo);
+                            self.cfvo_buf.clear();
+                            self.cfvo_depth = 0;
+                        }
+                    }
+                    (Some("x14"), "color" | "fillColor") if self.rule_depth == 1 => {
+                        if let Some(colour) = colour_element(scopes, event)
+                            && let Some(rule) = self.rule.as_mut()
+                        {
+                            rule.colours.push(colour);
+                        }
+                    }
+                    (Some("x14"), "iconSet") if self.rule_depth == 1 => {
+                        if let Some(set) = attr(scopes, event, "iconSet")
+                            && let Some(rule) = self.rule.as_mut()
+                        {
+                            rule.icon_set = Some(set);
+                        }
+                    }
+                    (Some("xm"), "f") if !empty && self.cfvo.is_some() && self.rule_depth == 1 => {
+                        self.cfvo_depth = self.cfvo_depth.saturating_add(1);
+                        if self.cfvo_depth == 1 {
+                            self.cfvo_buf.clear();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !rule_root
+            && self.rule_depth <= 1
+            && let Some(builder) = self.canonical.as_mut()
+        {
+            builder.open(scopes, event, local);
+            if empty {
+                builder.close(local);
+            }
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        if self.rule_depth <= 1 {
+            if let Some(builder) = self.canonical.as_mut() {
+                builder.text(text);
+            }
+            if self.cfvo_depth > 0 {
+                self.cfvo_buf.push_str(text);
+            } else if self.capture.is_some() {
+                self.capture_buf.push_str(text);
+            }
+        }
+    }
+
+    fn reference(&mut self, reference: &BytesRef<'_>) {
+        if self.rule_depth <= 1 {
+            if let Some(builder) = self.canonical.as_mut() {
+                builder.entity(reference);
+            }
+            if self.cfvo_depth > 0 {
+                append_entity(&mut self.cfvo_buf, reference);
+            } else if self.capture.is_some() {
+                append_entity(&mut self.capture_buf, reference);
+            }
+        }
+    }
+
+    fn end(&mut self, scopes: &Scopes, event: &BytesEnd<'_>, ext_role: Option<ExtRole>) {
+        let namespace = scopes.namespace(event.name().as_ref());
+        let local = event.local_name();
+        let local = local.as_ref();
+        let rule_root =
+            matches!(ext_role, Some(ExtRole::Rule(ExtKind::Conditional))) && self.rule_depth == 1;
+        if !rule_root
+            && self.rule_depth <= 1
+            && let Some(builder) = self.canonical.as_mut()
+        {
+            builder.close(local);
+        }
+        match ext_role {
+            Some(ExtRole::EntrySqref) => {
+                if let Some(ExtendedCapture::EntrySqref) = self.capture.take() {
+                    let value = one_line(self.capture_buf.trim().to_owned());
+                    self.capture_buf.clear();
+                    if !value.is_empty() && self.entry_child.is_empty() {
+                        self.entry_child = value;
+                    }
+                }
+            }
+            Some(ExtRole::RuleSqref) => {
+                if let Some(ExtendedCapture::RuleSqref) = self.capture.take() {
+                    let value = one_line(self.capture_buf.trim().to_owned());
+                    self.capture_buf.clear();
+                    if !value.is_empty() && self.rule_sqref.is_none() && self.rule_depth == 1 {
+                        self.rule_sqref = Some(value);
+                    }
+                }
+            }
+            Some(ExtRole::Container(ExtKind::Conditional)) => {
+                self.container_sqref.pop();
+            }
+            Some(ExtRole::Entry) => self.finish_entry(),
+            Some(ExtRole::Rule(ExtKind::Conditional)) => {
+                if self.rule_depth == 1 {
+                    self.finish_rule();
+                    self.rule_depth = 0;
+                }
+            }
+            _ => {
+                if namespace == Some("x14") && local == "cfRule" && self.rule_depth > 1 {
+                    self.rule_depth -= 1;
+                }
+                match (namespace, local) {
+                    (Some("xm"), "f") => {
+                        if self.cfvo_depth > 0 && self.rule_depth == 1 {
+                            self.cfvo_depth -= 1;
+                            if self.cfvo_depth == 0
+                                && let Some(cfvo) = self.cfvo.as_mut()
+                                && let Some(value) = parsed(self.cfvo_buf.trim())
+                            {
+                                cfvo.val = Some(value);
+                            }
+                        }
+                    }
+                    (Some("x14"), "cfvo") if self.rule_depth == 1 => {
+                        if let Some(cfvo) = self.cfvo.take()
+                            && let Some(rule) = self.rule.as_mut()
+                        {
+                            rule.cfvos.push(cfvo);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn finish_rule(&mut self) {
+        let Some(mut rule) = self.rule.take() else {
+            return;
+        };
+        if let Some(builder) = self.canonical.take() {
+            rule.canonical = builder.finish().1;
+        }
+        self.entry_rules.push((rule, self.rule_sqref.take()));
+    }
+
+    fn finish_entry(&mut self) {
+        let container = nearest_stated_sqref(self.container_sqref.iter().map(Option::as_deref));
+        let inherited = resolve_sqref(&[
+            (!self.entry_child.is_empty()).then_some(self.entry_child.as_str()),
+            (!self.entry_attr.is_empty()).then_some(self.entry_attr.as_str()),
+            container,
+        ]);
+        let rules: Vec<(CfRule, String)> = std::mem::take(&mut self.entry_rules)
+            .into_iter()
+            .map(|(rule, own)| {
+                let resolved = own
+                    .as_deref()
+                    .map(|range| resolve_sqref(&[Some(range)]))
+                    .filter(|range| !range.is_empty())
+                    .unwrap_or_else(|| inherited.clone());
+                (rule, resolved)
+            })
+            .filter(|(_, resolved)| !resolved.is_empty())
+            .collect();
+        let start = self.output.len();
+        if rules.iter().any(|(_, resolved)| resolved == &inherited) {
+            self.output.push(ConditionalFormat {
+                ranges: ranges_of(&inherited),
+                sqref: inherited.clone(),
+                rules: Vec::new(),
+            });
+        }
+        for (mut rule, resolved) in rules {
+            rule.canonical.range.clone_from(&resolved);
+            let index = self.output[start..]
+                .iter()
+                .position(|format| format.sqref == resolved)
+                .map_or_else(
+                    || {
+                        self.output.push(ConditionalFormat {
+                            ranges: ranges_of(&resolved),
+                            sqref: resolved,
+                            rules: Vec::new(),
+                        });
+                        self.output.len().saturating_sub(1)
+                    },
+                    |index| start.saturating_add(index),
+                );
+            self.output[index].rules.push(rule);
+        }
+        self.entry_child.clear();
+        self.entry_attr.clear();
     }
 }
 
@@ -2185,41 +2507,37 @@ impl Worksheet {
             .zip(values)
             .map(|(format, values)| cf_plan(format, values))
             .collect();
-        let unsupported = self
-            .conditional
-            .iter()
-            .filter_map(|format| {
-                let kinds: Vec<String> = format
-                    .rules
-                    .iter()
-                    .filter_map(|rule| {
-                        let cfvos_ok =
-                            !rule.cfvos.is_empty() && rule.cfvos.iter().all(cfvo_evaluable);
-                        let drawable = match rule.kind.as_str() {
-                            "dataBar" => rule.cfvos.len() >= 2 && cfvos_ok,
-                            "colorScale" => {
-                                rule.cfvos.len() >= 2
-                                    && cfvos_ok
-                                    && rule
-                                        .colours
-                                        .iter()
-                                        .filter(|colour| {
-                                            styles.ink(**colour, theme, None).is_some()
-                                        })
-                                        .count()
-                                        >= 2
-                            }
-                            "iconSet" => cfvos_ok,
-                            _ => false,
-                        };
-                        (!drawable).then(|| rule.kind.clone())
-                    })
-                    .collect();
-                (!kinds.is_empty()).then(|| UnsupportedConditional {
-                    ranges: format.ranges.clone(),
-                    sqref: format.sqref.clone(),
-                    kinds,
-                })
+        let mut unsupported_rules: Vec<(u64, &ConditionalFormat, &CfRule)> = Vec::new();
+        for format in &self.conditional {
+            for rule in &format.rules {
+                let cfvos_ok = !rule.cfvos.is_empty() && rule.cfvos.iter().all(cfvo_evaluable);
+                let drawable = match rule.kind.as_str() {
+                    "dataBar" => rule.cfvos.len() >= 2 && cfvos_ok,
+                    "colorScale" => {
+                        rule.cfvos.len() >= 2
+                            && cfvos_ok
+                            && rule
+                                .colours
+                                .iter()
+                                .filter(|colour| styles.ink(**colour, theme, None).is_some())
+                                .count()
+                                >= 2
+                    }
+                    "iconSet" => cfvos_ok,
+                    _ => false,
+                };
+                if !drawable {
+                    unsupported_rules.push((rule.sequence, format, rule));
+                }
+            }
+        }
+        unsupported_rules.sort_by_key(|(sequence, _, _)| *sequence);
+        let unsupported = unsupported_rules
+            .into_iter()
+            .map(|(_, format, rule)| UnsupportedConditional {
+                ranges: format.ranges.clone(),
+                sqref: format.sqref.clone(),
+                kind: rule.kind.clone(),
             })
             .collect();
         ConditionalData {
@@ -2352,7 +2670,16 @@ fn worksheet(
     let mut col_breaks = Vec::new();
     let mut conditional: Vec<ConditionalFormat> = Vec::new();
     let mut cf_rule: Option<CfRule> = None;
+    let mut canonical_cf: Option<CanonicalCfBuilder> = None;
+    let mut depth = 0usize;
+    let mut in_extension = false;
+    let mut base_cf_blocks: Vec<(usize, usize)> = Vec::new();
+    let mut cf_rule_depth: Option<usize> = None;
+    let mut cf_nested = 0usize;
+    let mut cf_sequence = 0u64;
     let mut sparkline_walk = SparklineWalk::default();
+    let mut extended_conditional = ExtendedConditionalWalk::default();
+    let mut ext_walk = ExtWalk::default();
     let mut settings = Settings::default();
     let mut seen = false;
     let (mut in_columns, mut in_merges) = (false, false);
@@ -2406,12 +2733,26 @@ fn worksheet(
         }
         match event {
             Event::Start(event) => {
+                let local = event.local_name();
+                let ext_role = ext_walk.enter(
+                    walk_namespace_uri(&scopes, event.name().as_ref()),
+                    local.as_ref(),
+                    false,
+                );
+                if ext_role == Some(ExtRole::ExtLst) {
+                    in_extension = true;
+                }
                 if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                    extended_conditional.start(&scopes, &event, false, ext_role, &mut cf_sequence);
                     let _ = sparkline_walk.start(&scopes, &event, false);
                     buffer.clear();
+                    depth = depth.saturating_add(1);
                     continue;
                 }
                 settings.read(&event, &scopes);
+                if let Some(builder) = canonical_cf.as_mut() {
+                    builder.open(&scopes, &event, event.local_name().as_ref());
+                }
                 if in_header_footer && let Some(slot) = header_slot_of(event.local_name().as_ref())
                 {
                     header_slot = Some(slot);
@@ -2444,7 +2785,7 @@ fn worksheet(
                             .as_deref()
                             .and_then(leading_column)
                             .unwrap_or(next_column)
-                            .min(crate::support::GRID_COLUMNS - 1);
+                            .min(GRID_COLUMNS - 1);
                         next_column = column + 1;
                         let style = cell_style(&scopes, &event, row_style, &columns, column);
                         cell = Some(Pending {
@@ -2474,30 +2815,58 @@ fn worksheet(
                             merges.push(range);
                         }
                     }
-                    "conditionalFormatting" => {
-                        let sqref = attr(&scopes, &event, "sqref").unwrap_or_default();
+                    "conditionalFormatting" if !in_extension => {
+                        let own = attr(&scopes, &event, "sqref").unwrap_or_default();
+                        let sqref = if own.trim().is_empty() {
+                            base_cf_blocks
+                                .last()
+                                .and_then(|(_, index)| conditional.get(*index))
+                                .map_or_else(String::new, |format| format.sqref.clone())
+                        } else {
+                            own
+                        };
+                        let index = conditional.len();
                         conditional.push(ConditionalFormat {
                             ranges: ranges_of(&sqref),
                             sqref,
                             rules: Vec::new(),
                         });
+                        base_cf_blocks.push((depth + 1, index));
                     }
-                    "cfRule" => {
-                        cf_rule = Some(cf_rule_of(&scopes, &event));
+                    "cfRule"
+                        if !in_extension
+                            && base_cf_blocks
+                                .last()
+                                .is_some_and(|(block_depth, _)| *block_depth == depth)
+                            && canonical_cf.is_none() =>
+                    {
+                        let sqref = base_cf_blocks
+                            .last()
+                            .and_then(|(_, index)| conditional.get(*index))
+                            .map_or_else(String::new, |format| format.sqref.clone());
+                        canonical_cf = Some(CanonicalCfBuilder::new(&scopes, &event, false, sqref));
+                        let mut rule = cf_rule_of(&scopes, &event);
+                        rule.sequence = next_cf_sequence(&mut cf_sequence);
+                        cf_rule = Some(rule);
+                        cf_rule_depth = Some(depth + 1);
+                        cf_nested = 0;
                     }
-                    "cfvo" if cf_rule.is_some() => {
+                    "cfRule" if cf_rule.is_some() => {
+                        cf_nested = cf_nested.saturating_add(1);
+                    }
+                    "cfvo" if cf_rule.is_some() && cf_nested == 0 => {
                         if let Some(rule) = cf_rule.as_mut() {
                             rule.cfvos.push(cfvo_of(&scopes, &event));
                         }
                     }
-                    "color" if cf_rule.is_some() => {
+                    "color" if cf_rule.is_some() && cf_nested == 0 => {
                         if let Some(colour) = colour_element(&scopes, &event)
                             && let Some(rule) = cf_rule.as_mut()
                         {
                             rule.colours.push(colour);
                         }
                     }
-                    "iconSet" if cf_rule.is_some() => {
+                    "iconSet" if cf_rule.is_some() && cf_nested == 0 => {
                         if let Some(set) = attr(&scopes, &event, "iconSet")
                             && let Some(rule) = cf_rule.as_mut()
                         {
@@ -2510,10 +2879,21 @@ fn worksheet(
                     "brk" if in_columns_break => col_breaks.extend(break_of(&scopes, &event)),
                     _ => {}
                 }
+                depth = depth.saturating_add(1);
             }
             Event::Empty(event) => {
+                let local = event.local_name();
+                let ext_role = ext_walk.enter(
+                    walk_namespace_uri(&scopes, event.name().as_ref()),
+                    local.as_ref(),
+                    true,
+                );
                 if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     settings.read(&event, &scopes);
+                    if let Some(builder) = canonical_cf.as_mut() {
+                        builder.open(&scopes, &event, event.local_name().as_ref());
+                        builder.close(event.local_name().as_ref());
+                    }
                     if in_header_footer
                         && let Some(slot) = header_slot_of(event.local_name().as_ref())
                     {
@@ -2537,7 +2917,7 @@ fn worksheet(
                                 .as_deref()
                                 .and_then(leading_column)
                                 .unwrap_or(next_column)
-                                .min(crate::support::GRID_COLUMNS - 1);
+                                .min(GRID_COLUMNS - 1);
                             next_column = column + 1;
                             if attr(&scopes, &event, "s").is_some() {
                                 let style =
@@ -2566,33 +2946,42 @@ fn worksheet(
                                 merges.push(range);
                             }
                         }
-                        "conditionalFormatting" => {
-                            let sqref = attr(&scopes, &event, "sqref").unwrap_or_default();
-                            conditional.push(ConditionalFormat {
-                                ranges: ranges_of(&sqref),
-                                sqref,
-                                rules: Vec::new(),
-                            });
-                        }
-                        "cfRule" => {
-                            let rule = cf_rule_of(&scopes, &event);
-                            if let Some(format) = conditional.last_mut() {
+                        "cfRule"
+                            if !in_extension
+                                && base_cf_blocks
+                                    .last()
+                                    .is_some_and(|(block_depth, _)| *block_depth == depth)
+                                && cf_rule_depth.is_none() =>
+                        {
+                            let mut rule = cf_rule_of(&scopes, &event);
+                            rule.sequence = next_cf_sequence(&mut cf_sequence);
+                            let sqref = base_cf_blocks
+                                .last()
+                                .and_then(|(_, index)| conditional.get(*index))
+                                .map_or_else(String::new, |format| format.sqref.clone());
+                            let builder = CanonicalCfBuilder::new(&scopes, &event, false, sqref);
+                            rule.canonical = builder.finish().1;
+                            if let Some(format) = base_cf_blocks
+                                .last()
+                                .and_then(|(_, index)| conditional.get_mut(*index))
+                                && !format.sqref.is_empty()
+                            {
                                 format.rules.push(rule);
                             }
                         }
-                        "cfvo" if cf_rule.is_some() => {
+                        "cfvo" if cf_rule.is_some() && cf_nested == 0 => {
                             if let Some(rule) = cf_rule.as_mut() {
                                 rule.cfvos.push(cfvo_of(&scopes, &event));
                             }
                         }
-                        "color" if cf_rule.is_some() => {
+                        "color" if cf_rule.is_some() && cf_nested == 0 => {
                             if let Some(colour) = colour_element(&scopes, &event)
                                 && let Some(rule) = cf_rule.as_mut()
                             {
                                 rule.colours.push(colour);
                             }
                         }
-                        "iconSet" if cf_rule.is_some() => {
+                        "iconSet" if cf_rule.is_some() && cf_nested == 0 => {
                             if let Some(set) = attr(&scopes, &event, "iconSet")
                                 && let Some(rule) = cf_rule.as_mut()
                             {
@@ -2604,11 +2993,16 @@ fn worksheet(
                         _ => {}
                     }
                 } else {
+                    extended_conditional.start(&scopes, &event, true, ext_role, &mut cf_sequence);
                     let _ = sparkline_walk.start(&scopes, &event, true);
                 }
             }
             Event::Text(event) => {
                 let chunk = event.xml10_content();
+                if let Some(builder) = canonical_cf.as_mut() {
+                    builder.text(&chunk);
+                }
+                extended_conditional.text(&chunk);
                 if header_slot.is_some() {
                     header_text.push_str(&chunk);
                 } else if sparkline_walk.capture.is_some() {
@@ -2623,11 +3017,20 @@ fn worksheet(
                 }
             }
             Event::CData(event) => {
+                let chunk = event.xml10_content();
+                if let Some(builder) = canonical_cf.as_mut() {
+                    builder.text(&chunk);
+                }
+                extended_conditional.text(&chunk);
                 if header_slot.is_some() {
-                    header_text.push_str(&event.xml10_content());
+                    header_text.push_str(&chunk);
                 }
             }
             Event::GeneralRef(event) => {
+                if let Some(builder) = canonical_cf.as_mut() {
+                    builder.entity(&event);
+                }
+                extended_conditional.reference(&event);
                 if header_slot.is_some() {
                     append_entity(&mut header_text, &event);
                 } else if sparkline_walk.capture.is_some() {
@@ -2641,10 +3044,26 @@ fn worksheet(
                 }
             }
             Event::End(event) => {
+                let ext_role = ext_walk.leave();
+                if ext_role == Some(ExtRole::ExtLst) {
+                    in_extension = false;
+                }
                 if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
-                    sparkline_walk.end(event.local_name().as_ref());
+                    extended_conditional.end(&scopes, &event, ext_role);
+                    sparkline_walk.end(&scopes, &event);
+                    depth = depth.saturating_sub(1);
                     buffer.clear();
                     continue;
+                }
+                if let Some(builder) = canonical_cf.as_mut() {
+                    builder.close(event.local_name().as_ref());
+                }
+                if event.local_name().as_ref() == "conditionalFormatting"
+                    && base_cf_blocks
+                        .last()
+                        .is_some_and(|(block_depth, _)| *block_depth == depth)
+                {
+                    base_cf_blocks.pop();
                 }
                 match event.local_name().as_ref() {
                     "headerFooter" => {
@@ -2662,11 +3081,25 @@ fn worksheet(
                     }
                     "cols" => in_columns = false,
                     "mergeCells" => in_merges = false,
-                    "cfRule" if cf_rule.is_some() => {
-                        if let Some(rule) = cf_rule.take()
-                            && let Some(format) = conditional.last_mut()
-                        {
-                            format.rules.push(rule);
+                    "cfRule" if cf_nested > 0 => {
+                        cf_nested = cf_nested.saturating_sub(1);
+                    }
+                    "cfRule"
+                        if cf_rule.is_some() && cf_rule_depth == Some(depth) && cf_nested == 0 =>
+                    {
+                        cf_rule_depth = None;
+                        let canonical = canonical_cf.take().map(|builder| builder.finish().1);
+                        if let Some(mut rule) = cf_rule.take() {
+                            if let Some(canonical) = canonical {
+                                rule.canonical = canonical;
+                            }
+                            if let Some(format) = base_cf_blocks
+                                .last()
+                                .and_then(|(_, index)| conditional.get_mut(*index))
+                                && !format.sqref.is_empty()
+                            {
+                                format.rules.push(rule);
+                            }
                         }
                     }
                     "rowBreaks" => in_rows_break = false,
@@ -2757,9 +3190,10 @@ fn worksheet(
                     }
                     _ => {}
                 }
+                depth = depth.saturating_sub(1);
             }
             Event::Eof => {
-                if crate::support::cut_short(false, &scopes, lost_chunk) {
+                if cut_short(false, &scopes, lost_chunk) {
                     package.reach(target, super::PartBound::CutShort);
                 }
                 break;
@@ -2771,6 +3205,26 @@ fn worksheet(
     if !seen {
         return None;
     }
+    let mut extended = std::mem::take(&mut extended_conditional.output);
+    let base_keys: HashSet<RuleFingerprint> = conditional
+        .iter()
+        .flat_map(|format| format.rules.iter().map(|rule| rule.canonical.fingerprint()))
+        .collect();
+    let mut extended_keys: HashSet<RuleFingerprint> = HashSet::new();
+    for format in &mut extended {
+        let range_sqref = format.sqref.clone();
+        format.rules.retain(|rule| {
+            let mut canonical = rule.canonical.clone();
+            if canonical.range.is_empty() {
+                canonical.range = canonical_sqref(&range_sqref);
+            }
+            let key = canonical.fingerprint();
+            !base_keys.contains(&key) && extended_keys.insert(key)
+        });
+    }
+    extended.retain(|format| !format.rules.is_empty());
+    conditional.extend(extended);
+    conditional.retain(|format| !format.rules.is_empty() && !format.sqref.is_empty());
     // The breaks are a set, not a list: the walk that bands the page asks whether a row or a column
     // is one, so they are sorted once here and searched, and the count is held to the pages a render
     // may produce — more breaks than pages cannot be drawn anyway.
@@ -3017,7 +3471,7 @@ fn hidden(sheet: &Worksheet, what: Hidden) -> Option<String> {
         mark,
         &[
             ("count", &count.to_string()),
-            ("s", crate::support::plural(count)),
+            ("s", plural(count)),
             ("are", if count == 1 { "is" } else { "are" }),
             (key, &list),
         ],
@@ -3028,8 +3482,8 @@ fn hidden(sheet: &Worksheet, what: Hidden) -> Option<String> {
 fn range_name((first, last): (u32, u32), what: Hidden) -> String {
     let (first, last) = match what {
         Hidden::Columns => (
-            crate::support::column_letters(usize::try_from(first).unwrap_or_default()),
-            crate::support::column_letters(usize::try_from(last).unwrap_or_default()),
+            column_letters(usize::try_from(first).unwrap_or_default()),
+            column_letters(usize::try_from(last).unwrap_or_default()),
         ),
         Hidden::Rows => (first.to_string(), last.to_string()),
     };
@@ -3224,7 +3678,7 @@ impl Settings {
         {
             // The format's own range, so a percentage no page could be drawn at is drawn at the
             // nearest one it could.
-            let limits = &crate::vocabulary::vocabulary().limits;
+            let limits = &vocabulary().limits;
             self.scale = percent.clamp(
                 limits.sheet_scale_percent_min,
                 limits.sheet_scale_percent_max,
@@ -3341,7 +3795,7 @@ fn row_span(scopes: &Scopes, event: &BytesStart<'_>, previous: u32) -> (u32, Row
     let number = attr(scopes, event, "r")
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(previous.saturating_add(1))
-        .clamp(1, crate::support::GRID_ROWS);
+        .clamp(1, GRID_ROWS);
     (
         number,
         RowSpan {
@@ -3400,7 +3854,7 @@ fn cell_style(
 fn break_of(scopes: &Scopes, event: &BytesStart<'_>) -> Option<u32> {
     attr(scopes, event, "id")
         .and_then(|id| id.trim().parse().ok())
-        .map(|id: u32| id.min(crate::support::GRID_ROWS))
+        .map(|id: u32| id.min(GRID_ROWS))
 }
 
 /// One `<col>` range as the width it gives its columns, in points. The range is stated in Excel's
@@ -3411,14 +3865,13 @@ fn column_span(scopes: &Scopes, event: &BytesStart<'_>) -> Option<ColumnSpan> {
     let min = attr(scopes, event, "min")
         .and_then(|value| value.trim().parse::<u32>().ok())?
         .checked_sub(1)
-        .filter(|min| *min < crate::support::GRID_COLUMNS)?;
+        .filter(|min| *min < GRID_COLUMNS)?;
     Some(ColumnSpan {
         min,
         max: attr(scopes, event, "max")
             .and_then(|value| value.trim().parse::<u32>().ok())
             .map_or(min, |max| {
-                max.saturating_sub(1)
-                    .clamp(min, crate::support::GRID_COLUMNS - 1)
+                max.saturating_sub(1).clamp(min, GRID_COLUMNS - 1)
             }),
         // A range that states no width — one that states only a style — leaves its columns on the
         // sheet's own default rather than collapsing them.
@@ -3485,7 +3938,7 @@ fn pending_text(cell: &Pending, shared: &[String], styles: &Styles, date1904: bo
     }
 }
 
-/// `text` as the page draws it: every break [`one_line`](crate::support::one_line) folds for a
+/// `text` as the page draws it: every break [`one_line`](one_line) folds for a
 /// report becomes a space, so a value spelling `_x2028_` or a CRLF reads as one line on the page and
 /// in the reading.
 fn one_cell_line(text: &str) -> String {
@@ -3511,7 +3964,7 @@ fn cell_address(reference: &str) -> Option<(u32, u32)> {
 }
 
 /// The text an element holds, including its descendants' text.
-fn node_text(node: &crate::render::xml::Node) -> String {
+fn node_text(node: &Node) -> String {
     let mut text = node.text.clone();
     for child in &node.children {
         let part = node_text(child);
@@ -3529,7 +3982,7 @@ fn node_text(node: &crate::render::xml::Node) -> String {
 
 /// Collect the comment entries of `local` in `node`, keyed by their cell.
 fn collect_comment_nodes(
-    node: &crate::render::xml::Node,
+    node: &Node,
     local: &str,
     comments: &mut HashMap<(u32, u32), Vec<String>>,
 ) {
@@ -3537,7 +3990,7 @@ fn collect_comment_nodes(
         if local_name(&child.name) == local
             && let Some(cell) = child.attribute("ref").and_then(cell_address)
         {
-            let text = crate::support::one_line(node_text(child));
+            let text = one_line(node_text(child));
             if !text.trim().is_empty() {
                 let entry = comments.entry(cell).or_default();
                 if !entry.contains(&text) {
@@ -3597,13 +4050,21 @@ fn cf_rule_of(scopes: &Scopes, event: &BytesStart<'_>) -> CfRule {
         cfvos: Vec::new(),
         colours: Vec::new(),
         icon_set: attr(scopes, event, "iconSet"),
+        canonical: CanonicalCfRule::default(),
+        sequence: 0,
     }
 }
 
 /// One conditional-format value object (`<cfvo>`).
 fn cfvo_of(scopes: &Scopes, event: &BytesStart<'_>) -> Cfvo {
+    let kind = attr(scopes, event, "type").unwrap_or_default();
+    let kind = match kind.as_str() {
+        "autoMin" => "min".to_string(),
+        "autoMax" => "max".to_string(),
+        _ => kind,
+    };
     Cfvo {
-        kind: attr(scopes, event, "type").unwrap_or_default(),
+        kind,
         val: attr(scopes, event, "val").and_then(|value| parsed(&value)),
     }
 }
@@ -3944,17 +4405,12 @@ impl<'a> Drawings<'a> {
         let mut placements = BTreeMap::new();
         let mut probed = BTreeMap::new();
         for name in package.names() {
-            if !name.starts_with(prefix)
-                || name.contains("/_rels/")
-                || !crate::support::is_xml(name)
-            {
+            if !name.starts_with(prefix) || name.contains("/_rels/") || !is_xml(name) {
                 continue;
             }
             let mark = package.refused_mark();
             let has_drawing = package.relationships(name).values().any(|relationship| {
-                relationship
-                    .kind
-                    .ends_with(crate::package::family::REL_DRAWING)
+                relationship.kind.ends_with(REL_DRAWING)
                     && package.part(&relationship.target).is_some()
             });
             if has_drawing {
@@ -4039,10 +4495,7 @@ fn sheet_frames(
     let objects = object_frames(package, target);
     let mut placements = Vec::new();
     for relationship in package.relationships(target).values() {
-        if !relationship
-            .kind
-            .ends_with(crate::package::family::REL_DRAWING)
-        {
+        if !relationship.kind.ends_with(REL_DRAWING) {
             continue;
         }
         let Some(xml) = package.part(&relationship.target) else {
@@ -4357,22 +4810,11 @@ fn push_shapes(placements: &mut Vec<Placement>, shape: &ShapeAnchor) {
 fn chart_sheet_charts(package: &Package<'_>, sheet: &str) -> Vec<String> {
     let mut charts = Vec::new();
     for relationship in package.relationships(sheet).values() {
-        if relationship
-            .kind
-            .ends_with(crate::package::family::REL_CHART)
-            || relationship
-                .kind
-                .ends_with(crate::package::family::REL_CHART_EX)
-        {
+        if relationship.kind.ends_with(REL_CHART) || relationship.kind.ends_with(REL_CHART_EX) {
             charts.push(relationship.target.clone());
-        } else if relationship
-            .kind
-            .ends_with(crate::package::family::REL_DRAWING)
-        {
+        } else if relationship.kind.ends_with(REL_DRAWING) {
             for chart in package.relationships(&relationship.target).values() {
-                if chart.kind.ends_with(crate::package::family::REL_CHART)
-                    || chart.kind.ends_with(crate::package::family::REL_CHART_EX)
-                {
+                if chart.kind.ends_with(REL_CHART) || chart.kind.ends_with(REL_CHART_EX) {
                     charts.push(chart.target.clone());
                 }
             }
@@ -6156,8 +6598,8 @@ impl Anchor {
     /// grid's columns and a row inside its rows, each by its own last one.
     fn set(&mut self, field: AnchorField, value: i64, from: bool, to: bool) {
         let number = u32::try_from(value).unwrap_or_default();
-        let column = number.min(crate::support::GRID_COLUMNS - 1);
-        let row = number.min(crate::support::GRID_ROWS - 1);
+        let column = number.min(GRID_COLUMNS - 1);
+        let row = number.min(GRID_ROWS - 1);
         match (field, from, to) {
             (AnchorField::Column, true, _) => self.first_column = column,
             (AnchorField::ColumnOff, true, _) => self.column_off = value,
@@ -6356,10 +6798,10 @@ impl SheetMetrics {
             _ => (anchor.width, anchor.height),
         };
         page::Frame {
-            x: crate::writing::page::held(left * self.scale),
-            y: crate::writing::page::held(top * self.scale),
-            width: crate::writing::page::held(width * self.scale),
-            height: crate::writing::page::held(height * self.scale),
+            x: held(left * self.scale),
+            y: held(top * self.scale),
+            width: held(width * self.scale),
+            height: held(height * self.scale),
         }
     }
 }
@@ -6474,10 +6916,10 @@ impl<'a> PageFrames<'a> {
         let content_left = block_left + self.heading_width * self.scale;
         let content_top = block_top + self.heading_height * self.scale;
         Some(page::Frame {
-            x: crate::writing::page::held(content_left + left * self.scale),
-            y: crate::writing::page::held(content_top + top * self.scale),
-            width: crate::writing::page::held(width * self.scale),
-            height: crate::writing::page::held(height * self.scale),
+            x: held(content_left + left * self.scale),
+            y: held(content_top + top * self.scale),
+            width: held(width * self.scale),
+            height: held(height * self.scale),
         })
     }
 }
@@ -7958,7 +8400,7 @@ pub(crate) fn render(
     let styles = match package.part(&styles_part) {
         Some(xml) => match StyleWalk::read(xml) {
             Ok((styles, cut, lost_chunk)) => {
-                crate::support::note_ending(&mut laid.unshown, &styles_part, cut, lost_chunk);
+                note_ending(&mut laid.unshown, &styles_part, cut, lost_chunk);
                 styles
             }
             Err(bound) => {
@@ -7972,12 +8414,7 @@ pub(crate) fn render(
     let shared = match package.part(SHARED_STRINGS_PART) {
         Some(xml) => match shared_strings(xml) {
             Ok((strings, cut, lost_chunk)) => {
-                crate::support::note_ending(
-                    &mut laid.unshown,
-                    SHARED_STRINGS_PART,
-                    cut,
-                    lost_chunk,
-                );
+                note_ending(&mut laid.unshown, SHARED_STRINGS_PART, cut, lost_chunk);
                 strings
             }
             Err(bound) => {
@@ -8043,9 +8480,7 @@ pub(crate) fn render(
             continue;
         }
         let chart_sheet = relationships.get(&entry.id).is_some_and(|relationship| {
-            relationship
-                .kind
-                .ends_with(crate::package::family::REL_CHARTSHEET)
+            relationship.kind.ends_with(REL_CHARTSHEET)
                 || relationship.target.starts_with(XLSX_CHARTSHEETS_PREFIX)
         });
         if chart_sheet {
@@ -8192,10 +8627,7 @@ pub(crate) fn render(
     if cached > 0 {
         laid.notes.push(vocabulary().marks.format(
             "render_formula_cached",
-            &[
-                ("count", &cached.to_string()),
-                ("s", crate::support::plural(cached)),
-            ],
+            &[("count", &cached.to_string()), ("s", plural(cached))],
         ));
     }
     if !complete {
@@ -8593,10 +9025,7 @@ fn draw(
             if outside > 0 {
                 page.state(vocabulary().marks.format(
                     "render_wide_column",
-                    &[
-                        ("count", &outside.to_string()),
-                        ("s", crate::support::plural(outside)),
-                    ],
+                    &[("count", &outside.to_string()), ("s", plural(outside))],
                 ));
             }
             if sheet.black_and_white {
@@ -8686,7 +9115,7 @@ fn draw_headings(
         if width <= 0.0 {
             continue;
         }
-        let label = crate::support::column_letters(usize::try_from(column).unwrap_or_default());
+        let label = column_letters(usize::try_from(column).unwrap_or_default());
         let run = Run {
             text: &label,
             named: &named,
@@ -9593,7 +10022,7 @@ fn cell_metrics(
     fallback: &Named,
     text: &str,
     face: &Face,
-) -> crate::font::set::Metrics {
+) -> Metrics {
     let Some(resolved) = resolved else {
         return faces.metrics(fallback, text, face.bold, face.italic, face.size_pt);
     };
@@ -9904,8 +10333,8 @@ struct UnsupportedConditional {
     ranges: Vec<Merge>,
     /// The format's range text, as its mark prints it.
     sqref: String,
-    /// The kinds of the rules the page does not draw.
-    kinds: Vec<String>,
+    /// The kind of the rule the page does not draw.
+    kind: String,
 }
 
 /// One conditional format's thresholds from the numeric values its ranges hold.
@@ -10507,10 +10936,10 @@ impl Band<'_> {
         let scale = self.sheet.scale;
         let (left, top, width, height) = self.anchored_box(anchor);
         page::Frame {
-            x: crate::writing::page::held(self.x(left)),
-            y: crate::writing::page::held(self.y(top)),
-            width: crate::writing::page::held(width * scale),
-            height: crate::writing::page::held(height * scale),
+            x: held(self.x(left)),
+            y: held(self.y(top)),
+            width: held(width * scale),
+            height: held(height * scale),
         }
     }
 
@@ -10532,10 +10961,10 @@ impl Band<'_> {
             plan.properties.as_ref(),
         );
         let frame = page::Frame {
-            x: crate::writing::page::held(self.x(boxed.x)),
-            y: crate::writing::page::held(self.y(boxed.y)),
-            width: crate::writing::page::held(boxed.width * scale),
-            height: crate::writing::page::held(boxed.height * scale),
+            x: held(self.x(boxed.x)),
+            y: held(self.y(boxed.y)),
+            width: held(boxed.width * scale),
+            height: held(boxed.height * scale),
         };
         (frame, placement, lost)
     }
@@ -10551,10 +10980,10 @@ impl Band<'_> {
         let (boxed, placement, lost) = if plan.groups.is_empty() {
             (
                 page::Frame {
-                    x: crate::writing::page::held(left),
-                    y: crate::writing::page::held(top),
-                    width: crate::writing::page::held(width),
-                    height: crate::writing::page::held(height),
+                    x: held(left),
+                    y: held(top),
+                    width: held(width),
+                    height: held(height),
                 },
                 GroupPlacement::identity(),
                 false,
@@ -10572,10 +11001,10 @@ impl Band<'_> {
             (frame, placement, lost)
         };
         let frame = page::Frame {
-            x: crate::writing::page::held(self.x(boxed.x)),
-            y: crate::writing::page::held(self.y(boxed.y)),
-            width: crate::writing::page::held(boxed.width * scale),
-            height: crate::writing::page::held(boxed.height * scale),
+            x: held(self.x(boxed.x)),
+            y: held(self.y(boxed.y)),
+            width: held(boxed.width * scale),
+            height: held(boxed.height * scale),
         };
         (frame, placement, lost)
     }
@@ -11082,7 +11511,7 @@ impl Band<'_> {
                         .colours
                         .first()
                         .and_then(|colour| self.styles.ink(*colour, self.theme, None))
-                        .map_or(DATA_BAR_BLUE, |ink| ink.colour);
+                        .map_or_else(data_bar_blue, |ink| ink.colour);
                     return Some(CfVisual::Bar { fraction, colour });
                 }
                 "colorScale" => {
@@ -11145,30 +11574,45 @@ impl Band<'_> {
         None
     }
 
-    /// Name every conditional rule the page does not draw, once per page.
+    /// Whether `range` intersects a column and a row this page draws.
+    fn page_intersects_conditional(&self, range: &Merge) -> bool {
+        self.columns
+            .spans()
+            .iter()
+            .any(|&(first, last)| range.first.0 < last && range.last.0 >= first)
+            && self
+                .rows
+                .spans()
+                .iter()
+                .any(|&(first, last)| range.first.1 < last && range.last.1 >= first)
+    }
+
+    /// Whether `range` overlaps the sheet's used grid at all.
+    fn conditional_in_grid(&self, range: &Merge) -> bool {
+        range.first.0 <= self.sheet.max_column && range.first.1 <= self.sheet.max_row
+    }
+
+    /// Name every conditional rule the page does not draw, once per page it intersects; a rule
+    /// whose range lies wholly beyond the sheet's used grid is named on the opening page.
     fn name_unsupported_conditional(&self, page: &mut Page) {
         for format in self.unsupported_conditional {
-            if !format.ranges.iter().any(|range| {
-                self.columns
-                    .spans()
-                    .iter()
-                    .any(|&(first, last)| range.first.0 < last && range.last.0 >= first)
-                    && self
-                        .rows
-                        .spans()
-                        .iter()
-                        .any(|&(first, last)| range.first.1 < last && range.last.1 >= first)
-            }) {
+            let intersects = format
+                .ranges
+                .iter()
+                .any(|range| self.page_intersects_conditional(range));
+            let outside = !format
+                .ranges
+                .iter()
+                .any(|range| self.conditional_in_grid(range));
+            if !(intersects || (self.opening && outside)) {
                 continue;
             }
-            for kind in &format.kinds {
-                let kind = sentence_value(kind.clone());
-                let range = sentence_value(format.sqref.clone());
-                page.state(vocabulary().marks.format(
-                    "render_conditional_format",
-                    &[("kind", &kind), ("range", &range)],
-                ));
-            }
+            let kind = sentence_value(format.kind.clone());
+            let range = sentence_value(format.sqref.clone());
+            page.state(vocabulary().marks.format(
+                "render_conditional_format",
+                &[("kind", &kind), ("range", &range)],
+            ));
         }
     }
 
@@ -11278,9 +11722,7 @@ impl Band<'_> {
         let Ok(face) = self.faces.face(index) else {
             return false;
         };
-        glyph
-            .chars()
-            .all(|character| crate::font::set::places(&face, character))
+        glyph.chars().all(|character| places(&face, character))
     }
 
     /// Draw the corner indicator of every visible cell that carries a comment, and name each
@@ -11340,7 +11782,7 @@ impl Band<'_> {
                 visible || (self.opening && (!in_grid || !in_print || hidden || covered));
             if named_here {
                 for text in texts {
-                    let words = crate::support::fault_text(text);
+                    let words = fault_text(text);
                     page.note(
                         vocabulary()
                             .marks
@@ -11500,7 +11942,7 @@ impl Band<'_> {
         };
         if (format.wrap || format.stacked) && lines.len() > fit {
             let hidden = lines.len() - fit;
-            let hidden_lines = crate::support::sentence_value(
+            let hidden_lines = sentence_value(
                 lines[fit..]
                     .iter()
                     .map(WrappedLine::reported)
@@ -11511,7 +11953,7 @@ impl Band<'_> {
                 "render_table_clipped",
                 &[
                     ("count", &hidden.to_string()),
-                    ("s", crate::support::plural(hidden)),
+                    ("s", plural(hidden)),
                     ("lines", &hidden_lines),
                 ],
             ));
@@ -12062,10 +12504,10 @@ impl Band<'_> {
                 }
                 let (left, top, width, height) = self.anchored_box(anchor);
                 let frame = page::Frame {
-                    x: crate::writing::page::held(self.x(left)),
-                    y: crate::writing::page::held(self.y(top)),
-                    width: crate::writing::page::held(width * scale),
-                    height: crate::writing::page::held(height * scale),
+                    x: held(self.x(left)),
+                    y: held(self.y(top)),
+                    width: held(width * scale),
+                    height: held(height * scale),
                 };
                 self.picture(
                     page,
@@ -12437,10 +12879,10 @@ fn shape_box_of<'n>(
 ) -> ShapeBox {
     let (base_x, base_y, base_width, base_height) = base;
     let anchor = page::Frame {
-        x: crate::writing::page::held(base_x),
-        y: crate::writing::page::held(base_y),
-        width: crate::writing::page::held(base_width),
-        height: crate::writing::page::held(base_height),
+        x: held(base_x),
+        y: held(base_y),
+        width: held(base_width),
+        height: held(base_height),
     };
     let mut placement = GroupPlacement::identity();
     let mut fallback = anchor;
@@ -12483,10 +12925,10 @@ fn shape_box_of<'n>(
     };
     ShapeBox {
         frame: page::Frame {
-            x: crate::writing::page::held(mapped.x),
-            y: crate::writing::page::held(mapped.y),
-            width: crate::writing::page::held(mapped.width),
-            height: crate::writing::page::held(mapped.height),
+            x: held(mapped.x),
+            y: held(mapped.y),
+            width: held(mapped.width),
+            height: held(mapped.height),
         },
         placement,
         lost,
@@ -12797,7 +13239,7 @@ mod tests {
 
     /// The metrics of the face a workbook's cell text is drawn in when the workbook names the
     /// default one: what a test measures a cell's placement with.
-    fn cell_metrics() -> crate::font::set::Metrics {
+    fn cell_metrics() -> Metrics {
         Faces::carried().metrics(&cell_named(), "Alpha", false, false, CELL_SIZE_PT)
     }
 
@@ -12912,7 +13354,7 @@ mod tests {
         );
         assert_eq!(
             cell_address("ZZZZZZ1"),
-            Some((crate::support::GRID_COLUMNS - 1, 1)),
+            Some((GRID_COLUMNS - 1, 1)),
             "a column past the grid is clamped"
         );
         assert_eq!(
@@ -12922,7 +13364,7 @@ mod tests {
         );
         assert_eq!(
             cell_address("B1048577"),
-            Some((1, crate::support::GRID_ROWS)),
+            Some((1, GRID_ROWS)),
             "a row past the grid is clamped"
         );
         assert_eq!(cell_address("B"), None, "a column is not a cell");
@@ -14444,7 +14886,7 @@ mod tests {
         assert!(
             path.segments
                 .iter()
-                .any(|segment| matches!(segment, crate::render::page::PathSegment::Curve(..))),
+                .any(|segment| matches!(segment, page::PathSegment::Curve(..))),
             "an ellipse is drawn with curves"
         );
         let Fill::Solid(ink) = &path.fill else {
@@ -15769,12 +16211,7 @@ mod tests {
     #[test]
     fn fit_to_page_holds_the_schema_default_and_counts_repeated_titles_and_headings() {
         let row: String = (0..30u32)
-            .map(|column| {
-                cell(
-                    &format!("{}1", crate::support::column_letters(column as usize)),
-                    "1",
-                )
-            })
+            .map(|column| cell(&format!("{}1", column_letters(column as usize)), "1"))
             .collect();
         let cols = "<cols><col min=\"1\" max=\"30\" width=\"7\" customWidth=\"1\"/></cols>";
         let wide = |setup: &str, options: &str, titles: Option<&str>| {
@@ -16457,7 +16894,7 @@ mod tests {
                 ("count", "1"),
                 ("s", ""),
                 ("are", "is"),
-                ("columns", &crate::support::column_letters(1)),
+                ("columns", &column_letters(1)),
             ],
         );
         assert_eq!(laid.pages[0].report.stated, vec![stated]);
@@ -16511,11 +16948,8 @@ mod tests {
         );
         assert!(fault.is_none(), "the fixture is a whole part");
         assert_eq!(anchors.len(), 1);
-        assert_eq!(anchors[0].first_row, crate::support::GRID_ROWS - 1);
-        assert_eq!(
-            anchors[0].last_column,
-            Some(crate::support::GRID_COLUMNS - 1)
-        );
+        assert_eq!(anchors[0].first_row, GRID_ROWS - 1);
+        assert_eq!(anchors[0].last_column, Some(GRID_COLUMNS - 1));
         assert_eq!(anchors[0].last_row, Some(1));
     }
 
@@ -17626,7 +18060,7 @@ mod tests {
              <row r=\"3\"><c r=\"A3\"><v>2</v></c></row>\
              </sheetData><extLst><ext uri=\"{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}\" \
              xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
-             xmlns:xm=\"http://schemas.microsoft.com/office/spreadsheetml/2006/main\">\
+             xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\">\
              <x14:sparklineGroups><x14:sparklineGroup>\
              <x14:colorSeries rgb=\"FFFF0000\"/><x14:sparklines>\
              <x14:sparkline><xm:f>Data!A1:A3</xm:f><xm:sqref>B1</xm:sqref></x14:sparkline>\
@@ -17679,6 +18113,66 @@ mod tests {
     }
 
     #[test]
+    fn nested_base_conditional_formats_are_named_in_document_order() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"B1\"><v>2</v></c></row></sheetData>\
+             <conditionalFormatting sqref=\"A1\">\
+             <conditionalFormatting sqref=\"B1\">\
+             <cfRule type=\"cellIs\" priority=\"2\"><formula>5</formula></cfRule>\
+             </conditionalFormatting>\
+             <cfRule type=\"expression\" priority=\"1\"><formula>TRUE</formula></cfRule>\
+             </conditionalFormatting></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let cell_is = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "cellIs"), ("range", "B1")],
+        );
+        let expression = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "expression"), ("range", "A1")],
+        );
+        let stated = &laid.pages[0].report.stated;
+        let inner = stated.iter().position(|line| line == &cell_is);
+        let outer = stated.iter().position(|line| line == &expression);
+        assert!(
+            inner.is_some() && outer.is_some() && inner < outer,
+            "{stated:?}"
+        );
+    }
+
+    #[test]
+    fn a_self_closing_base_rule_takes_its_document_order() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"B1\"><v>2</v></c></row></sheetData>\
+             <conditionalFormatting sqref=\"A1\">\
+             <conditionalFormatting sqref=\"B1\">\
+             <cfRule type=\"cellIs\" priority=\"2\"/>\
+             </conditionalFormatting>\
+             <cfRule type=\"expression\" priority=\"1\"/>\
+             </conditionalFormatting></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let cell_is = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "cellIs"), ("range", "B1")],
+        );
+        let expression = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "expression"), ("range", "A1")],
+        );
+        let stated = &laid.pages[0].report.stated;
+        let inner = stated.iter().position(|line| line == &cell_is);
+        let outer = stated.iter().position(|line| line == &expression);
+        assert!(
+            inner.is_some() && outer.is_some() && inner < outer,
+            "{stated:?}"
+        );
+    }
+
+    #[test]
     fn an_unsupported_conditional_format_is_named_only_on_a_page_it_intersects() {
         let data = format!(
             "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
@@ -17700,6 +18194,195 @@ mod tests {
         );
         assert!(laid.pages[0].report.stated.contains(&named));
         assert!(!laid.pages[1].report.stated.contains(&named));
+    }
+    #[test]
+    fn an_unsupported_conditional_format_beyond_the_present_cells_is_named() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><dimension ref=\"A1:Z100\"/><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>4</v></c></row></sheetData>\
+             <conditionalFormatting sqref=\"Z100\">\
+             <cfRule type=\"cellIs\" priority=\"1\"><formula>5</formula></cfRule>\
+             </conditionalFormatting></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let named = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "cellIs"), ("range", "Z100")],
+        );
+        assert!(laid.pages[0].report.stated.contains(&named));
+    }
+    #[test]
+    fn extended_x14_rules_are_drawn_or_named_like_base_ones() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\" \
+             xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
+             xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>10</v></c><c r=\"B1\"><v>90</v></c></row>\
+             </sheetData><extLst><ext uri=\"{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}\">\
+             <x14:conditionalFormattings>\
+             <x14:conditionalFormatting><x14:cfRule type=\"iconSet\" priority=\"1\">\
+             <x14:iconSet iconSet=\"3Stars\"><x14:cfvo type=\"percent\"><xm:f>0</xm:f></x14:cfvo>\
+             <x14:cfvo type=\"percent\"><xm:f>33</xm:f></x14:cfvo>\
+             <x14:cfvo type=\"percent\"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule>\
+             <xm:sqref>A1</xm:sqref></x14:conditionalFormatting>\
+             <x14:conditionalFormatting><x14:cfRule type=\"cellIs\" priority=\"2\">\
+             <xm:f>5</xm:f></x14:cfRule><xm:sqref>B1</xm:sqref></x14:conditionalFormatting>\
+             </x14:conditionalFormattings></ext></extLst></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0].items.iter().any(|item| {
+                matches!(item, Item::Text(text) if matches!(text.text.as_str(), "★☆☆" | "★★☆" | "★★★"))
+            }),
+            "the extended icon set draws a star glyph"
+        );
+        let named = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "cellIs"), ("range", "B1")],
+        );
+        assert!(
+            laid.pages[0].report.stated.contains(&named),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+    }
+
+    #[test]
+    fn nested_extended_conditional_containers_draw_and_name_their_rules() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\" \
+             xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
+             xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>10</v></c><c r=\"B1\"><v>90</v></c></row>\
+             </sheetData><extLst><ext uri=\"{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}\">\
+             <x14:conditionalFormattings sqref=\"B1\">\
+             <x14:conditionalFormattings sqref=\"A1\">\
+             <x14:conditionalFormatting><x14:cfRule type=\"iconSet\" priority=\"1\">\
+             <x14:iconSet iconSet=\"3Stars\"><x14:cfvo type=\"percent\"><xm:f>0</xm:f></x14:cfvo>\
+             <x14:cfvo type=\"percent\"><xm:f>33</xm:f></x14:cfvo>\
+             <x14:cfvo type=\"percent\"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule>\
+             </x14:conditionalFormatting></x14:conditionalFormattings>\
+             <x14:conditionalFormatting><x14:cfRule type=\"cellIs\" priority=\"2\">\
+             <xm:f>5</xm:f></x14:cfRule></x14:conditionalFormatting>\
+             </x14:conditionalFormattings></ext></extLst></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0].items.iter().any(|item| {
+                matches!(item, Item::Text(text) if matches!(text.text.as_str(), "★☆☆" | "★★☆" | "★★★"))
+            }),
+            "the nested extended icon set draws a star glyph"
+        );
+        let named = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "cellIs"), ("range", "B1")],
+        );
+        assert!(
+            laid.pages[0].report.stated.contains(&named),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+    }
+
+    #[test]
+    fn extended_rules_keep_their_own_children_for_deduplication() {
+        let xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><extLst><ext uri="x"><x14:conditionalFormattings><x14:conditionalFormatting sqref="A1"><x14:cfRule type="expression" priority="1"><xm:f>1</xm:f></x14:cfRule><x14:cfRule type="expression" priority="2"><xm:f>2</xm:f></x14:cfRule></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"#;
+        let mut reader = Reader::from_reader(xml.as_bytes());
+        let mut buffer = Vec::new();
+        let mut scopes = Scopes::new();
+        let mut ext_walk = ExtWalk::default();
+        let mut walk = ExtendedConditionalWalk::default();
+        let mut sequence = 0u64;
+        loop {
+            let event = match step(&mut reader, &mut buffer) {
+                Step::Event(event) => event,
+                Step::LostChunk => {
+                    buffer.clear();
+                    continue;
+                }
+                _ => break,
+            };
+            if scopes.advance(&event).is_err() {
+                break;
+            }
+            match &event {
+                Event::Start(element) => {
+                    let role = ext_walk.enter(
+                        walk_namespace_uri(&scopes, element.name().as_ref()),
+                        element.local_name().as_ref(),
+                        false,
+                    );
+                    walk.start(&scopes, element, false, role, &mut sequence);
+                }
+                Event::Empty(element) => {
+                    let role = ext_walk.enter(
+                        walk_namespace_uri(&scopes, element.name().as_ref()),
+                        element.local_name().as_ref(),
+                        true,
+                    );
+                    walk.start(&scopes, element, true, role, &mut sequence);
+                }
+                Event::Text(text) => walk.text(&text.xml10_content()),
+                Event::GeneralRef(reference) => walk.reference(reference),
+                Event::End(end) => {
+                    let role = ext_walk.leave();
+                    walk.end(&scopes, end, role);
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+            buffer.clear();
+        }
+        let mut formulas: Vec<&str> = walk
+            .output
+            .iter()
+            .flat_map(|format| format.rules.iter())
+            .map(|rule| rule.canonical.formulas[0].as_str())
+            .collect();
+        formulas.sort_unstable();
+        assert_eq!(formulas, ["1", "2"]);
+    }
+
+    #[test]
+    fn extended_rules_outside_the_extension_chain_are_not_drawn_or_named() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\" \
+             xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
+             xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>10</v></c><c r=\"B1\"><v>90</v></c></row>\
+             </sheetData>\
+             <x14:conditionalFormattings><x14:conditionalFormatting sqref=\"A1\">\
+             <x14:cfRule type=\"cellIs\"><xm:f>5</xm:f></x14:cfRule>\
+             </x14:conditionalFormatting></x14:conditionalFormattings>\
+             <extLst><ext uri=\"x\"><x14:conditionalFormattings><x14:conditionalFormatting sqref=\"B1\">\
+             <wrap><x14:cfRule type=\"cellIs\"><xm:f>5</xm:f></x14:cfRule></wrap>\
+             </x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let stated = &laid.pages[0].report.stated;
+        assert!(
+            !stated.iter().any(|line| line.contains("cellIs")),
+            "{stated:?}"
+        );
+    }
+
+    #[test]
+    fn base_rules_inside_the_extension_list_are_not_drawn_or_named() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\" \
+             xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
+             xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>10</v></c></row></sheetData>\
+             <extLst><ext uri=\"x\"><conditionalFormatting sqref=\"A1\">\
+             <cfRule type=\"cellIs\" priority=\"1\"><formula>5</formula></cfRule>\
+             </conditionalFormatting></ext></extLst></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let stated = &laid.pages[0].report.stated;
+        assert!(
+            !stated.iter().any(|line| line.contains("cellIs")),
+            "{stated:?}"
+        );
     }
 
     #[test]
@@ -17870,7 +18553,7 @@ mod tests {
              </sheetData><colBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></colBreaks>\
              <extLst><ext uri=\"{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}\" \
              xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
-             xmlns:xm=\"http://schemas.microsoft.com/office/spreadsheetml/2006/main\">\
+             xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\">\
              <x14:sparklineGroups><x14:sparklineGroup><x14:sparklines>\
              <x14:sparkline><xm:f>Data!A1:A1</xm:f></x14:sparkline>\
              </x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>"
@@ -18824,7 +19507,7 @@ mod tests {
             format!("<sp><nvSpPr><cNvPr id=\"1\"/></nvSpPr><spPr>{xfrm}{fill}</spPr></sp>")
         };
         let painted = shape("<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>");
-        let max = crate::vocabulary::vocabulary().render.shape_group_depth_max;
+        let max = vocabulary().render.shape_group_depth_max;
         let mut nested = painted.clone();
         for _ in 0..=max {
             nested = format!(

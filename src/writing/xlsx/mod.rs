@@ -29,37 +29,49 @@
 //!   cannot be read is refused with the vocabulary's own sentence.
 //!
 mod comments;
+mod conditional;
 mod create;
+mod hyperlink;
 mod names;
 mod page;
 mod refresh;
 mod refs;
+mod rules;
 mod sheets;
 mod shift;
 mod styles;
+mod validation;
+mod view;
 
 pub(crate) use create::create;
-pub(crate) use refresh::{Refreshed, refresh, refresh_within_budget};
+pub(crate) use refresh::{Refreshed, refresh, refresh_from, refresh_within_budget};
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::Value;
 
 use super::opc::{is_digits, relationships};
-use super::xml;
 use super::{
     Editor, code_units, edit_text, interpolated, js_number, number_text, quoted, stringified,
 };
+use crate::formula::{is_word_character, stored_prefix, verbatim};
 use crate::operation::Failure;
 use crate::package::address::{Accept, column_value, parse_cell};
-use crate::support::{column_letters, escaped_x_string, escaped_x_string_attribute, resolve_part};
-use crate::vocabulary::vocabulary;
+use crate::support::{
+    column_letters, escaped_x_string, escaped_x_string_attribute, is_true, resolve_part,
+    too_deep_note,
+};
+use crate::vocabulary::{
+    format_cells_max, sheet_column_max as sheet_column_limit, sheet_name_forbidden, sheet_name_max,
+    sheet_row_max as sheet_row_limit, vocabulary,
+};
+use crate::writing::xml;
 
 use crate::package::family::{
-    DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, WORKBOOK_PART as WORKBOOK,
-    WORKBOOK_RELS_PART as WORKBOOK_RELS, XLSX_BASE, XLSX_CHARTS_PREFIX,
+    DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, REL_CHARTSHEET, REL_WORKSHEET,
+    WORKBOOK_PART as WORKBOOK, WORKBOOK_RELS_PART as WORKBOOK_RELS, XLSX_BASE, XLSX_CHARTS_PREFIX,
     XLSX_CHARTSHEETS_PREFIX as CHARTSHEETS_DIRECTORY,
     XLSX_DRAWINGS_DIRECTORY as DRAWINGS_DIRECTORY, XLSX_MEDIA_PREFIX as MEDIA_DIRECTORY,
     XLSX_PIVOT_CACHE_PREFIX, XLSX_PIVOT_TABLES_PREFIX,
@@ -74,6 +86,18 @@ use crate::package::family::{
 /// namespace differently, so it is named here rather than in the shared packaging module.
 fn xdr_ns() -> &'static str {
     vocabulary().namespaces.uri("xdr", 0)
+}
+
+/// The target part a workbook relationship whose type ends with `suffix` names, resolved against
+/// the workbook's directory, or `conventional` when none does.
+pub(super) fn workbook_related_target(rels: &str, suffix: &str, conventional: &str) -> String {
+    relationships(rels)
+        .into_iter()
+        .find(|rel| !rel.external && rel.kind.ends_with(suffix))
+        .map_or_else(
+            || conventional.to_string(),
+            |rel| resolve_part(XLSX_BASE, &rel.target),
+        )
 }
 
 /// A chart, as the format names its part: a chart's colour or style sidecar
@@ -116,6 +140,8 @@ const ROW: &str = "row";
 
 /// The cell element's own name.
 const CELL: &str = "c";
+/// The column element's own name.
+const COL: &str = "col";
 
 /// The shift's two axes, and the `format_cells` target that names a cell range.
 const COLUMN: &str = "column";
@@ -133,12 +159,12 @@ const UNDERLINE: &str = "underline";
 
 /// The most rows a sheet holds.
 fn sheet_row_max() -> u64 {
-    *crate::vocabulary::sheet_row_max()
+    *sheet_row_limit()
 }
 
 /// The most columns a sheet holds.
 fn sheet_column_max() -> usize {
-    usize::try_from(*crate::vocabulary::sheet_column_max()).unwrap_or(usize::MAX)
+    usize::try_from(*sheet_column_limit()).unwrap_or(usize::MAX)
 }
 
 /// The last column a sheet holds, in the letters a refusal names it by.
@@ -148,11 +174,11 @@ fn last_column_name() -> String {
 
 // ── the entry point ───────────────────────────────────────────────────────────────────────────
 /// The keys one workbook edit operation reads, beside `op`.
-fn allowed_keys(op: &str) -> Option<&'static [&'static str]> {
+fn allowed_keys(op: &str) -> Option<Vec<&'static str>> {
     Some(match op {
-        "set_cell" => &["sheet", "cell", "value", "number_format"],
-        "clear_cell" => &["sheet", "cell"],
-        "format_cells" => &[
+        "set_cell" => vec!["sheet", "cell", "value", "number_format", "hyperlink"],
+        "clear_cell" => vec!["sheet", "cell"],
+        "format_cells" => vec![
             "sheet",
             "range",
             "column",
@@ -160,25 +186,25 @@ fn allowed_keys(op: &str) -> Option<&'static [&'static str]> {
             "width_chars",
             "height_points",
         ],
-        "insert_row" | "delete_row" => &["sheet", "row"],
-        "insert_column" | "delete_column" => &["sheet", "column"],
-        "merge_cells" | "unmerge_cells" => &["sheet", "range"],
-        "add_sheet" => &["name"],
-        "rename_sheet" => &["sheet", "name"],
-        "delete_sheet" => &["sheet"],
-        "move_sheet" => &["sheet", "to"],
-        "add_image" => &["sheet", "cell", "image", "width", "height"],
-        "define_name" => &["name", "reference", "sheet"],
-        "rename_name" => &["name", "to", "sheet"],
-        "delete_name" => &["name", "sheet", "force"],
-        "add_comment" => &[
+        "insert_row" | "delete_row" => vec!["sheet", "row"],
+        "insert_column" | "delete_column" => vec!["sheet", "column"],
+        "merge_cells" | "unmerge_cells" => vec!["sheet", "range"],
+        "add_sheet" => vec!["name"],
+        "rename_sheet" => vec!["sheet", "name"],
+        "delete_sheet" => vec!["sheet"],
+        "move_sheet" => vec!["sheet", "to"],
+        "add_image" => vec!["sheet", "cell", "image", "width", "height"],
+        "define_name" => vec!["name", "reference", "sheet"],
+        "rename_name" => vec!["name", "to", "sheet"],
+        "delete_name" => vec!["name", "sheet", "force"],
+        "add_comment" => vec![
             "sheet", "cell", "text", "author", "initials", "date", "reply_to",
         ],
-        "edit_comment" => &[
+        "edit_comment" => vec![
             "sheet", "cell", "comment", "text", "author", "initials", "date",
         ],
-        "remove_comment" => &["sheet", "cell", "comment"],
-        "set_page_setup" => &[
+        "remove_comment" => vec!["sheet", "cell", "comment"],
+        "set_page_setup" => vec![
             "sheet",
             "paper_size",
             "orientation",
@@ -188,9 +214,34 @@ fn allowed_keys(op: &str) -> Option<&'static [&'static str]> {
             "fit_to_height",
             "margins",
         ],
-        "set_print_area" => &["sheet", "print_area"],
+        "set_print_area" => vec!["sheet", "print_area"],
+        "add_conditional_format" => conditional::add_rule_keys(),
+        "edit_conditional_format" => conditional::rule_keys(),
+        "remove_conditional_format" => vec!["sheet", "range", "position"],
+        "add_validation" => validation::add_validation_keys(),
+        "edit_validation" => validation::validation_keys(),
+        "remove_validation" => vec!["sheet", "range", "index"],
+        "set_freeze" => vec![
+            "sheet",
+            "cell",
+            "rows",
+            "columns",
+            "x_split",
+            "y_split",
+            "top_left_cell",
+        ],
+        "set_filter" => vec!["sheet", "range", "table", "criteria", "apply"],
+        "remove_filter" => vec!["sheet", "table"],
+        "set_hidden" => vec!["sheet", "rows", "columns", "hidden"],
         _ => return None,
     })
+}
+
+/// The refusal a walk over a spreadsheet part answers when that part nests past the element-depth
+/// bound: the part is well-formed, so the engine's own bound stopped the walk rather than a fault
+/// in the document.
+pub(super) fn part_too_deep(part: &str) -> Failure {
+    Failure::internal(too_deep_note(part))
 }
 
 /// Carry out the workbook edits, in the order the call states them, and raise the two notes a
@@ -199,8 +250,18 @@ fn allowed_keys(op: &str) -> Option<&'static [&'static str]> {
 /// # Errors
 ///
 /// An edit the package cannot carry out: a sheet it does not hold, a cell outside the grid, a
-/// part it cannot write into. The refusal is the vocabulary's own sentence.
+/// part it cannot write into, a part nested past the element-depth bound, or a walk past the work
+/// budget. The refusal is the vocabulary's own sentence.
+#[cfg(test)]
 pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> {
+    edit_with(editor, edits, &crate::FormulaInput::default())
+}
+
+pub(super) fn edit_with(
+    editor: &mut Editor,
+    edits: &[Value],
+    formula: &crate::FormulaInput,
+) -> Result<(), Failure> {
     let names = editor.part_names();
     let charts = names.iter().any(|name| CHART_PART.is_match(name));
     let pivots = names
@@ -218,7 +279,8 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
         } else {
             &[]
         };
-        super::refuse_edit_properties(edit, allowed_keys(operation), extra)?;
+        let keys = allowed_keys(operation);
+        super::refuse_edit_properties(edit, keys.as_deref(), extra)?;
         match operation {
             "set_cell" => set_cell(editor, edit, &mut styles_name)?,
             "clear_cell" => clear_cell(editor, edit)?,
@@ -242,6 +304,22 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
             "delete_name" => names::delete_name(editor, edit)?,
             "set_page_setup" => page::set_page_setup(editor, edit)?,
             "set_print_area" => page::set_print_area(editor, edit)?,
+            "add_conditional_format" => {
+                conditional::add_conditional_format(editor, edit, &mut styles_name)?;
+            }
+            "edit_conditional_format" => {
+                conditional::edit_conditional_format(editor, edit, &mut styles_name)?;
+            }
+            "remove_conditional_format" => {
+                conditional::remove_conditional_format(editor, edit)?;
+            }
+            "add_validation" => validation::add_validation(editor, edit)?,
+            "edit_validation" => validation::edit_validation(editor, edit)?,
+            "remove_validation" => validation::remove_validation(editor, edit)?,
+            "set_freeze" => view::set_freeze(editor, edit)?,
+            "set_filter" => view::set_filter(editor, edit, formula)?,
+            "remove_filter" => view::remove_filter(editor, edit)?,
+            "set_hidden" => view::set_hidden(editor, edit)?,
             _ => {
                 // The operation surface refuses an unknown edit name before dispatch, so reaching
                 // this is an engine defect.
@@ -274,10 +352,11 @@ struct SheetRow {
     number: u64,
     stated: bool,
     xml: String,
+    scope: xml::ScopeChain,
 }
 
 /// One `<c>` of a row: where it sits in the row, the zero-based column it addresses, whether it
-/// states that address itself and its own text.
+/// states that address itself, its own text and the scope enclosing it.
 #[derive(Clone, Debug)]
 struct SheetCell {
     start: usize,
@@ -285,6 +364,7 @@ struct SheetCell {
     column: usize,
     stated: bool,
     xml: String,
+    scope: xml::ScopeChain,
 }
 
 /// The `<row>` elements of a sheet, each with the number it holds: a row that left `r` out stands
@@ -292,32 +372,42 @@ struct SheetCell {
 ///
 /// # Errors
 ///
-/// The part opens a `<row>` and never closes it, so its rows cannot be read.
-fn sheet_rows(xml_text: &str) -> Result<Vec<SheetRow>, Failure> {
-    if xml::opened_not_closed(xml_text, ROW) {
+/// The part opens a `<row>` and never closes it, so its rows cannot be read, or nests past the
+/// element-depth bound.
+fn sheet_rows(xml_text: &str, part: &str) -> Result<Vec<SheetRow>, Failure> {
+    if xml::local_opened_not_closed(xml_text, ROW) {
         return Err(Failure::usage(
             vocabulary().marks.get("edit_rows_unclosed").to_string(),
         ));
     }
-    let rows = xml::element_pattern(ROW);
-    let mut out = Vec::new();
+    let root_prefix = xml::root_prefix(xml_text);
     let mut number = 0u64;
-    for found in rows.find_iter(xml_text) {
-        let text = found.as_str();
-        let open = xml::open_tag_of(text, ROW);
+    Ok(xml::scoped_named_elements(
+        xml_text,
+        ROW,
+        "spreadsheetml",
+        &root_prefix,
+        &xml::ScopeChain::default(),
+    )
+    .map_err(|_| part_too_deep(part))?
+    .into_iter()
+    .map(|element| {
+        let text = &xml_text[element.start..element.end];
+        let open = xml::open_of_local(text, ROW);
         let stated = xml::attribute_value(open, "r").filter(|value| is_digits(value));
         number = stated
             .and_then(|value| value.parse().ok())
             .unwrap_or_else(|| number.saturating_add(1));
-        out.push(SheetRow {
-            start: found.start(),
-            end: found.end(),
+        SheetRow {
+            start: element.start,
+            end: element.end,
             number,
             stated: stated.is_some(),
             xml: text.to_string(),
-        });
-    }
-    Ok(out)
+            scope: element.scope,
+        }
+    })
+    .collect())
 }
 
 /// The `<c>` elements of one row, each with the zero-based column it addresses: a cell that left
@@ -325,35 +415,49 @@ fn sheet_rows(xml_text: &str) -> Result<Vec<SheetRow>, Failure> {
 ///
 /// # Errors
 ///
-/// The row opens a `<c>` and never closes it, so its cells cannot be read.
-fn row_cells(row_xml: &str) -> Result<Vec<SheetCell>, Failure> {
-    if xml::opened_not_closed(row_xml, CELL) {
+/// The row opens a `<c>` and never closes it, so its cells cannot be read, or nests past the
+/// element-depth bound.
+fn row_cells(row: &SheetRow, part: &str) -> Result<Vec<SheetCell>, Failure> {
+    row_cells_in(&row.xml, &row.scope, part)
+}
+
+fn row_cells_in(
+    row_xml: &str,
+    scope: &xml::ScopeChain,
+    part: &str,
+) -> Result<Vec<SheetCell>, Failure> {
+    if xml::local_opened_not_closed(row_xml, CELL) {
         return Err(Failure::usage(
             vocabulary().marks.get("edit_cells_unclosed").to_string(),
         ));
     }
-    let cells = xml::element_pattern(CELL);
-    let mut out = Vec::new();
+    let root_prefix = xml::root_prefix(row_xml);
     let mut column = 0usize;
-    for found in cells.find_iter(row_xml) {
-        let text = found.as_str();
-        let open = xml::open_tag_of(text, CELL);
-        let address =
-            xml::attribute_value(open, "r").and_then(|value| parse_cell(value, Accept::EDIT));
-        let index = address
-            .as_ref()
-            .and_then(|address| column_value(address.column.as_ref()?.text))
-            .unwrap_or(column);
-        column = index.saturating_add(1);
-        out.push(SheetCell {
-            start: found.start(),
-            end: found.end(),
-            column: index,
-            stated: address.is_some(),
-            xml: text.to_string(),
-        });
-    }
-    Ok(out)
+    Ok(
+        xml::scoped_named_elements(row_xml, CELL, "spreadsheetml", &root_prefix, scope)
+            .map_err(|_| part_too_deep(part))?
+            .into_iter()
+            .map(|element| {
+                let text = &row_xml[element.start..element.end];
+                let open = xml::open_of_local(text, CELL);
+                let address = xml::attribute_value(open, "r")
+                    .and_then(|value| parse_cell(value, Accept::EDIT));
+                let index = address
+                    .as_ref()
+                    .and_then(|address| column_value(address.column.as_ref()?.text))
+                    .unwrap_or(column);
+                column = index.saturating_add(1);
+                SheetCell {
+                    start: element.start,
+                    end: element.end,
+                    column: index,
+                    stated: address.is_some(),
+                    xml: text.to_string(),
+                    scope: element.scope,
+                }
+            })
+            .collect(),
+    )
 }
 
 /// The largest row number and column the sheet's cells use, for the reach of a row or column
@@ -362,12 +466,12 @@ fn row_cells(row_xml: &str) -> Result<Vec<SheetCell>, Failure> {
 /// # Errors
 ///
 /// The part's rows or cells cannot be read.
-fn used_range(sheet: &str) -> Result<(u64, usize), Failure> {
+fn used_range(sheet: &str, part: &str) -> Result<(u64, usize), Failure> {
     let mut row_max = 0u64;
     let mut column_max = 0usize;
-    for row in sheet_rows(sheet)? {
+    for row in sheet_rows(sheet, part)? {
         row_max = row_max.max(row.number);
-        for cell in row_cells(&row.xml)? {
+        for cell in row_cells(&row, part)? {
             column_max = column_max.max(cell.column.saturating_add(1));
         }
     }
@@ -382,14 +486,128 @@ fn used_range(sheet: &str) -> Result<(u64, usize), Failure> {
 ///
 /// # Errors
 ///
-/// The walk takes the call past its work budget, the change itself refuses, or the written part
-/// states an address twice.
+/// The part nests past the element-depth bound, the walk takes the call past its work budget, the
+/// change itself refuses, or the written part states an address twice.
 pub(super) fn sheet_edit(
+    editor: &mut Editor,
+    part: &str,
+    name: &str,
+    change: impl FnOnce(&str, &mut Editor) -> Result<String, Failure>,
+) -> Result<(), Failure> {
+    sheet_part_edit(editor, part, name, true, true, change)
+}
+
+/// Rewrite a sheet part for a rule edit, whose own emit already normalizes the rules.
+pub(super) fn sheet_rule_edit(
+    editor: &mut Editor,
+    part: &str,
+    name: &str,
+    change: impl FnOnce(&str, &mut Editor) -> Result<String, Failure>,
+) -> Result<(), Failure> {
+    sheet_part_edit(editor, part, name, true, false, change)
+}
+
+/// Rewrite a sheet part for a view-only edit — freeze, filter, hidden rows and columns — which a
+/// protected sheet allows.
+pub(super) fn sheet_view_edit(
     editor: &mut Editor,
     part: &str,
     change: impl FnOnce(&str, &mut Editor) -> Result<String, Failure>,
 ) -> Result<(), Failure> {
-    editor.part_edit_guarded(part, change, check_repeat)
+    sheet_part_edit(editor, part, "", false, false, change)
+}
+
+fn sheet_part_edit(
+    editor: &mut Editor,
+    part: &str,
+    name: &str,
+    check_protected: bool,
+    normalize: bool,
+    change: impl FnOnce(&str, &mut Editor) -> Result<String, Failure>,
+) -> Result<(), Failure> {
+    editor.part_edit_guarded(
+        part,
+        |text, editor| {
+            ensure_worksheet_root(text)?;
+            if check_protected {
+                ensure_unprotected(text, name)?;
+            }
+            if xml::nests_too_deep(text) {
+                return Err(part_too_deep(part));
+            }
+            let changed = change(text, editor)?;
+            if changed == text {
+                return Ok(changed);
+            }
+            Ok(if normalize {
+                rules::normalize_sheet_charged(editor, &changed, part)?
+            } else {
+                changed
+            })
+        },
+        |before, after| check_repeat(before, after, part),
+    )
+}
+
+/// Refuse a sheet part whose root is not a `<worksheet>` element in the spreadsheetml namespace.
+///
+/// # Errors
+///
+/// The part has no root or opens another element as its root.
+pub(super) fn ensure_worksheet_root(sheet: &str) -> Result<(), Failure> {
+    if xml::root_element(sheet).is_some_and(|root| xml::local_of(root.name) == "worksheet")
+        && xml::root_namespace_prefix(sheet, "spreadsheetml").is_some()
+    {
+        return Ok(());
+    }
+    Err(Failure::usage(
+        vocabulary().marks.get("edit_worksheet_root").to_string(),
+    ))
+}
+
+/// Refuse a protected sheet for an edit that changes something beside the sheet part itself.
+pub(super) fn ensure_sheet_unprotected(
+    editor: &mut Editor,
+    part: &str,
+    name: &str,
+) -> Result<(), Failure> {
+    if let Some(text) = editor.read(part)? {
+        ensure_unprotected(&text, name)?;
+    }
+    Ok(())
+}
+
+/// Whether a sheet's `<sheetProtection>` protects its content: only its own `sheet` flag counts,
+/// and an element that states it is off is not protected.
+pub(super) fn sheet_is_protected(sheet: &str) -> bool {
+    let Some(protection) = xml::root_child_in_scope(
+        sheet,
+        "sheetProtection",
+        "spreadsheetml",
+        &xml::root_prefix(sheet),
+    ) else {
+        return false;
+    };
+    let open = xml::open_of_local(&protection.text, "sheetProtection");
+    xml::attribute_value(open, "sheet").is_some_and(|value| is_true(value.trim()))
+}
+
+/// Refuse a sheet whose `<sheetProtection>` protects its content: an edit that changes what the
+/// sheet states, rather than what a cell shows, does not run on a protected sheet.
+///
+/// # Errors
+///
+/// The sheet states `<sheetProtection sheet="1">` or `sheet="true"`; an absent `sheet` is the
+/// format's own unprotected default.
+pub(super) fn ensure_unprotected(sheet: &str, name: &str) -> Result<(), Failure> {
+    if !sheet_is_protected(sheet) {
+        return Ok(());
+    }
+    Err(Failure::usage(
+        vocabulary()
+            .marks
+            .format("edit_sheet_protected", &[("name", &quoted(name))]),
+    ))
 }
 
 /// How many elements a sheet part holds at each address, in the order the addresses were first
@@ -423,9 +641,9 @@ impl AddressCounts {
 /// none to tell. A repeat counts only where the part the edit was built from held fewer there, so
 /// a repeat that part arrived with is passed over where it stands; a part whose rows cannot be read
 /// is not refused for the check's own sake.
-fn added_repeat(before: &str, after: &str) -> Option<String> {
-    let was = address_counts(before)?;
-    let now = address_counts(after)?;
+fn added_repeat(before: &str, after: &str, part: &str) -> Option<String> {
+    let was = address_counts(before, part)?;
+    let now = address_counts(after, part)?;
     now.order
         .iter()
         .find(|address| now.count(address) > 1 && now.count(address) > was.count(address))
@@ -434,13 +652,13 @@ fn added_repeat(before: &str, after: &str) -> Option<String> {
 
 /// The counts of a sheet part's rows and cells, or `None` for a part whose rows or cells a reader
 /// refuses because one is opened and never closed.
-fn address_counts(sheet: &str) -> Option<AddressCounts> {
+fn address_counts(sheet: &str, part: &str) -> Option<AddressCounts> {
     let mut counts = AddressCounts::default();
-    for row in sheet_rows(sheet).ok()? {
+    for row in sheet_rows(sheet, part).ok()? {
         counts.bump(format!("#{}", row.number));
-        for cell in row_cells(&row.xml).ok()? {
+        for cell in row_cells(&row, part).ok()? {
             counts.bump(
-                xml::attribute_value(xml::open_tag_of(&cell.xml, CELL), "r")
+                xml::attribute_value(xml::open_of_local(&cell.xml, CELL), "r")
                     .filter(|value| parse_cell(value, Accept::EDIT).is_some())
                     .map_or_else(
                         || format!("{}{}", column_letters(cell.column), row.number),
@@ -454,8 +672,8 @@ fn address_counts(sheet: &str) -> Option<AddressCounts> {
 
 /// The check [`sheet_edit`] runs before storing a sheet: refuse a written part that states an
 /// address twice where the part it was built from held fewer.
-fn check_repeat(before: &str, after: &str) -> Result<(), Failure> {
-    if let Some(repeated) = added_repeat(before, after) {
+fn check_repeat(before: &str, after: &str, part: &str) -> Result<(), Failure> {
+    if let Some(repeated) = added_repeat(before, after, part) {
         let address = address_label(&repeated);
         return Err(Failure::usage(
             vocabulary()
@@ -480,42 +698,255 @@ fn address_label(address: &str) -> String {
 /// it states. The entries are kept as text, so a block rewritten from them keeps every entry it
 /// does not name byte for byte.
 #[derive(Clone, Debug)]
-struct ColEntry {
+pub(super) struct ColEntry {
     text: String,
     min: Option<u64>,
     max: Option<u64>,
     style: Option<String>,
 }
 
-/// A sheet's `<col>` entries in the file's own order, `[]` for a sheet with no block at all.
+/// A sheet's `<col>` entries in the file's own order, `[]` for a sheet with no block at all. Stops
+/// silently at the part's element-depth bound.
 fn col_entries(sheet: &str) -> Vec<ColEntry> {
-    let Some(block) = xml::first_element(sheet, "cols") else {
+    let root_prefix = xml::root_prefix(sheet);
+    let Some(block) = xml::root_child_in_scope(sheet, "cols", "spreadsheetml", &root_prefix) else {
         return Vec::new();
     };
-    xml::element_pattern("col")
-        .find_iter(&block.text)
-        .map(|found| {
-            let text = found.as_str();
-            let open = xml::open_tag_of(text, "col");
-            ColEntry {
-                text: text.to_string(),
-                min: xml::attribute_value(open, "min")
-                    .filter(|value| is_digits(value))
-                    .and_then(|value| value.parse().ok()),
-                max: xml::attribute_value(open, "max")
-                    .filter(|value| is_digits(value))
-                    .and_then(|value| value.parse().ok()),
-                style: xml::attribute_value(open, "style")
-                    .filter(|value| is_digits(value))
-                    .map(str::to_string),
-            }
+    let Ok(outer) = xml::namespace_layers_at(sheet, block.start) else {
+        return Vec::new();
+    };
+    xml::child_elements_in_scope(
+        &block.text,
+        "cols",
+        COL,
+        &outer,
+        "spreadsheetml",
+        &root_prefix,
+    )
+    .into_iter()
+    .map(|text| {
+        let open = xml::open_of_local(text, COL);
+        let min = xml::attribute_value(open, "min")
+            .filter(|value| is_digits(value))
+            .and_then(|value| value.parse().ok());
+        let max = xml::attribute_value(open, "max")
+            .filter(|value| is_digits(value))
+            .and_then(|value| value.parse().ok())
+            .or(min);
+        ColEntry {
+            text: text.to_string(),
+            min,
+            max,
+            style: xml::attribute_value(open, "style")
+                .filter(|value| is_digits(value))
+                .map(str::to_string),
+        }
+    })
+    .collect()
+}
+
+/// One contiguous segment of a `<cols>` block, carrying the source entry's index so a block
+/// keeps an unplaceable entry's position relative to the entries around it.
+#[derive(Clone)]
+pub(super) struct ColSegment {
+    pub(super) min: u64,
+    pub(super) max: u64,
+    pub(super) text: String,
+    pub(super) source: usize,
+}
+
+/// The placeable segments of a `<cols>` block split at boundaries, and the texts of entries a
+/// reader cannot place with their source index.
+pub(super) type ColSplit = (Vec<ColSegment>, Vec<(usize, String)>);
+
+/// The placeable span of `entry` split at the boundaries of ascending `ordered`: its low and high
+/// column and the slice of `ordered` that falls inside the span.
+fn entry_span(entry: &ColEntry, ordered: &[u64]) -> Option<(u64, u64, std::ops::Range<usize>)> {
+    let min = entry.min?;
+    let max = entry.max?.max(min);
+    let from = ordered.partition_point(|&boundary| boundary <= min);
+    let to = ordered.partition_point(|&boundary| boundary <= max);
+    Some((min, max, from..to))
+}
+
+/// Split the sheet's `<col>` entries at every boundary in `bounds`: the placeable segments and the
+/// texts of entries a reader cannot place with their source index, which cover no column and are
+/// carried through verbatim.
+pub(super) fn split_cols(entries: &[ColEntry], bounds: &BTreeSet<u64>) -> ColSplit {
+    let ordered: Vec<u64> = bounds.iter().copied().collect();
+    let mut segments = Vec::new();
+    let mut unplaceable = Vec::new();
+    for (source, entry) in entries.iter().enumerate() {
+        let Some((min, max, span)) = entry_span(entry, &ordered) else {
+            unplaceable.push((source, entry.text.clone()));
+            continue;
+        };
+        let mut starts: Vec<u64> = vec![min];
+        starts.extend_from_slice(&ordered[span]);
+        for (index, start) in starts.iter().enumerate() {
+            let end = starts
+                .get(index.saturating_add(1))
+                .map_or(max, |next| next.saturating_sub(1));
+            let text = if entry.min == Some(*start) && entry.max == Some(end) {
+                entry.text.clone()
+            } else {
+                xml::set_xml_attribute(
+                    &xml::set_xml_attribute(&entry.text, "min", Some(&start.to_string())),
+                    "max",
+                    Some(&end.to_string()),
+                )
+            };
+            segments.push(ColSegment {
+                min: *start,
+                max: end,
+                text,
+                source,
+            });
+        }
+    }
+    (segments, unplaceable)
+}
+
+/// [`split_cols`] charging the output it will build against `editor`'s work budget before
+/// allocating it; a crafted sheet with many entries and many boundaries cannot expand past the
+/// budget.
+///
+/// # Errors
+///
+/// The projected walk takes the call past the vocabulary's edit-work bound.
+pub(super) fn split_cols_charged(
+    editor: &mut Editor,
+    entries: &[ColEntry],
+    bounds: &BTreeSet<u64>,
+) -> Result<ColSplit, Failure> {
+    if bounds.is_empty() {
+        return Ok(split_cols(entries, bounds));
+    }
+    let ordered: Vec<u64> = bounds.iter().copied().collect();
+    let mut work = 0usize;
+    for entry in entries {
+        let segments = entry_span(entry, &ordered).map_or(1, |(_, _, span)| span.len() + 1);
+        work = work
+            .saturating_add(segments.saturating_mul(code_units(&entry.text).saturating_add(64)));
+    }
+    editor.charge(work)?;
+    Ok(split_cols(entries, bounds))
+}
+
+/// The order a column without an entry of its own takes among the block's existing entries.
+pub(super) fn col_insertion_source(entries: &[ColEntry], column: u64) -> usize {
+    entries
+        .iter()
+        .position(|entry| entry.min.is_some_and(|min| min > column))
+        .unwrap_or(entries.len())
+}
+
+/// One entry of a written `<cols>` block: a placeable segment or an unplaceable entry carried
+/// verbatim.
+enum ColItem {
+    Segment(ColSegment),
+    Preserved(String),
+}
+
+/// Write the `<cols>` block back, merging adjacent segments with identical attributes when `merge`;
+/// the block's own open tag is carried through, and each unplaceable entry keeps its position among
+/// the entries its source index puts it between.
+pub(super) fn write_cols(
+    sheet: &str,
+    segments: &[ColSegment],
+    preserved: &[(usize, String)],
+    merge: bool,
+) -> Result<String, Failure> {
+    let mut items: Vec<(usize, u64, ColItem)> = segments
+        .iter()
+        .map(|segment| {
+            (
+                segment.source,
+                segment.min,
+                ColItem::Segment(segment.clone()),
+            )
         })
-        .collect()
+        .chain(
+            preserved
+                .iter()
+                .map(|(source, text)| (*source, 0, ColItem::Preserved(text.clone()))),
+        )
+        .collect();
+    items.sort_by_key(|(source, order, _)| (*source, *order));
+    let signature = |text: &str| -> String {
+        let open = xml::open_of_local(text, COL);
+        xml::set_xml_attribute(
+            &xml::set_xml_attribute(open, "min", Some("0")),
+            "max",
+            Some("0"),
+        )
+    };
+    let mut ordered: Vec<ColItem> = Vec::new();
+    for (_, _, item) in items {
+        let ColItem::Segment(segment) = item else {
+            ordered.push(item);
+            continue;
+        };
+        if merge
+            && let Some(ColItem::Segment(last)) = ordered.last_mut()
+            && last.max.saturating_add(1) == segment.min
+            && signature(&last.text) == signature(&segment.text)
+        {
+            last.max = segment.max;
+            last.text = xml::set_xml_attribute(&last.text, "max", Some(&last.max.to_string()));
+            continue;
+        }
+        ordered.push(ColItem::Segment(segment));
+    }
+    let prefix = xml::root_prefix(sheet);
+    let block = xml::writable_root_child_in_scope(
+        sheet,
+        "cols",
+        "spreadsheetml",
+        &prefix,
+        "the sheet part",
+    )?;
+    if ordered.is_empty() {
+        if let Some(block) = block {
+            return Ok(format!("{}{}", &sheet[..block.start], &sheet[block.end..]));
+        }
+        return Ok(sheet.to_string());
+    }
+    let existing = block
+        .as_ref()
+        .map(|block| xml::open_of_local(&block.text, "cols"));
+    let (open, name) = existing.map_or_else(
+        || {
+            let name = xml::qualified_local(&prefix, "cols");
+            (format!("<{name}>"), name)
+        },
+        |open| {
+            let name = xml::first_tag_name(open)
+                .map_or_else(|| xml::qualified_local(&prefix, "cols"), str::to_string);
+            (xml::open_to_paired(open), name)
+        },
+    );
+    let mut children = String::new();
+    for item in ordered {
+        match item {
+            ColItem::Segment(segment) => children.push_str(&segment.text),
+            ColItem::Preserved(text) => children.push_str(&text),
+        }
+    }
+    let rebuilt = format!("{open}{children}</{name}>");
+    if let Some(block) = block {
+        return Ok(format!(
+            "{}{rebuilt}{}",
+            &sheet[..block.start],
+            &sheet[block.end..]
+        ));
+    }
+    insert_worksheet_child(sheet, "cols", &rebuilt)
 }
 
 /// A `<c>`'s own `s=` index, or `None` when it states none.
 pub(super) fn style_of(cell: &str) -> Option<String> {
-    style_in_open(xml::open_tag_of(cell, CELL))
+    style_in_open(xml::open_of_local(cell, CELL))
 }
 
 /// The `s=` index an open tag states, or `None` when it states none.
@@ -659,12 +1090,12 @@ fn sheet_part(editor: &mut Editor, name: Option<&str>) -> Result<SheetRef, Failu
         || entry
             .rel_type
             .as_ref()
-            .is_some_and(|kind| kind.ends_with(crate::package::family::REL_CHARTSHEET));
+            .is_some_and(|kind| kind.ends_with(REL_CHARTSHEET));
     if chart
         || entry
             .rel_type
             .as_ref()
-            .is_some_and(|kind| !kind.ends_with(crate::package::family::REL_WORKSHEET))
+            .is_some_and(|kind| !kind.ends_with(REL_WORKSHEET))
     {
         return Err(Failure::usage(marks.format(
             if chart {
@@ -823,7 +1254,7 @@ pub(super) fn check_sheet_name(value: Option<&Value>, where_: &str) -> Result<St
             &[("where", where_), ("value", &interpolated(value))],
         )));
     };
-    let max = *crate::vocabulary::sheet_name_max();
+    let max = *sheet_name_max();
     let length = u64::try_from(name.chars().count()).unwrap_or(u64::MAX);
     if length < 1 || length > max {
         return Err(Failure::usage(marks.format(
@@ -831,7 +1262,7 @@ pub(super) fn check_sheet_name(value: Option<&Value>, where_: &str) -> Result<St
             &[("where", where_), ("max", &max.to_string()), ("name", name)],
         )));
     }
-    let forbidden = crate::vocabulary::sheet_name_forbidden();
+    let forbidden = sheet_name_forbidden();
     if name.chars().any(|character| forbidden.contains(character)) {
         return Err(Failure::usage(marks.format(
             "edit_sheet_name_forbidden",
@@ -885,7 +1316,7 @@ fn formula_of(reference: &str, value: &Value) -> Result<String, Failure> {
 /// so: the spans it marks are copied as the caller wrote them. A formula the lexer cannot read is
 /// written as it stands.
 pub(crate) fn stored_formula(formula: &str) -> String {
-    let Some(spans) = crate::formula::verbatim(formula) else {
+    let Some(spans) = verbatim(formula) else {
         return formula.to_owned();
     };
     let characters: Vec<char> = formula.chars().collect();
@@ -900,7 +1331,7 @@ pub(crate) fn stored_formula(formula: &str) -> String {
         count += 1;
     }
     characters_at.push(count);
-    let mut verbatim: std::collections::VecDeque<(usize, usize)> = spans
+    let mut verbatim: VecDeque<(usize, usize)> = spans
         .into_iter()
         .map(|(start, end)| (characters_at[start], characters_at[end]))
         .collect();
@@ -972,7 +1403,7 @@ pub(crate) fn stored_formula(formula: &str) -> String {
                 }
                 let word: String = characters[index..end].iter().collect();
                 if characters.get(end) == Some(&'(')
-                    && let Some(prefix) = crate::formula::stored_prefix(&word)
+                    && let Some(prefix) = stored_prefix(&word)
                 {
                     out.push_str(prefix);
                 }
@@ -1007,7 +1438,7 @@ fn close_singles(out: &mut String, singles: &mut usize) {
 /// `A1:B2`, `[Book1.xlsx]Sheet1!A1`). A name may be written in any script, so the range of
 /// characters is the lexer's to decide and not the ASCII one's.
 fn is_reference_character(character: char) -> bool {
-    crate::formula::is_word_character(character) || matches!(character, ':' | '!' | '[' | ']')
+    is_word_character(character) || matches!(character, ':' | '!' | '[' | ']')
 }
 
 /// Copy the quoted run that starts at `index` — a text literal or a quoted sheet name, with its
@@ -1082,134 +1513,263 @@ pub(super) fn value_cell(
     }
 }
 
-/// `set_cell`: the value written into one cell, with the number format the request names.
-///
-/// # Errors
-///
-/// The sheet or the address cannot be read, the edit names no value, or the number format cannot
-/// be written into the workbook's styles part.
+/// The rectangle a `cell` field names: one A1 cell or an `A1:B2` range.
+fn edit_cell_rect(value: Option<&Value>) -> Result<Rect, Failure> {
+    if value
+        .and_then(Value::as_str)
+        .is_some_and(|text| text.contains(':'))
+    {
+        return grid_rect(value).map_err(Failure::usage);
+    }
+    let address = cell_address(value, "cell")?;
+    Ok(Rect {
+        first_row: address.row,
+        last_row: address.row,
+        first_column: address.column,
+        last_column: address.column,
+    })
+}
+
 fn set_cell(
     editor: &mut Editor,
     edit: &Value,
     styles_name: &mut Option<String>,
 ) -> Result<(), Failure> {
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
-    let address = cell_address(edit.get("cell"), "cell")?;
-    let reference = format!("{}{}", column_letters(address.column), address.row);
+    let rect = edit_cell_rect(edit.get("cell"))?;
+    let label = edit.get("cell").and_then(Value::as_str).unwrap_or_default();
+    require_range_cap(&rect, label).map_err(Failure::usage)?;
+    let link_change = hyperlink::read_change(edit)?;
+    let removing = matches!(link_change, Some(hyperlink::LinkChange::Remove));
     // A `set_cell` writes a value; changing a cell's formatting without writing one is
     // `format_cells`' job, so writing through the value path with no value would answer such a
-    // request by emptying the cell it was given.
-    let Some(value) = edit.get("value").filter(|value| !value.is_null()) else {
-        return Err(Failure::usage(
-            vocabulary().marks.get("edit_set_cell_no_value").to_string(),
-        ));
+    // request by emptying the cell it was given. An explicit null hyperlink is a removal on its
+    // own: it clears only the link and keeps the cell's value.
+    let value = match edit.get("value").filter(|value| !value.is_null()) {
+        Some(value) => Some(value.clone()),
+        None if !removing => {
+            return Err(Failure::usage(
+                vocabulary().marks.get("edit_set_cell_no_value").to_string(),
+            ));
+        }
+        None => None,
     };
     let format = match edit.get(NUMBER_FORMAT).filter(|value| !value.is_null()) {
         None => None,
-        Some(code) => Some(styles::number_format_only(&edit_text(
-            Some(code),
-            NUMBER_FORMAT,
-        )?)),
-    };
-    // A workbook that never saved styles gets the part written rather than a refusal: setting a
-    // number format is exactly the edit that needs one.
-    let (styles, resolved) = if format.is_none() {
-        (None, None)
-    } else {
-        let (name, styles) = styles::styles_source(editor, styles_name)?;
-        (Some(styles), Some(name))
-    };
-    let part = sheet.part;
-    let value = value.clone();
-    let mut grown_styles: Option<String> = None;
-    sheet_edit(editor, &part, |sheet_text, editor| {
-        let mut style = None;
-        if let (Some(format), Some(styles)) = (&format, &styles) {
-            let rows = sheet_rows(sheet_text)?;
-            let row = rows
-                .iter()
-                .find(|candidate| candidate.number == address.row);
-            let cell = match row {
-                None => None,
-                Some(row) => row_cells(&row.xml)?
-                    .into_iter()
-                    .find(|cell| cell.column == address.column),
-            };
-            // The entry the number format clones is the style the cell already renders as — its
-            // own `s=` when it states one, else the one it inherits from its row or column.
-            let base = cell
-                .as_ref()
-                .and_then(|cell| style_of(&cell.xml))
-                .or_else(|| {
-                    inherited_style(
-                        row_style_of(row.map(|row| row.xml.as_str())).as_deref(),
-                        &column_style_entries(sheet_text),
-                        address.column,
-                    )
-                });
-            let (grown, index) = styles::cell_style_index(styles, format, base.as_deref())?;
-            style = Some(index.to_string());
-            grown_styles = Some(grown);
+        Some(code) => {
+            if value.is_none() {
+                return Err(Failure::usage(
+                    vocabulary().marks.get("edit_set_cell_no_value").to_string(),
+                ));
+            }
+            Some(styles::number_format_only(&edit_text(
+                Some(code),
+                NUMBER_FORMAT,
+            )?))
         }
-        let written = write_cell(sheet_text, &value, address, &reference, style.as_deref())?;
+    };
+    let single_cell = rect.first_row == rect.last_row && rect.first_column == rect.last_column;
+    let link_range = link_change.is_some();
+    if let (false, false) = (single_cell, link_range) {
+        return Err(Failure::usage(vocabulary().marks.format(
+            "edit_set_cell_range",
+            &[("cell", &interpolated(edit.get("cell")))],
+        )));
+    }
+    let part = sheet.part;
+    let name = sheet.name;
+    let mut resolved: Option<String> = None;
+    let mut styles_before: Option<String> = None;
+    let mut grown_styles: Option<String> = None;
+    let mut rels_before: Option<String> = None;
+    let mut rels: Option<String> = None;
+    let mut rels_read = false;
+    sheet_edit(editor, &part, &name, |sheet_text, editor| {
+        let styles = if format.is_some() {
+            let (styles_name, styles) = styles::styles_source(editor, styles_name)?;
+            resolved = Some(styles_name);
+            styles_before = Some(styles.clone());
+            Some(styles)
+        } else {
+            None
+        };
+        if link_change.is_some() {
+            let before = hyperlink::read_rels(editor, &part)?;
+            rels.clone_from(&before);
+            rels_before = before;
+            rels_read = true;
+        }
+        let (written, grown) = {
+            let mut writer = match (&format, styles) {
+                (Some(format), Some(styles)) => Some(styles::StyleWriter::new(
+                    editor,
+                    styles,
+                    format,
+                    column_style_entries(sheet_text),
+                )),
+                _ => None,
+            };
+            let written = match &value {
+                Some(value) => write_value_cells(sheet_text, value, &rect, writer.as_mut(), &part)?,
+                None => sheet_text.to_string(),
+            };
+            let grown = writer.map(styles::StyleWriter::into_styles);
+            (written, grown)
+        };
+        grown_styles = grown;
         // A write that landed on the value the cell already held changed no content.
         if written != sheet_text {
             editor.mark_content();
         }
-        Ok(written)
+        let Some(change) = &link_change else {
+            return Ok(written);
+        };
+        let linked = hyperlink::apply_change(editor, &written, &rect, change, &mut rels, &part)?;
+        if linked != written {
+            editor.mark_content();
+        }
+        Ok(linked)
     })?;
-    if let (Some(name), Some(before), Some(after)) = (&resolved, &styles, &grown_styles) {
+    if rels_read {
+        hyperlink::commit_rels(editor, &part, rels_before.as_deref(), rels.as_deref())?;
+    }
+    if let (Some(name), Some(before), Some(after)) = (&resolved, &styles_before, &grown_styles) {
         styles::commit_styles(editor, name, before, after)?;
     }
     Ok(())
 }
 
-/// The sheet text with the edit's cell written: the row is added when the sheet has none, the cell
-/// replaced or inserted inside its row, and the sheet's extent widened to cover the address.
-///
-/// # Errors
-///
-/// The sheet's rows cannot be read, or the value cannot be written.
-fn write_cell(
+/// Write one value into every cell of `rect`, applying the format held by `writer` to each cell
+/// from the style it already renders as. The sheet is copied once and its rows rewritten in place;
+/// rows the sheet states none of are inserted in one pass afterwards.
+fn write_value_cells(
     sheet: &str,
     value: &Value,
-    address: Address,
-    reference: &str,
-    style: Option<&str>,
+    rect: &Rect,
+    mut writer: Option<&mut styles::StyleWriter<'_>>,
+    part: &str,
 ) -> Result<String, Failure> {
-    let rows = sheet_rows(sheet)?;
-    let Some(row) = rows
-        .iter()
-        .find(|candidate| candidate.number == address.row)
-    else {
-        let element = format!(
-            "<row r=\"{}\">{}</row>",
-            address.row,
-            value_cell(reference, value, style, false)?
-        );
-        let written = insert_rows(sheet, &[(address.row, element)])?;
-        return widen_dimension(&written, address.row, address.column);
-    };
-    let cells = row_cells(&row.xml)?;
-    let existing = cells
-        .iter()
-        .find(|candidate| candidate.column == address.column);
-    let cell_style = style
-        .map(str::to_string)
-        .or_else(|| existing.and_then(|cell| style_of(&cell.xml)));
-    let element = value_cell(reference, value, cell_style.as_deref(), false)?;
-    let cell_xml = if let Some(cell) = existing {
-        format!(
-            "{}{element}{}",
-            &row.xml[..cell.start],
-            &row.xml[cell.end..]
-        )
+    let rows = sheet_rows(sheet, part)?;
+    let prefix = xml::root_prefix(sheet);
+    let row_name = xml::qualified_local(&prefix, ROW);
+    let mut present = BTreeSet::new();
+    let mut out = String::with_capacity(sheet.len());
+    let mut copied = 0usize;
+    for row in &rows {
+        present.insert(row.number);
+        if row.number < rect.first_row || row.number > rect.last_row {
+            continue;
+        }
+        let cells = row_cells(row, part)?;
+        let row_style = row_style_of(Some(&row.xml));
+        let built = write_value_row(
+            row,
+            &cells,
+            row_style.as_deref(),
+            rect,
+            value,
+            &mut writer,
+            &prefix,
+        )?;
+        out.push_str(&sheet[copied..row.start]);
+        out.push_str(&built);
+        copied = row.end;
+    }
+    out.push_str(&sheet[copied..]);
+    let mut missing: Vec<(u64, String)> = Vec::new();
+    for number in rect.first_row..=rect.last_row {
+        if present.contains(&number) {
+            continue;
+        }
+        let mut cells = String::new();
+        for column in rect.first_column..=rect.last_column {
+            let style = value_cell_style(&mut writer, None, None, column)?;
+            let reference = format!("{}{number}", column_letters(column));
+            let cell = value_cell(&reference, value, style.as_deref(), false)?;
+            cells.push_str(&xml::qualify_elements(&prefix, &cell));
+        }
+        missing.push((
+            number,
+            format!("<{row_name} r=\"{number}\">{cells}</{row_name}>"),
+        ));
+    }
+    let next = if missing.is_empty() {
+        out
     } else {
-        let column = u32::try_from(address.column.saturating_add(1)).unwrap_or(u32::MAX);
-        insert_cells(&row.xml, &cells, &[(column, element)]).0
+        insert_rows(&out, &missing, part)?
     };
-    let written = format!("{}{cell_xml}{}", &sheet[..row.start], &sheet[row.end..]);
-    widen_dimension(&written, address.row, address.column)
+    Ok(widen_dimension_rect(&next, rect, part)?.unwrap_or(next))
+}
+
+/// The row's cells inside `rect` rewritten to `value`: existing cells replaced where they sit,
+/// missing columns inserted in address order, cells outside the rectangle untouched.
+fn write_value_row(
+    row: &SheetRow,
+    cells: &[SheetCell],
+    row_style: Option<&str>,
+    rect: &Rect,
+    value: &Value,
+    writer: &mut Option<&mut styles::StyleWriter<'_>>,
+    prefix: &str,
+) -> Result<String, Failure> {
+    let in_rect = |column: usize| column >= rect.first_column && column <= rect.last_column;
+    let cell = |column: usize,
+                existing: Option<&str>,
+                writer: &mut Option<&mut styles::StyleWriter<'_>>|
+     -> Result<String, Failure> {
+        let style = value_cell_style(writer, existing, row_style, column)?;
+        let reference = format!("{}{}", column_letters(column), row.number);
+        let cell = value_cell(&reference, value, style.as_deref(), false)?;
+        Ok(xml::qualify_elements(prefix, &cell))
+    };
+    if cells.is_empty() {
+        let mut added = String::new();
+        for column in rect.first_column..=rect.last_column {
+            added.push_str(&cell(column, None, writer)?);
+        }
+        let parts = xml::element_parts_local(&row.xml, ROW);
+        let name = xml::first_tag_name(&row.xml)
+            .map_or_else(|| xml::qualified_local(prefix, ROW), str::to_string);
+        return Ok(match parts {
+            Some(parts) => format!("{}{}{added}</{name}>", parts.open, parts.body),
+            None => format!("{added}</{name}>"),
+        });
+    }
+    let first = cells.first().map_or(0, |cell| cell.start);
+    let last = cells.last().map_or(row.xml.len(), |cell| cell.end);
+    let mut out = String::new();
+    let mut column = rect.first_column;
+    for found in cells {
+        while column <= rect.last_column && column < found.column {
+            out.push_str(&cell(column, None, writer)?);
+            column = column.saturating_add(1);
+        }
+        if in_rect(found.column) {
+            let existing = style_of(&found.xml);
+            out.push_str(&cell(found.column, existing.as_deref(), writer)?);
+        } else {
+            out.push_str(&found.xml);
+        }
+        column = column.max(found.column.saturating_add(1));
+    }
+    while column <= rect.last_column {
+        out.push_str(&cell(column, None, writer)?);
+        column = column.saturating_add(1);
+    }
+    Ok(format!("{}{out}{}", &row.xml[..first], &row.xml[last..]))
+}
+
+/// The style index a written cell takes: the style it already holds, changed by the writer's format.
+fn value_cell_style(
+    writer: &mut Option<&mut styles::StyleWriter<'_>>,
+    existing: Option<&str>,
+    row_style: Option<&str>,
+    column: usize,
+) -> Result<Option<String>, Failure> {
+    match writer.as_mut() {
+        Some(writer) => Ok(Some((**writer).style_for(existing, row_style, column)?)),
+        None => Ok(existing.map(str::to_string)),
+    }
 }
 
 /// `clear_cell`: the cell's content taken out, its address and style kept.
@@ -1219,52 +1779,112 @@ fn write_cell(
 /// The sheet cannot be read, or the cell is not in it.
 fn clear_cell(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
-    let address = cell_address(edit.get("cell"), "cell")?;
+    let rect = edit_cell_rect(edit.get("cell"))?;
     let name = sheet.name;
     let cell_text = interpolated(edit.get("cell"));
+    let reference = rect_label(&rect);
     let part = sheet.part;
-    sheet_edit(editor, &part, |xml_text, editor| {
-        let rows = sheet_rows(xml_text)?;
-        let row = rows
-            .iter()
-            .find(|candidate| candidate.number == address.row);
-        let existing = match row {
-            None => None,
-            Some(row) => row_cells(&row.xml)?
-                .into_iter()
-                .find(|cell| cell.column == address.column),
-        };
-        let (Some(row), Some(existing)) = (row, existing) else {
+    let mut rels_before: Option<String> = None;
+    let mut rels: Option<String> = None;
+    let mut rels_read = false;
+    let mut split = None;
+    sheet_edit(editor, &part, &name, |xml_text, editor| {
+        let rows = sheet_rows(xml_text, &part)?;
+        let (cleared, cleared_any) = clear_cells_in_rect(xml_text, &rows, &rect, &part)?;
+        let linked = hyperlink::covers_rect(&cleared, &rect, &part)?;
+        if !cleared_any && !linked {
             return Err(Failure::usage(vocabulary().marks.format(
                 "edit_cell_not_in_sheet",
                 &[("cell", &cell_text), ("sheet", &quoted(&name))],
             )));
-        };
-        editor.mark_content();
-        // The cell is emptied, not unstyled: the look it was given stays its own.
-        let emptied = emptied_cell(&existing.xml);
-        Ok(format!(
-            "{}{}{}{}{}",
-            &xml_text[..row.start],
-            &row.xml[..existing.start],
-            emptied,
-            &row.xml[existing.end..],
-            &xml_text[row.end..]
-        ))
-    })
+        }
+        if cleared_any {
+            editor.mark_content();
+        }
+        if !linked {
+            return Ok(cleared);
+        }
+        rels_before = hyperlink::read_rels(editor, &part)?;
+        rels.clone_from(&rels_before);
+        rels_read = true;
+        let (updated, note) = hyperlink::clear_link(&cleared, &rect, &mut rels, &part)?;
+        if updated != cleared {
+            editor.mark_content();
+        }
+        split = note;
+        Ok(updated)
+    })?;
+    if rels_read {
+        hyperlink::commit_rels(editor, &part, rels_before.as_deref(), rels.as_deref())?;
+    }
+    if let Some(split) = split {
+        editor.note(
+            vocabulary().marks.format(
+                "edit_hyperlink_split",
+                &[
+                    ("cell", &reference),
+                    ("range", &split.range),
+                    ("count", &split.count.to_string()),
+                    ("ranges", &split.ranges),
+                ],
+            ),
+            false,
+        );
+    }
+    Ok(())
+}
+
+/// The sheet with every cell inside `rect` emptied, and whether any cell was emptied.
+fn clear_cells_in_rect(
+    sheet: &str,
+    rows: &[SheetRow],
+    rect: &Rect,
+    part: &str,
+) -> Result<(String, bool), Failure> {
+    let mut out = String::with_capacity(sheet.len());
+    let mut copied = 0usize;
+    let mut any = false;
+    for row in rows
+        .iter()
+        .filter(|row| (rect.first_row..=rect.last_row).contains(&row.number))
+    {
+        let cells = row_cells(row, part)?;
+        let mut row_out = String::with_capacity(row.xml.len());
+        let mut row_copied = 0usize;
+        let mut changed = false;
+        for cell in cells
+            .into_iter()
+            .filter(|cell| (rect.first_column..=rect.last_column).contains(&cell.column))
+        {
+            row_out.push_str(&row.xml[row_copied..cell.start]);
+            row_out.push_str(&emptied_cell(&cell.xml));
+            row_copied = cell.end;
+            changed = true;
+            any = true;
+        }
+        if changed {
+            row_out.push_str(&row.xml[row_copied..]);
+            out.push_str(&sheet[copied..row.start]);
+            out.push_str(&row_out);
+            copied = row.end;
+        }
+    }
+    out.push_str(&sheet[copied..]);
+    Ok((out, any))
 }
 
 /// The `<c>` element an emptied cell leaves: its address and its style index, in that order and
 /// with double quotes — the two attributes a cell keeps when its content is taken out.
 fn emptied_cell(cell: &str) -> String {
-    let open = xml::open_tag_of(cell, CELL);
+    let open = xml::open_of_local(cell, CELL);
+    let name = xml::first_tag_name(cell).unwrap_or(CELL);
     let mut kept = String::new();
-    for name in ["r", "s"] {
-        if let Some(held) = attribute_spelling(open, name) {
+    for attribute in ["r", "s"] {
+        if let Some(held) = attribute_spelling(open, attribute) {
             kept.push_str(&held);
         }
     }
-    format!("<c{kept}/>")
+    format!("<{name}{kept}/>")
 }
 
 /// The `name="value"` spelling of one attribute of a tag, with the whitespace before it, or
@@ -1280,7 +1900,12 @@ fn attribute_spelling(tag: &str, name: &str) -> Option<String> {
 
 /// `CT_Worksheet`'s children from `<sheetData>` on, in the sequence ISO/IEC 29500 states: a child
 /// written out of it is one a reader may drop, so every block an edit adds goes at its own place.
-const WORKSHEET_ORDER: [&str; 34] = [
+const WORKSHEET_ORDER: [&str; 39] = [
+    "sheetPr",
+    "dimension",
+    "sheetViews",
+    "sheetFormatPr",
+    "cols",
     "sheetData",
     "sheetCalcPr",
     "sheetProtection",
@@ -1317,15 +1942,6 @@ const WORKSHEET_ORDER: [&str; 34] = [
     "extLst",
 ];
 
-/// The worksheet root's own two tags, in the shared spellings, for the places that need a position
-/// in the root rather than in the elements it holds.
-static WORKSHEET_OPEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&xml::open_tag("worksheet")).expect("the worksheet's open tag must be a pattern")
-});
-static WORKSHEET_CLOSE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&xml::close_tag("worksheet")).expect("the worksheet's close tag must be a pattern")
-});
-
 /// The `<sheetData>` a row- or cell-writing edit works in: the index its open tag starts at, the
 /// tag it is spelled with, where its body ends and whether it is self-closing.
 struct SheetBody {
@@ -1346,11 +1962,14 @@ struct SheetBody {
 ///
 /// The part opens `<sheetData>` and never closes it, its rows stand outside it, or it states a
 /// second one.
-fn sheet_body(sheet: &str) -> Result<Option<SheetBody>, Failure> {
-    let Some(found) = xml::writable_element(sheet, "sheetData", "the sheet part")? else {
+fn sheet_body(sheet: &str, part: &str) -> Result<Option<SheetBody>, Failure> {
+    xml::ensure_local_closed(sheet, "sheetData", "the sheet part")?;
+    let root_prefix = xml::root_prefix(sheet);
+    let Some(found) = xml::root_child_in_scope(sheet, "sheetData", "spreadsheetml", &root_prefix)
+    else {
         return Ok(None);
     };
-    let edges = xml::element_edges(&found.text, "sheetData").ok_or_else(|| {
+    let edges = xml::element_edges_local(&found.text, "sheetData").ok_or_else(|| {
         Failure::usage(
             vocabulary()
                 .marks
@@ -1361,10 +1980,11 @@ fn sheet_body(sheet: &str) -> Result<Option<SheetBody>, Failure> {
     let body_end = found
         .start
         .saturating_add(edges.close.unwrap_or(found.text.len()));
-    let outside = sheet_rows(sheet)?
+    let outside = sheet_rows(sheet, part)?
         .iter()
         .any(|row| row.start < body_start || row.end > body_end);
-    if outside || sheet[body_end.min(sheet.len())..].contains("<sheetData") {
+    let blocks = xml::scoped_element_spans(sheet, "sheetData", "spreadsheetml", &root_prefix);
+    if outside || blocks.len() > 1 {
         return Err(Failure::usage(
             vocabulary()
                 .marks
@@ -1390,7 +2010,9 @@ fn sheet_body(sheet: &str) -> Result<Option<SheetBody>, Failure> {
 /// The part leaves `<sheetData>` open rather than stating it, or its root has no place to write
 /// one into.
 fn ensure_sheet_data(sheet: &str) -> Result<String, Failure> {
-    if xml::writable_element(sheet, "sheetData", "the sheet part")?.is_some() {
+    xml::ensure_local_closed(sheet, "sheetData", "the sheet part")?;
+    let root_prefix = xml::root_prefix(sheet);
+    if xml::root_child_in_scope(sheet, "sheetData", "spreadsheetml", &root_prefix).is_some() {
         return Ok(sheet.to_string());
     }
     insert_worksheet_child(sheet, "sheetData", "<sheetData/>")
@@ -1403,8 +2025,24 @@ fn ensure_sheet_data(sheet: &str) -> Result<String, Failure> {
 ///
 /// The part has no close to write into, or the sequence does not list the name — a defect in this
 /// module, since every caller passes one it does.
-fn insert_worksheet_child(sheet: &str, name: &str, element: &str) -> Result<String, Failure> {
+pub(super) fn insert_worksheet_child(
+    sheet: &str,
+    name: &str,
+    element: &str,
+) -> Result<String, Failure> {
     let marks = &vocabulary().marks;
+    let Some(root) = xml::root_element(sheet) else {
+        return Err(Failure::usage(
+            marks.format("edit_worksheet_no_close", &[("name", name)]),
+        ));
+    };
+    if xml::local_of(root.name) != "worksheet"
+        || xml::root_namespace_prefix(sheet, "spreadsheetml").is_none()
+    {
+        return Err(Failure::usage(
+            marks.format("edit_worksheet_no_close", &[("name", name)]),
+        ));
+    }
     let Some(at) = WORKSHEET_ORDER
         .iter()
         .position(|candidate| *candidate == name)
@@ -1413,8 +2051,14 @@ fn insert_worksheet_child(sheet: &str, name: &str, element: &str) -> Result<Stri
             marks.format("edit_worksheet_order", &[("name", name)]),
         ));
     };
+    // A worksheet that binds spreadsheetml under a prefix spells every new element under that
+    // prefix too, so the element lands in the same namespace as the rest of the part.
+    let prefix = xml::root_prefix(sheet);
+    let element = xml::qualify_elements(&prefix, element);
     for later in &WORKSHEET_ORDER[at.saturating_add(1)..] {
-        if let Some(found) = xml::first_element(sheet, later) {
+        if let Some(found) =
+            xml::root_child_in_scope(sheet, later, "spreadsheetml", &xml::root_prefix(sheet))
+        {
             return Ok(format!(
                 "{}{element}{}",
                 &sheet[..found.start],
@@ -1422,16 +2066,22 @@ fn insert_worksheet_child(sheet: &str, name: &str, element: &str) -> Result<Stri
             ));
         }
     }
-    let Some(close) = WORKSHEET_CLOSE.find(sheet) else {
+    let Some(close) = root.edges.close else {
         return Err(Failure::usage(
             marks.format("edit_worksheet_no_close", &[("name", name)]),
         ));
     };
-    Ok(format!(
-        "{}{element}{}",
-        &sheet[..close.start()],
-        &sheet[close.start()..]
-    ))
+    if root.edges.self_closing {
+        let start = root.edges.body_start.saturating_sub(root.edges.open.len());
+        let opened = xml::open_to_paired(root.edges.open);
+        return Ok(format!(
+            "{}{opened}{element}</{}>{}",
+            &sheet[..start],
+            root.name,
+            &sheet[close..]
+        ));
+    }
+    Ok(format!("{}{element}{}", &sheet[..close], &sheet[close..]))
 }
 
 /// A sheet with every row it does not state inserted once, at its row-ordered place, assembled in
@@ -1444,10 +2094,14 @@ fn insert_worksheet_child(sheet: &str, name: &str, element: &str) -> Result<Stri
 /// # Errors
 ///
 /// The sheet part cannot hold a row — see [`sheet_body`].
-pub(super) fn insert_rows(sheet: &str, missing: &[(u64, String)]) -> Result<String, Failure> {
+pub(super) fn insert_rows(
+    sheet: &str,
+    missing: &[(u64, String)],
+    part: &str,
+) -> Result<String, Failure> {
     let source = ensure_sheet_data(sheet)?;
-    let rows = sheet_rows(&source)?;
-    let Some(body) = sheet_body(&source)? else {
+    let rows = sheet_rows(&source, part)?;
+    let Some(body) = sheet_body(&source, part)? else {
         return Ok(source);
     };
     let mut out = String::with_capacity(source.len());
@@ -1465,7 +2119,10 @@ pub(super) fn insert_rows(sheet: &str, missing: &[(u64, String)]) -> Result<Stri
         for (_, element) in missing {
             out.push_str(element);
         }
-        out.push_str("</sheetData>");
+        let close = xml::first_tag_name(&body.open).unwrap_or("sheetData");
+        out.push_str("</");
+        out.push_str(close);
+        out.push('>');
         copied = body.body_start;
     } else {
         for row in &rows {
@@ -1504,7 +2161,7 @@ fn insert_cells(row_xml: &str, cells: &[SheetCell], missing: &[(u32, String)]) -
     // none — and whether the row had to be opened to hold what it gains.
     let mut close = row_xml.len();
     let mut opened = false;
-    if let Some(edges) = xml::element_edges(row_xml, ROW) {
+    if let Some(edges) = xml::element_edges_local(row_xml, ROW) {
         if edges.self_closing {
             out.push_str(
                 edges
@@ -1538,7 +2195,10 @@ fn insert_cells(row_xml: &str, cells: &[SheetCell], missing: &[(u32, String)]) -
         added = added.saturating_add(code_units(element));
     }
     if opened {
-        out.push_str("</row>");
+        let name = xml::first_tag_name(row_xml).unwrap_or(ROW);
+        out.push_str("</");
+        out.push_str(name);
+        out.push('>');
     } else {
         out.push_str(&row_xml[close..]);
     }
@@ -1552,19 +2212,19 @@ fn insert_cells(row_xml: &str, cells: &[SheetCell], missing: &[(u32, String)]) -
 /// # Errors
 ///
 /// A row's cells cannot be read.
-fn remove_column(sheet: &str, column: u64) -> Result<String, Failure> {
-    let rows = xml::element_pattern(ROW);
+fn remove_column(sheet: &str, column: u64, part: &str) -> Result<String, Failure> {
+    let rows = sheet_rows(sheet, part)?;
     let mut out = String::with_capacity(sheet.len());
     let mut copied = 0usize;
-    for found in rows.find_iter(sheet) {
-        let row_xml = found.as_str();
-        let doomed: Vec<SheetCell> = row_cells(row_xml)?
+    for row in &rows {
+        let row_xml = &row.xml;
+        let doomed: Vec<SheetCell> = row_cells(row, part)?
             .into_iter()
             .filter(|cell| {
                 u64::try_from(cell.column.saturating_add(1)).unwrap_or(u64::MAX) == column
             })
             .collect();
-        out.push_str(&sheet[copied..found.start()]);
+        out.push_str(&sheet[copied..row.start]);
         let mut written = String::with_capacity(row_xml.len());
         let mut at = 0usize;
         for cell in &doomed {
@@ -1573,7 +2233,7 @@ fn remove_column(sheet: &str, column: u64) -> Result<String, Failure> {
         }
         written.push_str(&row_xml[at..]);
         out.push_str(&written);
-        copied = found.end();
+        copied = row.end;
     }
     out.push_str(&sheet[copied..]);
     Ok(out)
@@ -1583,7 +2243,7 @@ fn remove_column(sheet: &str, column: u64) -> Result<String, Failure> {
 /// (`A1`) and one it cannot (`$A$1`) are both addresses the element names, and writing a second `r`
 /// beside either would state the attribute twice.
 fn states_address(element: &str, name: &str) -> bool {
-    xml::attribute_value(xml::open_tag_of(element, name), "r").is_some()
+    xml::attribute_value(xml::open_of_local(element, name), "r").is_some()
 }
 
 /// The sheet part with the addresses its writer left implicit made explicit: each `<row>` gets the
@@ -1593,86 +2253,101 @@ fn states_address(element: &str, name: &str) -> bool {
 /// # Errors
 ///
 /// A row's cells cannot be read.
-fn materialize_addresses(sheet: &str) -> Result<String, Failure> {
-    let rows = xml::element_pattern(ROW);
+fn materialize_addresses(sheet: &str, part: &str) -> Result<String, Failure> {
+    let rows = sheet_rows(sheet, part)?;
     let mut out = String::with_capacity(sheet.len());
     let mut copied = 0usize;
-    let mut number = 0u64;
-    for found in rows.find_iter(sheet) {
-        let row_xml = found.as_str();
-        let open = xml::open_tag_of(row_xml, ROW);
-        let stated = xml::attribute_value(open, "r").filter(|value| is_digits(value));
-        number = stated
-            .and_then(|value| value.parse().ok())
-            .unwrap_or_else(|| number.saturating_add(1));
-        let row = if states_address(row_xml, ROW) {
-            row_xml.to_string()
+    for row in &rows {
+        let row_xml = &row.xml;
+        let number = row.number;
+        let written_row = if row.stated {
+            row_xml.clone()
         } else {
-            match row_xml.strip_prefix("<row") {
-                Some(rest) => format!("<row r=\"{number}\"{rest}"),
-                None => row_xml.to_string(),
+            match xml::first_tag_name(row_xml) {
+                Some(name) => match row_xml.strip_prefix(&format!("<{name}")) {
+                    Some(rest) => format!("<{name} r=\"{number}\"{rest}"),
+                    None => row_xml.clone(),
+                },
+                None => row_xml.clone(),
             }
         };
         // The addresses are read off the row as it now stands, so a cell's own span is an offset
         // into the text the row is written from.
-        let mut written = row.clone();
-        for cell in row_cells(&row)?.iter().rev() {
+        let cells = row_cells_in(&written_row, &row.scope, part)?;
+        let mut written = written_row.clone();
+        for cell in cells.iter().rev() {
             if states_address(&cell.xml, CELL) {
                 continue;
             }
-            let Some(rest) = cell.xml.strip_prefix("<c") else {
+            let Some(name) = xml::first_tag_name(&cell.xml) else {
+                continue;
+            };
+            let Some(rest) = cell.xml.strip_prefix(&format!("<{name}")) else {
                 continue;
             };
             let reference = format!("{}{number}", column_letters(cell.column));
-            let addressed = format!("<c r=\"{reference}\"{rest}");
+            let addressed = format!("<{name} r=\"{reference}\"{rest}");
             written = format!(
                 "{}{addressed}{}",
                 &written[..cell.start],
                 &written[cell.end..]
             );
         }
-        out.push_str(&sheet[copied..found.start()]);
+        out.push_str(&sheet[copied..row.start]);
         out.push_str(&written);
-        copied = found.end();
+        copied = row.end;
     }
     out.push_str(&sheet[copied..]);
     Ok(out)
 }
 
 /// The sheet's own rows and cells, with every address the shift moved. The caller materializes the
-/// addresses first, so a cell or row with no `r` moves by the position that addresses it.
-fn shift_sheet_data(sheet: &str, kind: &str, at: u64, delta: i64) -> String {
-    let rows = xml::element_pattern(ROW);
-    let cells = xml::element_pattern(CELL);
-    rows.replace_all(sheet, |row: &regex::Captures<'_>| {
-        let row_xml = row.get(0).map_or("", |found| found.as_str());
-        let shifted = cells
-            .replace_all(row_xml, |cell: &regex::Captures<'_>| {
-                let cell_xml = cell.get(0).map_or("", |found| found.as_str());
-                let cell_open = xml::open_tag_of(cell_xml, CELL);
-                let Some(reference) = xml::attribute_value(cell_open, "r")
-                    .filter(|value| parse_cell(value, Accept::EDIT).is_some())
-                else {
-                    return cell_xml.to_string();
-                };
-                let moved = shift::shift_token(reference, kind, at, delta);
-                xml::set_xml_attribute(cell_xml, "r", Some(&moved))
-            })
-            .into_owned();
-        if kind != ROW {
-            return shifted;
-        }
-        let open = xml::open_tag_of(&shifted, ROW);
-        let Some(value) = xml::attribute_value(open, "r")
-            .filter(|value| is_digits(value))
-            .and_then(|value| value.parse::<u64>().ok())
-        else {
-            return shifted;
+/// addresses first, so a cell or row with no `r` moves by the position that addresses it. Stops
+/// silently at the part's element-depth bound, answering the part as it stands.
+fn shift_sheet_data(sheet: &str, kind: &str, at: u64, delta: i64, part: &str) -> String {
+    let Ok(rows) = sheet_rows(sheet, part) else {
+        return sheet.to_string();
+    };
+    let mut out = String::with_capacity(sheet.len());
+    let mut copied = 0usize;
+    for row in &rows {
+        let Ok(cells) = row_cells(row, part) else {
+            out.push_str(&sheet[copied..row.end]);
+            copied = row.end;
+            continue;
         };
-        let moved = shift::shift_number(value, at, delta, sheet_row_max());
-        xml::set_xml_attribute(&shifted, "r", Some(&moved.to_string()))
-    })
-    .into_owned()
+        let mut shifted = String::with_capacity(row.xml.len());
+        let mut cell_copied = 0usize;
+        for cell in &cells {
+            shifted.push_str(&row.xml[cell_copied..cell.start]);
+            let cell_open = xml::open_of_local(&cell.xml, CELL);
+            if let Some(reference) = xml::attribute_value(cell_open, "r")
+                .filter(|value| parse_cell(value, Accept::EDIT).is_some())
+            {
+                let moved = shift::shift_token(reference, kind, at, delta);
+                shifted.push_str(&xml::set_xml_attribute(&cell.xml, "r", Some(&moved)));
+            } else {
+                shifted.push_str(&cell.xml);
+            }
+            cell_copied = cell.end;
+        }
+        shifted.push_str(&row.xml[cell_copied..]);
+        if kind == ROW {
+            let open = xml::open_of_local(&shifted, ROW);
+            if let Some(value) = xml::attribute_value(open, "r")
+                .filter(|value| is_digits(value))
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                let moved = shift::shift_number(value, at, delta, sheet_row_max());
+                shifted = xml::set_xml_attribute(&shifted, "r", Some(&moved.to_string()));
+            }
+        }
+        out.push_str(&sheet[copied..row.start]);
+        out.push_str(&shifted);
+        copied = row.end;
+    }
+    out.push_str(&sheet[copied..]);
+    out
 }
 
 /// The `<dimension ref>` a sheet that states none gets, so a write into it can extend a declared
@@ -1682,13 +2357,20 @@ fn shift_sheet_data(sheet: &str, kind: &str, at: u64, delta: i64) -> String {
 /// # Errors
 ///
 /// A row's cells cannot be read.
-fn dimension_ref(sheet: &str, row: u64, column: usize) -> Result<String, Failure> {
-    let mut first_row = row;
-    let mut last_row = row;
-    let mut first_column = column;
-    let mut last_column = column;
-    for entry in sheet_rows(sheet)? {
-        for cell in row_cells(&entry.xml)? {
+fn dimension_ref(
+    sheet: &str,
+    first_row: u64,
+    first_column: usize,
+    last_row: u64,
+    last_column: usize,
+    part: &str,
+) -> Result<String, Failure> {
+    let mut first_row = first_row;
+    let mut last_row = last_row;
+    let mut first_column = first_column;
+    let mut last_column = last_column;
+    for entry in sheet_rows(sheet, part)? {
+        for cell in row_cells(&entry, part)? {
             first_row = first_row.min(entry.number);
             last_row = last_row.max(entry.number);
             first_column = first_column.min(cell.column);
@@ -1710,48 +2392,60 @@ fn dimension_ref(sheet: &str, row: u64, column: usize) -> Result<String, Failure
 ///
 /// # Errors
 ///
-/// The sheet's rows cannot be read.
-fn insert_dimension(sheet: &str, reference: &str) -> String {
+/// The sheet's rows cannot be read, or the part has no place to write a child.
+fn insert_dimension(sheet: &str, reference: &str) -> Result<String, Failure> {
     let element = format!("<dimension ref=\"{reference}\"/>");
-    let at = match xml::first_element(sheet, "sheetPr") {
-        Some(pr) => pr.end,
-        None => match WORKSHEET_OPEN.find(sheet) {
-            Some(open) => open.end(),
-            None => return sheet.to_string(),
-        },
-    };
-    format!("{}{element}{}", &sheet[..at], &sheet[at..])
+    insert_worksheet_child(sheet, "dimension", &element)
 }
 
-/// A worksheet's `<dimension ref>` widened so it covers a cell a `set_cell` wrote.
+/// A worksheet's `<dimension ref>` widened so it covers a rectangle, or `None` when the stated
+/// dimension already covers it.
 ///
 /// # Errors
 ///
 /// The sheet's rows cannot be read, or the part leaves `<dimension>` open.
-fn widen_dimension(sheet: &str, row: u64, column: usize) -> Result<String, Failure> {
-    let Some(dimension) = xml::writable_element(sheet, "dimension", "the sheet part")? else {
-        let reference = dimension_ref(sheet, row, column)?;
-        return Ok(insert_dimension(sheet, &reference));
+fn widen_dimension_to(
+    sheet: &str,
+    first_row: u64,
+    first_column: usize,
+    last_row: u64,
+    last_column: usize,
+    part: &str,
+) -> Result<Option<String>, Failure> {
+    let dimension = xml::writable_root_child_in_scope(
+        sheet,
+        "dimension",
+        "spreadsheetml",
+        &xml::root_prefix(sheet),
+        "the sheet part",
+    )?;
+    let Some(dimension) = dimension else {
+        let reference = dimension_ref(sheet, first_row, first_column, last_row, last_column, part)?;
+        return insert_dimension(sheet, &reference).map(Some);
     };
-    let open = xml::open_tag_of(&dimension.text, "dimension");
+    let open = xml::open_of_local(&dimension.text, "dimension");
     let Some(raw) = xml::attribute_value(open, "ref") else {
         // `set_xml_attribute` keeps a self-closing tag self-closing, so `<dimension/>` becomes
         // `<dimension ref="A1:B2"/>` rather than gaining a second element.
-        let reference = dimension_ref(sheet, row, column)?;
+        let reference = dimension_ref(sheet, first_row, first_column, last_row, last_column, part)?;
         let covering = xml::set_xml_attribute(&dimension.text, "ref", Some(&reference));
-        return Ok(format!(
+        return Ok(Some(format!(
             "{}{covering}{}",
             &sheet[..dimension.start],
             &sheet[dimension.end..]
-        ));
+        )));
     };
     let value = xml::decoded_x_string(raw);
-    let cells: Vec<Option<(&str, &str)>> = value.split(':').map(split_address).collect();
+    let cleaned = value.replace('$', "");
+    let cells: Vec<Option<(&str, &str)>> = cleaned.split(':').map(split_address).collect();
     if cells.len() > 2 || cells.iter().any(Option::is_none) {
-        return Ok(sheet.to_string());
+        return Ok(None);
     }
-    let mut columns = vec![column.saturating_add(1)];
-    let mut rows = vec![row];
+    let mut columns = vec![
+        first_column.saturating_add(1),
+        last_column.saturating_add(1),
+    ];
+    let mut rows = vec![first_row, last_row];
     for cell in cells.into_iter().flatten() {
         columns.push(column_value(cell.0).unwrap_or_default().saturating_add(1));
         rows.push(cell.1.parse().unwrap_or_default());
@@ -1786,11 +2480,44 @@ fn widen_dimension(sheet: &str, row: u64, column: usize) -> Result<String, Failu
         format!("{low}:{high}")
     };
     let covering = xml::set_xml_attribute(&dimension.text, "ref", Some(&covered));
-    Ok(format!(
+    if covering == dimension.text {
+        return Ok(None);
+    }
+    Ok(Some(format!(
         "{}{covering}{}",
         &sheet[..dimension.start],
         &sheet[dimension.end..]
-    ))
+    )))
+}
+
+/// A worksheet's `<dimension ref>` widened so it covers a cell a `set_cell` wrote.
+///
+/// # Errors
+///
+/// The sheet's rows cannot be read, or the part leaves `<dimension>` open.
+fn widen_dimension(sheet: &str, row: u64, column: usize, part: &str) -> Result<String, Failure> {
+    Ok(widen_dimension_to(sheet, row, column, row, column, part)?
+        .unwrap_or_else(|| sheet.to_string()))
+}
+
+/// A worksheet's `<dimension ref>` widened so it covers `rect`, or `None` when it already does.
+///
+/// # Errors
+///
+/// The sheet's rows cannot be read, or the part leaves `<dimension>` open.
+pub(super) fn widen_dimension_rect(
+    sheet: &str,
+    rect: &Rect,
+    part: &str,
+) -> Result<Option<String>, Failure> {
+    widen_dimension_to(
+        sheet,
+        rect.first_row,
+        rect.first_column,
+        rect.last_row,
+        rect.last_column,
+        part,
+    )
 }
 
 // ── rectangles, merges and the sheet's own merge list ─────────────────────────────────────────
@@ -1802,6 +2529,12 @@ pub(super) struct Rect {
     pub(super) last_row: u64,
     pub(super) first_column: usize,
     pub(super) last_column: usize,
+}
+
+/// Parse a `ref` value, accepting the `$` markers an A1 reference may carry.
+pub(super) fn reference_rect(reference: &str) -> Option<Rect> {
+    let cleaned: String = reference.chars().filter(|c| *c != '$').collect();
+    grid_rect(Some(&Value::String(cleaned))).ok()
 }
 
 /// The rectangle an A1 cell or `A1:B2` range covers, with the refusal it owes as a message so a
@@ -1839,6 +2572,40 @@ pub(super) fn grid_rect(range: Option<&Value>) -> Result<Rect, String> {
     })
 }
 
+/// A worksheet's `<dimension>` widened to cover every range token the sqrefs name.
+///
+/// # Errors
+///
+/// The sheet's rows cannot be read, or the part leaves `<dimension>` open.
+pub(super) fn widen_sheet_to_sqrefs<'a>(
+    sheet: &str,
+    sqrefs: impl IntoIterator<Item = &'a str>,
+    part: &str,
+) -> Result<Option<String>, Failure> {
+    let mut first_row = u64::MAX;
+    let mut first_column = usize::MAX;
+    let mut last_row = 0u64;
+    let mut last_column = 0usize;
+    let mut any = false;
+    for sqref in sqrefs {
+        for token in sqref.split_whitespace() {
+            let plain = token.replace('$', "");
+            let Ok(rect) = grid_rect(Some(&Value::String(plain))) else {
+                continue;
+            };
+            any = true;
+            first_row = first_row.min(rect.first_row);
+            first_column = first_column.min(rect.first_column);
+            last_row = last_row.max(rect.last_row);
+            last_column = last_column.max(rect.last_column);
+        }
+    }
+    if !any {
+        return Ok(None);
+    }
+    widen_dimension_to(sheet, first_row, first_column, last_row, last_column, part)
+}
+
 /// The caller's own range: [`grid_rect`] plus the one bound on how many cells a format may name.
 ///
 /// # Errors
@@ -1870,7 +2637,7 @@ pub(super) fn require_range_cap(rect: &Rect, label: &str) -> Result<(), String> 
     )
     .unwrap_or(u64::MAX);
     let cells = rows.saturating_mul(columns);
-    let max = *crate::vocabulary::format_cells_max();
+    let max = *format_cells_max();
     if cells > max {
         return Err(vocabulary().marks.format(
             "edit_range_cap",
@@ -1895,12 +2662,25 @@ pub(super) fn rect_label(rect: &Rect) -> String {
     }
 }
 
+/// `child`, a `<sqref>` element, with its text replaced by the canonical range `range`.
+pub(super) fn rewrite_sqref_child(child: &str, range: &str) -> String {
+    xml::rewrite_local_text(child, "sqref", &escaped_x_string_attribute(range))
+}
+
 /// Whether two rectangles share a cell.
 pub(super) fn rects_overlap(a: &Rect, b: &Rect) -> bool {
     a.first_row <= b.last_row
         && b.first_row <= a.last_row
         && a.first_column <= b.last_column
         && b.first_column <= a.last_column
+}
+
+/// Whether `outer` covers every cell of `inner`.
+pub(super) fn rects_contain(outer: &Rect, inner: &Rect) -> bool {
+    outer.first_row <= inner.first_row
+        && outer.last_row >= inner.last_row
+        && outer.first_column <= inner.first_column
+        && outer.last_column >= inner.last_column
 }
 
 /// Whether two rectangles name the same cells.
@@ -1946,14 +2726,30 @@ pub(super) struct SheetMerges {
 }
 
 /// A sheet's own merges: its `<mergeCells>` block, each `<mergeCell>`'s ref as written, the
-/// rectangle it names and the element's own text, and how many refs no reader can place.
+/// rectangle it names and the element's own text, and how many refs no reader can place. Stops
+/// silently at the part's element-depth bound, answering no block and no merges.
 pub(super) fn sheet_merges(sheet: &str) -> SheetMerges {
-    let block = xml::first_element(sheet, "mergeCells");
+    let root_prefix = xml::root_prefix(sheet);
+    let block = xml::root_child_in_scope(sheet, "mergeCells", "spreadsheetml", &root_prefix);
     let mut merges = Vec::new();
     if let Some(block) = &block {
-        for found in xml::element_pattern("mergeCell").find_iter(&block.text) {
-            let text = found.as_str();
-            let open = xml::open_tag_of(text, "mergeCell");
+        let Ok(outer) = xml::namespace_layers_at(sheet, block.start) else {
+            return SheetMerges {
+                block: None,
+                merges: Vec::new(),
+                unreadable: 0,
+            };
+        };
+        let children = xml::child_elements_in_scope(
+            &block.text,
+            "mergeCells",
+            "mergeCell",
+            &outer,
+            "spreadsheetml",
+            &root_prefix,
+        );
+        for text in children {
+            let open = xml::open_of_local(text, "mergeCell");
             let reference = xml::attribute_value(open, "ref").map(str::to_string);
             let rect = reference
                 .as_deref()
@@ -1980,8 +2776,8 @@ pub(super) fn sheet_merges(sheet: &str) -> SheetMerges {
 /// `customFormat` row with no readable `s=` takes the schema default, entry 0, so the row still
 /// wins over a covering `<col>`.
 fn row_style_of(row_xml: Option<&str>) -> Option<String> {
-    let open = xml::element_parts(row_xml?, ROW)?.open;
-    if xml::attribute_value(&open, "customFormat") == Some("1") {
+    let open = xml::element_parts_local(row_xml?, ROW)?.open;
+    if xml::attribute_value(&open, "customFormat").is_some_and(is_true) {
         Some(style_in_open(&open).unwrap_or_else(|| "0".to_string()))
     } else {
         None
@@ -1989,7 +2785,8 @@ fn row_style_of(row_xml: Option<&str>) -> Option<String> {
 }
 
 /// The `<col>` entries of a sheet that state a `style`, each with the span it covers: a cell that
-/// names no style of its own takes the last entry covering its column.
+/// names no style of its own takes the last entry covering its column. Stops silently at the part's
+/// element-depth bound, as [`col_entries`] does.
 fn column_style_entries(sheet: &str) -> Vec<ColEntry> {
     col_entries(sheet)
         .into_iter()
@@ -2018,13 +2815,172 @@ fn inherited_style(row_style: Option<&str>, columns: &[ColEntry], column: usize)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
+pub(crate) mod test_helpers {
     use crate::operation::{Destination, Outcome, Request, execute};
     use crate::testing::scratch;
+    use serde_json::Value;
+    use std::path::Path;
+
+    fn run(directory: &tempfile::TempDir, book: Vec<u8>, edits: Value) -> Outcome {
+        let input = directory.path().join("book.xlsx");
+        std::fs::write(&input, book).expect("a workbook");
+        let mut values = serde_json::Map::new();
+        values.insert(
+            "input".to_string(),
+            Value::String(input.to_string_lossy().into_owned()),
+        );
+        values.insert("edits".to_string(), edits);
+        execute(&Request {
+            operation: "xlsx_edit".to_string(),
+            values,
+            destination: Destination {
+                directory: directory.path().to_path_buf(),
+                base_name: "edited".to_string(),
+            },
+        })
+    }
+
+    pub(super) fn produced(book: Vec<u8>, edits: Value) -> (Outcome, tempfile::TempDir) {
+        let directory = scratch();
+        let outcome = run(&directory, book, edits);
+        (outcome, directory)
+    }
+
+    pub(super) fn produced_with(
+        book: Vec<u8>,
+        edits: impl FnOnce(&Path) -> Value,
+    ) -> (Outcome, tempfile::TempDir) {
+        let directory = scratch();
+        let edits = edits(directory.path());
+        let outcome = run(&directory, book, edits);
+        (outcome, directory)
+    }
+
+    pub(super) fn read_text(directory: &tempfile::TempDir) -> String {
+        let path = directory.path().join("edited.xlsx");
+        let crate::reading::Reading::Text { text, .. } =
+            crate::reading::read(&path, "edited.xlsx", directory.path())
+        else {
+            panic!("the produced workbook reads as text");
+        };
+        text
+    }
+
+    pub(super) fn part(directory: &tempfile::TempDir, name: &str) -> String {
+        crate::test_support::part(&directory.path().join("edited.xlsx"), name)
+    }
+
+    pub(super) fn refused(outcome: &Outcome) -> String {
+        outcome
+            .failure
+            .as_ref()
+            .map(|failure| failure.reason.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn refused_by(edit: &Value, needle: &str) {
+        refused_on(&crate::test_support::build::xlsx_basic(), edit, needle);
+    }
+
+    pub(super) fn refused_on(book: &[u8], edit: &Value, needle: &str) {
+        let (outcome, _) = produced(book.to_vec(), serde_json::json!([edit]));
+        assert!(refused(&outcome).contains(needle), "{:?}", outcome.failure);
+    }
+
+    pub(super) const SHEET_OPEN: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+    );
+
+    pub(super) const SHEET_OPEN_RELS: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+    );
+
+    pub(super) const SHEET_HEAD: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<dimension ref="A1:C3"/><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#,
+    );
+
+    pub(super) const EXT_OPEN: &str = r#"<extLst><ext uri="x" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#;
+
+    pub(super) const ROWS_SHEET_HEAD: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Head</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>1</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>2</v></c></row>"#,
+        r#"<row r="4"><c r="A4"><v>3</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+
+    pub(super) const PREFIXED_SHEET_HEAD: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<x:dimension ref="A1:C3"/><x:sheetData>"#,
+        r#"<x:row r="1"><x:c r="A1"><x:v>1</x:v></x:c><x:c r="B1"><x:v>2</x:v></x:c></x:row>"#,
+        r#"<x:row r="2"><x:c r="A2"><x:v>3</x:v></x:c></x:row>"#,
+        r#"<x:row r="3"><x:c r="A3"><x:v>4</x:v></x:c></x:row>"#,
+        r#"</x:sheetData></x:worksheet>"#,
+    );
+
+    pub(super) fn with_sheet(sheet: &str) -> Vec<u8> {
+        with_parts(sheet, None)
+    }
+
+    pub(super) fn with_parts(sheet: &str, rels: Option<&str>) -> Vec<u8> {
+        with_extra_parts(sheet, rels, &[])
+    }
+
+    pub(super) fn set_part(parts: &mut Vec<(String, Vec<u8>)>, name: &str, content: &str) {
+        if let Some((_, bytes)) = parts.iter_mut().find(|(held, _)| held == name) {
+            *bytes = content.as_bytes().to_vec();
+        } else {
+            parts.push((name.to_string(), content.as_bytes().to_vec()));
+        }
+    }
+
+    pub(super) fn with_part(book: &[u8], name: &str, content: &str) -> Vec<u8> {
+        crate::testing::edited_package(book, |parts| set_part(parts, name, content))
+    }
+
+    pub(super) fn with_extra_parts(
+        sheet: &str,
+        rels: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Vec<u8> {
+        crate::testing::edited_package(&crate::test_support::build::xlsx_basic(), |parts| {
+            set_part(parts, "xl/worksheets/sheet1.xml", sheet);
+            if let Some(rels) = rels {
+                set_part(parts, "xl/worksheets/_rels/sheet1.xml.rels", rels);
+            }
+            for (name, text) in extra {
+                set_part(parts, name, text);
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_helpers::{
+        PREFIXED_SHEET_HEAD, SHEET_OPEN, part, produced, produced_with, refused, set_part,
+        with_extra_parts, with_sheet,
+    };
+    use super::*;
+    use crate::support::{too_deep_note, xml_well_formed};
+    use crate::testing::{edited_package, scratch};
     use serde_json::json;
+
+    /// A `SHEET_OPEN` worksheet around `body`.
+    fn sheet_with(body: &str) -> String {
+        format!("{SHEET_OPEN}{body}</worksheet>")
+    }
 
     /// A value as a request carries it.
     fn value(text: &str) -> Value {
@@ -2090,34 +3046,6 @@ mod tests {
         }
     }
 
-    /// `book` written into a fresh directory and edited by the `edits` the closure builds from
-    /// that directory — which is how a call that names a file beside the workbook finds it.
-    fn produced_with(
-        book: Vec<u8>,
-        edits: impl FnOnce(&Path) -> Value,
-    ) -> (Outcome, tempfile::TempDir) {
-        let directory = scratch();
-        let input = directory.path().join("book.xlsx");
-        std::fs::write(&input, book).expect("a workbook");
-        let outcome = execute(&Request {
-            operation: "xlsx_edit".to_string(),
-            values: json!({ "input": input.to_string_lossy(), "edits": edits(directory.path()) })
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
-            destination: Destination {
-                directory: directory.path().to_path_buf(),
-                base_name: "edited".to_string(),
-            },
-        });
-        (outcome, directory)
-    }
-
-    /// [`produced_with`] for a call that needs no other file.
-    fn produced(book: Vec<u8>, edits: Value) -> (Outcome, tempfile::TempDir) {
-        produced_with(book, |_| edits)
-    }
-
     /// A two-by-three PNG: the signature, a 13-byte IHDR, one image-data chunk and an IEND, which
     /// is the whole structure the picture reader walks.
     fn png() -> Vec<u8> {
@@ -2134,21 +3062,6 @@ mod tests {
         bytes.extend_from_slice(b"IEND");
         bytes.extend_from_slice(&[0, 0, 0, 0]);
         bytes
-    }
-
-    /// One part of the workbook a call produced.
-    fn part(directory: &tempfile::TempDir, name: &str) -> String {
-        crate::test_support::part(&directory.path().join("edited.xlsx"), name)
-    }
-
-    /// The reason a call failed.
-    fn refused(outcome: &Outcome) -> String {
-        outcome
-            .failure
-            .as_ref()
-            .unwrap_or_else(|| panic!("a refusal, got {:?}", outcome.outputs))
-            .reason
-            .clone()
     }
 
     #[test]
@@ -2649,21 +3562,17 @@ mod tests {
 
     #[test]
     fn the_workbooks_only_sheet_is_never_removed() {
-        let parts = crate::writing::read_package(&crate::test_support::build::xlsx_basic())
-            .expect("a workbook");
-        let trimmed: Vec<(String, Vec<u8>)> = parts
-            .into_iter()
-            .filter(|(part, _)| part != "xl/worksheets/sheet2.xml")
-            .map(|(part, bytes)| {
-                if part == "xl/workbook.xml" {
-                    let text = String::from_utf8_lossy(&bytes)
-                        .replace("<sheet name=\"Second\" sheetId=\"2\" r:id=\"rId2\"/>", "");
-                    return (part, text.into_bytes());
-                }
-                (part, bytes)
-            })
-            .collect();
-        let book = crate::writing::package::write_package(&trimmed).expect("a workbook");
+        let book = edited_package(&crate::test_support::build::xlsx_basic(), |parts| {
+            parts.retain(|(part, _)| part != "xl/worksheets/sheet2.xml");
+            let workbook = parts
+                .iter()
+                .find(|(part, _)| part == "xl/workbook.xml")
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+                .expect("the workbook");
+            let workbook =
+                workbook.replace("<sheet name=\"Second\" sheetId=\"2\" r:id=\"rId2\"/>", "");
+            set_part(parts, "xl/workbook.xml", &workbook);
+        });
         let (outcome, directory) =
             produced(book, json!([{ "op": "delete_sheet", "sheet": "First" }]));
         assert!(refused(&outcome).contains("only sheet"), "{outcome:?}");
@@ -2725,33 +3634,287 @@ mod tests {
     }
 
     #[test]
+    fn add_image_avoids_a_foreign_relationship_prefix_on_the_sheet() {
+        let sheet = concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+            r#"xmlns:r="urn:other"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
+        );
+        let (outcome, directory) = produced_with(with_sheet(sheet), |dir| {
+            let picture = dir.join("picture.png");
+            std::fs::write(&picture, png()).expect("a picture");
+            json!([{
+                "op": "add_image",
+                "sheet": "First",
+                "cell": "B2",
+                "image": picture.to_string_lossy(),
+                "width": 80,
+                "height": 40
+            }])
+        });
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let sheet = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(
+            sheet.contains(&format!(
+                r#"<drawing xmlns:r="{}" r:id="rId1"/>"#,
+                vocabulary().namespaces.uri("r", 0)
+            )),
+            "{sheet}"
+        );
+        assert!(sheet.contains(r#"xmlns:r="urn:other""#), "{sheet}");
+        let path = directory.path().join("edited.xlsx");
+        assert!(
+            matches!(
+                crate::reading::read(&path, "edited.xlsx", directory.path()),
+                crate::reading::Reading::Text { .. }
+            ),
+            "the produced workbook reads back"
+        );
+        let bytes = std::fs::read(&path).expect("output");
+        let (second, _) = produced_with(bytes, |dir| {
+            let picture = dir.join("picture.png");
+            std::fs::write(&picture, png()).expect("a picture");
+            json!([{
+                "op": "add_image",
+                "sheet": "First",
+                "cell": "C3",
+                "image": picture.to_string_lossy(),
+                "width": 80,
+                "height": 40
+            }])
+        });
+        assert!(second.failure.is_none(), "{:?}", second.failure);
+    }
+
+    #[test]
+    fn add_image_declares_locally_when_a_descendant_shadows_the_relationship_prefix() {
+        let rel = vocabulary().namespaces.uri("r", 0);
+        let sheet = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{rel}"><sheetData><row r="1" xmlns:r="urn:other"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
+        );
+        let (outcome, directory) = produced_with(with_sheet(&sheet), |dir| {
+            let picture = dir.join("picture.png");
+            std::fs::write(&picture, png()).expect("a picture");
+            json!([{
+                "op": "add_image",
+                "sheet": "First",
+                "cell": "B2",
+                "image": picture.to_string_lossy(),
+                "width": 80,
+                "height": 40
+            }])
+        });
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(
+            written.contains(&format!(r#"<drawing xmlns:r="{rel}" r:id="rId1"/>"#)),
+            "{written}"
+        );
+        assert!(written.contains(r#"xmlns:r="urn:other""#), "{written}");
+        let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("output");
+        let (second, _) = produced_with(bytes, |dir| {
+            let picture = dir.join("picture.png");
+            std::fs::write(&picture, png()).expect("a picture");
+            json!([{
+                "op": "add_image",
+                "sheet": "First",
+                "cell": "C3",
+                "image": picture.to_string_lossy(),
+                "width": 80,
+                "height": 40
+            }])
+        });
+        assert!(second.failure.is_none(), "{:?}", second.failure);
+    }
+
+    #[test]
+    fn add_image_avoids_foreign_drawing_and_relationship_prefixes() {
+        let sheet_format = vocabulary().namespaces.uri("spreadsheetml", 0);
+        let rel_format = vocabulary().namespaces.uri("r", 0);
+        let rel_base = crate::package::family::REL_BASE;
+        let drawing_rel = crate::package::family::REL_DRAWING;
+        let package_rels = vocabulary().namespaces.uri("package-relationships", 0);
+        let drawing_ns = vocabulary().namespaces.uri("a", 0);
+        let sheet = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{sheet_format}" xmlns:r="{rel_format}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><drawing r:id="rId1"/></worksheet>"#
+        );
+        let rels = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{package_rels}"><Relationship Id="rId1" Type="{rel_base}{drawing_rel}" Target="../drawings/drawing1.xml"/></Relationships>"#
+        );
+        let drawing = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="{}" xmlns:a="urn:other" xmlns:r="urn:other"></xdr:wsDr>"#,
+            xdr_ns()
+        );
+        let book = with_extra_parts(
+            &sheet,
+            Some(&rels),
+            &[("xl/drawings/drawing1.xml", &drawing)],
+        );
+        let (outcome, directory) = produced_with(book, |dir| {
+            let picture = dir.join("picture.png");
+            std::fs::write(&picture, png()).expect("a picture");
+            json!([{
+                "op": "add_image",
+                "sheet": "First",
+                "cell": "B2",
+                "image": picture.to_string_lossy(),
+                "width": 80,
+                "height": 40
+            }])
+        });
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let drawing = part(&directory, "xl/drawings/drawing1.xml");
+        assert!(
+            drawing.contains(&format!(r#"xmlns:a="{drawing_ns}""#)),
+            "{drawing}"
+        );
+        assert!(
+            drawing.contains(&format!(r#"xmlns:r="{rel_format}""#)),
+            "{drawing}"
+        );
+        assert!(drawing.contains("a:blip"), "{drawing}");
+        assert!(drawing.contains("r:embed="), "{drawing}");
+        assert!(drawing.contains(r#"xmlns:a="urn:other""#), "{drawing}");
+        assert!(drawing.contains(r#"xmlns:r="urn:other""#), "{drawing}");
+        let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("output");
+        let (second, _) = produced_with(bytes, |dir| {
+            let picture = dir.join("picture.png");
+            std::fs::write(&picture, png()).expect("a picture");
+            json!([{
+                "op": "add_image",
+                "sheet": "First",
+                "cell": "C3",
+                "image": picture.to_string_lossy(),
+                "width": 80,
+                "height": 40
+            }])
+        });
+        assert!(second.failure.is_none(), "{:?}", second.failure);
+    }
+
+    #[test]
+    fn add_sheet_keeps_a_strict_workbooks_relationships_in_the_strict_dialect() {
+        let strict_main = vocabulary().namespaces.uri("spreadsheetml", 1);
+        let strict_rel = vocabulary().namespaces.uri("r", 1);
+        let transitional_main = vocabulary().namespaces.uri("spreadsheetml", 0);
+        let book =
+            crate::testing::edited_package(&crate::test_support::build::xlsx_basic(), |parts| {
+                for (name, bytes) in parts.iter_mut() {
+                    if name == WORKBOOK {
+                        let text = String::from_utf8(bytes.clone()).expect("utf8");
+                        *bytes = text.replace(transitional_main, strict_main).into_bytes();
+                    }
+                }
+            });
+        let (outcome, directory) = produced(book, json!([{ "op": "add_sheet", "name": "Strict" }]));
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let rels = part(&directory, "xl/_rels/workbook.xml.rels");
+        assert!(
+            rels.contains(&format!(r#"Type="{strict_rel}/worksheet""#)),
+            "{rels}"
+        );
+        let sheet = part(&directory, "xl/worksheets/sheet3.xml");
+        assert!(
+            sheet.contains(&format!(r#"xmlns="{strict_main}""#)),
+            "{sheet}"
+        );
+    }
+
+    #[test]
+    fn add_image_keeps_a_strict_sheet_and_drawing_in_the_strict_dialect() {
+        let strict_sheet = vocabulary().namespaces.uri("spreadsheetml", 1);
+        let strict_xdr = vocabulary().namespaces.uri("xdr", 1);
+        let strict_drawing = vocabulary().namespaces.uri("a", 1);
+        let strict_rel = vocabulary().namespaces.uri("r", 1);
+        let sheet = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{strict_sheet}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
+        );
+        let (outcome, directory) = produced_with(with_sheet(&sheet), |dir| {
+            let picture = dir.join("picture.png");
+            std::fs::write(&picture, png()).expect("a picture");
+            json!([{
+                "op": "add_image",
+                "sheet": "First",
+                "cell": "B2",
+                "image": picture.to_string_lossy(),
+                "width": 80,
+                "height": 40
+            }])
+        });
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let written_sheet = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(
+            written_sheet.contains(&format!(r#"xmlns:r="{strict_rel}""#)),
+            "{written_sheet}"
+        );
+        let drawing = part(&directory, "xl/drawings/drawing1.xml");
+        for ns in [strict_xdr, strict_drawing, strict_rel] {
+            assert!(drawing.contains(&format!(r#""{ns}""#)), "{drawing}");
+        }
+        assert!(
+            !drawing.contains(&format!(r#""{}""#, xdr_ns())),
+            "{drawing}"
+        );
+        let sheet_rels = part(&directory, "xl/worksheets/_rels/sheet1.xml.rels");
+        assert!(
+            sheet_rels.contains(&format!(r#"Type="{strict_rel}/drawing""#)),
+            "{sheet_rels}"
+        );
+        let drawing_rels = part(&directory, "xl/drawings/_rels/drawing1.xml.rels");
+        assert!(
+            drawing_rels.contains(&format!(r#"Type="{strict_rel}/image""#)),
+            "{drawing_rels}"
+        );
+    }
+
+    #[test]
     fn a_sheet_part_that_states_an_address_twice_is_refused() {
         let before = "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>";
         let cell_repeat = "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"A1\"><v>2</v></c></row></sheetData>";
-        assert_eq!(added_repeat(before, cell_repeat), Some("A1".to_string()));
+        assert_eq!(
+            added_repeat(before, cell_repeat, "xl/worksheets/sheet1.xml"),
+            Some("A1".to_string())
+        );
         let row_repeat = "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row><row r=\"1\"><c r=\"A2\"><v>2</v></c></row></sheetData>";
-        assert_eq!(added_repeat(before, row_repeat), Some("#1".to_string()));
+        assert_eq!(
+            added_repeat(before, row_repeat, "xl/worksheets/sheet1.xml"),
+            Some("#1".to_string())
+        );
         // The two shapes read apart: a self-closing element beside the one that repeats it is a
         // repeat, not one match that swallows both.
         let cell_shapes =
             "<sheetData><row r=\"1\"><c r=\"A1\"/><c r=\"A1\"><v>2</v></c></row></sheetData>";
-        assert_eq!(added_repeat(before, cell_shapes), Some("A1".to_string()));
+        assert_eq!(
+            added_repeat(before, cell_shapes, "xl/worksheets/sheet1.xml"),
+            Some("A1".to_string())
+        );
         let row_shapes =
             "<sheetData><row r=\"1\"/><row r=\"1\"><c r=\"A1\"><v>2</v></c></row></sheetData>";
-        assert_eq!(added_repeat(before, row_shapes), Some("#1".to_string()));
+        assert_eq!(
+            added_repeat(before, row_shapes, "xl/worksheets/sheet1.xml"),
+            Some("#1".to_string())
+        );
         // A repeat the part arrived with is passed over where it stands.
-        assert_eq!(added_repeat(cell_repeat, cell_repeat), None);
+        assert_eq!(
+            added_repeat(cell_repeat, cell_repeat, "xl/worksheets/sheet1.xml"),
+            None
+        );
         assert_eq!(address_label("A1"), "the cell A1");
         assert_eq!(address_label("#7"), "the row 7");
 
         let (mut editor, _directory) =
             crate::testing::opened_workbook_bytes(crate::test_support::build::xlsx_basic());
-        let failure = sheet_edit(&mut editor, "xl/worksheets/sheet2.xml", |xml, _| {
-            Ok(xml.replace(
-                "</sheetData>",
-                "<row r=\"1\"><c r=\"A1\"><v>2</v></c></row></sheetData>",
-            ))
-        })
+        let failure = sheet_edit(
+            &mut editor,
+            "xl/worksheets/sheet2.xml",
+            "Second",
+            |xml, _| {
+                Ok(xml.replace(
+                    "</sheetData>",
+                    "<row r=\"1\"><c r=\"A1\"><v>2</v></c></row></sheetData>",
+                ))
+            },
+        )
         .expect_err("a repeated address");
         assert!(failure.is_usage());
         assert!(failure.reason.contains("the row 1"), "{failure:?}");
@@ -2787,14 +3950,16 @@ mod tests {
     #[test]
     fn single_quoted_addresses_move_without_duplicating_them() {
         let sheet = r"<sheetData><row r='2'><c r='B2'><v>1</v></c></row></sheetData>";
-        assert_eq!(sheet_rows(sheet).expect("rows")[0].number, 2);
+        let rows = sheet_rows(sheet, "xl/worksheets/sheet1.xml").expect("rows");
+        assert_eq!(rows[0].number, 2);
         assert_eq!(
-            row_cells(&sheet_rows(sheet).expect("rows")[0].xml).expect("cells")[0].column,
+            row_cells(&rows[0], "xl/worksheets/sheet1.xml").expect("cells")[0].column,
             1
         );
-        let materialized = materialize_addresses(sheet).expect("materialized");
+        let materialized =
+            materialize_addresses(sheet, "xl/worksheets/sheet1.xml").expect("materialized");
         assert_eq!(materialized, sheet);
-        let shifted = shift_sheet_data(sheet, ROW, 2, 1);
+        let shifted = shift_sheet_data(sheet, ROW, 2, 1, "xl/worksheets/sheet1.xml");
         assert!(shifted.contains(r#"r="3""#), "{shifted}");
         assert!(shifted.contains(r#"r="B3""#), "{shifted}");
         assert_eq!(style_of("<c r='A1' s='4'/>").as_deref(), Some("4"));
@@ -2802,8 +3967,530 @@ mod tests {
             "<worksheet><dimension ref='A1'/><sheetData/></worksheet>",
             2,
             1,
+            "xl/worksheets/sheet1.xml",
         )
         .expect("widened");
         assert!(widened.contains(r#"ref="A1:B2""#), "{widened}");
+        let dollar = widen_dimension(
+            "<worksheet><dimension ref='$A$1'/><sheetData/></worksheet>",
+            2,
+            1,
+            "xl/worksheets/sheet1.xml",
+        )
+        .expect("widened");
+        assert!(dollar.contains(r#"ref="A1:B2""#), "{dollar}");
+    }
+
+    #[test]
+    fn a_protection_element_without_its_sheet_flag_is_unprotected() {
+        assert!(
+            ensure_unprotected(
+                r#"<worksheet><sheetProtection password="x"/></worksheet>"#,
+                "First"
+            )
+            .is_ok()
+        );
+        assert!(
+            ensure_unprotected(
+                r#"<worksheet><sheetProtection sheet="1"/></worksheet>"#,
+                "First"
+            )
+            .is_err()
+        );
+        assert!(
+            ensure_unprotected(
+                r#"<worksheet><sheetData><sheetProtection sheet="1"/></sheetData><sheetProtection sheet="0"/></worksheet>"#,
+                "First"
+            )
+            .is_ok()
+        );
+    }
+
+    fn assert_qualified_sheet(sheet: &str) {
+        for tag in [
+            "<row",
+            "</row>",
+            "<c ",
+            "<c>",
+            "</c>",
+            "<col",
+            "<cols",
+            "<sheetData",
+            "</sheetData>",
+            "<dimension",
+            "<sheetViews",
+            "<sheetView",
+            "<pane",
+            "<autoFilter",
+            "</autoFilter>",
+            "<hyperlinks",
+            "<mergeCells",
+            "<mergeCell",
+        ] {
+            assert!(!sheet.contains(tag), "unprefixed {tag} in {sheet}");
+        }
+    }
+
+    fn prefixed_editor() -> (Editor, tempfile::TempDir) {
+        let (mut editor, directory) =
+            crate::testing::opened_workbook_bytes(crate::test_support::build::xlsx_basic());
+        editor
+            .part_edit("xl/worksheets/sheet1.xml", |_| {
+                Ok(PREFIXED_SHEET_HEAD.to_string())
+            })
+            .expect("a prefixed sheet");
+        (editor, directory)
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every prefixed worksheet operation is witnessed in one place"
+    )]
+    fn prefixed_worksheet_edits_write_qualified_elements_and_read_back() {
+        let (mut editor, _directory) = prefixed_editor();
+        super::edit(
+            &mut editor,
+            &[
+                json!({ "op": "set_hidden", "sheet": "First", "rows": [2], "hidden": true }),
+                json!({ "op": "set_hidden", "sheet": "First", "columns": ["B"], "hidden": true }),
+            ],
+        )
+        .expect("hide rows and columns");
+        let sheet = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert_qualified_sheet(&sheet);
+        assert!(sheet.contains(r#"<x:row r="2" hidden="1""#), "{sheet}");
+        assert!(
+            sheet.contains(r#"<x:col min="2" max="2" hidden="1"/"#),
+            "{sheet}"
+        );
+        super::edit(
+            &mut editor,
+            &[
+                json!({ "op": "set_hidden", "sheet": "First", "rows": [2], "hidden": false }),
+                json!({ "op": "set_hidden", "sheet": "First", "columns": ["B"], "hidden": false }),
+            ],
+        )
+        .expect("show rows and columns");
+        let sheet = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert_qualified_sheet(&sheet);
+        assert!(!sheet.contains("hidden=\"1\""), "{sheet}");
+
+        let (mut editor, _directory) = prefixed_editor();
+        super::edit(
+            &mut editor,
+            &[json!({ "op": "insert_row", "sheet": "First", "row": 2 })],
+        )
+        .expect("insert a row");
+        let sheet = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert_qualified_sheet(&sheet);
+        assert!(sheet.contains(r#"<x:row r="2"/>"#), "{sheet}");
+
+        let (mut editor, _directory) = prefixed_editor();
+        super::edit(
+            &mut editor,
+            &[
+                json!({ "op": "set_cell", "sheet": "First", "cell": "C1", "value": 5 }),
+                json!({ "op": "set_cell", "sheet": "First", "cell": "B5", "value": 9 }),
+                json!({ "op": "clear_cell", "sheet": "First", "cell": "A1" }),
+            ],
+        )
+        .expect("write and clear cells");
+        let sheet = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert_qualified_sheet(&sheet);
+        assert!(
+            sheet.contains(r#"<x:c r="C1"><x:v>5</x:v></x:c>"#),
+            "{sheet}"
+        );
+        assert!(
+            sheet.contains(r#"<x:c r="B5"><x:v>9</x:v></x:c>"#),
+            "{sheet}"
+        );
+        assert!(sheet.contains(r#"<x:c r="A1"/>"#), "{sheet}");
+        let finished = editor.finish().expect("the edited workbook");
+        let out = scratch();
+        let path = out.path().join("edited.xlsx");
+        std::fs::write(&path, finished.bytes).expect("the workbook");
+        let reading = crate::reading::read(&path, "edited.xlsx", out.path());
+        let text = match reading {
+            crate::reading::Reading::Text { text, .. } => text,
+            other => panic!("expected text reading, got {other:?}"),
+        };
+        assert!(text.contains('5') && text.contains('9'), "{text}");
+
+        let (mut editor, _directory) = prefixed_editor();
+        super::edit(
+            &mut editor,
+            &[json!({ "op": "set_freeze", "sheet": "First", "cell": "B2" })],
+        )
+        .expect("freeze a pane");
+        let sheet = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert_qualified_sheet(&sheet);
+        assert!(sheet.contains(r"<x:pane "), "{sheet}");
+        assert!(
+            sheet.contains(r#"<x:sheetViews><x:sheetView workbookViewId="0">"#),
+            "{sheet}"
+        );
+
+        let (mut editor, _directory) = prefixed_editor();
+        super::edit(
+            &mut editor,
+            &[json!({
+                "op": "set_filter",
+                "sheet": "First",
+                "range": "A1:A3",
+                "criteria": [{ "column": "A", "values": ["3"] }],
+                "apply": true
+            })],
+        )
+        .expect("set a filter");
+        let sheet = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert_qualified_sheet(&sheet);
+        assert!(sheet.contains(r#"<x:autoFilter ref="A1:A3">"#), "{sheet}");
+        super::edit(
+            &mut editor,
+            &[json!({ "op": "remove_filter", "sheet": "First" })],
+        )
+        .expect("remove the filter");
+        let sheet = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert_qualified_sheet(&sheet);
+        assert!(!sheet.contains("autoFilter"), "{sheet}");
+        assert!(sheet.contains("hidden=\"1\""), "{sheet}");
+
+        let (mut editor, _directory) = prefixed_editor();
+        super::edit(
+            &mut editor,
+            &[
+                json!({ "op": "format_cells", "sheet": "First", "row": 2, "bold": true }),
+                json!({ "op": "format_cells", "sheet": "First", "column": "B", "width_chars": 12, "bold": true }),
+                json!({ "op": "format_cells", "sheet": "First", "range": "B2", "bold": true }),
+            ],
+        )
+        .expect("format a row, a column and a cell");
+        let sheet = editor.peek("xl/worksheets/sheet1.xml").expect("the sheet");
+        assert_qualified_sheet(&sheet);
+        assert!(sheet.contains(r"<x:col "), "{sheet}");
+        assert!(sheet.contains(r#"<x:row r="2""#), "{sheet}");
+        assert!(sheet.contains(r#"<x:c r="B2""#), "{sheet}");
+    }
+    #[test]
+    fn deleting_a_row_moves_extended_rule_ranges_and_keeps_their_survivors() {
+        let sheet = sheet_with(
+            "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\"><v>2</v></c></row><row r=\"3\"><c r=\"A3\"><v>3</v></c></row></sheetData><extLst><ext uri=\"x\" xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type=\"expression\" priority=\"1\"><xm:f>1</xm:f><xm:sqref>A2</xm:sqref></x14:cfRule><x14:cfRule type=\"expression\" priority=\"2\"><xm:f>2</xm:f><xm:sqref>A3</xm:sqref></x14:cfRule></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "delete_row", "sheet": "First", "row": 2 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(!written.contains("<xm:f>1</xm:f>"), "{written}");
+        assert!(written.contains("<xm:f>2</xm:f>"), "{written}");
+        assert!(written.contains("<xm:sqref>A2</xm:sqref>"), "{written}");
+        assert!(!written.contains("<xm:sqref>A3</xm:sqref>"), "{written}");
+    }
+
+    #[test]
+    fn nested_base_conditional_ranges_move_and_drop_by_nearest_container() {
+        let sheet = sheet_with(
+            "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row><row r=\"2\"><c r=\"B2\"><v>2</v></c></row><row r=\"3\"><c r=\"A3\"><v>3</v></c></row></sheetData>\n             <conditionalFormatting sqref=\"A1:A4\"><conditionalFormatting sqref=\"B2\"><cfRule type=\"expression\" priority=\"2\"><formula>1</formula></cfRule></conditionalFormatting><cfRule type=\"expression\" priority=\"1\"><formula>2</formula></cfRule></conditionalFormatting>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "insert_row", "sheet": "First", "row": 2 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(written.contains("sqref=\"A1:A5\""), "{written}");
+        assert!(written.contains("sqref=\"B3\""), "{written}");
+        assert!(written.contains("<formula>1</formula>"), "{written}");
+        assert!(written.contains("<formula>2</formula>"), "{written}");
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "delete_row", "sheet": "First", "row": 2 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(written.contains("sqref=\"A1:A3\""), "{written}");
+        assert!(!written.contains("sqref=\"B2\""), "{written}");
+        assert!(!written.contains("<formula>1</formula>"), "{written}");
+        assert!(written.contains("<formula>2</formula>"), "{written}");
+    }
+
+    #[test]
+    fn a_deeply_nested_conditional_shift_is_refused_as_too_deep() {
+        let max = vocabulary().limits.xml_element_depth_max;
+        let mut markup = String::from(
+            r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row></sheetData>"#,
+        );
+        for _ in 0..=max {
+            markup.push_str(r#"<conditionalFormatting sqref="A1:A2">"#);
+        }
+        markup.push_str(r#"<cfRule type="expression" priority="1"><formula>1</formula></cfRule>"#);
+        for _ in 0..=max {
+            markup.push_str("</conditionalFormatting>");
+        }
+        let sheet = sheet_with(&markup);
+        let (outcome, _) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "insert_row", "sheet": "First", "row": 1 }]),
+        );
+        let failure = outcome.failure.expect("a too-deep refusal");
+        assert_eq!(failure.reason, too_deep_note("xl/worksheets/sheet1.xml"));
+    }
+
+    #[test]
+    fn a_sheet_at_the_depth_bound_is_edited_and_one_past_it_is_refused() {
+        let max = vocabulary().limits.xml_element_depth_max;
+        let deep_sheet = |wrappers: usize| {
+            let body = format!(
+                r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><extLst><ext uri="x">{}{}</ext></extLst>"#,
+                "<x>".repeat(wrappers),
+                "</x>".repeat(wrappers)
+            );
+            sheet_with(&body)
+        };
+        let sheet = deep_sheet(max - 3);
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "set_cell", "sheet": "First", "cell": "A2", "value": 2 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        assert!(part(&directory, "xl/worksheets/sheet1.xml").contains(r#"r="A2""#));
+        let sheet = deep_sheet(max - 2);
+        let (outcome, _) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "set_cell", "sheet": "First", "cell": "A2", "value": 2 }]),
+        );
+        let failure = outcome.failure.expect("a too-deep refusal");
+        assert_eq!(failure.reason, too_deep_note("xl/worksheets/sheet1.xml"));
+    }
+
+    #[test]
+    fn nested_base_conditional_inherits_a_stated_range_when_its_own_is_absent() {
+        let sheet = sheet_with(
+            "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\"><v>2</v></c></row></sheetData>\n             <conditionalFormatting sqref=\"A1\"><conditionalFormatting><cfRule type=\"expression\" priority=\"1\"><formula>1</formula></cfRule></conditionalFormatting></conditionalFormatting>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "insert_row", "sheet": "First", "row": 1 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(written.contains("sqref=\"A2\""), "{written}");
+        assert!(written.contains("<formula>1</formula>"), "{written}");
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "delete_row", "sheet": "First", "row": 1 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(!written.contains("conditionalFormatting"), "{written}");
+    }
+
+    #[test]
+    fn nested_extended_conditional_ranges_move_and_drop_by_nearest_container() {
+        let sheet = sheet_with(
+            "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row><row r=\"2\"><c r=\"B2\"><v>2</v></c></row><row r=\"3\"><c r=\"A3\"><v>3</v></c></row></sheetData>\n             <extLst><ext uri=\"x\" xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\"><x14:conditionalFormattings sqref=\"A1:A4\"><x14:conditionalFormattings sqref=\"B2\"><x14:conditionalFormatting><x14:cfRule type=\"expression\" priority=\"2\"><xm:f>1</xm:f></x14:cfRule></x14:conditionalFormatting></x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type=\"expression\" priority=\"1\"><xm:f>2</xm:f></x14:cfRule></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "insert_row", "sheet": "First", "row": 2 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(written.contains("sqref=\"A1:A5\""), "{written}");
+        assert!(written.contains("sqref=\"B3\""), "{written}");
+        assert!(written.contains("<xm:f>1</xm:f>"), "{written}");
+        assert!(written.contains("<xm:f>2</xm:f>"), "{written}");
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "delete_row", "sheet": "First", "row": 2 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(written.contains("sqref=\"A1:A3\""), "{written}");
+        assert!(!written.contains("sqref=\"B2\""), "{written}");
+        assert!(!written.contains("<xm:f>1</xm:f>"), "{written}");
+        assert!(written.contains("<xm:f>2</xm:f>"), "{written}");
+    }
+
+    #[test]
+    fn a_col_entry_with_no_minimum_covers_no_columns() {
+        let sheet = r#"<worksheet><cols><col max="3" hidden="1"/><col min="2" max="2"/></cols></worksheet>"#;
+        let entries = col_entries(sheet);
+        let (segments, preserved) = split_cols(&entries, &BTreeSet::new());
+        let spans: Vec<(u64, u64)> = segments
+            .iter()
+            .map(|segment| (segment.min, segment.max))
+            .collect();
+        assert_eq!(spans, [(2, 2)]);
+        assert_eq!(preserved, [(0, r#"<col max="3" hidden="1"/>"#.to_string())]);
+    }
+
+    #[test]
+    fn a_single_column_definition_is_unhidden_and_shifted() {
+        let sheet = sheet_with(
+            "<cols><col min=\"2\" hidden=\"1\"/></cols><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "set_hidden", "sheet": "First", "columns": ["B"], "hidden": false }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(written.contains(r#"<col min="2"/>"#), "{written}");
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "insert_column", "sheet": "First", "column": "A" }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(
+            written.contains(r#"<col min="3" hidden="1" max="3"/>"#),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn an_unplaceable_col_entry_keeps_its_place_between_columns() {
+        let sheet = sheet_with(
+            "<cols><col min=\"1\" max=\"1\"/><col max=\"5\" hidden=\"1\"/><col min=\"3\" max=\"3\"/></cols><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "set_hidden", "sheet": "First", "columns": ["A"], "hidden": true }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        let first = written.find(r#"<col min="1""#).expect("the first entry");
+        let preserved = written
+            .find(r#"<col max="5" hidden="1"/>"#)
+            .expect("the preserved entry");
+        let third = written.find(r#"<col min="3""#).expect("the last entry");
+        assert!(first < preserved && preserved < third, "{written}");
+    }
+
+    #[test]
+    fn an_unplaceable_col_entry_keeps_its_place_between_unsorted_entries() {
+        let sheet = sheet_with(
+            "<cols><col min=\"5\" max=\"5\"/><col max=\"5\" hidden=\"1\"/><col min=\"1\" max=\"1\"/></cols><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "set_hidden", "sheet": "First", "columns": ["A"], "hidden": true }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        let fifth = written.find(r#"<col min="5""#).expect("the fifth column");
+        let preserved = written
+            .find(r#"<col max="5" hidden="1"/>"#)
+            .expect("the preserved entry");
+        let first = written.find(r#"<col min="1""#).expect("the first column");
+        assert!(fifth < preserved && preserved < first, "{written}");
+    }
+
+    #[test]
+    fn merged_column_segments_do_not_cross_an_unplaceable_entry() {
+        let sheet = sheet_with(
+            "<cols><col min=\"1\" max=\"1\" style=\"1\"/><col max=\"5\" hidden=\"1\"/><col min=\"2\" max=\"2\" style=\"1\"/></cols><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "set_hidden", "sheet": "First", "columns": ["C"], "hidden": true }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        let first = written
+            .find(r#"<col min="1" max="1""#)
+            .expect("the first column");
+        let preserved = written
+            .find(r#"<col max="5" hidden="1"/>"#)
+            .expect("the preserved entry");
+        let second = written.find(r#"<col min="2""#).expect("the second column");
+        assert!(first < preserved && preserved < second, "{written}");
+    }
+
+    #[test]
+    fn hiding_a_column_keeps_a_col_entry_without_its_range() {
+        let sheet = sheet_with(
+            "<cols><col max=\"5\" hidden=\"1\"/></cols><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "set_hidden", "sheet": "First", "columns": ["A"], "hidden": true }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(
+            written.contains(r#"<col max="5" hidden="1"/>"#),
+            "{written}"
+        );
+        assert!(
+            written.contains(r#"<col min="1" max="1" hidden="1"/>"#),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn rebuilding_the_cols_block_keeps_its_open_tag_and_declarations() {
+        let sheet = sheet_with(
+            "<cols note=\"keep\" xmlns:u=\"urn:u\"><col min=\"1\" max=\"1\"/></cols><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "set_hidden", "sheet": "First", "columns": ["A"], "hidden": true }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(
+            written.contains(r#"<cols note="keep" xmlns:u="urn:u">"#),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn inserting_a_child_opens_a_self_closing_worksheet_root() {
+        let sheet =
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"#;
+        let written = insert_worksheet_child(sheet, "dimension", "<dimension/>").expect("a child");
+        assert_eq!(
+            written,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension/></worksheet>"#
+        );
+        assert!(xml_well_formed(written.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn a_prefixed_worksheet_with_a_default_namespace_shifts_its_breaks() {
+        let sheet = concat!(
+            r#"<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+            r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+            r#"<x:sheetData><x:row r="1"><x:c r="A1"><v>1</v></x:c></x:row>"#,
+            r#"<x:row r="2"><x:c r="A2"><v>2</v></x:c></x:row></x:sheetData>"#,
+            r#"<rowBreaks><brk id="2"/></rowBreaks></x:worksheet>"#,
+        );
+        let (outcome, directory) = produced(
+            with_sheet(sheet),
+            json!([{ "op": "delete_row", "sheet": "First", "row": 1 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(written.contains(r#"<brk id="1"/>"#), "{written}");
+    }
+
+    #[test]
+    fn deleting_a_row_drops_extended_rules_whose_own_range_is_gone() {
+        let sheet = sheet_with(
+            "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\"><v>2</v></c></row></sheetData><extLst><ext uri=\"x\" xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\"><x14:conditionalFormattings><x14:conditionalFormatting sqref=\"A2\"><x14:cfRule type=\"expression\" priority=\"1\"><xm:f>1</xm:f></x14:cfRule></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>",
+        );
+        let (outcome, directory) = produced(
+            with_sheet(&sheet),
+            json!([{ "op": "delete_row", "sheet": "First", "row": 2 }]),
+        );
+        assert!(outcome.failure.is_none(), "{}", refused(&outcome));
+        let written = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(!written.contains("<x14:cfRule"), "{written}");
+        assert!(!written.contains("<xm:f>"), "{written}");
     }
 }

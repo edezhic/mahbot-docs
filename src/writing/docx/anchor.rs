@@ -1,18 +1,18 @@
 //! A floating Word picture: its two anchor axes, its wrap, its distances from text and the
 //! rectangle the page places it in.
 
+use crate::writing::xml;
 use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::super::{
-    Editor, js_number, js_round, quoted, refuse_unknown_properties, stringified, xml,
-};
+use super::super::{Editor, js_number, js_round, quoted, refuse_unknown_properties, stringified};
 use super::blocks;
 use super::target::Working;
 use super::text;
 use crate::operation::Failure;
 use crate::reading::ooxml::PictureSpan;
+use crate::support::{file_name_or_path, neutralized_name, plural, truthy, vml_extent};
 use crate::vocabulary::{StoryKind, vocabulary};
 
 const EMU_PER_POINT: f64 = 12_700.0;
@@ -782,8 +782,8 @@ fn drawing_orientation(drawing: &str) -> PictureOrientation {
         .map_or(0.0, |value| value / 60_000.0);
     PictureOrientation {
         rotation_deg,
-        flip_h: xml::attribute_value(&transform, "flipH").is_some_and(crate::support::truthy),
-        flip_v: xml::attribute_value(&transform, "flipV").is_some_and(crate::support::truthy),
+        flip_h: xml::attribute_value(&transform, "flipH").is_some_and(truthy),
+        flip_v: xml::attribute_value(&transform, "flipV").is_some_and(truthy),
     }
 }
 
@@ -828,15 +828,14 @@ fn vml_picture(element: &str) -> VmlPicture {
     });
     let shape_open = shape.as_deref().map(open_tag);
     let style = shape_open.and_then(|open| xml::attribute_value(open, "style"));
-    let (width, height) =
-        style
-            .and_then(crate::support::vml_extent)
-            .map_or((0.0, 0.0), |(width, height)| {
-                (
-                    crate::writing::page::held(width).max(0.0),
-                    crate::writing::page::held(height).max(0.0),
-                )
-            });
+    let (width, height) = style
+        .and_then(vml_extent)
+        .map_or((0.0, 0.0), |(width, height)| {
+            (
+                crate::writing::page::held(width).max(0.0),
+                crate::writing::page::held(height).max(0.0),
+            )
+        });
     let cx = js_number(js_round(width * EMU_PER_POINT).max(1.0));
     let cy = js_number(js_round(height * EMU_PER_POINT).max(1.0));
     let alt = shape_open
@@ -901,9 +900,10 @@ pub(super) fn story_pictures(
             carrier: span.carrier,
             inner: span.inner,
             own: span.own,
-            name: span.part.as_deref().map(|part| {
-                crate::support::neutralized_name(crate::support::file_name_or_path(part))
-            }),
+            name: span
+                .part
+                .as_deref()
+                .map(|part| neutralized_name(file_name_or_path(part))),
         })
         .collect();
     let mut counts: HashMap<(usize, usize), usize> = HashMap::new();
@@ -1159,7 +1159,7 @@ pub(super) fn anchor_image(
         .filter(|number| *number >= 1)
         .ok_or_else(|| {
             Failure::usage(marks.format(
-                "edit_docx_cell_number",
+                "edit_number_minimum",
                 &[
                     ("what", "picture"),
                     ("value", &stringified(edit.get("picture"))),
@@ -1196,7 +1196,7 @@ pub(super) fn anchor_image(
                 ("number", &number.to_string()),
                 ("story", miss),
                 ("count", &resolved.len().to_string()),
-                ("s", crate::support::plural(resolved.len())),
+                ("s", plural(resolved.len())),
                 ("list", &listed),
             ],
         )));

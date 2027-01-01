@@ -380,8 +380,9 @@ mod tests {
             node.find("{}b").is_some(),
             "and everything below it is kept"
         );
-        // An empty element at the bound is left out like a subtree is: it pushes no frame of its
-        // own, so a tree that kept it would resolve its name against its parent's declarations.
+        // An empty element at the bound is kept; one past it is left out like a subtree is: it
+        // pushes no frame of its own, so a tree that kept it would resolve its name against its
+        // parent's declarations.
         let mut empty_at_the_bound = String::new();
         for _ in 0..bound - 1 {
             empty_at_the_bound.push_str("<a>");
@@ -391,6 +392,17 @@ mod tests {
             empty_at_the_bound.push_str("</a>");
         }
         let (node, clipped) = tree(empty_at_the_bound.as_bytes()).expect("a part");
+        assert!(!clipped.depth, "an empty element at the bound is read");
+        assert!(node.find("{}b").is_some(), "and it is kept");
+        let mut empty_past_the_bound = String::new();
+        for _ in 0..bound {
+            empty_past_the_bound.push_str("<a>");
+        }
+        empty_past_the_bound.push_str("<b/>");
+        for _ in 0..bound {
+            empty_past_the_bound.push_str("</a>");
+        }
+        let (node, clipped) = tree(empty_past_the_bound.as_bytes()).expect("a part");
         assert!(
             clipped.depth,
             "the bound is applied to an empty element too"

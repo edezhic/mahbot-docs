@@ -9,9 +9,9 @@ use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 
-use super::super::xml;
 use super::text::TagSpan;
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The revision markers a Word element may carry: a recorded change of the properties, a recorded
 /// change of the numbering a `<w:numPr>` states, and a tracked insertion, deletion or move.

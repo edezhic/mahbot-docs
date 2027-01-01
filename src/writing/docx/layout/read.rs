@@ -493,13 +493,13 @@ fn tree(bytes: &[u8]) -> Result<Node, Failure> {
         }
         match event {
             Event::Start(start) => {
-                if stack.len() >= max {
+                if stack.len() > max {
                     return Err(Failure::engine());
                 }
                 stack.push(element(&scopes, &start));
             }
             Event::Empty(start) => {
-                if stack.len() >= max {
+                if stack.len() > max {
                     return Err(Failure::engine());
                 }
                 let node = element(&scopes, &start);

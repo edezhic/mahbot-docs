@@ -83,14 +83,16 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::super::create as shared;
-use super::super::{package, quoted, stringified};
+use super::super::date::now_w3cdtf_millis;
+use super::super::description::apply_create;
+use super::super::{package, quoted, refuse_unknown_properties, stringified};
 use super::{
     Rect, Refreshed, STYLES, STYLES_CONTENT_TYPE, STYLES_REL_TYPE, WORKBOOK, WORKBOOK_RELS,
     WORKSHEET_CONTENT_TYPE, WORKSHEET_REL_TYPE, check_sheet_name, merge_rect, rect_label,
     rects_overlap, styles::MINIMAL_STYLES, value_cell,
 };
 use crate::operation::{Failure, Outcome, Request};
-use crate::support::{column_letters, escaped_x_string_attribute};
+use crate::support::{column_letters, escaped_x_string_attribute, rels_part_for};
 use crate::vocabulary::{Family, vocabulary};
 use crate::writing::PRODUCER;
 use crate::writing::opc::{package_rel_ns, rel_ns};
@@ -139,7 +141,7 @@ fn run(
 ) -> Result<Refreshed, Failure> {
     // A Word-only shape is refused before the sheet list is read.
     shared::refuse_word_only(request, Family::Xlsx)?;
-    super::super::refuse_unknown_properties(
+    refuse_unknown_properties(
         &request.values,
         &["format", "formula", "metadata", "sheets", "names"],
         "the create request",
@@ -150,11 +152,15 @@ fn run(
     let mut parts = fixed_parts(&sheets, &names);
     for (index, sheet) in sheets.iter().enumerate() {
         let part = format!("{XLSX_BASE}{}", worksheet_target(index));
-        parts.push((part, worksheet(sheet)?.into_bytes()));
+        let (worksheet_xml, links_rels) = worksheet(sheet)?;
+        parts.push((part.clone(), worksheet_xml.into_bytes()));
+        if let Some(rels) = links_rels {
+            parts.push((rels_part_for(&part), rels.into_bytes()));
+        }
     }
     // A created formula cell states its `<f>` and nothing else; the value it shows is the one the
     // whole workbook computes.
-    super::super::description::apply_create(&mut parts, request.values.get("metadata"))?;
+    apply_create(&mut parts, request.values.get("metadata"))?;
     let refreshed = super::refresh::refresh_within_budget(&mut parts, formula)?;
     shared::write_parts(output, &parts)?;
     Ok(refreshed)
@@ -226,7 +232,7 @@ fn mapped(request: &Request) -> Result<Vec<Mapped<'_>>, Failure> {
             }
         };
         if let Some(object) = object {
-            super::super::refuse_unknown_properties(
+            refuse_unknown_properties(
                 object,
                 &["name", "rows", "merges"],
                 &format!("sheet {number}"),
@@ -381,8 +387,8 @@ fn app() -> String {
 /// `docProps/core.xml`: the fixed revision and the two moments the workbook was made. The engine
 /// invents no title or author; the caller's description overrides or clears any entry.
 fn core() -> String {
-    let now = crate::writing::date::now_w3cdtf_millis();
-    let xsi = crate::vocabulary::vocabulary().namespaces.uri("xsi", 0);
+    let now = now_w3cdtf_millis();
+    let xsi = vocabulary().namespaces.uri("xsi", 0);
     format!(
         "{DECLARATION}<cp:coreProperties \
          xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
@@ -458,11 +464,13 @@ fn workbook_rels(sheets: &[Sheet<'_>]) -> String {
     out
 }
 
-/// One worksheet: its rows, each holding the cells that carry a value, then the block its ranges
-/// merge. A created sheet always states a `<sheetData>`, so the block is written directly after it.
-fn worksheet(sheet: &Sheet<'_>) -> Result<String, Failure> {
+/// One worksheet: its rows, each holding the cells that carry a value, then the blocks its ranges
+/// merge and its hyperlinks name. A created sheet always states a `<sheetData>`, so the blocks are
+/// written directly after it.
+fn worksheet(sheet: &Sheet<'_>) -> Result<(String, Option<String>), Failure> {
     let rows = shared::rows_of(sheet.rows)?;
     let mut body = String::new();
+    let mut links: Vec<(String, super::hyperlink::LinkSpec)> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         let number = index + 1;
         // A row that is not a list is what `.forEach` faults over.
@@ -470,20 +478,107 @@ fn worksheet(sheet: &Sheet<'_>) -> Result<String, Failure> {
         let mut written = String::new();
         for (column, value) in cells.iter().enumerate() {
             let reference = format!("{}{number}", column_letters(column));
-            written.push_str(&value_cell(
-                &reference, value, None, /* omit_empty: */ true,
-            )?);
+            let (cell, link) = created_cell(&reference, value)?;
+            written.push_str(&cell);
+            if let Some(link) = link {
+                links.push((reference, link));
+            }
         }
         if !written.is_empty() {
             write!(body, "<row r=\"{number}\">{written}</row>")
                 .expect("writing to a string cannot fail");
         }
     }
-    Ok(format!(
-        "{DECLARATION}<worksheet xmlns=\"{}\"><sheetData>{body}</sheetData>{}</worksheet>",
+    let (hyperlinks, rels) = super::hyperlink::created_parts(&links);
+    let namespace = if super::hyperlink::needs_relationship_namespace(&links) {
+        format!(" xmlns:r=\"{}\"", rel_ns())
+    } else {
+        String::new()
+    };
+    let xml = format!(
+        "{DECLARATION}<worksheet xmlns=\"{}\"{namespace}><sheetData>{body}</sheetData>{}{hyperlinks}</worksheet>",
         main_ns(),
         merge_block(&sheet.merges)
-    ))
+    );
+    Ok((xml, (!rels.is_empty()).then_some(rels)))
+}
+
+/// One created cell: a value, a formula object, or either joined with a hyperlink.
+fn created_cell(
+    reference: &str,
+    value: &Value,
+) -> Result<(String, Option<super::hyperlink::LinkSpec>), Failure> {
+    let Some(object) = value.as_object() else {
+        return Ok((
+            value_cell(reference, value, None, /* omit_empty: */ true)?,
+            None,
+        ));
+    };
+    let link_value = object.get("hyperlink");
+    let has_value = object.contains_key("value");
+    let has_formula = object.contains_key("formula");
+    if link_value.is_none() && !has_value {
+        return Ok((
+            value_cell(reference, value, None, /* omit_empty: */ true)?,
+            None,
+        ));
+    }
+    let marks = &vocabulary().marks;
+    for key in object.keys() {
+        if !matches!(key.as_str(), "value" | "formula" | "hyperlink") {
+            return Err(Failure::usage(marks.format(
+                "create_cell_shape",
+                &[("value", &stringified(Some(value)))],
+            )));
+        }
+    }
+    if has_value && has_formula {
+        return Err(Failure::usage(marks.format(
+            "create_cell_shape",
+            &[("value", &stringified(Some(value)))],
+        )));
+    }
+    let link = match link_value {
+        None | Some(Value::Null) => None,
+        Some(link) => Some(super::hyperlink::parse(link)?),
+    };
+    let alone = || Failure::usage(marks.get("edit_hyperlink_alone").to_string());
+    if has_formula {
+        let formula = object.get("formula").unwrap_or(&Value::Null);
+        if formula.is_null() {
+            if link.is_some() {
+                return Err(alone());
+            }
+            return Ok((
+                value_cell(reference, &Value::Null, None, /* omit_empty: */ true)?,
+                None,
+            ));
+        }
+        let mut formula_object = serde_json::Map::new();
+        formula_object.insert("formula".to_string(), formula.clone());
+        let cell = value_cell(
+            reference,
+            &Value::Object(formula_object),
+            None,
+            /* omit_empty: */ true,
+        )?;
+        return Ok((cell, link));
+    }
+    let cell_value = object.get("value").unwrap_or(&Value::Null);
+    if cell_value.is_null() {
+        if link.is_some() {
+            return Err(alone());
+        }
+        return Ok((
+            value_cell(reference, &Value::Null, None, /* omit_empty: */ true)?,
+            None,
+        ));
+    }
+    let cell = value_cell(reference, cell_value, None, /* omit_empty: */ true)?;
+    if cell.is_empty() && link.is_some() {
+        return Err(alone());
+    }
+    Ok((cell, link))
 }
 
 /// The `<mergeCells>` block a sheet states for the ranges it names, or nothing when it names none.
@@ -643,7 +738,7 @@ mod tests {
         let request = request(&values, directory.path());
         let built = sheets(&request).expect("three rows");
         assert_eq!(
-            worksheet(&built[0]).expect("a worksheet"),
+            worksheet(&built[0]).expect("a worksheet").0,
             format!(
                 "{DECLARATION}<worksheet xmlns=\"{}\"><sheetData><row r=\"3\"><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a</t></is></c></row></sheetData></worksheet>",
                 main_ns()
@@ -744,6 +839,67 @@ mod tests {
                 .starts_with("sheet 2: a sheet name must be unique"),
             "{}",
             refusal.reason
+        );
+    }
+
+    #[test]
+    fn created_hyperlinks_declare_the_relationship_namespace_and_read_back() {
+        let directory = crate::testing::scratch();
+        let values = json!({ "sheets": [{
+            "name": "Links",
+            "rows": [[
+                { "value": "Site", "hyperlink": { "kind": "external", "target": "https://example.com" } },
+                { "value": "File", "hyperlink": { "kind": "file", "target": "data.csv" } }
+            ]]
+        }] });
+        let path = directory.path().join("book.xlsx");
+        run(
+            &request(&values, directory.path()),
+            &path,
+            &crate::FormulaInput::default(),
+        )
+        .expect("the workbook is created");
+        let sheet = crate::test_support::part(&path, "xl/worksheets/sheet1.xml");
+        assert!(
+            sheet.contains(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#),
+            "{sheet}"
+        );
+        let crate::reading::Reading::Text { text, .. } =
+            crate::reading::read(&path, "book.xlsx", directory.path())
+        else {
+            panic!("a created workbook reads as text");
+        };
+        assert!(
+            text.contains("(link external: https://example.com)"),
+            "{text}"
+        );
+        assert!(text.contains("(link file: /data.csv)"), "{text}");
+    }
+
+    #[test]
+    fn a_null_value_is_refused_as_a_value_and_a_link_alone_needs_a_value() {
+        let refused = failure(&json!({ "sheets": [{ "rows": [[{ "value": null }]] }] }));
+        assert!(
+            refused.reason.starts_with("cell A1 must be text"),
+            "{}",
+            refused.reason
+        );
+        let refused = failure(&json!({ "sheets": [{ "rows": [[{
+            "hyperlink": { "kind": "external", "target": "https://example.com" }
+        }]] }] }));
+        assert!(
+            refused.reason.contains("also needs a value or a formula"),
+            "{}",
+            refused.reason
+        );
+        let refused = failure(&json!({ "sheets": [{ "rows": [[{
+            "value": "",
+            "hyperlink": { "kind": "external", "target": "https://example.com" }
+        }]] }] }));
+        assert!(
+            refused.reason.contains("also needs a value or a formula"),
+            "{}",
+            refused.reason
         );
     }
 }

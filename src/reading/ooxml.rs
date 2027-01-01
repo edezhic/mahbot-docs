@@ -40,8 +40,11 @@ use crate::reading::output::{
 use crate::reading::pictures::{self, Crop, Extent, Place, Placement, Transform};
 use crate::reading::{DocOutcome, SkipReason, SkippedImages, ensure_out_dir, write_picture};
 use crate::support::{
-    Step, append_entity, attr, counted, flatten, mark, one_line, part_directory, part_note, rel_id,
-    rels_part_for, resolve_part, scan_names, scan_names_in, scan_names_in_checked, step,
+    Step, append_entity, attr, counted, cut_short, file_name_or_path, flatten, has_extension,
+    is_video_extension, is_xml, mark, neutralized_name, note_ending, one_line, part_directory,
+    part_note, part_unreadable_note, rel_id, rels_part_for, resolve_part, scan_names,
+    scan_names_in, scan_names_in_checked, scan_part, scope_fault, sentence_value, step,
+    too_deep_note,
 };
 use crate::unshown::{Unshown, UnshownKind};
 use crate::vocabulary::{Family, diagram_marks, ppt_marks};
@@ -64,9 +67,10 @@ pub(crate) use docx::{DOCX_BODY_PART, convert_docx};
 pub(crate) mod pptx_table;
 mod xlsx;
 mod xlsx_drawing;
+mod xlsx_features;
 #[cfg(test)]
 pub(crate) use docx::{kept_definition_spans, picture_spans_with_rels};
-pub(crate) use xlsx::{SHARED_STRINGS_PART, WORKBOOK_PART, convert_xlsx, is_true};
+pub(crate) use xlsx::{Styles, convert_xlsx, workbook_date1904};
 
 /// One slide's note, with the slide number the template carries.
 fn slide_note(key: &str, number: usize) -> String {
@@ -86,7 +90,7 @@ const EMBEDDED_AUDIO_EXTENSIONS: &[&str] = &[
 pub(crate) fn family_of(path: &Path) -> Option<Family> {
     [Family::Docx, Family::Xlsx, Family::Pptx]
         .into_iter()
-        .find(|family| crate::support::has_extension(path, family.extensions()))
+        .find(|family| has_extension(path, family.extensions()))
 }
 
 /// Extract slide text, comments, speaker notes and embedded images from a
@@ -248,9 +252,9 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
             }
         };
         if content.deep {
-            notes.push(crate::support::too_deep_note(part));
+            notes.push(too_deep_note(part));
         }
-        crate::support::note_ending(&mut notes, part, content.cut, content.lost_chunk);
+        note_ending(&mut notes, part, content.cut, content.lost_chunk);
         for line in table_lost_notes(number, &content.lost) {
             note_once(&mut notes, line);
         }
@@ -385,11 +389,11 @@ pub(super) fn description<R: Read + Seek>(
         Entry::Bytes(bytes) => bytes,
         Entry::Missing => return None,
         Entry::Unreadable => {
-            notes.push(crate::support::part_unreadable_note(&part));
+            notes.push(part_unreadable_note(&part));
             return None;
         }
     };
-    if let Some(line) = crate::support::scan_part(&part, &bytes) {
+    if let Some(line) = scan_part(&part, &bytes) {
         note_once(notes, line);
     }
     let entries = crate::package::properties::read(&bytes);
@@ -621,7 +625,7 @@ fn slide_notes<R: Read + Seek>(read: &mut SlideNotesRead<'_, R>) -> SlideNotes {
             match result {
                 Ok(text) => {
                     let mut losses = Vec::new();
-                    crate::support::note_ending(&mut losses, &part, text.cut, text.lost_chunk);
+                    note_ending(&mut losses, &part, text.cut, text.lost_chunk);
                     SlideNotes::Text {
                         part,
                         lines: text.lines,
@@ -694,12 +698,7 @@ fn slide_comments<R: Read + Seek>(
         match archive.read(&part).unwrap_or(Entry::Unreadable) {
             Entry::Bytes(xml) => match comment_lines(&xml) {
                 Ok(Some(walk)) => {
-                    crate::support::note_ending(
-                        &mut comments.losses,
-                        &part,
-                        walk.cut,
-                        walk.lost_chunk,
-                    );
+                    note_ending(&mut comments.losses, &part, walk.cut, walk.lost_chunk);
                     if walk.modern {
                         modern.push(walk);
                     } else {
@@ -710,9 +709,7 @@ fn slide_comments<R: Read + Seek>(
                 Err(fault) => comments.malformed = Some(part_note(&part, &fault)),
             },
             Entry::Missing => comments.lost = true,
-            Entry::Unreadable => comments
-                .losses
-                .push(crate::support::part_unreadable_note(&part)),
+            Entry::Unreadable => comments.losses.push(part_unreadable_note(&part)),
         }
     }
     let mut position = 0usize;
@@ -878,7 +875,7 @@ fn comment_lines(xml: &[u8]) -> Result<Option<CommentWalk>, crate::names::Fault>
         buffer.clear();
     }
     // A part cut short delivers the entries it reached, and its caller names the cut with the part.
-    let cut = crate::support::cut_short(stopped, &scopes, lost_chunk);
+    let cut = cut_short(stopped, &scopes, lost_chunk);
     if !part.is_the_part() && !cut {
         return Ok(None);
     }
@@ -927,7 +924,7 @@ fn read_ppt_authors<R: Read + Seek>(
         let xml = match archive.read(&part).unwrap_or(Entry::Unreadable) {
             Entry::Bytes(xml) => xml,
             Entry::Unreadable => {
-                notes.push(crate::support::part_unreadable_note(&part));
+                notes.push(part_unreadable_note(&part));
                 continue;
             }
             Entry::Missing => continue,
@@ -1895,7 +1892,7 @@ fn slide_text(
         // down to it and named by the caller; a declaration that cannot be unescaped leaves no name
         // below it resolvable, so the walk stops there.
         if let Err(fault) = scopes.advance(&event)
-            && let Some(reason) = crate::support::scope_fault(&fault)
+            && let Some(reason) = scope_fault(&fault)
         {
             return Err(reason);
         }
@@ -1909,7 +1906,7 @@ fn slide_text(
                         table_index += tables;
                         lost_chunk |= holed;
                     }
-                    Err(fault) => match crate::support::scope_fault(&fault) {
+                    Err(fault) => match scope_fault(&fault) {
                         Some(reason) => return Err(reason),
                         None => break,
                     },
@@ -1948,7 +1945,7 @@ fn slide_text(
                     table_index += tables;
                     lost_chunk |= holed;
                 }
-                Err(fault) => match crate::support::scope_fault(&fault) {
+                Err(fault) => match scope_fault(&fault) {
                     Some(reason) => return Err(reason),
                     None => break,
                 },
@@ -2118,7 +2115,7 @@ fn slide_text(
         titles,
         placeholders,
         deep: scopes.too_deep(),
-        cut: crate::support::cut_short(cut, &scopes, lost_chunk),
+        cut: cut_short(cut, &scopes, lost_chunk),
         lost_chunk,
     })
 }
@@ -2475,7 +2472,7 @@ fn lost_column_notes(
 
 /// The table lost-columns note for a layout or master part, naming the part.
 fn part_table_lost_notes(part: &str, lost: &[(usize, usize)]) -> Vec<String> {
-    let part = crate::support::sentence_value(part.to_owned());
+    let part = sentence_value(part.to_owned());
     lost_column_notes("note_part_table_columns_left_out", ("part", &part), lost)
 }
 
@@ -2557,13 +2554,13 @@ fn read_part_text<R: Read + Seek>(
         Entry::Bytes(xml) => xml,
         Entry::Missing => return (PartText::default(), Vec::new()),
         Entry::Unreadable => {
-            note_once(notes, crate::support::part_unreadable_note(part));
+            note_once(notes, part_unreadable_note(part));
             return (PartText::default(), Vec::new());
         }
     };
     let rels = relationships_noted(archive, &rels_part_for(part), notes).or_default();
     if !has_root(&xml, element) {
-        note_once(notes, crate::support::part_unreadable_note(part));
+        note_once(notes, part_unreadable_note(part));
         return (PartText::default(), rels);
     }
     let text_result = {
@@ -2591,10 +2588,10 @@ fn read_part_text<R: Read + Seek>(
         }
     };
     if text.deep {
-        note_once(notes, crate::support::too_deep_note(part));
+        note_once(notes, too_deep_note(part));
     }
     let mut ending = Vec::new();
-    crate::support::note_ending(&mut ending, part, text.cut, text.lost_chunk);
+    note_ending(&mut ending, part, text.cut, text.lost_chunk);
     for line in ending {
         note_once(notes, line);
     }
@@ -2786,7 +2783,7 @@ fn push_layout_text(blocks: &mut Vec<String>, header: &str, lines: &[String]) {
 fn direct_xml_part(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix)
         .is_some_and(|rest| !rest.contains('/'))
-        && crate::support::is_xml(name)
+        && is_xml(name)
 }
 
 /// The text a reading delivered for a deck: each slide's diagram text, keyed by slide part, and
@@ -3038,7 +3035,7 @@ impl DiagramCache {
                         cut,
                         lost_chunk,
                     })) => {
-                        crate::support::note_ending(notes, part, cut, lost_chunk);
+                        note_ending(notes, part, cut, lost_chunk);
                         if is_part && !(cut && lines.is_empty()) {
                             DiagramRead::Text { lines }
                         } else {
@@ -3076,11 +3073,11 @@ fn note_drawing_losses<A: PartSource>(archive: &mut A, data: &str, notes: &mut V
     };
     match archive.read(&drawing) {
         Entry::Bytes(xml) => {
-            if let Some(line) = crate::support::scan_part(&drawing, &xml) {
+            if let Some(line) = scan_part(&drawing, &xml) {
                 notes.push(line);
             }
         }
-        Entry::Unreadable => notes.push(crate::support::part_unreadable_note(&drawing)),
+        Entry::Unreadable => notes.push(part_unreadable_note(&drawing)),
         Entry::Missing => {}
     }
 }
@@ -3277,7 +3274,7 @@ fn diagram_text_lines(xml: &[u8]) -> Result<Option<DiagramWalk>, crate::names::F
         }
         buffer.clear();
     }
-    let cut = crate::support::cut_short(stopped, &scopes, lost_chunk);
+    let cut = cut_short(stopped, &scopes, lost_chunk);
     let is_part = part.is_the_part() && !blank(xml);
     if !is_part && !cut {
         return Ok(None);
@@ -3451,7 +3448,7 @@ impl VectorTexts {
             }
             Some(crate::reading::vector::Text::Failed) => {
                 if self.failed_noted.insert(part.to_owned()) {
-                    let part = crate::support::sentence_value(part.to_owned());
+                    let part = sentence_value(part.to_owned());
                     notes.push(note("note_drawing_text_failed", &[("part", &part)]));
                 }
                 false
@@ -3483,9 +3480,9 @@ pub(crate) fn package_media(file_name: &str) -> PackageMedia {
         PackageMedia::Unshown(UnshownKind::Drawing)
     } else if crate::picture::is_picture_name(file_name) {
         PackageMedia::Image
-    } else if crate::support::is_video_extension(path) {
+    } else if is_video_extension(path) {
         PackageMedia::Unshown(UnshownKind::Video)
-    } else if crate::support::has_extension(path, EMBEDDED_AUDIO_EXTENSIONS) {
+    } else if has_extension(path, EMBEDDED_AUDIO_EXTENSIONS) {
         PackageMedia::Unshown(UnshownKind::Audio)
     } else {
         PackageMedia::Unshown(UnshownKind::Media)
@@ -3683,8 +3680,7 @@ impl PictureSink<'_> {
         by_name: &HashMap<&str, &MediaEntry>,
         placement: &Placement,
     ) {
-        let file_name =
-            crate::support::neutralized_name(crate::support::file_name_or_path(&placement.part));
+        let file_name = neutralized_name(file_name_or_path(&placement.part));
         let requested = if placement.crop.invalid {
             PictureKey::of(&placement.held())
         } else {
@@ -3869,8 +3865,7 @@ pub(crate) fn deliver_pictures<R: Read + Seek>(
         }
         // Only the entry's file name is used: a crafted `../..` entry must
         // never escape `out_dir`.
-        let file_name =
-            crate::support::neutralized_name(crate::support::file_name_or_path(&entry.name));
+        let file_name = neutralized_name(file_name_or_path(&entry.name));
         let kind = match &entry.state {
             MediaState::Missing | MediaState::Unreadable => {
                 sink.count_unreadable(&entry.name, &file_name);
@@ -4378,6 +4373,7 @@ mod tests {
     use super::test_fixtures::*;
     use super::*;
     use crate::reading::{Reading, read};
+    use crate::support::part_cut_note;
     use crate::test_support::documents::PPTX_UNLISTED_MASTER;
     use crate::testing::{fixture, scratch};
     use std::fmt::Write as _;
@@ -4435,10 +4431,10 @@ mod tests {
     fn a_cut_or_malformed_description_is_named_and_its_entries_are_delivered() {
         let cut = br#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Reached</dc:title><dc:subject"#.as_slice();
         let malformed = br#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Reached</dc:title></cp:wrong>"#.as_slice();
-        let malformed_line = crate::support::scan_part("docProps/core.xml", malformed)
-            .expect("a mismatched end tag is named");
+        let malformed_line =
+            scan_part("docProps/core.xml", malformed).expect("a mismatched end tag is named");
         for (core, line) in [
-            (cut, crate::support::part_cut_note("docProps/core.xml")),
+            (cut, part_cut_note("docProps/core.xml")),
             (malformed, malformed_line),
         ] {
             let bytes = zip_fixture(&[
@@ -4807,8 +4803,9 @@ mod tests {
 
     #[test]
     fn verbatim_pictures_keep_their_bytes_and_matching_names() {
+        use crate::support::test::noisy_png;
         use crate::test_support::build::{jpeg, webp_picture};
-        let png = crate::support::test::noisy_png(2, 2);
+        let png = noisy_png(2, 2);
         let jpeg = jpeg();
         let webp = webp_picture();
         let entries_owned = [
@@ -5452,8 +5449,7 @@ mod tests {
             let DocOutcome::Text { notes, .. } = convert_pptx(&bytes, dir.path()) else {
                 panic!("expected Text outcome for a readable presentation");
             };
-            let expected =
-                crate::support::part_unreadable_note("ppt/slideLayouts/slideLayout1.xml");
+            let expected = part_unreadable_note("ppt/slideLayouts/slideLayout1.xml");
             assert!(notes.contains(&expected), "notes: {notes:?}");
         }
     }

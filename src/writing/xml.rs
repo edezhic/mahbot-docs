@@ -1,22 +1,27 @@
-//! The string surgery the writing half does on a package's XML parts.
+//! The string surgery the crate's writing half does on a package's XML parts.
 //!
-//! Each helper here keeps a part this crate writes and a part it edits from disagreeing about a
-//! tag's shape. An attribute is read the way an XML parser reads it: both quote styles and
-//! whitespace around the `=` are accepted, and attribute-like text inside another attribute's
-//! quoted value is not. A part is XML text, never a parsed tree: an edit changes the bytes of the
-//! one element it names and carries every other byte through, which is what keeps a chart, a
-//! comment or a macro intact.
+//! Each helper here keeps a part this crate writes, edits or reads from disagreeing about a tag's
+//! shape. An attribute is read the way an XML parser reads it: both quote styles and whitespace
+//! around the `=` are accepted, and attribute-like text inside another attribute's quoted value is
+//! not. A part is XML text, never a parsed tree: an edit changes the bytes of the one element it
+//! names and carries every other byte through, which is what keeps a chart, a comment or a macro
+//! intact.
 //!
 //! The helpers return `Option`/`Result` rather than panicking on a part a malformed producer wrote.
 //! A name is a format word the caller states (an element's own name), so the regular expressions
 //! built from it are the caller's own and not a document's bytes.
 
+use crate::names::{synthetic_namespace, uri_in_namespace};
 use crate::operation::Failure;
 pub(super) use crate::support::pattern;
-use crate::support::{any_prefix, attribute_any_quote};
+use crate::support::{
+    any_prefix, attribute_any_quote, attribute_any_quote_local, unescaped_x_string, xml_entity,
+};
 use crate::vocabulary::vocabulary;
 use regex::Regex;
 use std::borrow::{Borrow, Cow};
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 /// The close of an open tag, used when an attribute is appended to one that states none.
@@ -123,6 +128,599 @@ pub(super) fn local_tag_shapes(local: &str) -> String {
 #[must_use]
 pub(super) fn local_open_tag(local: &str) -> String {
     open_tag(&any_prefix(local))
+}
+
+/// The namespace declarations an open tag states, as `(prefix, uri)` pairs; a default declaration
+/// has the empty prefix.
+#[must_use]
+pub(super) fn namespace_layer(open: &str) -> Vec<(String, String)> {
+    attributes(open)
+        .into_iter()
+        .filter_map(|(name, raw)| {
+            let prefix = if name == "xmlns" {
+                String::new()
+            } else {
+                name.strip_prefix("xmlns:")?.to_string()
+            };
+            Some((prefix, xml_unescape(&raw)))
+        })
+        .collect()
+}
+
+/// The open tag of an element slice, or the slice itself when no tag closes.
+fn open_text(element: &str) -> &str {
+    let end = open_tag_end(element).unwrap_or(element.len());
+    &element[..end]
+}
+
+/// A walk reached the vocabulary's element-depth bound: the part nests past the levels a part may
+/// hold, so the walk stops rather than growing its scope stack without bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TooDeep;
+
+/// Whether `text` nests an element past the vocabulary's depth bound, so a caller handing a part to
+/// several bounded walks can refuse once with the part it names.
+#[must_use]
+pub(super) fn nests_too_deep(text: &str) -> bool {
+    let max = vocabulary().limits.xml_element_depth_max;
+    let mut depth = 0usize;
+    for token in tag_token_iter(text) {
+        match token.kind {
+            TagKind::Open => {
+                depth = depth.saturating_add(1);
+                if depth > max {
+                    return true;
+                }
+            }
+            TagKind::Close => depth = depth.saturating_sub(1),
+            TagKind::Empty => {
+                if depth >= max {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// One pass over the tags of `text`: `visit` sees each tag with the scope before it and answers
+/// whether the walk continues; an open tag then enters its declarations, a close leaves the
+/// enclosing element's, and an empty tag is checked against the depth bound like an open one.
+fn scan_scopes(
+    text: &str,
+    walk: &mut ScopeWalk,
+    mut visit: impl FnMut(&TagToken<'_>, &ScopeWalk) -> bool,
+) -> Result<(), TooDeep> {
+    for token in tag_token_iter(text) {
+        if !visit(&token, walk) {
+            return Ok(());
+        }
+        match token.kind {
+            TagKind::Open => walk.enter(namespace_layer(&text[token.start..token.end]))?,
+            TagKind::Close => walk.leave(),
+            TagKind::Empty => walk.check_depth()?,
+        }
+    }
+    Ok(())
+}
+
+/// The namespace declarations in scope at byte `at` of `text`, one layer per open ancestor element,
+/// outermost first.
+///
+/// # Errors
+///
+/// The part nests past the vocabulary's depth bound before `at`.
+pub(super) fn namespace_layers_at(
+    text: &str,
+    at: usize,
+) -> Result<Vec<Vec<(String, String)>>, TooDeep> {
+    let mut walk = ScopeWalk::of_layers(&[])?;
+    scan_scopes(text, &mut walk, |token, _| token.start < at)?;
+    Ok(walk.layers().to_vec())
+}
+
+/// [`namespace_layers_at`] for every position in `starts`, which stand in ascending order, as
+/// shared scopes: one scan of the text answers them all and each start holds the enclosing chain
+/// rather than a copy of its ancestors.
+///
+/// # Errors
+///
+/// The part nests past the vocabulary's depth bound before a start.
+pub(super) fn namespace_scopes_at_starts(
+    text: &str,
+    starts: &[usize],
+) -> Result<Vec<ScopeChain>, TooDeep> {
+    if starts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut walk = ScopeWalk::of_layers(&[])?;
+    let mut out = Vec::with_capacity(starts.len());
+    let mut next = 0usize;
+    scan_scopes(text, &mut walk, |token, walk| {
+        while next < starts.len() && starts[next] <= token.start {
+            out.push(walk.snapshot());
+            next += 1;
+        }
+        next < starts.len()
+    })?;
+    while out.len() < starts.len() {
+        out.push(walk.snapshot());
+    }
+    Ok(out)
+}
+
+/// The declarations in scope through the open ancestors of a walk: a shared chain every row can
+/// hold without copying the part's declarations, with the depth it reached.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ScopeChain {
+    node: Option<Rc<ScopeNode>>,
+    depth: usize,
+}
+
+#[derive(Debug)]
+struct ScopeNode {
+    layer: Vec<(String, String)>,
+    parent: ScopeChain,
+}
+
+impl ScopeChain {
+    /// The chain below an element that declares `layer`.
+    #[must_use]
+    pub(super) fn push(&self, layer: Vec<(String, String)>) -> Self {
+        let depth = self.depth.saturating_add(1);
+        if layer.is_empty() {
+            return Self {
+                node: self.node.clone(),
+                depth,
+            };
+        }
+        Self {
+            node: Some(Rc::new(ScopeNode {
+                layer,
+                parent: self.clone(),
+            })),
+            depth,
+        }
+    }
+    /// The declarations of this chain, outermost first.
+    #[must_use]
+    pub(super) fn layers(&self) -> Vec<Vec<(String, String)>> {
+        let mut layers = Vec::new();
+        let mut node = self.node.as_deref();
+        while let Some(scope) = node {
+            layers.push(scope.layer.clone());
+            node = scope.parent.node.as_deref();
+        }
+        layers.reverse();
+        layers
+    }
+    /// The element depth at which this snapshot stood.
+    fn depth(&self) -> usize {
+        self.depth
+    }
+}
+
+/// The namespace bindings in scope during one walk, one hash-map read per prefix however deeply
+/// the prefix was declared.
+#[derive(Default)]
+pub(super) struct Bindings {
+    current: HashMap<String, String>,
+    saved: Vec<Vec<(String, Option<String>)>>,
+}
+
+impl Bindings {
+    fn of_layers(layers: &[Vec<(String, String)>]) -> Self {
+        let mut bindings = Self::default();
+        for layer in layers {
+            for (prefix, uri) in layer {
+                bindings.current.insert(prefix.clone(), uri.clone());
+            }
+        }
+        bindings
+    }
+
+    pub(super) fn push(&mut self, layer: &[(String, String)]) {
+        let mut previous = Vec::with_capacity(layer.len());
+        for (prefix, uri) in layer {
+            let old = self.current.insert(prefix.clone(), uri.clone());
+            previous.push((prefix.clone(), old));
+        }
+        self.saved.push(previous);
+    }
+
+    pub(super) fn pop(&mut self) {
+        if let Some(previous) = self.saved.pop() {
+            for (prefix, old) in previous.into_iter().rev() {
+                match old {
+                    Some(uri) => {
+                        self.current.insert(prefix, uri);
+                    }
+                    None => {
+                        self.current.remove(&prefix);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The number of layers pushed since construction.
+    pub(super) fn depth(&self) -> usize {
+        self.saved.len()
+    }
+
+    pub(super) fn uri(&self, prefix: &str) -> Option<&str> {
+        self.current.get(prefix).map(String::as_str)
+    }
+
+    fn matches(
+        &self,
+        own: &[(String, String)],
+        name: &str,
+        namespace: &str,
+        root_prefix: &str,
+    ) -> bool {
+        let prefix = name.split_once(':').map_or("", |(prefix, _)| prefix);
+        let declared = layer_uri(own, prefix).or_else(|| self.uri(prefix));
+        resolves_declared(prefix, declared, namespace, root_prefix)
+    }
+}
+
+/// One namespace-scoped walk of a part's tags: the element-depth bound refuses the first element
+/// that would grow the stack past the vocabulary's limit, and a prefix resolves in one map read at
+/// any depth.
+pub(super) struct ScopeWalk {
+    bindings: Bindings,
+    layers: Vec<Vec<(String, String)>>,
+    chain: ScopeChain,
+    /// The chain before each entered layer, restored on leave.
+    previous: Vec<ScopeChain>,
+    /// The depth the walk started at, so a stray close cannot pop an enclosing layer.
+    base: usize,
+    depth: usize,
+    max: usize,
+}
+
+impl ScopeWalk {
+    fn new(
+        layers: Vec<Vec<(String, String)>>,
+        chain: ScopeChain,
+        depth: usize,
+    ) -> Result<Self, TooDeep> {
+        let max = vocabulary().limits.xml_element_depth_max;
+        if depth > max {
+            return Err(TooDeep);
+        }
+        Ok(Self {
+            bindings: Bindings::of_layers(&layers),
+            layers,
+            chain,
+            previous: Vec::new(),
+            base: depth,
+            depth,
+            max,
+        })
+    }
+
+    pub(super) fn of_layers(outer: &[Vec<(String, String)>]) -> Result<Self, TooDeep> {
+        let mut chain = ScopeChain::default();
+        for layer in outer {
+            chain = chain.push(layer.clone());
+        }
+        Self::new(outer.to_vec(), chain, outer.len())
+    }
+
+    pub(super) fn of_chain(outer: &ScopeChain) -> Result<Self, TooDeep> {
+        Self::new(outer.layers(), outer.clone(), outer.depth())
+    }
+
+    /// Refuse an element opened past the vocabulary's depth bound.
+    pub(super) fn check_depth(&self) -> Result<(), TooDeep> {
+        if self.depth >= self.max {
+            Err(TooDeep)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Open an element, refusing one past the vocabulary's depth bound.
+    pub(super) fn enter(&mut self, layer: Vec<(String, String)>) -> Result<(), TooDeep> {
+        self.check_depth()?;
+        self.bindings.push(&layer);
+        let next = self.chain.push(layer.clone());
+        self.previous.push(std::mem::replace(&mut self.chain, next));
+        self.layers.push(layer);
+        self.depth = self.depth.saturating_add(1);
+        Ok(())
+    }
+
+    pub(super) fn leave(&mut self) {
+        if self.depth > self.base {
+            self.bindings.pop();
+            self.layers.pop();
+            if let Some(previous) = self.previous.pop() {
+                self.chain = previous;
+            }
+            self.depth = self.depth.saturating_sub(1);
+        }
+    }
+
+    pub(super) fn matches(&self, name: &str, namespace: &str, root_prefix: &str) -> bool {
+        self.bindings.matches(&[], name, namespace, root_prefix)
+    }
+
+    pub(super) fn layers(&self) -> &[Vec<(String, String)>] {
+        &self.layers
+    }
+
+    /// The layers enclosing the element just entered.
+    pub(super) fn outer_layers(&self) -> &[Vec<(String, String)>] {
+        &self.layers[..self.layers.len().saturating_sub(1)]
+    }
+
+    pub(super) fn snapshot(&self) -> ScopeChain {
+        self.chain.clone()
+    }
+}
+
+/// The URI `prefix` is bound to in one declaration layer, innermost last.
+fn layer_uri<'a>(layer: &'a [(String, String)], prefix: &str) -> Option<&'a str> {
+    layer
+        .iter()
+        .rev()
+        .find(|(known, _)| known == prefix)
+        .map(|(_, uri)| uri.as_str())
+}
+
+/// Whether a name under `prefix` with `declared` URI belongs to vocabulary namespace `namespace`,
+/// with the synthetic spellings standing in when the part declares no URI for the prefix.
+fn resolves_declared(
+    prefix: &str,
+    declared: Option<&str>,
+    namespace: &str,
+    root_prefix: &str,
+) -> bool {
+    match declared {
+        Some(uri) => uri_in_namespace(uri, namespace),
+        None => synthetic_namespace(prefix, namespace, root_prefix),
+    }
+}
+
+/// The spans of every element of local name `local` in vocabulary namespace `namespace`, resolved
+/// with its actual in-scope declarations; a matched element's descendants are not matched again.
+/// The walk stops silently at the vocabulary's element-depth bound.
+#[must_use]
+pub(super) fn scoped_element_spans(
+    text: &str,
+    local: &str,
+    namespace: &str,
+    root_prefix: &str,
+) -> Vec<(usize, usize)> {
+    scoped_element_spans_in(text, local, namespace, root_prefix, &[])
+}
+
+/// [`scoped_element_spans`] resolved below `outer_layers`, stopping silently at the vocabulary's
+/// element-depth bound.
+#[must_use]
+pub(super) fn scoped_element_spans_in(
+    text: &str,
+    local: &str,
+    namespace: &str,
+    root_prefix: &str,
+    outer_layers: &[Vec<(String, String)>],
+) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let _ = scan_scoped_in(
+        text,
+        namespace,
+        root_prefix,
+        outer_layers,
+        |name, _| local_of(name) == local,
+        |start, end, _| spans.push((start, end)),
+    );
+    spans
+}
+
+/// `text` with every element accepted by `wanted` (its local name and open tag) in vocabulary
+/// namespace `namespace`, resolved with its actual in-scope declarations, handed to `change`
+/// together with its outer layers: `Some` replaces it, `None` removes it. A matched element's
+/// descendants are not matched again. The walk stops silently at the vocabulary's element-depth
+/// bound.
+#[must_use]
+pub(super) fn scoped_replace_elements(
+    text: &str,
+    namespace: &str,
+    root_prefix: &str,
+    wanted: impl FnMut(&str, &str) -> bool,
+    change: impl FnMut(&str, &[Vec<(String, String)>]) -> Option<String>,
+) -> String {
+    scoped_replace_elements_in(text, namespace, root_prefix, &[], wanted, change)
+}
+
+/// [`scoped_replace_elements`] resolved below `outer_layers`, stopping silently at the
+/// vocabulary's element-depth bound.
+#[must_use]
+pub(super) fn scoped_replace_elements_in(
+    text: &str,
+    namespace: &str,
+    root_prefix: &str,
+    outer_layers: &[Vec<(String, String)>],
+    wanted: impl FnMut(&str, &str) -> bool,
+    mut change: impl FnMut(&str, &[Vec<(String, String)>]) -> Option<String>,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0usize;
+    let _ = scan_scoped_in(
+        text,
+        namespace,
+        root_prefix,
+        outer_layers,
+        wanted,
+        |start, end, layers| {
+            out.push_str(&text[copied..start]);
+            if let Some(next) = change(&text[start..end], layers) {
+                out.push_str(&next);
+            }
+            copied = end;
+        },
+    );
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// The top-level elements of `text` matching `wanted` in vocabulary namespace `namespace`, resolved
+/// below `outer_layers`, handed to `matched` with their spans and outer layers. A matched element's
+/// descendants are not matched again.
+///
+/// # Errors
+///
+/// The part nests past the vocabulary's element-depth bound.
+fn scan_scoped_in(
+    text: &str,
+    namespace: &str,
+    root_prefix: &str,
+    outer_layers: &[Vec<(String, String)>],
+    wanted: impl FnMut(&str, &str) -> bool,
+    matched: impl FnMut(usize, usize, &[Vec<(String, String)>]),
+) -> Result<(), TooDeep> {
+    let walk = ScopeWalk::of_layers(outer_layers)?;
+    scan_scoped_walk(walk, text, namespace, root_prefix, wanted, matched)
+}
+
+fn scan_scoped_walk(
+    mut walk: ScopeWalk,
+    text: &str,
+    namespace: &str,
+    root_prefix: &str,
+    mut wanted: impl FnMut(&str, &str) -> bool,
+    mut matched: impl FnMut(usize, usize, &[Vec<(String, String)>]),
+) -> Result<(), TooDeep> {
+    let mut skip_until = 0usize;
+    for token in tag_token_iter(text) {
+        if matches!(token.kind, TagKind::Close) {
+            walk.leave();
+            continue;
+        }
+        let tag = &text[token.start..token.end];
+        walk.enter(namespace_layer(tag))?;
+        if token.start >= skip_until
+            && wanted(local_of(token.name), tag)
+            && walk.matches(token.name, namespace, root_prefix)
+            && let Some(end) = element_end_from_open(text, &token)
+        {
+            matched(token.start, end, walk.outer_layers());
+            skip_until = end;
+        }
+        if matches!(token.kind, TagKind::Empty) {
+            walk.leave();
+        }
+    }
+    Ok(())
+}
+
+/// One tag with only the element's own name mapped, every attribute name left as written.
+#[must_use]
+pub(super) fn map_element_names(tag: &str, map: &mut impl FnMut(&str) -> String) -> String {
+    map_tag_parts(tag, &mut |name, element| {
+        if element { map(name) } else { name.to_string() }
+    })
+}
+
+/// One tag with its element and attribute qualified names mapped apart.
+#[must_use]
+pub(super) fn map_tag_names_split(
+    tag: &str,
+    map_element: &mut impl FnMut(&str) -> String,
+    map_attribute: &mut impl FnMut(&str) -> String,
+) -> String {
+    map_tag_parts(tag, &mut |name, element| {
+        if element {
+            map_element(name)
+        } else {
+            map_attribute(name)
+        }
+    })
+}
+
+pub(super) fn map_tag_parts(tag: &str, map: &mut impl FnMut(&str, bool) -> String) -> String {
+    let bytes = tag.as_bytes();
+    let mut out = String::with_capacity(tag.len());
+    let mut index = 1;
+    out.push('<');
+    if bytes.get(index) == Some(&b'/') {
+        out.push('/');
+        index = index.saturating_add(1);
+    }
+    let mut element = true;
+    while index < bytes.len() {
+        let whitespace = index;
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index = index.saturating_add(1);
+        }
+        out.push_str(&tag[whitespace..index]);
+        if index >= bytes.len() {
+            break;
+        }
+        if bytes[index] == b'>' {
+            out.push('>');
+            break;
+        }
+        if bytes[index] == b'/' {
+            out.push_str(&tag[index..]);
+            break;
+        }
+        let name_start = index;
+        while index < bytes.len()
+            && !bytes[index].is_ascii_whitespace()
+            && !matches!(bytes[index], b'=' | b'>' | b'/')
+        {
+            index = index.saturating_add(1);
+        }
+        let name = &tag[name_start..index];
+        let mapped = map(name, element);
+        out.push_str(&mapped);
+        element = false;
+        let after_name = index;
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index = index.saturating_add(1);
+        }
+        out.push_str(&tag[after_name..index]);
+        if index < bytes.len() && bytes[index] == b'=' {
+            out.push('=');
+            index = index.saturating_add(1);
+            let after_equal = index;
+            while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                index = index.saturating_add(1);
+            }
+            out.push_str(&tag[after_equal..index]);
+            if index < bytes.len() && matches!(bytes[index], b'"' | b'\'') {
+                let quote = bytes[index];
+                let value_start = index;
+                index = index.saturating_add(1);
+                while index < bytes.len() && bytes[index] != quote {
+                    index = index.saturating_add(1);
+                }
+                if index < bytes.len() {
+                    index = index.saturating_add(1);
+                }
+                out.push_str(&tag[value_start..index]);
+            }
+        }
+    }
+    out
+}
+
+/// `text` with each tag passed through `change`, keeping every other byte as written.
+#[must_use]
+pub(super) fn map_tags(text: &str, change: &mut impl FnMut(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0usize;
+    for token in tag_token_iter(text) {
+        out.push_str(&text[copied..token.start]);
+        out.push_str(&change(&text[token.start..token.end]));
+        copied = token.end;
+    }
+    out.push_str(&text[copied..]);
+    out
 }
 
 /// The prefix the element tag spells, with its colon (`x:`), or the empty string when it has none.
@@ -268,6 +866,79 @@ pub(super) struct ElementEdges<'a> {
 #[must_use]
 pub(super) fn open_tag_of<'a>(element: &'a str, name: &str) -> &'a str {
     element_edges(element, name).map_or(element, |edges| edges.open)
+}
+
+/// Every attribute of an element's open tag as its stated name and raw value.
+pub(super) fn for_each_attribute<'a>(open: &'a str, mut each: impl FnMut(&'a str, &'a str)) {
+    let bytes = open.as_bytes();
+    let mut index = open
+        .find('<')
+        .map_or(bytes.len(), |open| open.saturating_add(1));
+    while index < bytes.len() && !matches!(bytes[index], b' ' | b'\t' | b'\n' | b'\r' | b'/' | b'>')
+    {
+        index = index.saturating_add(1);
+    }
+    loop {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index = index.saturating_add(1);
+        }
+        if index >= bytes.len() || matches!(bytes[index], b'/' | b'>') {
+            break;
+        }
+        let name_start = index;
+        while index < bytes.len()
+            && !matches!(
+                bytes[index],
+                b' ' | b'\t' | b'\n' | b'\r' | b'=' | b'/' | b'>'
+            )
+        {
+            index = index.saturating_add(1);
+        }
+        let name = &open[name_start..index];
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index = index.saturating_add(1);
+        }
+        if index >= bytes.len() || bytes[index] != b'=' {
+            if name.is_empty() {
+                index = index.saturating_add(1);
+            }
+            continue;
+        }
+        index = index.saturating_add(1);
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index = index.saturating_add(1);
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let quote = bytes[index];
+        if quote != b'"' && quote != b'\'' {
+            while index < bytes.len()
+                && !bytes[index].is_ascii_whitespace()
+                && !matches!(bytes[index], b'/' | b'>')
+            {
+                index = index.saturating_add(1);
+            }
+            continue;
+        }
+        let value_start = index.saturating_add(1);
+        let Some(offset) = open[value_start..].find(quote as char) else {
+            break;
+        };
+        let value_end = value_start.saturating_add(offset);
+        each(name, &open[value_start..value_end]);
+        index = value_end.saturating_add(1);
+    }
+}
+
+/// Every attribute of an element's open tag as its stated name and raw value, owned.
+#[must_use]
+pub(super) fn attributes(open: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for_each_attribute(open, |name, value| {
+        out.push((name.to_string(), value.to_string()));
+    });
+    out
 }
 
 /// The byte just past the first open tag in `text`, ignoring `>` inside a quoted attribute value,
@@ -562,60 +1233,47 @@ fn rank(name: &str, order: &[&str]) -> usize {
         .unwrap_or(order.len())
 }
 
-/// Every top-level element in `body`, as `(start, end, name)`. A scanner rather than a regular
-/// expression: the close tag has to name the open tag's own element, which Rust's `regex` cannot
-/// express without a backreference.
+/// Every top-level element in `body`, as `(start, end, name)`. A token walk rather than a regular
+/// expression: the close tag has to name the open tag's own element and text inside comments or
+/// CDATA is not markup.
 pub(super) fn any_element_spans(body: &str) -> Vec<(usize, usize, String)> {
-    let bytes = body.as_bytes();
     let mut spans = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] != b'<' {
-            at += 1;
+    let mut tokens = tag_token_iter(body);
+    while let Some(token) = tokens.next() {
+        if matches!(token.kind, TagKind::Close) {
             continue;
         }
-        let name_start = at + 1;
-        let mut name_end = name_start;
-        while name_end < bytes.len()
-            && (bytes[name_end].is_ascii_alphanumeric()
-                || matches!(bytes[name_end], b':' | b'_' | b'-' | b'.'))
-        {
-            name_end += 1;
-        }
-        if name_end == name_start {
-            at += 1;
-            continue;
-        }
-        let name = &body[name_start..name_end];
-        let Some(open_end) = open_tag_end(&body[at..]) else {
+        let Some(end) = close_after(body, &mut tokens, &token) else {
+            spans.push((token.start, body.len(), token.name.to_string()));
             break;
         };
-        let tag_end = at.saturating_add(open_end).saturating_sub(1);
-        if body[name_end..tag_end].ends_with('/') {
-            spans.push((at, tag_end + 1, name.to_string()));
-            at = tag_end + 1;
-            continue;
-        }
-        let close = format!("</{name}");
-        let mut search = tag_end + 1;
-        let mut end = None;
-        while let Some(offset) = body[search..].find(&close) {
-            let close_start = search + offset;
-            let after = close_start + close.len();
-            let follows = body[after..].chars().next();
-            if follows.is_some_and(|next| next == '>' || next.is_whitespace())
-                && let Some(gt) = body[after..].find('>')
-            {
-                end = Some(after + gt + 1);
-                break;
-            }
-            search = after;
-        }
-        let end = end.unwrap_or(bytes.len());
-        spans.push((at, end, name.to_string()));
-        at = end;
+        spans.push((token.start, end, token.name.to_string()));
     }
     spans
+}
+
+/// The end offset of the element opened by `token`, scanning `tokens` past its own offset.
+fn close_after(body: &str, tokens: &mut TagTokens<'_>, token: &TagToken<'_>) -> Option<usize> {
+    if matches!(token.kind, TagKind::Empty) {
+        return Some(token.end);
+    }
+    let mut depth = 1usize;
+    for later in tokens {
+        if later.name != token.name {
+            continue;
+        }
+        match later.kind {
+            TagKind::Empty => {}
+            TagKind::Open => depth = depth.saturating_add(1),
+            TagKind::Close => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(later.end.min(body.len()));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// An element in a part: its span and its own text.
@@ -640,24 +1298,297 @@ pub(super) fn first_element(xml: &str, name: &str) -> Option<ElementSpan> {
     })
 }
 
+/// The first element whose local name is `local` in vocabulary namespace `spreadsheetml`, resolved
+/// below `outer`.
+///
+/// # Errors
+///
+/// The part nests past the vocabulary's element-depth bound; `Ok(None)` means no such element is
+/// present within the bound.
+pub(super) fn first_main_element_in(
+    xml_text: &str,
+    local: &str,
+    outer: &ScopeChain,
+    root_prefix: &str,
+) -> Result<Option<ElementSpan>, TooDeep> {
+    let mut walk = ScopeWalk::of_chain(outer)?;
+    for token in tag_token_iter(xml_text) {
+        if matches!(token.kind, TagKind::Close) {
+            walk.leave();
+            continue;
+        }
+        let tag = &xml_text[token.start..token.end];
+        walk.enter(namespace_layer(tag))?;
+        if local_of(token.name) == local
+            && walk.matches(token.name, "spreadsheetml", root_prefix)
+            && let Some(end) = element_end_from_open(xml_text, &token)
+        {
+            return Ok(Some(ElementSpan {
+                start: token.start,
+                end,
+                text: xml_text[token.start..end].to_string(),
+            }));
+        }
+        if matches!(token.kind, TagKind::Empty) {
+            walk.leave();
+        }
+    }
+    Ok(None)
+}
+
+/// One element found by [`scoped_named_elements`], with the namespace scope enclosing it.
+pub(super) struct ScopedElement {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) scope: ScopeChain,
+}
+
+/// Every element of local name `local` in vocabulary namespace `namespace` in `text`, resolved
+/// below `outer`, each with the scope enclosing it: a matched element's descendants are skipped as
+/// candidates, while still contributing their declarations to the walk.
+///
+/// # Errors
+///
+/// The part nests past the vocabulary's element-depth bound.
+pub(super) fn scoped_named_elements(
+    text: &str,
+    local: &str,
+    namespace: &str,
+    root_prefix: &str,
+    outer: &ScopeChain,
+) -> Result<Vec<ScopedElement>, TooDeep> {
+    let walk = ScopeWalk::of_chain(outer)?;
+    let outer_layers = walk.layers().len();
+    let mut out = Vec::new();
+    scan_scoped_walk(
+        walk,
+        text,
+        namespace,
+        root_prefix,
+        |name, _| local_of(name) == local,
+        |start, end, layers| {
+            let mut scope = outer.clone();
+            for layer in &layers[outer_layers..] {
+                scope = scope.push(layer.clone());
+            }
+            out.push(ScopedElement { start, end, scope });
+        },
+    )?;
+    Ok(out)
+}
+
 /// The first element whose local name is `local`, under any namespace prefix.
 #[must_use]
 pub(super) fn first_local_element(xml: &str, local: &str) -> Option<ElementSpan> {
-    let found = local_tag_pattern(local)
-        .find_iter(xml)
-        .find(|found| !found.as_str().starts_with("</"))?;
-    let (start, end) = local_element_span(xml, found.start(), local)?;
-    Some(ElementSpan {
-        start,
-        end,
-        text: xml[start..end].to_string(),
-    })
+    let mut tokens = tag_token_iter(xml);
+    while let Some(token) = tokens.next() {
+        if matches!(token.kind, TagKind::Close) || local_of(token.name) != local {
+            continue;
+        }
+        let end = close_after(xml, &mut tokens, &token).unwrap_or(xml.len());
+        return Some(ElementSpan {
+            start: token.start,
+            end,
+            text: xml[token.start..end].to_string(),
+        });
+    }
+    None
+}
+
+/// The end offset of the element whose open token is `token` in `xml_text`.
+#[must_use]
+pub(super) fn element_end_from_open(xml_text: &str, token: &TagToken<'_>) -> Option<usize> {
+    if matches!(token.kind, TagKind::Empty) {
+        return Some(token.end);
+    }
+    let mut depth = 1usize;
+    for later in tag_token_iter(&xml_text[token.end..]) {
+        if later.name != token.name {
+            continue;
+        }
+        match later.kind {
+            TagKind::Empty => {}
+            TagKind::Open => depth = depth.saturating_add(1),
+            TagKind::Close => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(token.end.saturating_add(later.end));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The qualified name the first tag of `element` spells.
+#[must_use]
+pub(super) fn first_tag_name(element: &str) -> Option<&str> {
+    let trimmed = element.trim_start();
+    tag_token_iter(trimmed)
+        .find(|token| !matches!(token.kind, TagKind::Close))
+        .map(|token| token.name)
+}
+
+/// Whether `xml` opens an element whose local name is `local` and never closes it.
+#[must_use]
+pub(super) fn local_opened_not_closed(xml: &str, local: &str) -> bool {
+    unclosed_local(xml, &[local]).is_some()
+}
+
+/// The first local name in `locals` that `xml` opens and never closes.
+fn unclosed_local<'a>(xml: &str, locals: &[&'a str]) -> Option<&'a str> {
+    let mut counts: Vec<(&str, usize, usize)> = locals.iter().map(|local| (*local, 0, 0)).collect();
+    for token in tag_token_iter(xml) {
+        let local = local_of(token.name);
+        let Some((_, opens, closes)) = counts.iter_mut().find(|(name, _, _)| *name == local) else {
+            continue;
+        };
+        match token.kind {
+            TagKind::Open => *opens = opens.saturating_add(1),
+            TagKind::Close => *closes = closes.saturating_add(1),
+            TagKind::Empty => {}
+        }
+    }
+    counts
+        .into_iter()
+        .find(|(_, opens, closes)| opens > closes)
+        .map(|(name, _, _)| name)
 }
 
 /// The local name of a tag or element name, with any namespace prefix stripped.
 #[must_use]
 pub(super) fn local_of(name: &str) -> &str {
     name.rsplit_once(':').map_or(name, |(_, local)| local)
+}
+
+/// The namespace prefix the root element spells, without its colon, or the empty string.
+#[must_use]
+pub(super) fn root_prefix(xml_text: &str) -> String {
+    root_element(xml_text)
+        .and_then(|root| {
+            root.name
+                .rsplit_once(':')
+                .map(|(prefix, _)| prefix.to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// `local` qualified by `prefix`, or as it stands when the prefix is empty.
+#[must_use]
+pub(super) fn qualified_local(prefix: &str, local: &str) -> String {
+    if prefix.is_empty() {
+        local.to_string()
+    } else {
+        format!("{prefix}:{local}")
+    }
+}
+
+/// The prefix the root element spells when it is bound to `namespace`, or `None` when it binds
+/// another namespace. A root that declares no namespace of its own is read under its spelled
+/// prefix, as a synthetic part states it.
+#[must_use]
+pub(super) fn root_namespace_prefix(xml_text: &str, namespace: &str) -> Option<String> {
+    root_namespace_prefix_of(&root_element(xml_text)?, namespace)
+}
+
+/// [`root_namespace_prefix`] with the root already read from `xml_text`.
+#[must_use]
+pub(super) fn root_namespace_prefix_of(root: &RootElement<'_>, namespace: &str) -> Option<String> {
+    let prefix = root
+        .name
+        .rsplit_once(':')
+        .map_or_else(String::new, |(prefix, _)| prefix.to_string());
+    match root_namespace_uri(root) {
+        Some(uri) => vocabulary()
+            .namespaces
+            .uris(namespace)
+            .iter()
+            .any(|known| known == &uri)
+            .then_some(prefix),
+        None => Some(prefix),
+    }
+}
+
+/// The namespace URI the root element's own prefix is bound to, unescaped, or `None` when the
+/// root declares none.
+#[must_use]
+pub(super) fn root_namespace_uri(root: &RootElement<'_>) -> Option<String> {
+    let attribute = root.name.rsplit_once(':').map_or_else(
+        || "xmlns".to_string(),
+        |(prefix, _)| format!("xmlns:{prefix}"),
+    );
+    attribute_value(root.edges.open, &attribute).map(xml_unescape)
+}
+
+/// `raw`, whose unqualified element names belong to the caller's namespace, spelled under
+/// `prefix`; elements already spelled with a prefix are left alone.
+#[must_use]
+pub(super) fn qualify_elements(prefix: &str, raw: &str) -> String {
+    if prefix.is_empty() {
+        return raw.to_string();
+    }
+    map_tags(raw, &mut |tag| {
+        map_element_names(tag, &mut |name| {
+            if name.contains(':') {
+                name.to_string()
+            } else {
+                qualified_local(prefix, name)
+            }
+        })
+    })
+}
+
+/// The direct children of the root element, as `(start, end, name)` measured in `xml_text`.
+fn root_children(xml_text: &str) -> Vec<(usize, usize, String)> {
+    let Some(root) = root_element(xml_text) else {
+        return Vec::new();
+    };
+    if root.edges.self_closing {
+        return Vec::new();
+    }
+    let Some(close) = root.edges.close else {
+        return Vec::new();
+    };
+    let body = &xml_text[root.edges.body_start..close];
+    any_element_spans(body)
+        .into_iter()
+        .map(|(start, end, name)| {
+            (
+                root.edges.body_start.saturating_add(start),
+                root.edges.body_start.saturating_add(end),
+                name,
+            )
+        })
+        .collect()
+}
+
+/// The first direct child of the root whose local name is `local` and whose real in-scope
+/// declarations put it in vocabulary namespace `namespace`.
+#[must_use]
+pub(super) fn root_child_in_scope(
+    xml_text: &str,
+    local: &str,
+    namespace: &str,
+    root_prefix: &str,
+) -> Option<ElementSpan> {
+    let root = root_element(xml_text)?;
+    let root_layer = namespace_layer(root.edges.open);
+    let bindings = Bindings::of_layers(std::slice::from_ref(&root_layer));
+    root_children(xml_text)
+        .into_iter()
+        .find(|(start, end, name)| {
+            if local_of(name) != local {
+                return false;
+            }
+            let tag = open_text(&xml_text[*start..*end]);
+            let own = namespace_layer(tag);
+            bindings.matches(&own, name, namespace, root_prefix)
+        })
+        .map(|(start, end, _)| ElementSpan {
+            start,
+            end,
+            text: xml_text[start..end].to_string(),
+        })
 }
 
 /// The first direct `<name>` child of `body`, leaving same-name elements nested inside another
@@ -743,12 +1674,68 @@ pub(super) fn writable_element(
     Ok(None)
 }
 
+/// Refuse a part that opens an element with local name `local` and never closes it.
+///
+/// # Errors
+///
+/// The part holds the element opened and never closed, so it cannot be edited safely.
+pub(super) fn ensure_local_closed(xml: &str, local: &str, what: &str) -> Result<(), Failure> {
+    ensure_locals_closed(xml, &[local], what)
+}
+
+/// [`ensure_local_closed`] for several local names in one walk over the part.
+///
+/// # Errors
+///
+/// The part holds one of the elements opened and never closed, so it cannot be edited safely.
+pub(super) fn ensure_locals_closed(xml: &str, locals: &[&str], what: &str) -> Result<(), Failure> {
+    match unclosed_local(xml, locals) {
+        Some(name) => Err(Failure::usage(
+            vocabulary()
+                .marks
+                .format("edit_element_unclosed", &[("what", what), ("name", name)]),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// [`writable_element`] for a local name under any namespace prefix.
+///
+/// # Errors
+///
+/// The part holds the element opened and never closed, so it cannot be edited safely.
+pub(super) fn writable_local_element(
+    xml: &str,
+    local: &str,
+    what: &str,
+) -> Result<Option<ElementSpan>, Failure> {
+    ensure_local_closed(xml, local, what)?;
+    Ok(first_local_element(xml, local))
+}
+
+/// The root's direct `local` child in vocabulary namespace `namespace`, refused rather than read as
+/// absent when the part opens the element and never closes it.
+///
+/// # Errors
+///
+/// The part holds the element opened and never closed, so it cannot be edited safely.
+pub(super) fn writable_root_child_in_scope(
+    xml: &str,
+    local: &str,
+    namespace: &str,
+    root_prefix: &str,
+    what: &str,
+) -> Result<Option<ElementSpan>, Failure> {
+    ensure_local_closed(xml, local, what)?;
+    Ok(root_child_in_scope(xml, local, namespace, root_prefix))
+}
+
 /// `value` with XML's five predefined characters escaped.
 #[must_use]
 pub(super) fn xml_escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for character in value.chars() {
-        match crate::support::xml_entity(character) {
+        match xml_entity(character) {
             Some(entity) => out.push_str(entity),
             None => out.push(character),
         }
@@ -780,7 +1767,7 @@ pub(super) fn decoded_x_string(text: &str) -> Cow<'_, str> {
     if !holds_entity(text) && !text.contains("_x") {
         return Cow::Borrowed(text);
     }
-    Cow::Owned(crate::support::unescaped_x_string(&xml_unescape(text)).into_owned())
+    Cow::Owned(unescaped_x_string(&xml_unescape(text)).into_owned())
 }
 
 /// An element's body as a reader sees it: a comment dropped, a CDATA section's content taken as
@@ -810,7 +1797,32 @@ pub(super) fn element_text(body: &str) -> Cow<'_, str> {
         }
     }
     out.push_str(&xml_unescape(rest));
-    Cow::Owned(crate::support::unescaped_x_string(&out).into_owned())
+    Cow::Owned(unescaped_x_string(&out).into_owned())
+}
+
+/// The text a body holds, with child tags skipped, a comment dropped and a CDATA section's
+/// content taken as itself.
+#[must_use]
+pub(super) fn descendant_text(body: &str) -> String {
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&xml_unescape(&rest[..at]));
+        rest = &rest[at..];
+        if let Some(inner) = rest.strip_prefix("<![CDATA[") {
+            let (text, after) = inner.split_once("]]>").unwrap_or((inner, ""));
+            out.push_str(text);
+            rest = after;
+        } else if let Some(inner) = rest.strip_prefix("<!--") {
+            rest = inner.split_once("-->").map_or("", |(_, after)| after);
+        } else if let Some(inner) = rest.strip_prefix("<?") {
+            rest = inner.split_once("?>").map_or("", |(_, after)| after);
+        } else {
+            rest = open_tag_end(rest).map_or("", |end| &rest[end..]);
+        }
+    }
+    out.push_str(&xml_unescape(rest));
+    out
 }
 
 /// An attribute of a spreadsheet part as the text it states ([`decoded_x_string`]).
@@ -869,13 +1881,13 @@ pub(super) fn listed<S: Borrow<str>>(values: &[S], conjunction: &str) -> String 
 /// attribute's quoted value is not.
 #[must_use]
 pub(super) fn attribute_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    crate::support::attribute_any_quote(tag, name).map(|attribute| attribute.value)
+    attribute_any_quote(tag, name).map(|attribute| attribute.value)
 }
 
 /// The value of the attribute whose local name is `local` on a tag, under any namespace prefix.
 #[must_use]
 pub(super) fn local_attribute_value<'a>(tag: &'a str, local: &str) -> Option<&'a str> {
-    crate::support::attribute_any_quote_local(tag, local).map(|attribute| attribute.value)
+    attribute_any_quote_local(tag, local).map(|attribute| attribute.value)
 }
 
 /// `element` with the attribute whose local name is `local` set to `value`, or removed when
@@ -892,7 +1904,7 @@ pub(super) fn set_local_attribute(
         return element.to_string();
     };
     let (open, rest) = element.split_at(open_end);
-    if let Some(attribute) = crate::support::attribute_any_quote_local(open, local) {
+    if let Some(attribute) = attribute_any_quote_local(open, local) {
         let raw = open[attribute.start..attribute.end].trim_start();
         let name_end = raw
             .find(|character: char| character == '=' || character.is_whitespace())
@@ -914,6 +1926,397 @@ pub(super) fn replace_span(xml_text: &str, span: (usize, usize), replacement: &s
         replacement,
         &xml_text[span.1..]
     )
+}
+
+/// The direct child elements of `element` whose local name is `child_local`.
+#[must_use]
+pub(super) fn child_elements<'a>(element: &'a str, local: &str, child_local: &str) -> Vec<&'a str> {
+    let Some(edges) = element_edges_local(element, local) else {
+        return Vec::new();
+    };
+    if edges.self_closing {
+        return Vec::new();
+    }
+    let Some(close) = edges.close else {
+        return Vec::new();
+    };
+    let body = &element[edges.body_start..close];
+    any_element_spans(body)
+        .into_iter()
+        .filter(|(_, _, name)| local_of(name) == child_local)
+        .map(|(start, end, _)| &body[start..end])
+        .collect()
+}
+
+/// The text inside the first element of `local` in `element`, trimmed, or `None` when absent.
+#[must_use]
+pub(super) fn element_body_text(element: &str, local: &str) -> Option<String> {
+    let edges = element_edges_local(element, local)?;
+    if edges.self_closing {
+        return Some(String::new());
+    }
+    let close = edges.close?;
+    Some(
+        element_text(&element[edges.body_start..close])
+            .trim()
+            .to_string(),
+    )
+}
+
+/// The locally named child element `child` with its text replaced by already-escaped `escaped`.
+#[must_use]
+pub(super) fn rewrite_local_text(child: &str, local: &str, escaped: &str) -> String {
+    let Some(edges) = element_edges_local(child, local) else {
+        return child.to_string();
+    };
+    let name = first_tag_name(child).unwrap_or(local);
+    if edges.self_closing {
+        return format!("{}{escaped}</{name}>", open_to_paired(edges.open));
+    }
+    let close = edges.close.unwrap_or(child.len());
+    format!("{}{escaped}{}", &child[..edges.body_start], &child[close..])
+}
+
+/// The opening tag of `element` when it is `local`, else `element` itself.
+#[must_use]
+pub(super) fn open_of_local<'a>(element: &'a str, local: &str) -> &'a str {
+    element_edges_local(element, local).map_or(element, |edges| edges.open)
+}
+
+/// The direct children of `element` matching its local name `local`, whose local name is
+/// `child_local` and whose real in-scope declarations put them in vocabulary namespace
+/// `namespace`, resolved below `outer_layers`: the element's edges and each matching child's span
+/// within the element.
+struct ChildScope<'a> {
+    edges: ElementEdges<'a>,
+    spans: Vec<(usize, usize)>,
+}
+
+/// [`ChildScope`] for direct children accepted by `matches_child`; the walk stops silently at the
+/// vocabulary's element-depth bound.
+fn matching_child_scope<'a>(
+    element: &'a str,
+    local: &str,
+    matches_child: impl Fn(&str) -> bool,
+    outer_layers: &[Vec<(String, String)>],
+    namespace: &str,
+    root_prefix: &str,
+) -> Option<ChildScope<'a>> {
+    let edges = element_edges_local(element, local)?;
+    if edges.self_closing {
+        return None;
+    }
+    let close = edges.close?;
+    if outer_layers.len().saturating_add(2) > vocabulary().limits.xml_element_depth_max {
+        return None;
+    }
+    let own_layer = namespace_layer(edges.open);
+    let mut bindings = Bindings::of_layers(outer_layers);
+    bindings.push(&own_layer);
+    let body = &element[edges.body_start..close];
+    let spans = any_element_spans(body)
+        .into_iter()
+        .filter(|(start, end, name)| {
+            if !matches_child(local_of(name)) {
+                return false;
+            }
+            let open = open_text(&body[*start..*end]);
+            let child_own = namespace_layer(open);
+            bindings.matches(&child_own, name, namespace, root_prefix)
+        })
+        .map(|(start, end, _)| (edges.body_start + start, edges.body_start + end))
+        .collect();
+    Some(ChildScope { edges, spans })
+}
+
+fn child_scope<'a>(
+    element: &'a str,
+    local: &str,
+    child_local: &str,
+    outer_layers: &[Vec<(String, String)>],
+    namespace: &str,
+    root_prefix: &str,
+) -> Option<ChildScope<'a>> {
+    matching_child_scope(
+        element,
+        local,
+        |local| local == child_local,
+        outer_layers,
+        namespace,
+        root_prefix,
+    )
+}
+
+/// One element with each direct child of local name `child_local` in vocabulary namespace
+/// `namespace`, resolved below `outer_layers`, handed to `change`: `Some` replaces it, `None`
+/// removes it, and whitespace between children is kept. The walk stops silently at the vocabulary's
+/// element-depth bound.
+#[must_use]
+pub(super) fn map_children_in_scope(
+    element: &str,
+    local: &str,
+    child_local: &str,
+    outer_layers: &[Vec<(String, String)>],
+    namespace: &str,
+    root_prefix: &str,
+    change: &mut dyn FnMut(&str) -> Option<String>,
+) -> String {
+    let Some(scope) = child_scope(
+        element,
+        local,
+        child_local,
+        outer_layers,
+        namespace,
+        root_prefix,
+    ) else {
+        return element.to_string();
+    };
+    replace_child_spans(element, scope.edges, &scope.spans, change)
+}
+
+/// `element` with each direct child span in `spans` handed to `change`: `Some` replaces it, `None`
+/// removes it, and whitespace between children is kept.
+#[must_use]
+pub(super) fn replace_children(
+    element: &str,
+    local: &str,
+    spans: &[(usize, usize)],
+    change: &mut dyn FnMut(&str) -> Option<String>,
+) -> String {
+    let Some(edges) = element_edges_local(element, local) else {
+        return element.to_string();
+    };
+    if edges.self_closing {
+        return element.to_string();
+    }
+    replace_child_spans(element, edges, spans, change)
+}
+
+fn replace_child_spans(
+    element: &str,
+    edges: ElementEdges<'_>,
+    spans: &[(usize, usize)],
+    change: &mut dyn FnMut(&str) -> Option<String>,
+) -> String {
+    let mut out = String::with_capacity(element.len());
+    let mut copied = edges.body_start;
+    let mut changed = false;
+    for &(start, end) in spans {
+        out.push_str(&element[copied..start]);
+        match change(&element[start..end]) {
+            Some(next) => {
+                if next != element[start..end] {
+                    changed = true;
+                }
+                out.push_str(&next);
+            }
+            None => changed = true,
+        }
+        copied = end;
+    }
+    if !changed {
+        return element.to_string();
+    }
+    let close = edges.close.unwrap_or(element.len());
+    out.push_str(&element[copied..close]);
+    format!("{}{out}{}", &element[..edges.body_start], &element[close..])
+}
+
+/// One container element with each direct child of local name `child_local` in vocabulary
+/// namespace `namespace` handed to `change`, the container's `count` attribute following its
+/// survivors and the container removed when none remain. The walk stops silently at the vocabulary's
+/// element-depth bound.
+#[must_use]
+pub(super) fn counted_container_in_scope(
+    block: &str,
+    container_local: &str,
+    child_local: &str,
+    outer_layers: &[Vec<(String, String)>],
+    namespace: &str,
+    root_prefix: &str,
+    mut change: impl FnMut(&str) -> Option<String>,
+) -> String {
+    let Some(scope) = child_scope(
+        block,
+        container_local,
+        child_local,
+        outer_layers,
+        namespace,
+        root_prefix,
+    ) else {
+        return block.to_string();
+    };
+    if scope.spans.is_empty() {
+        return block.to_string();
+    }
+    let mut out = String::with_capacity(block.len());
+    let mut copied = scope.edges.body_start;
+    let mut changed = false;
+    let mut kept = 0usize;
+    for (start, end) in scope.spans {
+        out.push_str(&block[copied..start]);
+        let child = &block[start..end];
+        match change(child) {
+            Some(next) => {
+                kept = kept.saturating_add(1);
+                if next != child {
+                    changed = true;
+                }
+                out.push_str(&next);
+            }
+            None => changed = true,
+        }
+        copied = end;
+    }
+    if kept == 0 {
+        return String::new();
+    }
+    if !changed {
+        return block.to_string();
+    }
+    let close = scope.edges.close.unwrap_or(block.len());
+    out.push_str(&block[copied..close]);
+    let rebuilt = format!(
+        "{}{out}{}",
+        &block[..scope.edges.body_start],
+        &block[close..]
+    );
+    set_count_if_present(&rebuilt, container_local, kept)
+}
+
+/// The direct child elements of `element` whose local name is `child_local` and whose real
+/// in-scope declarations put them in vocabulary namespace `namespace`, resolved below
+/// `outer_layers`. The walk stops silently at the vocabulary's element-depth bound.
+#[must_use]
+pub(super) fn child_elements_in_scope<'a>(
+    element: &'a str,
+    local: &str,
+    child_local: &str,
+    outer_layers: &[Vec<(String, String)>],
+    namespace: &str,
+    root_prefix: &str,
+) -> Vec<&'a str> {
+    let Some(scope) = child_scope(
+        element,
+        local,
+        child_local,
+        outer_layers,
+        namespace,
+        root_prefix,
+    ) else {
+        return Vec::new();
+    };
+    scope
+        .spans
+        .into_iter()
+        .map(|(start, end)| &element[start..end])
+        .collect()
+}
+
+/// The spans, relative to `element`, of its direct children in `namespace`, resolved below
+/// `outer_layers`; with `with_containers`, same-name nested containers are included too, in
+/// document order. The walk stops silently at the vocabulary's element-depth bound.
+#[must_use]
+pub(super) fn child_element_spans_sharing_containers(
+    element: &str,
+    local: &str,
+    child_local: &str,
+    with_containers: bool,
+    outer_layers: &[Vec<(String, String)>],
+    namespace: &str,
+    root_prefix: &str,
+) -> Vec<(usize, usize)> {
+    let mut spans = child_element_spans_in_scope(
+        element,
+        local,
+        child_local,
+        outer_layers,
+        namespace,
+        root_prefix,
+    );
+    if with_containers && child_local != local {
+        spans.extend(child_element_spans_in_scope(
+            element,
+            local,
+            local,
+            outer_layers,
+            namespace,
+            root_prefix,
+        ));
+        spans.sort_by_key(|(start, _)| *start);
+    }
+    spans
+}
+
+/// The spans, relative to `element`, of its direct children in `namespace`, resolved below
+/// `outer_layers`. The walk stops silently at the vocabulary's element-depth bound.
+#[must_use]
+pub(super) fn child_element_spans_in_scope(
+    element: &str,
+    local: &str,
+    child_local: &str,
+    outer_layers: &[Vec<(String, String)>],
+    namespace: &str,
+    root_prefix: &str,
+) -> Vec<(usize, usize)> {
+    child_scope(
+        element,
+        local,
+        child_local,
+        outer_layers,
+        namespace,
+        root_prefix,
+    )
+    .map_or_else(Vec::new, |scope| scope.spans)
+}
+
+/// Whether the body of `element`'s `local` element is empty or it is self-closing.
+#[must_use]
+pub(super) fn body_is_empty(element: &str, local: &str) -> bool {
+    let Some(edges) = element_edges_local(element, local) else {
+        return false;
+    };
+    if edges.self_closing {
+        return true;
+    }
+    let Some(close) = edges.close else {
+        return false;
+    };
+    element[edges.body_start..close].trim().is_empty()
+}
+
+/// `element` with its `count` attribute set to `count`, when it states one.
+#[must_use]
+pub(super) fn set_count_if_present(element: &str, local: &str, count: usize) -> String {
+    let Some(edges) = element_edges_local(element, local) else {
+        return element.to_string();
+    };
+    if attribute_value(edges.open, "count").is_none() {
+        return element.to_string();
+    }
+    let open = set_xml_attribute(edges.open, "count", Some(&count.to_string()));
+    format!("{open}{}", &element[edges.open.len()..])
+}
+
+/// The qualified name of `element`'s opening tag.
+#[must_use]
+pub(super) fn qualified_name(element: &str) -> &str {
+    tag_token_iter(element)
+        .find(|token| !matches!(token.kind, TagKind::Close))
+        .map_or("", |token| token.name)
+}
+
+/// `element` with `added` appended as its last child.
+#[must_use]
+pub(super) fn append_child_element(element: &str, local: &str, added: &str) -> Option<String> {
+    let edges = element_edges_local(element, local)?;
+    if edges.self_closing {
+        let qualified = qualified_name(element);
+        let open = open_to_paired(edges.open);
+        return Some(format!("{open}{added}</{qualified}>"));
+    }
+    let close = edges.close?;
+    Some(format!("{}{added}{}", &element[..close], &element[close..]))
 }
 
 #[cfg(test)]
@@ -1138,6 +2541,14 @@ mod tests {
         let failure = writable_element("<x>", "x", "the part").unwrap_err();
         assert!(failure.is_usage());
         assert!(failure.reason.contains("never closed"), "{failure:?}");
+        assert!(
+            writable_local_element("<y:x/>", "x", "the part")
+                .unwrap()
+                .is_some()
+        );
+        let failure = writable_local_element("<y:x>", "x", "the part").unwrap_err();
+        assert!(failure.is_usage());
+        assert!(failure.reason.contains("never closed"), "{failure:?}");
     }
 
     #[test]
@@ -1163,5 +2574,100 @@ mod tests {
             let _ = xml_unescape(input);
             let _ = attribute_value(input, "a");
         }
+    }
+
+    #[test]
+    fn a_fragment_resolves_unprefixed_children_through_its_enclosing_default_namespace() {
+        let layer = vec![(
+            String::new(),
+            "http://schemas.openxmlformats.org/spreadsheetml/2006/main".to_string(),
+        )];
+        let outer = ScopeChain::default().push(layer.clone());
+        let found = first_main_element_in("<c><f>1</f></c>", "f", &outer, "x")
+            .expect("a walk")
+            .expect("a formula");
+        assert_eq!(found.text, "<f>1</f>");
+        let scoped = ScopeChain::default();
+        let spans = scoped_named_elements(
+            "<row><c r=\"A1\"/></row>",
+            "c",
+            "spreadsheetml",
+            "x",
+            &scoped.push(layer),
+        )
+        .expect("spans");
+        assert_eq!(spans.len(), 1);
+    }
+    #[test]
+    fn a_stray_close_keeps_the_enclosing_layer_and_never_panics() {
+        let layers = [vec![(
+            String::new(),
+            "http://schemas.openxmlformats.org/spreadsheetml/2006/main".to_string(),
+        )]];
+        let outer = ScopeChain::default().push(layers[0].clone());
+        let spans =
+            scoped_named_elements("</stray><c r=\"A1\"/>", "c", "spreadsheetml", "x", &outer)
+                .expect("spans");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].scope.layers().len(), 1);
+    }
+
+    #[test]
+    fn a_main_element_absent_and_one_past_the_depth_bound_are_told_apart() {
+        let outer = ScopeChain::default();
+        assert_eq!(
+            first_main_element_in("<c/>", "f", &outer, "x").expect("a walk"),
+            None
+        );
+        let max = vocabulary().limits.xml_element_depth_max;
+        let at_bound = format!(
+            "{}<x:f>1</x:f>{}",
+            "<d>".repeat(max - 1),
+            "</d>".repeat(max - 1)
+        );
+        assert_eq!(
+            first_main_element_in(&at_bound, "f", &outer, "x")
+                .expect("a walk")
+                .map(|found| found.text),
+            Some("<x:f>1</x:f>".to_string())
+        );
+        let deep = format!("{}<x:f>1</x:f>{}", "<d>".repeat(max), "</d>".repeat(max));
+        assert_eq!(first_main_element_in(&deep, "f", &outer, "x"), Err(TooDeep));
+        assert_eq!(
+            scoped_named_elements(&deep, "f", "spreadsheetml", "x", &outer).err(),
+            Some(TooDeep)
+        );
+    }
+
+    #[test]
+    fn child_scope_stops_before_a_child_past_the_depth_bound() {
+        let max = vocabulary().limits.xml_element_depth_max;
+        let xm = "http://schemas.microsoft.com/office/excel/2006/main";
+        let layers = |count: usize| vec![vec![("p".to_string(), xm.to_string())]; count];
+        let element = r#"<p:box xmlns:p="http://schemas.microsoft.com/office/excel/2006/main"><p:x/></p:box>"#;
+        assert_eq!(
+            map_children_in_scope(
+                element,
+                "box",
+                "x",
+                &layers(max - 1),
+                "xm",
+                "p",
+                &mut |_| Some("<y/>".to_string())
+            ),
+            element
+        );
+        assert!(
+            map_children_in_scope(
+                element,
+                "box",
+                "x",
+                &layers(max - 2),
+                "xm",
+                "p",
+                &mut |_| Some("<y/>".to_string())
+            )
+            .contains("<y/>")
+        );
     }
 }

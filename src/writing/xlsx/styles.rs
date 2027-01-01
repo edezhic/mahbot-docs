@@ -11,7 +11,7 @@
 //! - Every read is charged, and a styles part a rect grows is written back once, through
 //!   [`Editor::rewrite`], rather than read and charged again.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -19,23 +19,32 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::super::opc::{
-    next_relationship_id, relationship_element, relationships, relative_target, rels_writable,
-    with_override, with_relationship_element,
+    next_relationship_id, relationship_element, relationship_type, relationships, relative_target,
+    rels_writable, with_override, with_relationship_element,
 };
 use super::super::package::CONTENT_TYPES;
-use super::super::{code_units, hex_digits, in_span, span_bounds};
+use super::super::{
+    Dialect, code_units, hex_digits, in_span, refuse_unknown_properties, span_bounds,
+};
 use super::Editor;
-use super::xml;
 use super::{
-    COLUMN, RANGE, ROW, Rect, STYLES_REL_TYPE, WORKBOOK, WORKBOOK_RELS, check_repeat, col_entries,
+    CELL, COL, COLUMN, RANGE, ROW, Rect, STYLES_REL_TYPE, WORKBOOK, WORKBOOK_RELS, col_entries,
     column_style_entries, ensure_sheet_data, inherited_style, insert_rows, js_number,
     materialize_addresses, quoted, rect_label, rects_overlap, require_range_cap, row_cells,
-    row_style_of, same_rect, sheet_body, sheet_merges, sheet_part, sheet_rows, stringified,
-    style_of, widen_dimension,
+    row_style_of, same_rect, sheet_body, sheet_edit, sheet_merges, sheet_part, sheet_rows,
+    stringified, style_of, widen_dimension_rect,
 };
+use crate::numfmt::builtin_id;
 use crate::operation::Failure;
-use crate::support::{column_letters, escaped_x_string_attribute, part_directory, resolve_part};
-use crate::vocabulary::vocabulary;
+use crate::package::family::REL_STYLES;
+use crate::support::{
+    column_letters, escaped_x_string_attribute, file_name_or_path, part_directory,
+};
+use crate::vocabulary::{
+    cell_alignments, cell_border_sides, cell_font_points, cell_verticals, column_width_chars,
+    font_name_max, number_format_max, row_height_points, vocabulary, xlsx_format_none,
+};
+use crate::writing::xml;
 
 /// The blocks of a `<styleSheet>` an edit reads or grows, and the element name one entry of each
 /// takes. Each entry is matched in either shape: an `<xf>` may hold an `<alignment>`, and a matcher
@@ -83,15 +92,22 @@ fn stylesheet_rank(name: &str) -> usize {
 /// border of its own — so it restyles nothing; the cell xf adds the `xfId="0"` that points it at
 /// cell style 0, which the cell-style xf does not state because it is the style an id resolves
 /// from.
-fn style_part_entry(block: &str) -> &'static str {
+fn style_part_entry(block: &str) -> String {
     match block {
-        "fonts" => "<font><sz val=\"11\"/><name val=\"Calibri\"/></font>",
-        "fills" => "<fill><patternFill patternType=\"none\"/></fill>",
-        "borders" => "<border/>",
-        "cellStyleXfs" => "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>",
-        "cellXfs" => "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>",
-        "cellStyles" => "<cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/>",
-        _ => "",
+        "fonts" => "<font><sz val=\"11\"/><name val=\"Calibri\"/></font>".to_string(),
+        "fills" => format!(
+            "<fill><patternFill patternType=\"{}\"/></fill>",
+            xlsx_format_none()
+        ),
+        "borders" => "<border/>".to_string(),
+        "cellStyleXfs" => {
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>".to_string()
+        }
+        "cellXfs" => {
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>".to_string()
+        }
+        "cellStyles" => "<cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/>".to_string(),
+        _ => String::new(),
     }
 }
 
@@ -110,11 +126,12 @@ fn style_block(block: &str) -> String {
     format!("<{block} count=\"1\">{}</{block}>", style_part_entry(block))
 }
 
-/// The styles part a workbook this crate would create is written with, in `CT_Stylesheet`'s own
-/// order: one font, the "none" fill, no border and the `<cellStyleXfs>`/`<cellXfs>` pair every
-/// `<styleSheet>` states. The default style `<cellStyles>` holds is not among them: an edit writes
-/// the blocks an entry's ids resolve into, `<cellStyles>` included, when it grows a part.
-pub(super) static MINIMAL_STYLES: LazyLock<String> = LazyLock::new(|| {
+/// The styles part a workbook holds with no styles of its own, in `CT_Stylesheet`'s own order and
+/// the workbook's own dialect: one font, the "none" fill, no border and the `<cellStyleXfs>`/
+/// `<cellXfs>` pair every `<styleSheet>` states. The default style `<cellStyles>` holds is not among
+/// them: an edit writes the blocks an entry's ids resolve into, `<cellStyles>` included, when it
+/// grows a part.
+pub(super) fn minimal_styles(dialect: Dialect) -> String {
     let mut blocks = STYLE_PART_BLOCKS.to_vec();
     blocks.sort_by_key(|block| stylesheet_rank(block));
     let body: String = blocks
@@ -124,9 +141,13 @@ pub(super) static MINIMAL_STYLES: LazyLock<String> = LazyLock::new(|| {
         .collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><styleSheet xmlns=\"{}\">{body}</styleSheet>",
-        super::create::main_ns()
+        dialect.uri("spreadsheetml")
     )
-});
+}
+
+/// [`minimal_styles`] for a created workbook, which is transitional.
+pub(super) static MINIMAL_STYLES: LazyLock<String> =
+    LazyLock::new(|| minimal_styles(Dialect::Transitional));
 
 /// The `<styleSheet>` root of a styles part, in the one reading of an element's shape: where its
 /// close tag starts, and whether it closed itself.
@@ -275,7 +296,7 @@ fn put_style_entry(styles: &str, block: &str, entry: &str) -> Result<(String, us
         return Ok((styles.to_string(), index));
     }
     let written: Vec<String> = if entries.is_empty() {
-        vec![style_part_entry(block).to_string(), entry.to_string()]
+        vec![style_part_entry(block), entry.to_string()]
     } else {
         let mut grown = entries;
         grown.push(entry.to_string());
@@ -330,7 +351,7 @@ const FONT_PROPERTY_ORDER: [&str; 15] = [
 /// The code is longer than the rule allows, or the block cannot be written into.
 fn number_format_id(styles: &str, format_code: &str) -> Result<(String, u64), Failure> {
     let marks = &vocabulary().marks;
-    let max = *crate::vocabulary::number_format_max();
+    let max = *number_format_max();
     let length = u64::try_from(format_code.chars().count()).unwrap_or(u64::MAX);
     if length > max {
         return Err(Failure::usage(marks.format(
@@ -372,7 +393,7 @@ fn number_format_id(styles: &str, format_code: &str) -> Result<(String, u64), Fa
         entries.join(""),
     );
     let edited = match xml::writable_element(styles, "numFmts", "the styles part")? {
-        Some(found) => styles.replacen(&found.text, &block, 1),
+        Some(found) => format!("{}{block}{}", &styles[..found.start], &styles[found.end..]),
         None => insert_styles_child(styles, "numFmts", &block)?,
     };
     Ok((edited, id))
@@ -490,10 +511,7 @@ fn format_border(border: &str, edit: &CellFormat) -> String {
         return border.to_string();
     };
     let mut out = parts.body;
-    let sides: Vec<&str> = crate::vocabulary::cell_border_sides()
-        .iter()
-        .map(String::as_str)
-        .collect();
+    let sides: Vec<&str> = cell_border_sides().iter().map(String::as_str).collect();
     for side in sides {
         let Some(on) = edit
             .border
@@ -629,7 +647,7 @@ fn styled_xf(styles: &str, xf: &str, edit: &CellFormat) -> Result<(String, Strin
         let held = style_block_entries(&current, "fonts")?
             .get(usize::try_from(font_id).unwrap_or(usize::MAX))
             .cloned()
-            .unwrap_or_else(|| style_part_entry("fonts").to_string());
+            .unwrap_or_else(|| style_part_entry("fonts"));
         let put = put_style_entry(&current, "fonts", &format_font(&held, edit))?;
         current = put.0;
         out = xml::set_xml_attribute(
@@ -640,7 +658,7 @@ fn styled_xf(styles: &str, xf: &str, edit: &CellFormat) -> Result<(String, Strin
     }
     if let Some(fill) = &edit.fill {
         let element = match fill {
-            Fill::None => "<fill><patternFill patternType=\"none\"/></fill>".to_string(),
+            Fill::None => style_part_entry("fills"),
             Fill::Colour(colour) => format!(
                 "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{colour}\"/><bgColor indexed=\"64\"/></patternFill></fill>"
             ),
@@ -658,7 +676,7 @@ fn styled_xf(styles: &str, xf: &str, edit: &CellFormat) -> Result<(String, Strin
         let held = style_block_entries(&current, "borders")?
             .get(usize::try_from(border_id).unwrap_or(usize::MAX))
             .cloned()
-            .unwrap_or_else(|| style_part_entry("borders").to_string());
+            .unwrap_or_else(|| style_part_entry("borders"));
         let put = put_style_entry(&current, "borders", &format_border(&held, edit))?;
         current = put.0;
         out = xml::set_xml_attribute(
@@ -704,11 +722,8 @@ pub(super) fn cell_style_index(
     let own = index
         .and_then(|index| xfs.get(index).cloned())
         .or_else(|| xfs.first().cloned());
-    let applied = styled_xf(
-        styles,
-        own.as_deref().unwrap_or(style_part_entry("cellXfs")),
-        edit,
-    )?;
+    let fallback = style_part_entry("cellXfs");
+    let applied = styled_xf(styles, own.as_deref().unwrap_or(&fallback), edit)?;
     put_style_entry(&applied.0, "cellXfs", &applied.1)
 }
 
@@ -723,13 +738,11 @@ pub(super) fn cell_style_index(
 /// The walk over the relationship list takes the call past its work budget.
 fn styles_part(editor: &mut Editor) -> Result<String, Failure> {
     let rels = editor.read(WORKBOOK_RELS)?.unwrap_or_default();
-    Ok(relationships(&rels)
-        .into_iter()
-        .find(|rel| rel.kind == STYLES_REL_TYPE)
-        .map_or_else(
-            || super::STYLES.to_string(),
-            |rel| resolve_part(part_directory(WORKBOOK), &rel.target),
-        ))
+    Ok(super::workbook_related_target(
+        &rels,
+        REL_STYLES,
+        super::STYLES,
+    ))
 }
 
 /// The refusal a styles part whose root cannot be written into states: a self-closing
@@ -764,10 +777,8 @@ struct MergedRect {
 /// and how many merges the widened rectangle covers — an L of merges closes over more than one.
 ///
 /// Widening can bring a merge the rectangle did not touch into reach, so the passes repeat until
-/// the rectangle stops growing.
-///
-/// # Errors
-///
+/// the rectangle stops growing. Stops silently at the part's element-depth bound, as
+/// [`super::sheet_merges`] does.
 fn merged_rect(sheet: &str, rect: Rect) -> MergedRect {
     let merges: Vec<Rect> = sheet_merges(sheet)
         .merges
@@ -815,10 +826,7 @@ fn merged_rect(sheet: &str, rect: Rect) -> MergedRect {
 /// value that is not a boolean.
 fn range_border(value: Option<&Value>) -> Result<Vec<(String, bool)>, Failure> {
     let marks = &vocabulary().marks;
-    let sides: Vec<&str> = crate::vocabulary::cell_border_sides()
-        .iter()
-        .map(String::as_str)
-        .collect();
+    let sides: Vec<&str> = cell_border_sides().iter().map(String::as_str).collect();
     let listed = xml::listed(&sides, "or");
     let Some(Value::Object(map)) = value else {
         return Err(Failure::usage(marks.format(
@@ -859,7 +867,7 @@ fn range_border(value: Option<&Value>) -> Result<Vec<(String, bool)>, Failure> {
     clippy::too_many_lines,
     reason = "every property of a range target is bounded in one place"
 )]
-fn range_format(edit: &Value) -> Result<CellFormat, Failure> {
+pub(super) fn range_format(edit: &Value) -> Result<CellFormat, Failure> {
     let marks = &vocabulary().marks;
     let mut format = CellFormat::default();
     let mut named = false;
@@ -868,7 +876,7 @@ fn range_format(edit: &Value) -> Result<CellFormat, Failure> {
         if font.is_empty() {
             return Err(Failure::usage(marks.get("edit_font_empty").to_string()));
         }
-        let max = *crate::vocabulary::font_name_max();
+        let max = *font_name_max();
         let length = u64::try_from(font.chars().count()).unwrap_or(u64::MAX);
         if length > max {
             return Err(Failure::usage(marks.format(
@@ -880,7 +888,7 @@ fn range_format(edit: &Value) -> Result<CellFormat, Failure> {
         named = true;
     }
     if let Some(value) = edit.get("size").filter(|value| !value.is_null()) {
-        let span = crate::vocabulary::cell_font_points();
+        let span = cell_font_points();
         let size = value.as_f64().filter(|size| in_span(*size, span));
         let Some(size) = size else {
             return Err(Failure::usage(marks.format(
@@ -934,10 +942,7 @@ fn range_format(edit: &Value) -> Result<CellFormat, Failure> {
         named = true;
     }
     if let Some(value) = edit.get("align").filter(|value| !value.is_null()) {
-        let allowed: Vec<&str> = crate::vocabulary::cell_alignments()
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let allowed: Vec<&str> = cell_alignments().iter().map(String::as_str).collect();
         let Some(align) = value.as_str().filter(|text| allowed.contains(text)) else {
             return Err(Failure::usage(marks.format(
                 "edit_align_value",
@@ -951,10 +956,7 @@ fn range_format(edit: &Value) -> Result<CellFormat, Failure> {
         named = true;
     }
     if let Some(value) = edit.get("vertical").filter(|value| !value.is_null()) {
-        let allowed: Vec<&str> = crate::vocabulary::cell_verticals()
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let allowed: Vec<&str> = cell_verticals().iter().map(String::as_str).collect();
         let Some(vertical) = value.as_str().filter(|text| allowed.contains(text)) else {
             return Err(Failure::usage(marks.format(
                 "edit_vertical_value",
@@ -984,7 +986,7 @@ fn range_format(edit: &Value) -> Result<CellFormat, Failure> {
                 marks.get("edit_number_format_empty").to_string(),
             ));
         }
-        let max = *crate::vocabulary::number_format_max();
+        let max = *number_format_max();
         let length = u64::try_from(code.chars().count()).unwrap_or(u64::MAX);
         if length > max {
             return Err(Failure::usage(marks.format(
@@ -1033,9 +1035,9 @@ fn ascending<'a, T>(
     Ok((sorted, false))
 }
 
-/// The state one `format_cells` pass keeps while it grows the styles part: the part as it stands,
+/// The state one styled sheet pass keeps while it grows the styles part: the part as it stands,
 /// the index each distinct base style took, and whether a cell was really created.
-struct StyleWriter<'a> {
+pub(super) struct StyleWriter<'a> {
     editor: &'a mut Editor,
     styles: String,
     indices: HashMap<String, String>,
@@ -1044,7 +1046,23 @@ struct StyleWriter<'a> {
     columns: Vec<super::ColEntry>,
 }
 
-impl StyleWriter<'_> {
+impl<'a> StyleWriter<'a> {
+    pub(super) fn new(
+        editor: &'a mut Editor,
+        styles: String,
+        edit: &'a CellFormat,
+        columns: Vec<super::ColEntry>,
+    ) -> Self {
+        Self {
+            editor,
+            styles,
+            indices: HashMap::new(),
+            created: false,
+            edit,
+            columns,
+        }
+    }
+
     /// The index a cell's base style takes, computed once per distinct base against the styles
     /// part as it grows: re-parsing the part for every cell of one base would be quadratic in the
     /// worst case the rule allows. The parse each new base costs is charged.
@@ -1053,7 +1071,7 @@ impl StyleWriter<'_> {
     ///
     /// A walk over the styles part takes the call past its work budget, or the block cannot be
     /// written into.
-    fn index_for(&mut self, base: Option<&str>) -> Result<String, Failure> {
+    pub(super) fn index_for(&mut self, base: Option<&str>) -> Result<String, Failure> {
         let key = base.unwrap_or_default().to_string();
         if let Some(index) = self.indices.get(&key) {
             return Ok(index.clone());
@@ -1066,6 +1084,23 @@ impl StyleWriter<'_> {
         Ok(index)
     }
 
+    /// The index a cell takes: its own style when it states one, else the row's or column's.
+    ///
+    /// # Errors
+    ///
+    /// A walk over the styles part takes the call past its work budget.
+    pub(super) fn style_for(
+        &mut self,
+        existing: Option<&str>,
+        row_style: Option<&str>,
+        column: usize,
+    ) -> Result<String, Failure> {
+        let base = existing
+            .map(str::to_string)
+            .or_else(|| inherited_style(row_style, &self.columns, column));
+        self.index_for(base.as_deref())
+    }
+
     /// A cell the rect names and the sheet holds none of, with the style it inherits.
     ///
     /// # Errors
@@ -1076,14 +1111,24 @@ impl StyleWriter<'_> {
         column: usize,
         number: u64,
         row_style: Option<&str>,
+        prefix: &str,
     ) -> Result<String, Failure> {
         self.created = true;
         let base = inherited_style(row_style, &self.columns, column);
         let style = self.index_for(base.as_deref())?;
+        let cell = xml::qualified_local(prefix, CELL);
         Ok(format!(
-            "<c r=\"{}{number}\" s=\"{style}\"/>",
+            "<{cell} r=\"{}{number}\" s=\"{style}\"/>",
             column_letters(column)
         ))
+    }
+
+    pub(super) fn created(&self) -> bool {
+        self.created
+    }
+
+    pub(super) fn into_styles(self) -> String {
+        self.styles
     }
 }
 
@@ -1105,9 +1150,15 @@ fn format_cells(
     rect: Rect,
     edit: &CellFormat,
     styles: String,
+    part: &str,
 ) -> Result<(String, String), Failure> {
     let columns = column_style_entries(sheet);
-    let present: Vec<u64> = sheet_rows(sheet)?.iter().map(|row| row.number).collect();
+    let prefix = xml::root_prefix(sheet);
+    let row_name = xml::qualified_local(&prefix, ROW);
+    let present: Vec<u64> = sheet_rows(sheet, part)?
+        .iter()
+        .map(|row| row.number)
+        .collect();
     // The rows of the rect the sheet states no element for: the numbers come from the sheet's own
     // set rather than from a cursor over document order, so a document that is not ascending
     // cannot make one be created twice.
@@ -1120,17 +1171,17 @@ fn format_cells(
     let source = if missing.is_empty() {
         sheet.to_string()
     } else {
-        materialize_addresses(sheet)?
+        materialize_addresses(sheet, part)?
     };
     let source = ensure_sheet_data(&source)?;
-    let body = sheet_body(&source)?.ok_or_else(|| {
+    let body = sheet_body(&source, part)?.ok_or_else(|| {
         Failure::internal(
             vocabulary()
                 .marks
                 .format("edit_styles_no_root_to_write", &[("name", "sheetData")]),
         )
     })?;
-    let stated = sheet_rows(&source)?;
+    let stated = sheet_rows(&source, part)?;
     let (rows, kept) = ascending(
         &stated,
         |row| usize::try_from(row.number).unwrap_or(usize::MAX),
@@ -1142,7 +1193,7 @@ fn format_cells(
     let mut parsed: Vec<Option<Vec<super::SheetCell>>> = Vec::with_capacity(rows.len());
     for row in &rows {
         if row.number >= rect.first_row && row.number <= rect.last_row {
-            let stated = row_cells(&row.xml)?;
+            let stated = row_cells(row, part)?;
             let (cells, _) = ascending(
                 &stated,
                 |cell| cell.column,
@@ -1156,21 +1207,14 @@ fn format_cells(
     }
 
     let (text, created, styles) = {
-        let mut writer = StyleWriter {
-            editor: &mut *editor,
-            styles,
-            indices: HashMap::new(),
-            created: false,
-            edit,
-            columns,
-        };
+        let mut writer = StyleWriter::new(editor, styles, edit, columns);
         // A whole row the sheet has none of: one created cell per column of the rect.
         let row_element = |number: u64, writer: &mut StyleWriter<'_>| -> Result<String, Failure> {
             let mut cells = String::new();
             for column in rect.first_column..=rect.last_column {
-                cells.push_str(&writer.new_cell(column, number, None)?);
+                cells.push_str(&writer.new_cell(column, number, None, &prefix)?);
             }
-            Ok(format!("<row r=\"{number}\">{cells}</row>"))
+            Ok(format!("<{row_name} r=\"{number}\">{cells}</{row_name}>"))
         };
         let row_body = |row: &super::SheetRow,
                         cells: Vec<super::SheetCell>,
@@ -1184,27 +1228,42 @@ fn format_cells(
             if cells.is_empty() {
                 let mut filled = String::new();
                 while column <= rect.last_column {
-                    filled.push_str(&writer.new_cell(column, row.number, row_style.as_deref())?);
+                    filled.push_str(&writer.new_cell(
+                        column,
+                        row.number,
+                        row_style.as_deref(),
+                        &prefix,
+                    )?);
                     column = column.saturating_add(1);
                 }
-                let open = xml::element_parts(&row.xml, ROW)
-                    .map_or_else(|| format!("<row r=\"{}\">", row.number), |parts| parts.open);
-                let body = xml::element_parts(&row.xml, ROW).map_or_else(String::new, |p| p.body);
-                return Ok(format!("{open}{body}{filled}</row>"));
+                let parts = xml::element_parts_local(&row.xml, ROW);
+                let close = xml::first_tag_name(&row.xml).unwrap_or(row_name.as_str());
+                let open = parts.as_ref().map_or_else(
+                    || format!("<{row_name} r=\"{}\">", row.number),
+                    |p| p.open.clone(),
+                );
+                let body = parts.map_or_else(String::new, |p| p.body);
+                return Ok(format!("{open}{body}{filled}</{close}>"));
             }
             let first = cells.first().map_or(0, |cell| cell.start);
             let last = cells.last().map_or(row.xml.len(), |cell| cell.end);
             let mut out = String::new();
             for cell in &cells {
                 while column <= rect.last_column && column < cell.column {
-                    out.push_str(&writer.new_cell(column, row.number, row_style.as_deref())?);
+                    out.push_str(&writer.new_cell(
+                        column,
+                        row.number,
+                        row_style.as_deref(),
+                        &prefix,
+                    )?);
                     column = column.saturating_add(1);
                 }
                 if in_rect(cell.column) {
-                    let base = style_of(&cell.xml).or_else(|| {
-                        inherited_style(row_style.as_deref(), &writer.columns, cell.column)
-                    });
-                    let style = writer.index_for(base.as_deref())?;
+                    let style = writer.style_for(
+                        style_of(&cell.xml).as_deref(),
+                        row_style.as_deref(),
+                        cell.column,
+                    )?;
                     out.push_str(&xml::set_xml_attribute(&cell.xml, "s", Some(&style)));
                 } else {
                     out.push_str(&cell.xml);
@@ -1212,7 +1271,12 @@ fn format_cells(
                 column = column.max(cell.column.saturating_add(1));
             }
             while column <= rect.last_column {
-                out.push_str(&writer.new_cell(column, row.number, row_style.as_deref())?);
+                out.push_str(&writer.new_cell(
+                    column,
+                    row.number,
+                    row_style.as_deref(),
+                    &prefix,
+                )?);
                 column = column.saturating_add(1);
             }
             Ok(format!("{}{out}{}", &row.xml[..first], &row.xml[last..]))
@@ -1253,54 +1317,22 @@ fn format_cells(
             text.push_str(&source[cursor.min(source.len())..body.body_end]);
         }
         if body.self_closing {
-            text.push_str("</sheetData>");
+            let close = xml::first_tag_name(&body.open).unwrap_or("sheetData");
+            text.push_str("</");
+            text.push_str(close);
+            text.push('>');
         }
         text.push_str(&source[body.body_end..]);
-        (text, writer.created, writer.styles)
+        (text, writer.created(), writer.into_styles())
     };
     // The sheet's declared reach covers the addressed rectangle only when a cell was really
     // created: rewriting an existing cell's style moves no address.
     let mut text = text;
-    if created {
-        text = widen_dimension(&text, rect.first_row, rect.first_column)?;
-        text = widen_dimension(&text, rect.last_row, rect.last_column)?;
+    if created && let Some(widened) = widen_dimension_rect(&text, &rect, part)? {
+        text = widened;
     }
     Ok((text, styles))
 }
-/// `entry` split so exactly `column` names `width` and `style` while the spans on either side keep
-/// the entry's own attributes.
-fn split_column(
-    entry: &super::ColEntry,
-    column: u64,
-    width: Option<&str>,
-    style: Option<&str>,
-) -> Vec<String> {
-    let span = |low: u64, high: u64| {
-        xml::set_xml_attribute(
-            &xml::set_xml_attribute(&entry.text, "min", Some(&low.to_string())),
-            "max",
-            Some(&high.to_string()),
-        )
-    };
-    let mut parts = Vec::new();
-    if column > entry.min.unwrap_or(0) {
-        parts.push(span(entry.min.unwrap_or(0), column.saturating_sub(1)));
-    }
-    let mut named = span(column, column);
-    if let Some(width) = width {
-        named = xml::set_xml_attribute(&named, "width", Some(width));
-        named = xml::set_xml_attribute(&named, "customWidth", Some("1"));
-    }
-    if let Some(style) = style {
-        named = xml::set_xml_attribute(&named, "style", Some(style));
-    }
-    parts.push(named);
-    if column < entry.max.unwrap_or(0) {
-        parts.push(span(column.saturating_add(1), entry.max.unwrap_or(0)));
-    }
-    parts
-}
-
 /// The sheet with a column's width or style written: the width goes into a
 /// `<col min max width customWidth="1"/>` entry covering exactly that column, and an entry covering
 /// a WIDER span is split so the columns on either side keep exactly the entry they had.
@@ -1315,24 +1347,30 @@ fn column_sheet(
     style: Option<&str>,
 ) -> Result<String, Failure> {
     let source = ensure_sheet_data(sheet)?;
-    // The block the entry goes into, or `None` for a sheet that states none.
-    let cols = xml::writable_element(&source, "cols", "the sheet part")?;
+    xml::ensure_local_closed(&source, COL, "the sheet part")?;
     let entries = col_entries(&source);
-    let covering = entries.iter().position(|entry| {
-        entry
-            .min
-            .is_some_and(|min| column >= min && Some(column) <= entry.max)
-    });
-    let mut written: Vec<String> = entries.iter().map(|entry| entry.text.clone()).collect();
-    if let Some(covering) = covering {
-        written[covering] = split_column(&entries[covering], column, width, style).join("");
-    } else {
-        // The new entry is written at its `min`'s place, so the block stays ordered whether or
-        // not the sheet had a `<col>` for the column already.
-        let placed = entries
-            .iter()
-            .position(|entry| entry.min.is_some_and(|min| min > column));
-        let mut element = format!("<col min=\"{column}\" max=\"{column}\"");
+    let mut bounds = BTreeSet::new();
+    bounds.insert(column);
+    bounds.insert(column.saturating_add(1));
+    let (mut segments, preserved) = super::split_cols(&entries, &bounds);
+    let mut found = false;
+    for segment in &mut segments {
+        if segment.min == column && segment.max == column {
+            found = true;
+            let mut text = segment.text.clone();
+            if let Some(width) = width {
+                text = xml::set_xml_attribute(&text, "width", Some(width));
+                text = xml::set_xml_attribute(&text, "customWidth", Some("1"));
+            }
+            if let Some(style) = style {
+                text = xml::set_xml_attribute(&text, "style", Some(style));
+            }
+            segment.text = text;
+        }
+    }
+    if !found {
+        let col = xml::qualified_local(&xml::root_prefix(&source), COL);
+        let mut element = format!("<{col} min=\"{column}\" max=\"{column}\"");
         if let Some(width) = width {
             let _ = write!(element, " width=\"{width}\" customWidth=\"1\"");
         }
@@ -1340,31 +1378,14 @@ fn column_sheet(
             let _ = write!(element, " style=\"{style}\"");
         }
         element.push_str("/>");
-        written.insert(placed.unwrap_or(written.len()), element);
+        segments.push(super::ColSegment {
+            min: column,
+            max: column,
+            text: element,
+            source: super::col_insertion_source(&entries, column),
+        });
     }
-    let block = format!("<cols>{}</cols>", written.join(""));
-    if let Some(cols) = cols {
-        return Ok(format!(
-            "{}{block}{}",
-            &source[..cols.start],
-            &source[cols.end..]
-        ));
-    }
-    // No `<cols>` to write into: the block goes at its own `CT_Worksheet` place, directly
-    // before the body the sheet's rows live in.
-    let body = xml::writable_element(&source, "sheetData", "the sheet part")?.ok_or_else(|| {
-        Failure::internal(
-            vocabulary()
-                .marks
-                .get("edit_sheet_rows_outside")
-                .to_string(),
-        )
-    })?;
-    Ok(format!(
-        "{}{block}{}",
-        &source[..body.start],
-        &source[body.start..]
-    ))
+    super::write_cols(&source, &segments, &preserved, false)
 }
 
 /// The sheet with a row's height or style written: `ht` and `customHeight` are set on the row
@@ -1379,8 +1400,9 @@ fn row_sheet(
     row: u64,
     height: Option<&str>,
     style: Option<&str>,
+    part: &str,
 ) -> Result<String, Failure> {
-    if let Some(existing) = sheet_rows(sheet)?
+    if let Some(existing) = sheet_rows(sheet, part)?
         .into_iter()
         .find(|candidate| candidate.number == row)
     {
@@ -1399,8 +1421,9 @@ fn row_sheet(
             &sheet[existing.end..]
         ));
     }
-    let source = materialize_addresses(sheet)?;
-    let mut element = format!("<row r=\"{row}\"");
+    let source = materialize_addresses(sheet, part)?;
+    let row_name = xml::qualified_local(&xml::root_prefix(&source), ROW);
+    let mut element = format!("<{row_name} r=\"{row}\"");
     if let Some(height) = height {
         let _ = write!(element, " ht=\"{height}\" customHeight=\"1\"");
     }
@@ -1408,7 +1431,7 @@ fn row_sheet(
         let _ = write!(element, " s=\"{style}\" customFormat=\"1\"");
     }
     element.push_str("/>");
-    insert_rows(&source, &[(row, element)])
+    insert_rows(&source, &[(row, element)], part)
 }
 
 /// Refuse a property a `format_cells` target does not take.
@@ -1426,8 +1449,11 @@ fn refuse_target_properties(edit: &Value, target: &str) -> Result<(), Failure> {
         .chain(STYLE_PROPERTIES.iter())
         .copied()
         .collect();
-    super::super::refuse_unknown_properties(object, &allowed, "the edit")
+    refuse_unknown_properties(object, &allowed, "the edit")
 }
+
+/// A committed styles-part change: the part's name, its text before and its text after.
+pub(super) type StyleChange = (String, String, String);
 
 /// The `format_cells` op: a cell range, a column or a row, exactly one target named and exactly the
 /// properties that target takes.
@@ -1463,57 +1489,57 @@ pub(super) fn format_cells_edit(
         )));
     }
     refuse_target_properties(edit, targets[0])?;
+    let part = sheet.part;
+    let name = sheet.name;
     if targets[0] == RANGE {
         let rect = super::range_rect(edit.get(RANGE))?;
         let format = range_format(edit)?;
-        let Some(sheet_text) = editor.read(&sheet.part)? else {
-            return Ok(());
-        };
-        let merged = merged_rect(&sheet_text, rect);
-        let note = if merged.widened {
-            require_range_cap(
-                &merged.rect,
-                &format!(
-                    "{} ({} widened by a merged cell)",
-                    merged.label,
-                    rect_label(&rect)
-                ),
-            )
-            .map_err(Failure::usage)?;
-            let merge = if merged.covered == 1 {
-                marks.get("edit_format_widened_one").to_string()
-            } else {
-                marks.format(
-                    "edit_format_widened_many",
-                    &[("count", &merged.covered.to_string())],
+        let mut note = None;
+        let mut styles_change = None;
+        sheet_edit(editor, &part, &name, |sheet_text, editor| {
+            let merged = merged_rect(sheet_text, rect);
+            if merged.widened {
+                require_range_cap(
+                    &merged.rect,
+                    &format!(
+                        "{} ({} widened by a merged cell)",
+                        merged.label,
+                        rect_label(&rect)
+                    ),
                 )
-            };
-            Some(marks.format(
-                "edit_format_widened",
-                &[
-                    ("range", &rect_label(&rect)),
-                    ("widened", &merged.label),
-                    ("merge", &merge),
-                ],
-            ))
-        } else {
-            None
-        };
-        let (styles_name, styles_before) = styles_source(editor, styles_slot)?;
-        let (text, styles_after) = format_cells(
-            editor,
-            &sheet_text,
-            merged.rect,
-            &format,
-            styles_before.clone(),
-        )?;
-        commit_cells(
-            editor,
-            &sheet.part,
-            &sheet_text,
-            &text,
-            Some((&styles_name, &styles_before, &styles_after)),
-        )?;
+                .map_err(Failure::usage)?;
+                let merge = if merged.covered == 1 {
+                    marks.get("edit_format_widened_one").to_string()
+                } else {
+                    marks.format(
+                        "edit_format_widened_many",
+                        &[("count", &merged.covered.to_string())],
+                    )
+                };
+                note = Some(marks.format(
+                    "edit_format_widened",
+                    &[
+                        ("range", &rect_label(&rect)),
+                        ("widened", &merged.label),
+                        ("merge", &merge),
+                    ],
+                ));
+            }
+            let (styles_name, styles_before) = styles_source(editor, styles_slot)?;
+            let (text, styles_after) = format_cells(
+                editor,
+                sheet_text,
+                merged.rect,
+                &format,
+                styles_before.clone(),
+                &part,
+            )?;
+            styles_change = Some((styles_name, styles_before, styles_after));
+            Ok(text)
+        })?;
+        if let Some((name, before, after)) = styles_change {
+            commit_styles(editor, &name, &before, &after)?;
+        }
         if let Some(note) = note {
             editor.note(note, false);
         }
@@ -1529,7 +1555,7 @@ pub(super) fn format_cells_edit(
             )));
         }
         if let Some(width) = width {
-            let span = crate::vocabulary::column_width_chars();
+            let span = column_width_chars();
             if !width.as_f64().is_some_and(|width| in_span(width, span)) {
                 return Err(Failure::usage(marks.format(
                     "edit_width_span",
@@ -1542,27 +1568,22 @@ pub(super) fn format_cells_edit(
         }
         let column = super::column_number(edit.get(COLUMN))?;
         let width = width.and_then(Value::as_f64).map(js_number);
-        let style = if style_named {
-            let format = range_format(edit)?;
-            let (styles_name, styles_before) = styles_source(editor, styles_slot)?;
-            let (styles_after, index) = column_row_style(&styles_before, &format)?;
-            Some((styles_name, styles_before, styles_after, index))
-        } else {
-            None
-        };
-        let Some(sheet_text) = editor.read(&sheet.part)? else {
-            return Ok(());
-        };
-        let new_text = column_sheet(
-            &sheet_text,
-            column,
-            width.as_deref(),
-            style.as_ref().map(|(_, _, _, index)| index.as_str()),
-        )?;
-        let styles = style
-            .as_ref()
-            .map(|(name, before, after, _)| (name.as_str(), before.as_str(), after.as_str()));
-        commit_cells(editor, &sheet.part, &sheet_text, &new_text, styles)?;
+        let format = style_named.then(|| range_format(edit)).transpose()?;
+        let mut styles_change = None;
+        sheet_edit(editor, &part, &name, |sheet_text, editor| {
+            let index = if let Some(format) = &format {
+                let (styles_name, styles_before) = styles_source(editor, styles_slot)?;
+                let (styles_after, index) = column_row_style(&styles_before, format)?;
+                styles_change = Some((styles_name, styles_before, styles_after));
+                Some(index)
+            } else {
+                None
+            };
+            column_sheet(sheet_text, column, width.as_deref(), index.as_deref())
+        })?;
+        if let Some((name, before, after)) = styles_change {
+            commit_styles(editor, &name, &before, &after)?;
+        }
         return Ok(());
     }
     let height = edit.get("height_points").filter(|value| !value.is_null());
@@ -1574,7 +1595,7 @@ pub(super) fn format_cells_edit(
         )));
     }
     if let Some(height) = height {
-        let span = crate::vocabulary::row_height_points();
+        let span = row_height_points();
         if !height.as_f64().is_some_and(|height| in_span(height, span)) {
             return Err(Failure::usage(marks.format(
                 "edit_height_span",
@@ -1587,27 +1608,22 @@ pub(super) fn format_cells_edit(
     }
     let row = super::row_number(edit.get(ROW))?;
     let height = height.and_then(Value::as_f64).map(js_number);
-    let style = if style_named {
-        let format = range_format(edit)?;
-        let (styles_name, styles_before) = styles_source(editor, styles_slot)?;
-        let (styles_after, index) = column_row_style(&styles_before, &format)?;
-        Some((styles_name, styles_before, styles_after, index))
-    } else {
-        None
-    };
-    let Some(sheet_text) = editor.read(&sheet.part)? else {
-        return Ok(());
-    };
-    let new_text = row_sheet(
-        &sheet_text,
-        row,
-        height.as_deref(),
-        style.as_ref().map(|(_, _, _, index)| index.as_str()),
-    )?;
-    let styles = style
-        .as_ref()
-        .map(|(name, before, after, _)| (name.as_str(), before.as_str(), after.as_str()));
-    commit_cells(editor, &sheet.part, &sheet_text, &new_text, styles)?;
+    let format = style_named.then(|| range_format(edit)).transpose()?;
+    let mut styles_change = None;
+    sheet_edit(editor, &part, &name, |sheet_text, editor| {
+        let index = if let Some(format) = &format {
+            let (styles_name, styles_before) = styles_source(editor, styles_slot)?;
+            let (styles_after, index) = column_row_style(&styles_before, format)?;
+            styles_change = Some((styles_name, styles_before, styles_after));
+            Some(index)
+        } else {
+            None
+        };
+        row_sheet(sheet_text, row, height.as_deref(), index.as_deref(), &part)
+    })?;
+    if let Some((name, before, after)) = styles_change {
+        commit_styles(editor, &name, &before, &after)?;
+    }
     Ok(())
 }
 
@@ -1657,7 +1673,8 @@ pub(super) fn styles_source(
 
 fn read_styles(editor: &mut Editor, name: &str) -> Result<String, Failure> {
     let Some(styles) = editor.read(name)? else {
-        return Ok(MINIMAL_STYLES.clone());
+        let dialect = editor.part_dialect(WORKBOOK)?;
+        return Ok(minimal_styles(dialect));
     };
     require_styles_root(&styles)?;
     Ok(styles)
@@ -1669,6 +1686,154 @@ fn column_row_style(before: &str, format: &CellFormat) -> Result<(String, String
     Ok((after, index.to_string()))
 }
 
+/// The differential `<font>` a format names, holding only the properties the caller named.
+fn dxf_font(format: &CellFormat) -> Option<String> {
+    let mut body = String::new();
+    for (name, toggle) in [
+        ("b", format.bold),
+        ("i", format.italic),
+        ("u", format.underline),
+        ("strike", format.strike),
+    ] {
+        let Some(on) = toggle else {
+            continue;
+        };
+        let element = if on {
+            format!("<{name}/>")
+        } else {
+            format!("<{name} val=\"0\"/>")
+        };
+        body = xml::insert_ordered_child(&body, name, &element, &FONT_PROPERTY_ORDER);
+    }
+    if let Some(size) = format.size {
+        body = xml::insert_ordered_child(
+            &body,
+            "sz",
+            &format!("<sz val=\"{}\"/>", js_number(size)),
+            &FONT_PROPERTY_ORDER,
+        );
+    }
+    if let Some(colour) = &format.color {
+        body = xml::insert_ordered_child(
+            &body,
+            "color",
+            &format!("<color rgb=\"FF{colour}\"/>"),
+            &FONT_PROPERTY_ORDER,
+        );
+    }
+    if let Some(font) = &format.font {
+        body = xml::insert_ordered_child(
+            &body,
+            "name",
+            &format!("<name val=\"{}\"/>", escaped_x_string_attribute(font)),
+            &FONT_PROPERTY_ORDER,
+        );
+    }
+    (!body.is_empty()).then(|| format!("<font>{body}</font>"))
+}
+
+/// The differential `<fill>` a format names.
+fn dxf_fill(format: &CellFormat) -> Option<String> {
+    Some(match format.fill.as_ref()? {
+        Fill::None => style_part_entry("fills"),
+        Fill::Colour(colour) => format!(
+            "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{colour}\"/><bgColor indexed=\"64\"/></patternFill></fill>"
+        ),
+    })
+}
+
+/// The differential `<alignment>` a format names.
+fn dxf_alignment(format: &CellFormat) -> Option<String> {
+    if format.align.is_none() && format.vertical.is_none() && format.wrap.is_none() {
+        return None;
+    }
+    let mut element = "<alignment/>".to_string();
+    if let Some(align) = &format.align {
+        element = xml::set_xml_attribute(&element, "horizontal", Some(align));
+    }
+    if let Some(vertical) = &format.vertical {
+        element = xml::set_xml_attribute(&element, "vertical", Some(vertical));
+    }
+    if let Some(wrap) = format.wrap {
+        element = xml::set_xml_attribute(&element, "wrapText", Some(if wrap { "1" } else { "0" }));
+    }
+    Some(element)
+}
+
+/// The differential `<border>` a format names.
+fn dxf_border(format: &CellFormat) -> Option<String> {
+    format
+        .border_named
+        .then(|| format_border(&style_part_entry("borders"), format))
+}
+
+/// The differential `<numFmt>` a format names, with its built-in id when the code has one and a
+/// custom `<numFmts>` entry otherwise.
+fn dxf_number_format(styles: &str, code: &str) -> Result<(String, String), Failure> {
+    let escaped = escaped_x_string_attribute(code);
+    if let Some(id) = builtin_id(code) {
+        return Ok((
+            styles.to_string(),
+            format!("<numFmt numFmtId=\"{id}\" formatCode=\"{escaped}\"/>"),
+        ));
+    }
+    let (grown, id) = number_format_id(styles, code)?;
+    Ok((
+        grown,
+        format!("<numFmt numFmtId=\"{id}\" formatCode=\"{escaped}\"/>"),
+    ))
+}
+
+/// Append one differential format holding `format` to the styles part's `<dxfs>` block, answering
+/// the grown part and the new entry's id. An existing entry is never shared or mutated: an edited
+/// rule takes a new `dxf`, leaving the old one orphaned.
+///
+/// # Errors
+///
+/// The styles part's `<dxfs>` block is unclosed, a number format cannot be written, or the part has
+/// no root to write into.
+pub(super) fn append_dxf(styles: &str, format: &CellFormat) -> Result<(String, usize), Failure> {
+    let mut grown = styles.to_string();
+    let mut body = String::new();
+    if let Some(font) = dxf_font(format) {
+        body.push_str(&font);
+    }
+    if let Some(code) = &format.number_format {
+        let (next, numfmt) = dxf_number_format(&grown, code)?;
+        grown = next;
+        body.push_str(&numfmt);
+    }
+    if let Some(fill) = dxf_fill(format) {
+        body.push_str(&fill);
+    }
+    if let Some(alignment) = dxf_alignment(format) {
+        body.push_str(&alignment);
+    }
+    if let Some(border) = dxf_border(format) {
+        body.push_str(&border);
+    }
+    let dxf = format!("<dxf>{body}</dxf>");
+    if let Some(found) = xml::writable_element(&grown, "dxfs", "the styles part")? {
+        let count = xml::element_pattern("dxf").find_iter(&found.text).count();
+        let Some(parts) = xml::element_parts(&found.text, "dxfs") else {
+            return Err(Failure::engine());
+        };
+        let open = xml::set_xml_attribute(
+            &parts.open,
+            "count",
+            Some(&count.saturating_add(1).to_string()),
+        );
+        let block = format!("{open}{}{dxf}</dxfs>", parts.body);
+        Ok((
+            format!("{}{block}{}", &grown[..found.start], &grown[found.end..]),
+            count,
+        ))
+    } else {
+        let block = format!("<dxfs count=\"1\">{dxf}</dxfs>");
+        Ok((insert_styles_child(&grown, "dxfs", &block)?, 0))
+    }
+}
+
 /// Write the styles part `name` as `after`, declaring and naming it when the package holds none:
 /// every refusal is decided before the first part changes.
 pub(super) fn commit_styles(
@@ -1677,6 +1842,9 @@ pub(super) fn commit_styles(
     before: &str,
     after: &str,
 ) -> Result<(), Failure> {
+    if before == after {
+        return Ok(());
+    }
     let marks = &vocabulary().marks;
     editor.require_content_types()?;
     let types = editor.read(CONTENT_TYPES)?.unwrap_or_default();
@@ -1686,16 +1854,13 @@ pub(super) fn commit_styles(
         let input = editor.input().to_path_buf();
         return Err(Failure::usage(marks.format(
             "edit_styles_no_relationship",
-            &[(
-                "name",
-                crate::support::file_name_or_path(&input.to_string_lossy()),
-            )],
+            &[("name", file_name_or_path(&input.to_string_lossy()))],
         )));
     }
     let rels = rels.unwrap_or_default();
     let named = relationships(&rels)
         .iter()
-        .any(|rel| rel.kind == STYLES_REL_TYPE);
+        .any(|rel| !rel.external && rel.kind.ends_with(REL_STYLES));
     if editor.holds(name) {
         editor.rewrite(name, before, after);
     } else {
@@ -1705,7 +1870,8 @@ pub(super) fn commit_styles(
     if !named {
         let id = next_relationship_id(&rels);
         let target = relative_target(part_directory(WORKBOOK), name);
-        let element = relationship_element(&id, STYLES_REL_TYPE, &target);
+        let rel_type = relationship_type(editor, WORKBOOK, STYLES_REL_TYPE)?;
+        let element = relationship_element(&id, &rel_type, &target);
         let updated = with_relationship_element(&rels, &element)
             .expect("a writable relationship list holds its close");
         editor.rewrite(WORKBOOK_RELS, &rels, &updated);
@@ -1713,31 +1879,13 @@ pub(super) fn commit_styles(
     Ok(())
 }
 
-/// Write the edited sheet `after` and, when the styles part grew, commit it; charging and the
-/// repeat check run before any part is written.
-fn commit_cells(
-    editor: &mut Editor,
-    part: &str,
-    before: &str,
-    after: &str,
-    styles: Option<(&str, &str, &str)>,
-) -> Result<(), Failure> {
-    if after != before {
-        editor.charge(code_units(after))?;
-        check_repeat(before, after)?;
-    }
-    if let Some((name, styles_before, styles_after)) = styles {
-        commit_styles(editor, name, styles_before, styles_after)?;
-    }
-    if after != before {
-        editor.rewrite(part, before, after);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::edit as run_edit;
     use super::*;
+    use crate::test_support::build;
+    use crate::testing::{edited_package, opened_workbook, opened_workbook_bytes};
+    use crate::writing::opc;
 
     /// A styles part with one font, one fill, one border and two cell formats — the shape a
     /// workbook that saved styles arrives as.
@@ -1952,8 +2100,7 @@ mod tests {
 
     #[test]
     fn a_column_and_a_row_take_a_style_as_their_own_default() {
-        let (mut editor, _directory) =
-            crate::testing::opened_workbook_bytes(crate::test_support::build::xlsx_edit());
+        let (mut editor, _directory) = opened_workbook_bytes(build::xlsx_edit());
         let edits = [
             serde_json::json!({
                 "op": "format_cells",
@@ -1968,33 +2115,29 @@ mod tests {
                 "italic": true,
             }),
         ];
-        super::super::edit(&mut editor, &edits).expect("row and column styles");
+        run_edit(&mut editor, &edits).expect("row and column styles");
         let sheet = editor
             .peek("xl/worksheets/sheet1.xml")
             .expect("the sheet part");
-        let column = crate::writing::xml::first_element(&sheet, "col").expect("the styled column");
+        let column = xml::first_element(&sheet, COL).expect("the styled column");
         assert!(
-            crate::writing::xml::attribute_value(&column.text, "style").is_some(),
+            xml::attribute_value(&column.text, "style").is_some(),
             "{column:?}"
         );
-        let row = crate::writing::xml::element_pattern("row")
+        let row = xml::element_pattern("row")
             .find_iter(&sheet)
-            .find(|found| crate::writing::xml::attribute_value(found.as_str(), "r") == Some("2"))
+            .find(|found| xml::attribute_value(found.as_str(), "r") == Some("2"))
             .expect("the styled row");
-        assert!(
-            crate::writing::xml::attribute_value(row.as_str(), "s").is_some(),
-            "{row:?}"
-        );
+        assert!(xml::attribute_value(row.as_str(), "s").is_some(), "{row:?}");
         assert_eq!(
-            crate::writing::xml::attribute_value(row.as_str(), "customFormat"),
+            xml::attribute_value(row.as_str(), "customFormat"),
             Some("1")
         );
     }
 
     #[test]
     fn an_invalid_row_or_column_target_leaves_the_styles_part_alone() {
-        let (mut editor, _directory) =
-            crate::testing::opened_workbook_bytes(crate::test_support::build::xlsx_edit());
+        let (mut editor, _directory) = opened_workbook_bytes(build::xlsx_edit());
         let styles = editor.peek("xl/styles.xml").expect("the styles part");
         let sheet = editor
             .peek("xl/worksheets/sheet1.xml")
@@ -2013,7 +2156,7 @@ mod tests {
                 "bold": true,
             }),
         ] {
-            super::super::edit(&mut editor, &[edit]).expect_err("an invalid target");
+            run_edit(&mut editor, &[edit]).expect_err("an invalid target");
         }
         assert_eq!(
             editor.peek("xl/styles.xml").expect("the styles part"),
@@ -2029,8 +2172,7 @@ mod tests {
 
     #[test]
     fn a_refused_sheet_leaves_the_styles_part_alone() {
-        let (mut editor, _directory) =
-            crate::testing::opened_workbook_bytes(crate::test_support::build::xlsx_edit());
+        let (mut editor, _directory) = opened_workbook_bytes(build::xlsx_edit());
         editor
             .part_edit("xl/worksheets/sheet1.xml", |_| {
                 Ok(concat!(
@@ -2058,7 +2200,7 @@ mod tests {
                 "bold": true,
             }),
         ] {
-            super::super::edit(&mut editor, &[edit]).expect_err("an unreadable sheet");
+            run_edit(&mut editor, &[edit]).expect_err("an unreadable sheet");
         }
         assert_eq!(
             editor.peek("xl/styles.xml").expect("the styles part"),
@@ -2074,7 +2216,7 @@ mod tests {
 
     #[test]
     fn a_workbook_with_no_styles_part_gains_one_for_a_row_or_column_style() {
-        let (mut editor, _directory) = crate::testing::opened_workbook();
+        let (mut editor, _directory) = opened_workbook();
         let edits = [
             serde_json::json!({
                 "op": "format_cells",
@@ -2089,42 +2231,227 @@ mod tests {
                 "italic": true,
             }),
         ];
-        super::super::edit(&mut editor, &edits).expect("row and column styles");
+        run_edit(&mut editor, &edits).expect("row and column styles");
         assert!(editor.holds("xl/styles.xml"), "the styles part is created");
         let styles = editor.peek("xl/styles.xml").expect("the styles part");
-        assert_eq!(
-            crate::writing::xml::root_local(&styles).as_deref(),
-            Some("styleSheet")
-        );
+        assert_eq!(xml::root_local(&styles).as_deref(), Some("styleSheet"));
         let sheet = editor
             .peek("xl/worksheets/sheet1.xml")
             .expect("the sheet part");
-        let column = crate::writing::xml::first_element(&sheet, "col").expect("the styled column");
+        let column = xml::first_element(&sheet, COL).expect("the styled column");
         assert!(
-            crate::writing::xml::attribute_value(&column.text, "style").is_some(),
+            xml::attribute_value(&column.text, "style").is_some(),
             "{column:?}"
         );
-        let row = crate::writing::xml::element_pattern("row")
+        let row = xml::element_pattern("row")
             .find_iter(&sheet)
-            .find(|found| crate::writing::xml::attribute_value(found.as_str(), "r") == Some("2"))
+            .find(|found| xml::attribute_value(found.as_str(), "r") == Some("2"))
             .expect("the styled row");
-        assert!(
-            crate::writing::xml::attribute_value(row.as_str(), "s").is_some(),
-            "{row:?}"
-        );
+        assert!(xml::attribute_value(row.as_str(), "s").is_some(), "{row:?}");
         let rels = editor
             .peek("xl/_rels/workbook.xml.rels")
             .expect("the relationships");
-        let targets: Vec<String> = crate::writing::xml::tag_pattern("Relationship")
+        let targets: Vec<String> = xml::tag_pattern("Relationship")
             .find_iter(&rels)
             .filter(|found| !found.as_str().starts_with("</"))
-            .filter_map(|found| {
-                crate::writing::xml::attribute_value(found.as_str(), "Target").map(str::to_string)
-            })
+            .filter_map(|found| xml::attribute_value(found.as_str(), "Target").map(str::to_string))
             .collect();
         assert!(
             targets.iter().any(|target| target.ends_with("styles.xml")),
             "{targets:?}"
         );
+    }
+
+    #[test]
+    fn format_cells_refuses_a_protected_sheet() {
+        for edit in [
+            serde_json::json!({
+                "op": "format_cells",
+                "sheet": "Protected",
+                "range": "A1",
+                "bold": true,
+            }),
+            serde_json::json!({
+                "op": "format_cells",
+                "sheet": "Protected",
+                "column": "A",
+                "bold": true,
+            }),
+            serde_json::json!({
+                "op": "format_cells",
+                "sheet": "Protected",
+                "row": 1,
+                "bold": true,
+            }),
+        ] {
+            let (mut editor, _directory) = opened_workbook_bytes(build::xlsx_sheet_features());
+            let failure =
+                run_edit(&mut editor, &[edit]).expect_err("a protected sheet refuses formatting");
+            assert!(
+                failure.reason.contains("is protected"),
+                "{}",
+                failure.reason
+            );
+        }
+    }
+
+    #[test]
+    fn a_noop_style_commit_reads_nothing_and_refuses_no_missing_relationship() {
+        let book = edited_package(&build::xlsx_basic(), |parts| {
+            for (name, bytes) in parts.iter_mut() {
+                if name == "xl/_rels/workbook.xml.rels" {
+                    let text = String::from_utf8(bytes.clone()).expect("utf8");
+                    *bytes = text
+                            .replace(
+                                r#"<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
+                                "",
+                            )
+                            .into_bytes();
+                }
+            }
+        });
+        let (mut editor, _directory) = opened_workbook_bytes(book);
+        assert_eq!(editor.work(), 0);
+        commit_styles(&mut editor, "xl/styles.xml", STYLES, STYLES)
+            .expect("a no-op commit does not need a styles relationship");
+        assert_eq!(
+            editor.work(),
+            0,
+            "content types and workbook rels were not read"
+        );
+    }
+
+    #[test]
+    fn a_strict_styles_relationship_is_not_duplicated() {
+        let strict = "http://purl.oclc.org/ooxml/officeDocument/relationships/styles";
+        let mut expected = String::new();
+        let book = edited_package(&build::xlsx_basic(), |parts| {
+            for (name, bytes) in parts.iter_mut() {
+                if name == WORKBOOK_RELS {
+                    let text = String::from_utf8(bytes.clone()).expect("utf8");
+                    expected = text.replace(
+                            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles",
+                            strict,
+                        );
+                    *bytes = expected.clone().into_bytes();
+                }
+            }
+        });
+        let (mut editor, _directory) = opened_workbook_bytes(book);
+        run_edit(
+            &mut editor,
+            &[serde_json::json!({
+                "op": "format_cells",
+                "sheet": "First",
+                "row": 2,
+                "bold": true,
+            })],
+        )
+        .expect("a styles edit");
+        assert_eq!(
+            editor.peek(WORKBOOK_RELS).expect("the relationships"),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_strict_workbook_gains_a_strict_styles_relationship() {
+        let strict_main = vocabulary().namespaces.uri("spreadsheetml", 1);
+        let strict = vocabulary().namespaces.uri("r", 1);
+        let transitional_main = vocabulary().namespaces.uri("spreadsheetml", 0);
+        let book = edited_package(&build::xlsx_basic(), |parts| {
+            for (name, bytes) in parts.iter_mut() {
+                if name == WORKBOOK {
+                    let text = String::from_utf8(bytes.clone()).expect("utf8");
+                    *bytes = text.replace(transitional_main, strict_main).into_bytes();
+                }
+                if name == WORKBOOK_RELS {
+                    let text = String::from_utf8(bytes.clone()).expect("utf8");
+                    let without = opc::without_relationships(&text, |rel| {
+                        !rel.external && rel.kind.ends_with(REL_STYLES)
+                    });
+                    *bytes = without.into_bytes();
+                }
+            }
+        });
+        let (mut editor, _directory) = opened_workbook_bytes(book);
+        run_edit(
+            &mut editor,
+            &[serde_json::json!({
+                "op": "format_cells",
+                "sheet": "First",
+                "row": 2,
+                "bold": true,
+            })],
+        )
+        .expect("a styles edit");
+        let rels = editor.peek(WORKBOOK_RELS).expect("the relationships");
+        assert!(
+            rels.contains(&format!(r#"Type="{strict}/styles""#)),
+            "{rels}"
+        );
+    }
+
+    #[test]
+    fn a_strict_workbook_creates_a_strict_minimal_styles_part() {
+        let strict_main = vocabulary().namespaces.uri("spreadsheetml", 1);
+        let transitional_main = vocabulary().namespaces.uri("spreadsheetml", 0);
+        let book = edited_package(&build::xlsx_basic(), |parts| {
+            for (name, bytes) in parts.iter_mut() {
+                if name == WORKBOOK {
+                    let text = String::from_utf8(bytes.clone()).expect("utf8");
+                    *bytes = text.replace(transitional_main, strict_main).into_bytes();
+                }
+            }
+            parts.retain(|(name, _)| name != "xl/styles.xml");
+        });
+        let (mut editor, _directory) = opened_workbook_bytes(book);
+        run_edit(
+            &mut editor,
+            &[serde_json::json!({
+                "op": "format_cells",
+                "sheet": "First",
+                "row": 2,
+                "bold": true,
+            })],
+        )
+        .expect("a styles edit");
+        let styles = editor.peek("xl/styles.xml").expect("the styles part");
+        assert!(
+            styles.contains(&format!(r#"xmlns="{strict_main}""#)),
+            "{styles}"
+        );
+    }
+
+    #[test]
+    fn an_external_styles_relationship_does_not_suppress_the_internal_one() {
+        let book = edited_package(&build::xlsx_basic(), |parts| {
+            for (name, bytes) in parts.iter_mut() {
+                if name == WORKBOOK_RELS {
+                    let text = String::from_utf8(bytes.clone()).expect("utf8");
+                    *bytes = text
+                        .replacen(
+                            r#"Target="styles.xml""#,
+                            r#"Target="styles.xml" TargetMode="External""#,
+                            1,
+                        )
+                        .into_bytes();
+                }
+            }
+        });
+        let (mut editor, _directory) = opened_workbook_bytes(book);
+        run_edit(
+            &mut editor,
+            &[serde_json::json!({
+                "op": "format_cells",
+                "sheet": "First",
+                "row": 2,
+                "bold": true,
+            })],
+        )
+        .expect("a styles edit");
+        let rels = editor.peek(WORKBOOK_RELS).expect("the relationships");
+        assert!(rels.contains(r#"TargetMode="External""#), "{rels}");
+        assert!(rels.contains(r#"Target="styles.xml"/>"#), "{rels}");
     }
 }

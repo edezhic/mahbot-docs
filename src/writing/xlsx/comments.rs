@@ -2,36 +2,36 @@
 //! sheet's VML drawing.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use regex::Regex;
 use serde_json::Value;
 
-use super::super::Editor;
-use super::super::comments::{self, HEADER, UsedIds, guid, remove_relationships};
-use super::super::opc;
-use super::super::positive_integer;
-use super::super::xml;
+use super::super::{
+    Dialect, Editor,
+    comments::{self, HEADER, UsedIds, guid, remove_relationships},
+    opc, package, positive_integer, stringified,
+};
 use super::{SheetList, WorkbookSheet, cell_address, sheet_part, workbook_sheet_list};
 use crate::names::Scopes;
 use crate::operation::Failure;
-use crate::package::address::{Accept, parse_cell};
+use crate::package::address::{Accept, column_value, parse_cell};
 use crate::package::family::{
-    REL_COMMENTS, REL_THREADED_COMMENT, REL_VML_DRAWING, VML_DRAWING_CONTENT_TYPE,
+    REL_COMMENTS, REL_PERSON, REL_THREADED_COMMENT, REL_VML_DRAWING, VML_DRAWING_CONTENT_TYPE,
     VML_DRAWING_REL_TYPE, WORKBOOK_PART, WORKBOOK_RELS_PART, XLSX_BASE, XLSX_COMMENTS_CONTENT_TYPE,
     XLSX_COMMENTS_PREFIX, XLSX_COMMENTS_REL_TYPE, XLSX_PERSON_CONTENT_TYPE, XLSX_PERSON_REL_TYPE,
     XLSX_PERSONS_PART, XLSX_THREADED_COMMENT_REL_TYPE, XLSX_THREADED_COMMENTS_CONTENT_TYPE,
     XLSX_THREADED_COMMENTS_PREFIX, XLSX_VML_DRAWINGS_PREFIX,
 };
 use crate::package::rels::Relationship;
+use crate::package::threaded::is_stub_of;
 use crate::support::{
     Step, append_entity, attr, column_letters, depth_first_by_parent, escaped_x_string,
     escaped_x_string_attribute, flatten, local_attribute, part_directory, reader_position,
     rels_part_for, resolve_part, step, tag_start, unescaped_x_string,
 };
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 const THREADED_NS: &str = "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments";
 const VML_X_NS: &str = "urn:schemas-microsoft-com:office:excel";
@@ -39,11 +39,6 @@ const VML_X_NS: &str = "urn:schemas-microsoft-com:office:excel";
 fn main_ns() -> &'static str {
     vocabulary().namespaces.uri("spreadsheetml", 0)
 }
-
-static LEGACY_DRAWING_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"<(?:tableParts|extLst)\b|</worksheet\s*>")
-        .expect("the worksheet's tail must be a pattern")
-});
 
 #[derive(Clone, Default)]
 struct LegacyComment {
@@ -102,6 +97,7 @@ struct SheetState {
     persons: Persons,
     persons_readable: bool,
     vml_part: Option<String>,
+    sheet_text: String,
 }
 
 type LegacyCurrent = (String, Option<usize>, Vec<comments::ExtraAttribute>);
@@ -318,12 +314,13 @@ fn parse_legacy(xml_text: &str) -> LegacyPart {
     clippy::format_push_string,
     reason = "the legacy comment markup reads plainly as it stands"
 )]
-fn legacy_xml(part: &LegacyPart) -> String {
+fn legacy_xml(part: &LegacyPart, dialect: Dialect) -> String {
+    let ns = dialect.uri("spreadsheetml");
     let mut root = part
         .root
         .clone()
-        .or_fresh(&format!("<comments xmlns=\"{}\">", main_ns()), "comments");
-    let prefix = root.prefix(main_ns(), "");
+        .or_fresh(&format!("<comments xmlns=\"{ns}\">"), "comments");
+    let prefix = root.prefix(ns, "");
     let mut out = String::new();
     out.push_str(&format!("<{prefix}authors>"));
     for author in &part.authors {
@@ -880,7 +877,7 @@ fn parse_label(reference: &str) -> Option<(u64, usize)> {
     let parsed = parse_cell(reference, Accept::EDIT)?;
     let column = parsed.column.as_ref()?.text;
     let row = parsed.row.as_ref()?.text.parse::<u64>().ok()?;
-    let column = crate::package::address::column_value(column)?;
+    let column = column_value(column)?;
     Some((row, column))
 }
 
@@ -941,10 +938,13 @@ fn load_state(
     editor: &mut Editor,
     sheet_part: &str,
     sheets: Vec<WorkbookSheet>,
+    sheet_text: String,
 ) -> Result<SheetState, Failure> {
     let sheet_rels_text = editor.read(&rels_part_for(sheet_part))?.unwrap_or_default();
     let sheet_rels = opc::relationships(&sheet_rels_text);
-    load_state_with_rels(editor, sheet_part, sheets, &sheet_rels)
+    let mut state = load_state_with_rels(editor, sheet_part, sheets, &sheet_rels)?;
+    state.sheet_text = sheet_text;
+    Ok(state)
 }
 
 fn load_state_with_rels(
@@ -978,11 +978,7 @@ fn load_state_with_rels(
     };
     let workbook_rels_text = editor.read(WORKBOOK_RELS_PART)?.unwrap_or_default();
     let workbook_rels = opc::relationships(&workbook_rels_text);
-    let persons_part = resolve_related(
-        &workbook_rels,
-        XLSX_BASE,
-        crate::package::family::REL_PERSON,
-    );
+    let persons_part = resolve_related(&workbook_rels, XLSX_BASE, REL_PERSON);
     let (persons, persons_readable) = match persons_part.as_deref() {
         Some(part) => match editor.read(part)? {
             Some(text) => match parse_persons_checked(&text) {
@@ -1007,6 +1003,7 @@ fn load_state_with_rels(
         persons,
         persons_readable,
         vml_part,
+        sheet_text: String::new(),
     })
 }
 
@@ -1014,12 +1011,12 @@ fn refuse_unreadable(state: &SheetState) -> Result<(), Failure> {
     if let Some(part) = state.legacy_part.as_deref()
         && !state.legacy_readable
     {
-        return Err(super::super::package::unreadable_failure(part));
+        return Err(package::unreadable_failure(part));
     }
     if let Some(part) = state.threaded_part.as_deref()
         && !state.threaded_readable
     {
-        return Err(super::super::package::unreadable_failure(part));
+        return Err(package::unreadable_failure(part));
     }
     Ok(())
 }
@@ -1091,7 +1088,7 @@ fn cell_comments(state: &SheetState, cell: &str) -> Vec<Addressable> {
         if comment.reference != cell {
             continue;
         }
-        if crate::package::threaded::is_stub_of(&comment.text, &thread_texts) {
+        if is_stub_of(&comment.text, &thread_texts) {
             continue;
         }
         out.push(Addressable::Legacy(index));
@@ -1110,6 +1107,20 @@ fn missing(edit: &Value, field: &str, cell: &str, count: usize) -> Failure {
         Some(("cell", cell)),
         count,
     )
+}
+
+fn positive_field(edit: &Value, field: &str, required: bool) -> Result<Option<u64>, Failure> {
+    let value = edit.get(field).filter(|value| !value.is_null());
+    if value.is_none() && !required {
+        return Ok(None);
+    }
+    let Some(number) = positive_integer(value) else {
+        return Err(Failure::usage(vocabulary().marks.format(
+            "edit_number_minimum",
+            &[("what", field), ("value", &stringified(value))],
+        )));
+    };
+    Ok(Some(number))
 }
 
 fn refuse_initials(edit: &Value) -> Result<(), Failure> {
@@ -1146,42 +1157,58 @@ fn remove_workbook_rel(editor: &mut Editor, suffix: &'static str) -> Result<(), 
     })
 }
 
-fn set_legacy_drawing(editor: &mut Editor, sheet_part: &str, rel_id: &str) -> Result<(), Failure> {
-    editor.part_edit(sheet_part, |xml_text| {
-        let namespaced = opc::with_relationship_namespace(xml_text, "worksheet");
-        let element = format!("<legacyDrawing r:id=\"{rel_id}\"/>");
-        if let Some(found) = xml::element_pattern("legacyDrawing").find(&namespaced) {
-            return Ok(format!(
-                "{}{}{}",
-                &namespaced[..found.start()],
-                element,
-                &namespaced[found.end()..]
-            ));
-        }
-        let Some(at) = LEGACY_DRAWING_BEFORE.find(&namespaced) else {
-            return Ok(namespaced);
-        };
-        Ok(format!(
-            "{}{}{}",
-            &namespaced[..at.start()],
-            element,
-            &namespaced[at.start()..]
-        ))
-    })
+fn set_legacy_drawing(
+    editor: &mut Editor,
+    state: &mut SheetState,
+    rel_id: &str,
+) -> Result<(), Failure> {
+    let xml_text = std::mem::take(&mut state.sheet_text);
+    let (namespaced, rel_prefix) =
+        opc::with_relationship_namespace_charged(editor, &xml_text, "worksheet")?;
+    let name = xml::qualified_local(&xml::root_prefix(&namespaced), "legacyDrawing");
+    let element = format!(
+        "<{name}{} {rel_prefix}:id=\"{rel_id}\"/>",
+        rel_prefix.declaration()
+    );
+    let prefix = xml::root_prefix(&namespaced);
+    let next = if let Some(found) = xml::writable_root_child_in_scope(
+        &namespaced,
+        "legacyDrawing",
+        "spreadsheetml",
+        &prefix,
+        "the sheet part",
+    )? {
+        format!(
+            "{}{element}{}",
+            &namespaced[..found.start],
+            &namespaced[found.end..]
+        )
+    } else {
+        super::insert_worksheet_child(&namespaced, "legacyDrawing", &element)?
+    };
+    let next = super::rules::normalize_sheet_charged(editor, &next, &state.sheet_part)?;
+    editor.rewrite(&state.sheet_part, &xml_text, &next);
+    state.sheet_text = next;
+    Ok(())
 }
 
-fn remove_legacy_drawing(editor: &mut Editor, sheet_part: &str) -> Result<(), Failure> {
-    editor.part_edit(sheet_part, |xml_text| {
-        let spans: Vec<(usize, usize)> = xml::element_pattern("legacyDrawing")
-            .find_iter(xml_text)
-            .map(|found| (found.start(), found.end()))
-            .collect();
-        let mut out = xml_text.to_string();
-        for (start, end) in spans.into_iter().rev() {
-            out.replace_range(start..end, "");
-        }
-        Ok(out)
-    })
+fn remove_legacy_drawing(editor: &mut Editor, state: &mut SheetState) -> Result<(), Failure> {
+    let xml_text = std::mem::take(&mut state.sheet_text);
+    let prefix = xml::root_prefix(&xml_text);
+    let out = match xml::writable_root_child_in_scope(
+        &xml_text,
+        "legacyDrawing",
+        "spreadsheetml",
+        &prefix,
+        "the sheet part",
+    )? {
+        Some(found) => format!("{}{}", &xml_text[..found.start], &xml_text[found.end..]),
+        None => xml_text.clone(),
+    };
+    let out = super::rules::normalize_sheet_charged(editor, &out, &state.sheet_part)?;
+    editor.rewrite(&state.sheet_part, &xml_text, &out);
+    state.sheet_text = out;
+    Ok(())
 }
 
 fn commented_cells(state: &SheetState) -> Vec<String> {
@@ -1627,8 +1654,8 @@ fn other_sheets_vml_cells(
         if let Some(part) = resolve_related(&rels, base, REL_COMMENTS)
             && let Some(text) = editor.read(&part)?
         {
-            let parsed = parse_legacy_checked(&text)
-                .ok_or_else(|| super::super::package::unreadable_failure(&part))?;
+            let parsed =
+                parse_legacy_checked(&text).ok_or_else(|| package::unreadable_failure(&part))?;
             for comment in parsed.comments {
                 if let Some(position) = parse_label(&comment.reference) {
                     cells.insert(position);
@@ -1638,8 +1665,8 @@ fn other_sheets_vml_cells(
         if let Some(part) = resolve_related(&rels, base, REL_THREADED_COMMENT)
             && let Some(text) = editor.read(&part)?
         {
-            let parsed = parse_threaded_checked(&text)
-                .ok_or_else(|| super::super::package::unreadable_failure(&part))?;
+            let parsed =
+                parse_threaded_checked(&text).ok_or_else(|| package::unreadable_failure(&part))?;
             for entry in parsed.iter() {
                 if let Some(position) = parse_label(&entry.reference) {
                     cells.insert(position);
@@ -1654,7 +1681,7 @@ fn drop_vml(editor: &mut Editor, state: &mut SheetState) -> Result<(), Failure> 
     if let Some(part) = state.vml_part.take() {
         remove_part(editor, &part)?;
         remove_sheet_rel(editor, &state.sheet_part, REL_VML_DRAWING)?;
-        remove_legacy_drawing(editor, &state.sheet_part)?;
+        remove_legacy_drawing(editor, state)?;
     }
     Ok(())
 }
@@ -1677,7 +1704,7 @@ fn sync_vml(editor: &mut Editor, state: &mut SheetState) -> Result<(), Failure> 
             return Ok(());
         }
         let part = existing_part.as_deref().unwrap_or_default();
-        return Err(super::super::package::unreadable_failure(part));
+        return Err(package::unreadable_failure(part));
     };
     if !has_content {
         drop_vml(editor, state)?;
@@ -1707,7 +1734,7 @@ fn sync_vml(editor: &mut Editor, state: &mut SheetState) -> Result<(), Failure> 
         .find(|rel| !rel.external && rel.kind.ends_with(REL_VML_DRAWING))
         .map(|rel| rel.id);
     if let Some(rel_id) = rel_id {
-        set_legacy_drawing(editor, &state.sheet_part, &rel_id)?;
+        set_legacy_drawing(editor, state, &rel_id)?;
     }
     Ok(())
 }
@@ -1738,8 +1765,8 @@ fn refresh_stub(
         .enumerate()
         .filter(|(_, comment)| {
             comment.reference == cell
-                && (crate::package::threaded::is_stub_of(&comment.text, old_thread_texts)
-                    || crate::package::threaded::is_stub_of(&comment.text, &thread_texts))
+                && (is_stub_of(&comment.text, old_thread_texts)
+                    || is_stub_of(&comment.text, &thread_texts))
         })
         .map(|(index, _)| index)
         .collect();
@@ -1799,6 +1826,7 @@ fn write_comments_parts(
     has_legacy: bool,
     has_threaded: bool,
 ) -> Result<(), Failure> {
+    let dialect = Dialect::of(&state.sheet_text);
     if has_legacy {
         let part = if let Some(part) = state.legacy_part.clone() {
             part
@@ -1812,7 +1840,7 @@ fn write_comments_parts(
             &state.sheet_part,
             XLSX_COMMENTS_REL_TYPE,
             &part,
-            legacy_xml(&state.legacy),
+            legacy_xml(&state.legacy, dialect),
             XLSX_COMMENTS_CONTENT_TYPE,
             |kind| kind.ends_with(REL_COMMENTS),
         )?;
@@ -1848,7 +1876,7 @@ fn write_persons(editor: &mut Editor, state: &mut SheetState) -> Result<(), Fail
     if let Some(part) = state.persons_part.as_deref()
         && !state.persons_readable
     {
-        return Err(super::super::package::unreadable_failure(part));
+        return Err(package::unreadable_failure(part));
     }
     let part = if let Some(part) = state.persons_part.clone() {
         part
@@ -1864,7 +1892,7 @@ fn write_persons(editor: &mut Editor, state: &mut SheetState) -> Result<(), Fail
         &part,
         persons_xml(&state.persons),
         XLSX_PERSON_CONTENT_TYPE,
-        |kind| kind.ends_with(crate::package::family::REL_PERSON),
+        |kind| kind.ends_with(REL_PERSON),
     )?;
     Ok(())
 }
@@ -1908,7 +1936,7 @@ fn drop_persons_if_empty(editor: &mut Editor, state: &mut SheetState) -> Result<
     }
     if let Some(part) = state.persons_part.take() {
         remove_part(editor, &part)?;
-        remove_workbook_rel(editor, crate::package::family::REL_PERSON)?;
+        remove_workbook_rel(editor, REL_PERSON)?;
     }
     Ok(())
 }
@@ -1960,13 +1988,9 @@ pub(super) fn delete_sheet_parts(
     if !package_has_comments(editor, &remaining_sheets)? {
         let workbook_rels_text = editor.read(WORKBOOK_RELS_PART)?.unwrap_or_default();
         let workbook_rels = opc::relationships(&workbook_rels_text);
-        if let Some(part) = resolve_related(
-            &workbook_rels,
-            XLSX_BASE,
-            crate::package::family::REL_PERSON,
-        ) {
+        if let Some(part) = resolve_related(&workbook_rels, XLSX_BASE, REL_PERSON) {
             remove_part(editor, &part)?;
-            remove_workbook_rel(editor, crate::package::family::REL_PERSON)?;
+            remove_workbook_rel(editor, REL_PERSON)?;
         }
     }
     Ok(())
@@ -1983,18 +2007,21 @@ pub(super) fn add_comment(editor: &mut Editor, edit: &Value) -> Result<(), Failu
     let address = cell_address(edit.get("cell"), "cell")?;
     let cell = cell_label(address.row, address.column);
     refuse_initials(edit)?;
-    let mut state = load_state(editor, &sheet.part, sheet.sheets)?;
+    let reply_to = positive_field(edit, "reply_to", false)?;
+    let Some(sheet_text) = editor.read(&sheet.part)? else {
+        return Err(Failure::engine());
+    };
+    super::ensure_worksheet_root(&sheet_text)?;
+    super::ensure_unprotected(&sheet_text, &sheet.name)?;
+    let mut state = load_state(editor, &sheet.part, sheet.sheets, sheet_text)?;
     refuse_unreadable(&state)?;
     let persons_before = state.persons.entries.len();
     let existing = cell_comments(&state, &cell);
     let old_texts = old_thread_texts(&state, &cell);
     let mut upgraded = false;
-    let parent_id = match edit.get("reply_to") {
-        None | Some(Value::Null) => None,
-        Some(value) => {
-            let Some(number) = positive_integer(Some(value)) else {
-                return Err(missing(edit, "reply_to", &cell, existing.len()));
-            };
+    let parent_id = match reply_to {
+        None => None,
+        Some(number) => {
             let Some(target) = existing
                 .get(usize::try_from(number.saturating_sub(1)).unwrap_or(usize::MAX))
                 .copied()
@@ -2126,21 +2153,24 @@ pub(super) fn edit_comment(editor: &mut Editor, edit: &Value) -> Result<(), Fail
     let sheet = target_sheet(editor, edit)?;
     let address = cell_address(edit.get("cell"), "cell")?;
     let cell = cell_label(address.row, address.column);
-    let mut state = load_state(editor, &sheet.part, sheet.sheets)?;
+    refuse_initials(edit)?;
+    let number = positive_field(edit, "comment", true)?.unwrap_or(1);
+    let Some(sheet_text) = editor.read(&sheet.part)? else {
+        return Err(Failure::engine());
+    };
+    super::ensure_worksheet_root(&sheet_text)?;
+    super::ensure_unprotected(&sheet_text, &sheet.name)?;
+    let mut state = load_state(editor, &sheet.part, sheet.sheets, sheet_text)?;
     refuse_unreadable(&state)?;
     let persons_before = state.persons.entries.len();
     let existing = cell_comments(&state, &cell);
     let old_texts = old_thread_texts(&state, &cell);
-    let Some(number) = positive_integer(edit.get("comment")) else {
-        return Err(missing(edit, "comment", &cell, existing.len()));
-    };
     let Some(target) = existing
         .get(usize::try_from(number.saturating_sub(1)).unwrap_or(usize::MAX))
         .copied()
     else {
         return Err(missing(edit, "comment", &cell, existing.len()));
     };
-    refuse_initials(edit)?;
     let mut upgraded = false;
     let mut edited_thread_id: Option<String> = None;
     let cleared_author = fields.author.as_deref() == Some("");
@@ -2238,13 +2268,16 @@ pub(super) fn remove_comment(editor: &mut Editor, edit: &Value) -> Result<(), Fa
     let sheet = target_sheet(editor, edit)?;
     let address = cell_address(edit.get("cell"), "cell")?;
     let cell = cell_label(address.row, address.column);
-    let mut state = load_state(editor, &sheet.part, sheet.sheets)?;
+    let number = positive_field(edit, "comment", true)?.unwrap_or(1);
+    let Some(sheet_text) = editor.read(&sheet.part)? else {
+        return Err(Failure::engine());
+    };
+    super::ensure_worksheet_root(&sheet_text)?;
+    super::ensure_unprotected(&sheet_text, &sheet.name)?;
+    let mut state = load_state(editor, &sheet.part, sheet.sheets, sheet_text)?;
     refuse_unreadable(&state)?;
     let existing = cell_comments(&state, &cell);
     let old_texts = old_thread_texts(&state, &cell);
-    let Some(number) = positive_integer(edit.get("comment")) else {
-        return Err(missing(edit, "comment", &cell, existing.len()));
-    };
     let Some(target) = existing
         .get(usize::try_from(number.saturating_sub(1)).unwrap_or(usize::MAX))
         .copied()
@@ -2302,178 +2335,126 @@ pub(super) fn remove_comment(editor: &mut Editor, edit: &Value) -> Result<(), Fa
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_helpers::{part, produced, read_text, set_part, with_part};
     use super::*;
-
-    use crate::operation::{Destination, Request, execute};
     use crate::test_support::build;
-    use crate::testing::{fixture, scratch};
+    use crate::test_support::{part as read_part, try_part};
+    use crate::testing::edited_package;
+    use crate::writing::{package::write_package, read_package};
     use serde_json::json;
 
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "a test helper is called with a fresh request value"
-    )]
-    fn produced(workbook: Vec<u8>, edits: Value) -> (crate::operation::Outcome, tempfile::TempDir) {
-        let directory = scratch();
-        let input = fixture(directory.path(), "book.xlsx", workbook);
-        let outcome = execute(&Request {
-            operation: "xlsx_edit".to_string(),
-            values: json!({ "input": input.to_string_lossy(), "edits": edits })
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
-            destination: Destination {
-                directory: directory.path().to_path_buf(),
-                base_name: "edited".to_string(),
-            },
-        });
-        (outcome, directory)
-    }
-
-    fn read_text(directory: &tempfile::TempDir) -> String {
-        let path = directory.path().join("edited.xlsx");
-        let crate::reading::Reading::Text { text, .. } =
-            crate::reading::read(&path, "edited.xlsx", directory.path())
-        else {
-            panic!("the produced workbook reads as text");
-        };
-        text
-    }
-
     fn with_blank_comments() -> Vec<u8> {
-        let mut parts =
-            crate::writing::read_package(&build::xlsx_with_comments()).expect("a package");
-        for (name, content) in &mut parts {
-            match name.as_str() {
-                "xl/comments1.xml" => {
-                    *content = concat!(
-                        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                        r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
-                        r#"<authors><author>Old Author</author></authors><commentList>"#,
-                        r#"<comment ref="A1" authorId="0"><text>   </text></comment>"#,
-                        r#"<comment ref="A1" authorId="0"><text>Legacy real</text></comment>"#,
-                        r#"</commentList></comments>"#,
-                    )
-                    .as_bytes()
-                    .to_vec();
-                }
-                "xl/threadedComments/threadedComment1.xml" => {
-                    *content = concat!(
-                        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                        r#"<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">"#,
-                        r#"<threadedComment ref="A1" personId="{P1}" id="{T0}"><text>  </text></threadedComment>"#,
-                        r#"<threadedComment ref="A1" personId="{P1}" id="{T1}"><text>Threaded root</text></threadedComment>"#,
-                        r#"<threadedComment ref="A1" personId="{P2}" id="{T2}" parentId="{T1}"><text>Threaded reply</text></threadedComment>"#,
-                        r#"</ThreadedComments>"#,
-                    )
-                    .as_bytes()
-                    .to_vec();
-                }
-                _ => {}
-            }
-        }
-        crate::writing::package::write_package(&parts).expect("a workbook")
-    }
-
-    fn replace_part(workbook: &[u8], name: &str, content: &str) -> Vec<u8> {
-        let mut parts = crate::writing::read_package(workbook).expect("a package");
-        for (part, bytes) in &mut parts {
-            if part == name {
-                *bytes = content.as_bytes().to_vec();
-            }
-        }
-        crate::writing::package::write_package(&parts).expect("a workbook")
+        edited_package(&build::xlsx_with_comments(), |parts| {
+            set_part(
+                parts,
+                "xl/comments1.xml",
+                concat!(
+                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+                    r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+                    r#"<authors><author>Old Author</author></authors><commentList>"#,
+                    r#"<comment ref="A1" authorId="0"><text>   </text></comment>"#,
+                    r#"<comment ref="A1" authorId="0"><text>Legacy real</text></comment>"#,
+                    r#"</commentList></comments>"#,
+                ),
+            );
+            set_part(
+                parts,
+                "xl/threadedComments/threadedComment1.xml",
+                concat!(
+                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+                    r#"<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">"#,
+                    r#"<threadedComment ref="A1" personId="{P1}" id="{T0}"><text>  </text></threadedComment>"#,
+                    r#"<threadedComment ref="A1" personId="{P1}" id="{T1}"><text>Threaded root</text></threadedComment>"#,
+                    r#"<threadedComment ref="A1" personId="{P2}" id="{T2}" parentId="{T1}"><text>Threaded reply</text></threadedComment>"#,
+                    r#"</ThreadedComments>"#,
+                ),
+            );
+        })
     }
 
     fn with_shared_vml(workbook: &[u8]) -> Vec<u8> {
-        let mut parts = crate::writing::read_package(workbook).expect("a package");
-        for (name, bytes) in &mut parts {
-            if name == "xl/worksheets/sheet2.xml" {
-                let text = String::from_utf8_lossy(bytes).into_owned();
-                let text = text
-                    .replace(
-                        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
-                        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
-                    )
-                    .replace(
-                        "</worksheet>",
-                        r#"<legacyDrawing r:id="rId1"/></worksheet>"#,
-                    );
-                *bytes = text.into_bytes();
-            }
-        }
-        parts.push((
-            "xl/worksheets/_rels/sheet2.xml.rels".to_owned(),
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/></Relationships>"#.as_bytes().to_vec(),
-        ));
-        crate::writing::package::write_package(&parts).expect("a workbook")
+        edited_package(workbook, |parts| {
+            let sheet2 = parts
+                .iter()
+                .find(|(name, _)| name == "xl/worksheets/sheet2.xml")
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+                .expect("the second sheet");
+            let sheet2 = sheet2
+                .replace(
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+                )
+                .replace(
+                    "</worksheet>",
+                    r#"<legacyDrawing r:id="rId1"/></worksheet>"#,
+                );
+            set_part(parts, "xl/worksheets/sheet2.xml", &sheet2);
+            set_part(
+                parts,
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/></Relationships>"#,
+            );
+        })
     }
 
     fn with_shared_comment_parts(workbook: &[u8]) -> Vec<u8> {
-        let mut parts = crate::writing::read_package(workbook).expect("a package");
-        let sheet1_rels = parts
-            .iter()
-            .find(|(name, _)| name == "xl/worksheets/_rels/sheet1.xml.rels")
-            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
-            .expect("the first sheet's relationships");
-        let vml_id = opc::relationships(&sheet1_rels)
-            .into_iter()
-            .find(|rel| rel.kind.ends_with(REL_VML_DRAWING))
-            .map(|rel| rel.id)
-            .expect("a VML relationship");
-        for (name, bytes) in &mut parts {
-            if name == "xl/worksheets/sheet2.xml" {
-                let text = String::from_utf8_lossy(bytes).into_owned();
-                let text = text
-                    .replace(
-                        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
-                        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
-                    )
-                    .replace(
-                        "</worksheet>",
-                        &format!(r#"<legacyDrawing r:id="{vml_id}"/></worksheet>"#),
-                    );
-                *bytes = text.into_bytes();
-            }
-        }
-        parts.push((
-            "xl/worksheets/_rels/sheet2.xml.rels".to_owned(),
-            sheet1_rels.into_bytes(),
-        ));
-        crate::writing::package::write_package(&parts).expect("a workbook")
+        edited_package(workbook, |parts| {
+            let sheet1_rels = parts
+                .iter()
+                .find(|(name, _)| name == "xl/worksheets/_rels/sheet1.xml.rels")
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+                .expect("the first sheet's relationships");
+            let vml_id = opc::relationships(&sheet1_rels)
+                .into_iter()
+                .find(|rel| rel.kind.ends_with(REL_VML_DRAWING))
+                .map(|rel| rel.id)
+                .expect("a VML relationship");
+            let sheet2 = parts
+                .iter()
+                .find(|(name, _)| name == "xl/worksheets/sheet2.xml")
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+                .expect("the second sheet");
+            let sheet2 = sheet2
+                .replace(
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+                )
+                .replace(
+                    "</worksheet>",
+                    &format!(r#"<legacyDrawing r:id="{vml_id}"/></worksheet>"#),
+                );
+            set_part(parts, "xl/worksheets/sheet2.xml", &sheet2);
+            set_part(parts, "xl/worksheets/_rels/sheet2.xml.rels", &sheet1_rels);
+        })
     }
 
     fn with_sheet2_rels(workbook: &[u8], kind: &str, target: &str, mode: &str) -> Vec<u8> {
-        let mut parts = crate::writing::read_package(workbook).expect("a package");
-        parts.retain(|(name, _)| name != "xl/worksheets/_rels/sheet2.xml.rels");
-        parts.push((
-            "xl/worksheets/_rels/sheet2.xml.rels".to_owned(),
-            format!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{kind}" Target="{target}"{mode}/></Relationships>"#
-            )
-            .into_bytes(),
-        ));
-        crate::writing::package::write_package(&parts).expect("a workbook")
+        edited_package(workbook, |parts| {
+            set_part(
+                parts,
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                &format!(
+                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{kind}" Target="{target}"{mode}/></Relationships>"#
+                ),
+            );
+        })
     }
 
     fn with_legacy_threaded_prefix_comment() -> Vec<u8> {
-        let mut parts =
-            crate::writing::read_package(&build::xlsx_with_comments()).expect("a package");
-        for (name, content) in &mut parts {
-            if name == "xl/comments1.xml" {
-                *content = concat!(
+        edited_package(&build::xlsx_with_comments(), |parts| {
+            set_part(
+                parts,
+                "xl/comments1.xml",
+                concat!(
                     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
                     r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
                     r#"<authors><author>Old Author</author></authors><commentList>"#,
                     r#"<comment ref="A2" authorId="0"><text>[Threaded comment]
 my own note</text></comment>"#,
                     r#"</commentList></comments>"#,
-                )
-                .as_bytes()
-                .to_vec();
-            }
-        }
-        crate::writing::package::write_package(&parts).expect("a workbook")
+                ),
+            );
+        })
     }
 
     #[test]
@@ -2524,8 +2505,7 @@ my own note</text></comment>"#,
             json!([{ "op": "edit_comment", "cell": "A2", "comment": 1, "author": "New Author" }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
-        let legacy =
-            crate::test_support::part(&directory.path().join("edited.xlsx"), "xl/comments1.xml");
+        let legacy = read_part(&directory.path().join("edited.xlsx"), "xl/comments1.xml");
         assert!(legacy.contains("my own note"), "{legacy}");
         let text = read_text(&directory);
         assert!(
@@ -2554,8 +2534,8 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        assert!(crate::test_support::try_part(&path, "xl/persons/person.xml").is_none());
-        let rels = crate::test_support::part(&path, "xl/_rels/workbook.xml.rels");
+        assert!(try_part(&path, "xl/persons/person.xml").is_none());
+        let rels = read_part(&path, "xl/_rels/workbook.xml.rels");
         assert!(!rels.contains("/person"), "{rels}");
     }
 
@@ -2570,17 +2550,9 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        assert!(
-            crate::test_support::part(&path, "xl/threadedComments/threadedComment1.xml")
-                .contains("A reply")
-        );
-        assert!(
-            crate::test_support::part(&path, "xl/comments1.xml").contains("[Threaded comment]")
-        );
-        assert!(
-            crate::test_support::part(&path, "xl/drawings/vmlDrawing1.vml")
-                .contains("<x:Row>0</x:Row>")
-        );
+        assert!(read_part(&path, "xl/threadedComments/threadedComment1.xml").contains("A reply"));
+        assert!(read_part(&path, "xl/comments1.xml").contains("[Threaded comment]"));
+        assert!(read_part(&path, "xl/drawings/vmlDrawing1.vml").contains("<x:Row>0</x:Row>"));
         let text = read_text(&directory);
         assert!(text.contains("A fresh note"), "{text}");
         assert!(text.contains("A reply"), "{text}");
@@ -2661,13 +2633,10 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        assert!(
-            crate::test_support::try_part(&path, "xl/threadedComments/threadedComment1.xml")
-                .is_none()
-        );
-        assert!(crate::test_support::try_part(&path, "xl/comments1.xml").is_none());
-        assert!(crate::test_support::try_part(&path, "xl/drawings/vmlDrawing1.vml").is_none());
-        assert!(crate::test_support::try_part(&path, "xl/persons/person.xml").is_none());
+        assert!(try_part(&path, "xl/threadedComments/threadedComment1.xml").is_none());
+        assert!(try_part(&path, "xl/comments1.xml").is_none());
+        assert!(try_part(&path, "xl/drawings/vmlDrawing1.vml").is_none());
+        assert!(try_part(&path, "xl/persons/person.xml").is_none());
     }
 
     #[test]
@@ -2692,13 +2661,12 @@ my own note</text></comment>"#,
                 outcome.notes
             );
             let path = directory.path().join("edited.xlsx");
-            let comments = crate::test_support::part(&path, "xl/comments1.xml");
+            let comments = read_part(&path, "xl/comments1.xml");
             assert!(
                 comments.contains(&format!("ref=\"{comments_ref}\"")),
                 "{comments}"
             );
-            let threaded =
-                crate::test_support::part(&path, "xl/threadedComments/threadedComment1.xml");
+            let threaded = read_part(&path, "xl/threadedComments/threadedComment1.xml");
             assert!(
                 threaded.contains(&format!("ref=\"{threaded_ref}\"")),
                 "{threaded}"
@@ -2738,13 +2706,12 @@ my own note</text></comment>"#,
                 outcome.notes
             );
             let path = directory.path().join("edited.xlsx");
-            let threaded =
-                crate::test_support::part(&path, "xl/threadedComments/threadedComment1.xml");
+            let threaded = read_part(&path, "xl/threadedComments/threadedComment1.xml");
             assert!(
                 threaded.contains(&format!("ref=\"{threaded_ref}\"")),
                 "{threaded}"
             );
-            let vml = crate::test_support::part(&path, "xl/drawings/vmlDrawing1.vml");
+            let vml = read_part(&path, "xl/drawings/vmlDrawing1.vml");
             assert!(vml.contains(&format!("<x:Row>{row}</x:Row>")), "{vml}");
             assert!(
                 vml.contains(&format!("<x:Column>{column}</x:Column>")),
@@ -2774,19 +2741,17 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        let moved_comments = crate::test_support::part(&path, "xl/comments1.xml");
+        let moved_comments = read_part(&path, "xl/comments1.xml");
         assert!(moved_comments.contains(r#"ref="C2""#), "{moved_comments}");
-        let other_comments = crate::test_support::part(&path, "xl/comments2.xml");
+        let other_comments = read_part(&path, "xl/comments2.xml");
         assert!(other_comments.contains(r#"ref="E1""#), "{other_comments}");
-        let moved_threaded =
-            crate::test_support::part(&path, "xl/threadedComments/threadedComment1.xml");
+        let moved_threaded = read_part(&path, "xl/threadedComments/threadedComment1.xml");
         assert!(moved_threaded.contains(r#"ref="C2""#), "{moved_threaded}");
-        let other_threaded =
-            crate::test_support::part(&path, "xl/threadedComments/threadedComment2.xml");
+        let other_threaded = read_part(&path, "xl/threadedComments/threadedComment2.xml");
         assert!(other_threaded.contains(r#"ref="E1""#), "{other_threaded}");
-        let moved_vml = crate::test_support::part(&path, "xl/drawings/vmlDrawing1.vml");
+        let moved_vml = read_part(&path, "xl/drawings/vmlDrawing1.vml");
         assert!(moved_vml.contains("<x:Row>1</x:Row>"), "{moved_vml}");
-        let other_vml = crate::test_support::part(&path, "xl/drawings/vmlDrawing2.vml");
+        let other_vml = read_part(&path, "xl/drawings/vmlDrawing2.vml");
         assert!(other_vml.contains("<x:Row>0</x:Row>"), "{other_vml}");
     }
 
@@ -2799,7 +2764,7 @@ my own note</text></comment>"#,
             "<wrap>".repeat(max),
             "</wrap>".repeat(max)
         );
-        let workbook = replace_part(&build::xlsx_comment_cell(), "xl/comments1.xml", &deep);
+        let workbook = with_part(&build::xlsx_comment_cell(), "xl/comments1.xml", &deep);
         for edit in [
             json!({ "op": "edit_comment", "cell": "B2", "comment": 1, "text": "Changed" }),
             json!({ "op": "remove_comment", "cell": "B2", "comment": 1 }),
@@ -2817,6 +2782,37 @@ my own note</text></comment>"#,
     }
 
     #[test]
+    fn a_strict_workbook_creates_a_strict_comments_root_and_relationship() {
+        let strict_main = vocabulary().namespaces.uri("spreadsheetml", 1);
+        let strict_rel = vocabulary().namespaces.uri("r", 1);
+        let transitional = vocabulary().namespaces.uri("spreadsheetml", 0);
+        let book = edited_package(&build::xlsx_basic(), |parts| {
+            for (_, bytes) in parts.iter_mut() {
+                if let Ok(text) = String::from_utf8(bytes.clone())
+                    && text.contains(transitional)
+                {
+                    *bytes = text.replace(transitional, strict_main).into_bytes();
+                }
+            }
+        });
+        let (outcome, directory) = produced(
+            book,
+            json!([{ "op": "add_comment", "sheet": "First", "cell": "C1", "text": "Strict note", "author": "Anna Petrova" }]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let comments = part(&directory, "xl/comments1.xml");
+        assert!(
+            comments.contains(&format!(r#"<comments xmlns="{strict_main}""#)),
+            "{comments}"
+        );
+        let rels = part(&directory, "xl/worksheets/_rels/sheet1.xml.rels");
+        assert!(
+            rels.contains(&format!(r#"Type="{strict_rel}/comments""#)),
+            "{rels}"
+        );
+    }
+
+    #[test]
     fn deleting_a_sheet_removes_its_comment_parts_and_persons() {
         let (outcome, directory) = produced(
             build::xlsx_basic(),
@@ -2827,14 +2823,11 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        assert!(
-            crate::test_support::try_part(&path, "xl/threadedComments/threadedComment1.xml")
-                .is_none()
-        );
-        assert!(crate::test_support::try_part(&path, "xl/comments1.xml").is_none());
-        assert!(crate::test_support::try_part(&path, "xl/drawings/vmlDrawing1.vml").is_none());
-        assert!(crate::test_support::try_part(&path, "xl/persons/person.xml").is_none());
-        let rels = crate::test_support::part(&path, "xl/_rels/workbook.xml.rels");
+        assert!(try_part(&path, "xl/threadedComments/threadedComment1.xml").is_none());
+        assert!(try_part(&path, "xl/comments1.xml").is_none());
+        assert!(try_part(&path, "xl/drawings/vmlDrawing1.vml").is_none());
+        assert!(try_part(&path, "xl/persons/person.xml").is_none());
+        let rels = read_part(&path, "xl/_rels/workbook.xml.rels");
         assert!(!rels.contains("/person"), "{rels}");
     }
 
@@ -2848,7 +2841,7 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("a workbook");
-        let parts = crate::writing::read_package(&bytes).expect("a package");
+        let parts = read_package(&bytes).expect("a package");
         let sheet1_rels = parts
             .iter()
             .find(|(name, _)| name == "xl/worksheets/_rels/sheet1.xml.rels")
@@ -2868,13 +2861,7 @@ my own note</text></comment>"#,
         let (outcome, directory) =
             produced(shared, json!([{ "op": "delete_sheet", "sheet": "First" }]));
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
-        assert!(
-            crate::test_support::try_part(
-                &directory.path().join("edited.xlsx"),
-                "xl/comments1.xml"
-            )
-            .is_some()
-        );
+        assert!(try_part(&directory.path().join("edited.xlsx"), "xl/comments1.xml").is_some());
         let external = with_sheet2_rels(
             &bytes,
             "http://example.com/relationships/notes",
@@ -2886,13 +2873,7 @@ my own note</text></comment>"#,
             json!([{ "op": "delete_sheet", "sheet": "First" }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
-        assert!(
-            crate::test_support::try_part(
-                &directory.path().join("edited.xlsx"),
-                "xl/comments1.xml"
-            )
-            .is_none()
-        );
+        assert!(try_part(&directory.path().join("edited.xlsx"), "xl/comments1.xml").is_none());
     }
 
     #[test]
@@ -2970,7 +2951,7 @@ my own note</text></comment>"#,
             r##"<v:shape id="_x0000_s1030" type="#_x0000_t201"><x:ClientData ObjectType="Button">"##,
             r#"<x:Row>3</x:Row><x:Column>3</x:Column></x:ClientData></v:shape></xml>"#,
         );
-        let bytes = replace_part(&bytes, "xl/drawings/vmlDrawing1.vml", vml);
+        let bytes = with_part(&bytes, "xl/drawings/vmlDrawing1.vml", vml);
         let (outcome, directory) = produced(
             bytes,
             json!([
@@ -2981,7 +2962,7 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        let vml = crate::test_support::part(&path, "xl/drawings/vmlDrawing1.vml");
+        let vml = read_part(&path, "xl/drawings/vmlDrawing1.vml");
         assert!(vml.contains("ObjectType=\"Button\""), "{vml}");
         assert!(!vml.contains("ObjectType=\"Note\""), "{vml}");
     }
@@ -3078,14 +3059,14 @@ my own note</text></comment>"#,
         let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("a workbook");
         let malformed =
             r#"<xml xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="_x0000_s1025">"#;
-        let bytes = replace_part(&bytes, "xl/drawings/vmlDrawing1.vml", malformed);
+        let bytes = with_part(&bytes, "xl/drawings/vmlDrawing1.vml", malformed);
         let (outcome, directory) = produced(
             bytes,
             json!([{ "op": "remove_comment", "cell": "C1", "comment": 1 }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         assert!(
-            crate::test_support::try_part(
+            try_part(
                 &directory.path().join("edited.xlsx"),
                 "xl/drawings/vmlDrawing1.vml"
             )
@@ -3105,7 +3086,7 @@ my own note</text></comment>"#,
         let legacy = parse_legacy(
             r#"<comments><authors/><commentList><comment ref="A1" custom="x"><ext/><text>Note</text></comment></commentList></comments>"#,
         );
-        let out = legacy_xml(&legacy);
+        let out = legacy_xml(&legacy, Dialect::Transitional);
         assert!(out.contains("custom=\"x\""), "{out}");
         assert!(out.contains("<ext/>"), "{out}");
 
@@ -3124,7 +3105,7 @@ my own note</text></comment>"#,
         let legacy = parse_legacy(
             r#"<comments><authors><author>A</author></authors><commentList><comment ref="A1" authorId="0" custom="x"><text><r><t>Rich</t></r></text><ext/></comment></commentList></comments>"#,
         );
-        let out = legacy_xml(&legacy);
+        let out = legacy_xml(&legacy, Dialect::Transitional);
         assert!(
             out.contains(r#"<comment ref="A1" authorId="0" custom="x">"#),
             "{out}"
@@ -3155,7 +3136,7 @@ my own note</text></comment>"#,
         let legacy = parse_legacy(&format!(
             r#"<comments xmlns="{main}" xmlns:mc="urn:mc" mc:Ignorable="x" custom="1"><authors/><commentList/><extLst/></comments>"#
         ));
-        let out = legacy_xml(&legacy);
+        let out = legacy_xml(&legacy, Dialect::Transitional);
         assert!(out.contains(r#"mc:Ignorable="x""#), "{out}");
         assert!(out.contains(r#"custom="1""#), "{out}");
         assert!(out.contains("<extLst/>"), "{out}");
@@ -3207,16 +3188,16 @@ my own note</text></comment>"#,
             "<wrap>".repeat(max),
             "</wrap>".repeat(max)
         );
-        let workbook = replace_part(&with_blank_comments(), "xl/persons/person.xml", &deep);
+        let workbook = with_part(&with_blank_comments(), "xl/persons/person.xml", &deep);
         let (outcome, directory) = produced(
             workbook,
             json!([{ "op": "edit_comment", "cell": "A1", "comment": 2, "text": "Changed" }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        let part = crate::test_support::part(&path, "xl/persons/person.xml");
+        let part = read_part(&path, "xl/persons/person.xml");
         assert_eq!(part, deep);
-        let comments = crate::test_support::part(&path, "xl/comments1.xml");
+        let comments = read_part(&path, "xl/comments1.xml");
         assert!(comments.contains("authorId=\"0\""), "{comments}");
     }
 
@@ -3234,19 +3215,16 @@ my own note</text></comment>"#,
             "<wrap>".repeat(max),
             "</wrap>".repeat(max)
         );
-        let bytes = replace_part(&bytes, "xl/persons/person.xml", &deep);
+        let bytes = with_part(&bytes, "xl/persons/person.xml", &deep);
         let (outcome, directory) = produced(
             bytes,
             json!([{ "op": "edit_comment", "cell": "C1", "comment": 1, "author": "" }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        let comments = crate::test_support::part(&path, "xl/comments1.xml");
+        let comments = read_part(&path, "xl/comments1.xml");
         assert!(!comments.contains("authorId="), "{comments}");
-        assert_eq!(
-            crate::test_support::part(&path, "xl/persons/person.xml"),
-            deep
-        );
+        assert_eq!(read_part(&path, "xl/persons/person.xml"), deep);
     }
 
     #[test]
@@ -3261,7 +3239,7 @@ my own note</text></comment>"#,
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
         let bytes = std::fs::read(&path).expect("a workbook");
-        let threaded_text = crate::writing::read_package(&bytes)
+        let threaded_text = read_package(&bytes)
             .expect("a package")
             .into_iter()
             .find(|(name, _)| name == "xl/threadedComments/threadedComment1.xml")
@@ -3269,7 +3247,7 @@ my own note</text></comment>"#,
             .expect("a threaded comments part");
         let mut threaded = parse_threaded(&threaded_text);
         threaded.entries.reverse();
-        let bytes = replace_part(
+        let bytes = with_part(
             &bytes,
             "xl/threadedComments/threadedComment1.xml",
             &threaded_xml(&threaded),
@@ -3280,21 +3258,18 @@ my own note</text></comment>"#,
             "<wrap>".repeat(max),
             "</wrap>".repeat(max)
         );
-        let bytes = replace_part(&bytes, "xl/persons/person.xml", &deep);
+        let bytes = with_part(&bytes, "xl/persons/person.xml", &deep);
         let (outcome, directory) = produced(
             bytes,
             json!([{ "op": "edit_comment", "cell": "C1", "comment": 1, "author": "" }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        let comments = crate::test_support::part(&path, "xl/comments1.xml");
+        let comments = read_part(&path, "xl/comments1.xml");
         assert!(!comments.contains("authorId="), "{comments}");
-        let threaded = crate::test_support::part(&path, "xl/threadedComments/threadedComment1.xml");
+        let threaded = read_part(&path, "xl/threadedComments/threadedComment1.xml");
         assert!(threaded.contains("Reply note"), "{threaded}");
-        assert_eq!(
-            crate::test_support::part(&path, "xl/persons/person.xml"),
-            deep
-        );
+        assert_eq!(read_part(&path, "xl/persons/person.xml"), deep);
     }
 
     #[test]
@@ -3308,7 +3283,7 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("a workbook");
-        let threaded_text = crate::writing::read_package(&bytes)
+        let threaded_text = read_package(&bytes)
             .expect("a package")
             .into_iter()
             .find(|(name, _)| name == "xl/threadedComments/threadedComment1.xml")
@@ -3316,12 +3291,12 @@ my own note</text></comment>"#,
             .expect("a threaded comments part");
         let mut threaded = parse_threaded(&threaded_text);
         threaded.entries.retain(|entry| entry.parent_id.is_some());
-        let bytes = replace_part(
+        let bytes = with_part(
             &bytes,
             "xl/threadedComments/threadedComment1.xml",
             &threaded_xml(&threaded),
         );
-        let legacy_text = crate::writing::read_package(&bytes)
+        let legacy_text = read_package(&bytes)
             .expect("a package")
             .into_iter()
             .find(|(name, _)| name == "xl/comments1.xml")
@@ -3333,14 +3308,18 @@ my own note</text></comment>"#,
             comment.text_inner = None;
             comment.author_id = Some(0);
         }
-        let bytes = replace_part(&bytes, "xl/comments1.xml", &legacy_xml(&legacy));
+        let bytes = with_part(
+            &bytes,
+            "xl/comments1.xml",
+            &legacy_xml(&legacy, Dialect::Transitional),
+        );
         let (outcome, directory) = produced(
             bytes.clone(),
             json!([{ "op": "edit_comment", "cell": "C1", "comment": 1, "text": "Reply edited" }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        let comments = crate::test_support::part(&path, "xl/comments1.xml");
+        let comments = read_part(&path, "xl/comments1.xml");
         assert!(comments.contains("authorId=\"0\""), "{comments}");
         assert!(!comments.contains("authorId=\"1\""), "{comments}");
         let max = vocabulary().limits.xml_element_depth_max;
@@ -3349,14 +3328,14 @@ my own note</text></comment>"#,
             "<wrap>".repeat(max),
             "</wrap>".repeat(max)
         );
-        let bytes = replace_part(&bytes, "xl/persons/person.xml", &deep);
+        let bytes = with_part(&bytes, "xl/persons/person.xml", &deep);
         let (outcome, directory) = produced(
             bytes,
             json!([{ "op": "edit_comment", "cell": "C1", "comment": 1, "author": "" }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        let comments = crate::test_support::part(&path, "xl/comments1.xml");
+        let comments = read_part(&path, "xl/comments1.xml");
         assert!(comments.contains("authorId=\"0\""), "{comments}");
     }
 
@@ -3375,7 +3354,7 @@ my own note</text></comment>"#,
         ));
         assert_eq!(legacy.comments.len(), 1);
         assert_eq!(legacy.comments[0].text, "Real");
-        let out = legacy_xml(&legacy);
+        let out = legacy_xml(&legacy, Dialect::Transitional);
         assert!(out.contains("<x:text>Wrong</x:text>"), "{out}");
     }
 
@@ -3387,7 +3366,7 @@ my own note</text></comment>"#,
             "<wrap>".repeat(max),
             "</wrap>".repeat(max)
         );
-        let workbook = replace_part(
+        let workbook = with_part(
             &with_blank_comments(),
             "xl/threadedComments/threadedComment1.xml",
             &deep,
@@ -3413,17 +3392,17 @@ my own note</text></comment>"#,
             "<wrap>".repeat(max),
             "</wrap>".repeat(max)
         );
-        let bytes = replace_part(&bytes, "xl/persons/person.xml", &deep);
+        let bytes = with_part(&bytes, "xl/persons/person.xml", &deep);
         let (outcome, directory) = produced(
             bytes,
             json!([{ "op": "remove_comment", "cell": "C1", "comment": 1 }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let path = directory.path().join("edited.xlsx");
-        assert!(crate::test_support::try_part(&path, "xl/persons/person.xml").is_none());
-        let rels = crate::test_support::part(&path, "xl/_rels/workbook.xml.rels");
+        assert!(try_part(&path, "xl/persons/person.xml").is_none());
+        let rels = read_part(&path, "xl/_rels/workbook.xml.rels");
         assert!(!rels.contains("/person"), "{rels}");
-        let types = crate::test_support::part(&path, "[Content_Types].xml");
+        let types = read_part(&path, "[Content_Types].xml");
         assert!(!types.contains("/xl/persons/person.xml"), "{types}");
     }
 
@@ -3438,7 +3417,7 @@ my own note</text></comment>"#,
         let bytes = with_shared_vml(&bytes);
         let malformed =
             r#"<xml xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="_x0000_s1025">"#;
-        let bytes = replace_part(&bytes, "xl/drawings/vmlDrawing1.vml", malformed);
+        let bytes = with_part(&bytes, "xl/drawings/vmlDrawing1.vml", malformed);
         let (outcome, _directory) = produced(
             bytes,
             json!([{ "op": "remove_comment", "cell": "C1", "comment": 1 }]),
@@ -3481,7 +3460,7 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("a workbook");
-        let mut parts = crate::writing::read_package(&bytes).expect("a package");
+        let mut parts = read_package(&bytes).expect("a package");
         let sheet1_rels = parts
             .iter()
             .find(|(name, _)| name == "xl/worksheets/_rels/sheet1.xml.rels")
@@ -3500,7 +3479,7 @@ my own note</text></comment>"#,
             )
             .into_bytes(),
         ));
-        let shared = crate::writing::package::write_package(&parts).expect("a workbook");
+        let shared = write_package(&parts).expect("a workbook");
         let (outcome, directory) = produced(
             shared,
             json!([{ "op": "insert_row", "sheet": "First", "row": 1 }]),
@@ -3525,7 +3504,7 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("a workbook");
-        let parts = crate::writing::read_package(&bytes).expect("a package");
+        let parts = read_package(&bytes).expect("a package");
         let sheet1_rels = parts
             .iter()
             .find(|(name, _)| name == "xl/worksheets/_rels/sheet1.xml.rels")
@@ -3578,13 +3557,13 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("a workbook");
-        let mut parts = crate::writing::read_package(&bytes).expect("a package");
+        let mut parts = read_package(&bytes).expect("a package");
         parts.retain(|(name, _)| name != "xl/worksheets/_rels/sheet2.xml.rels");
         parts.push((
             "xl/worksheets/_rels/sheet2.xml.rels".to_owned(),
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>"#.as_bytes().to_vec(),
         ));
-        let shared = crate::writing::package::write_package(&parts).expect("a workbook");
+        let shared = write_package(&parts).expect("a workbook");
         let (outcome, directory) = produced(
             shared,
             json!([{ "op": "insert_row", "sheet": "First", "row": 1 }]),
@@ -3614,7 +3593,7 @@ my own note</text></comment>"#,
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("a workbook");
-        let mut parts = crate::writing::read_package(&bytes).expect("a package");
+        let mut parts = read_package(&bytes).expect("a package");
         for (name, content) in &mut parts {
             if name == "xl/worksheets/_rels/sheet2.xml.rels" {
                 let text = String::from_utf8_lossy(content).into_owned();
@@ -3624,7 +3603,7 @@ my own note</text></comment>"#,
             }
         }
         parts.retain(|(name, _)| name != "xl/drawings/vmlDrawing2.vml");
-        let shared = crate::writing::package::write_package(&parts).expect("a workbook");
+        let shared = write_package(&parts).expect("a workbook");
         let (outcome, directory) = produced(
             shared,
             json!([{ "op": "insert_row", "sheet": "First", "row": 1 }]),
@@ -3648,7 +3627,7 @@ my own note</text></comment>"#,
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let bytes = std::fs::read(directory.path().join("edited.xlsx")).expect("a workbook");
         let bytes = {
-            let mut parts = crate::writing::read_package(&bytes).expect("a package");
+            let mut parts = read_package(&bytes).expect("a package");
             for (name, content) in &mut parts {
                 if name == "xl/drawings/vmlDrawing1.vml" {
                     let text = String::from_utf8_lossy(content).into_owned();
@@ -3658,14 +3637,14 @@ my own note</text></comment>"#,
                         .into_bytes();
                 }
             }
-            crate::writing::package::write_package(&parts).expect("a workbook")
+            write_package(&parts).expect("a workbook")
         };
         let (outcome, directory) = produced(
             bytes,
             json!([{ "op": "insert_row", "sheet": "First", "row": 1 }]),
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
-        let vml = crate::test_support::part(
+        let vml = read_part(
             &directory.path().join("edited.xlsx"),
             "xl/drawings/vmlDrawing1.vml",
         );
@@ -3684,7 +3663,7 @@ my own note</text></comment>"#,
             "<wrap>".repeat(max),
             "</wrap>".repeat(max)
         );
-        let workbook = replace_part(&build::xlsx_comment_cell(), "xl/comments1.xml", &deep);
+        let workbook = with_part(&build::xlsx_comment_cell(), "xl/comments1.xml", &deep);
         let (outcome, _directory) = produced(
             workbook,
             json!([{ "op": "insert_row", "sheet": "Notes", "row": 1 }]),

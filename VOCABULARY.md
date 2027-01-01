@@ -93,7 +93,8 @@ The `enforced` map is the reading of every bound and every `reading_order` thres
   walk makes (`reading.form_visits_max`), the
   page-order thresholds it reconstructs a PDF page's text order by (the `reading_order` section),
   and every `limits` cap it applies — the ZIP entry, XML depth, Word table/style/link, Excel
-  range-probe, chart, number-format and PDF mark/field bounds. Each is read through the typed field
+  range-probe, conditional-format, validation, hyperlink-target and hidden-line, chart,
+  number-format and PDF mark/field bounds. Each is read through the typed field
   (`vocabulary().limits.<entry>`), so changing the JSON changes the reading; a test holds every
   entry the crate's own halves enforce to being read by such a field access (whether the enclosing
   statement consumes the value is a review question);
@@ -101,7 +102,9 @@ The `enforced` map is the reading of every bound and every `reading_order` thres
   refuses, the pictures it delivers and the text it spills. It also owns the rasterize caller's
   ceiling on a requested page size. The reading itself applies no input-size bound and clamps no
   size or scale a caller explicitly asked for;
-- the **writing** half owns the edit-work bound, the engine's own paragraph- and template-nesting
+- the **writing** half owns the edit-work bound, the Excel sheet limits it refuses at — the
+  conditional-format, validation, hyperlink-target and hidden-line caps (`limits.xlsx_*`) — the
+  engine's own paragraph- and template-nesting
   caps (`engine.paragraph_nesting_max`, `engine.template_nesting_max`), the template-repeat cap
   (`engine.template_repeat_max`, the most section copies one fill adds beyond the sample's own), the
   text those copies may add (`engine.template_fill_max_bytes`), the gaps of one name one fill names

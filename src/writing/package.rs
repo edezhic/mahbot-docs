@@ -27,6 +27,10 @@ use std::path::Path;
 use crate::operation::Failure;
 use crate::package::Package;
 use crate::package::family::{DOCX_BODY_PART, PRESENTATION, WORKBOOK_PART};
+use crate::support::{
+    fault_text, file_name_or_path, has_extension, part_malformed_note, part_unreadable_note,
+    utf8_fault,
+};
 use crate::vocabulary::{Family, vocabulary};
 
 pub(super) use crate::package::family::CONTENT_TYPES;
@@ -139,7 +143,7 @@ pub(super) struct Opened {
 /// the vocabulary's conventional way ([`canonical_parts`], [`canonicalise_part`]).
 pub(super) fn read_named(path: &Path, family: Family) -> Result<Opened, Failure> {
     let marks = &vocabulary().marks;
-    let name = crate::support::file_name_or_path(&path.to_string_lossy()).to_string();
+    let name = file_name_or_path(&path.to_string_lossy()).to_string();
     let unreadable = |message: &str| {
         Failure::usage(marks.format(
             "edit_open_unreadable",
@@ -163,15 +167,13 @@ pub(super) fn read_named(path: &Path, family: Family) -> Result<Opened, Failure>
 /// `name`'s bytes rewritten to the vocabulary's conventional spelling, or why not; `None` when the
 /// part is not XML text this rewrite can follow.
 pub(super) fn rewrite_part(name: &str, bytes: &[u8]) -> Option<crate::names::Rewrite> {
-    if !crate::support::has_extension(std::path::Path::new(name), &["xml", "rels"]) {
+    if !has_extension(std::path::Path::new(name), &["xml", "rels"]) {
         return None;
     }
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(error) => {
-            return Some(crate::names::Rewrite::Malformed(
-                crate::support::utf8_fault(error),
-            ));
+            return Some(crate::names::Rewrite::Malformed(utf8_fault(error)));
         }
     };
     Some(crate::names::canonicalise(text))
@@ -181,20 +183,17 @@ pub(super) fn rewrite_part(name: &str, bytes: &[u8]) -> Option<crate::names::Rew
 pub(super) fn unsafe_failure(part: &str, reason: &str) -> Failure {
     Failure::usage(vocabulary().marks.format(
         "edit_part_rewrite_unsafe",
-        &[
-            ("name", part),
-            ("reason", &crate::support::fault_text(reason)),
-        ],
+        &[("name", part), ("reason", &fault_text(reason))],
     ))
 }
 
 /// The refusal naming `part` as one that is not well-formed XML.
 pub(super) fn malformed_failure(part: &str, reason: &str) -> Failure {
-    Failure::usage(crate::support::part_malformed_note(part, reason))
+    Failure::usage(part_malformed_note(part, reason))
 }
 /// The refusal naming `part` as one the writer could not read.
 pub(super) fn unreadable_failure(part: &str) -> Failure {
-    Failure::usage(crate::support::part_unreadable_note(part))
+    Failure::usage(part_unreadable_note(part))
 }
 
 /// Why a held part cannot be read back safely.
@@ -310,7 +309,7 @@ mod tests {
             }) {
                 return false;
             }
-            super::super::xml::attribute_value(tag, "PartName")
+            crate::writing::xml::attribute_value(tag, "PartName")
                 .is_some_and(|value| value.eq_ignore_ascii_case(&wanted))
         })
     }

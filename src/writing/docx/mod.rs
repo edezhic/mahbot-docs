@@ -65,6 +65,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use regex::Regex;
 use serde_json::Value;
 
+use super::Dialect;
 use super::Editor;
 use super::edit_text;
 use super::in_span;
@@ -74,9 +75,10 @@ use super::js_truthy;
 use super::quoted;
 use super::span_bounds;
 use super::stringified;
-use super::xml;
 use crate::operation::Failure;
+use crate::support::{plural, value};
 use crate::vocabulary::{SelectorUnit, StoryKind, vocabulary};
+use crate::writing::xml;
 
 /// The body part every Word edit rewrites, and the parts a package that saved one of the
 /// conventional files elsewhere names through its own relationships.
@@ -117,59 +119,10 @@ pub(super) const OFF_VALUES: &[&str] = &["false", "0", "off"];
 
 // ── the dialect a part is written in ─────────────────────────────────────────────────────────
 
-/// The two readings of OOXML a part may be written in.
-///
-/// A dialect spells the same vocabulary under its own URI, and the invariant this module relies on
-/// is that every prefix it writes has both spellings in the vocabulary's `namespaces` table — the
-/// transitional URI first, the strict one second. `Dialect::Transitional` and `Dialect::Strict` read
-/// that table directly, so a prefix the table states with one URI only cannot be asked for the
-/// other in silence: the lookup panics naming the namespace and the URI it lacks. The unit test
-/// below checks that every prefix this dialect uses states both spellings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Dialect {
-    Transitional,
-    Strict,
-}
-
 impl Dialect {
-    /// The dialect `part` is written in: `Strict` when its root's namespace is the strict one. The
-    /// prefix is not consulted — a strict part keeps the conventional `w`, and a re-prefixed one
-    /// need not use it at all.
-    pub(super) fn of(part: &str) -> Self {
-        if crate::names::root_uri(part).as_deref() == Some(Self::Strict.uri("w")) {
-            Self::Strict
-        } else {
-            Self::Transitional
-        }
-    }
-
-    /// The other dialect's own spelling of a fact a part may state twice.
-    pub(super) const fn other(self) -> Self {
-        match self {
-            Self::Strict => Self::Transitional,
-            Self::Transitional => Self::Strict,
-        }
-    }
-
-    /// The URI this dialect spells the namespace `prefix` with.
-    fn uri(self, prefix: &str) -> &'static str {
-        let index = match self {
-            Self::Transitional => 0,
-            Self::Strict => 1,
-        };
-        crate::vocabulary::vocabulary()
-            .namespaces
-            .uri(prefix, index)
-    }
-
     /// The wordprocessingml namespace this dialect uses.
     pub(super) fn word_ns(self) -> &'static str {
         self.uri("w")
-    }
-
-    /// The relationship namespace this dialect uses.
-    pub(super) fn relationship_ns(self) -> &'static str {
-        self.uri("r")
     }
 
     /// The `<w:jc>` value an alignment names: the strict schema spells a paragraph's leading and
@@ -292,9 +245,7 @@ pub(super) fn declared_prefix(xml_text: &str, uri: &str) -> Option<String> {
                     let Some(prefix) = key.strip_prefix("xmlns:") else {
                         continue;
                     };
-                    if !prefix.is_empty()
-                        && crate::support::value(&attribute).as_deref() == Some(uri)
-                    {
+                    if !prefix.is_empty() && value(&attribute).as_deref() == Some(uri) {
                         return Some(format!("{prefix}:"));
                     }
                 }
@@ -1034,7 +985,7 @@ fn apply_in(
                         ("find", &quoted(&find)),
                         ("number", &number.to_string()),
                         ("count", &sites.len().to_string()),
-                        ("s", crate::support::plural(sites.len())),
+                        ("s", plural(sites.len())),
                     ],
                 )));
             };
@@ -1213,7 +1164,7 @@ fn revision_refusal(count: usize, kinds: &[&str]) -> Failure {
         "edit_revision_inside",
         &[
             ("count", &count.to_string()),
-            ("s", crate::support::plural(count)),
+            ("s", plural(count)),
             ("kinds", &kinds.join(", ")),
         ],
     ))
@@ -1366,6 +1317,7 @@ fn run_format(edit: &Value, op: &str) -> Result<format::RunFormat, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::too_deep_note;
 
     fn paragraphs(xml_text: &str) -> Vec<String> {
         text::docx_paragraph_texts(xml_text)
@@ -1552,16 +1504,12 @@ mod tests {
         )
         .expect("a header edit");
         assert!(
-            editor
-                .notes
-                .contains(&crate::support::too_deep_note("word/header1.xml")),
+            editor.notes.contains(&too_deep_note("word/header1.xml")),
             "{:?}",
             editor.notes
         );
         assert!(
-            !editor
-                .notes
-                .contains(&crate::support::too_deep_note(DOCX_DOCUMENT)),
+            !editor.notes.contains(&too_deep_note(DOCX_DOCUMENT)),
             "{:?}",
             editor.notes
         );
@@ -1589,9 +1537,7 @@ mod tests {
         )
         .expect("a deep body edit");
         assert!(
-            editor
-                .notes
-                .contains(&crate::support::too_deep_note(DOCX_DOCUMENT)),
+            editor.notes.contains(&too_deep_note(DOCX_DOCUMENT)),
             "{:?}",
             editor.notes
         );

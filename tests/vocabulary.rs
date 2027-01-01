@@ -218,6 +218,13 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         )],
     ),
     (
+        "src/xlsx_rule.rs",
+        &[(
+            "text",
+            "the `<cfRule>` element's `text` attribute, format knowledge rather than a printed word",
+        )],
+    ),
+    (
         "src/formula/book.rs",
         &[(
             "row",
@@ -853,6 +860,71 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "a text field name an edit reads, format knowledge rather than a printed word",
             ),
         ],
+    ),
+    (
+        "src/writing/xlsx/rules.rs",
+        &[(
+            "text",
+            "the conditional format rule's own `text` attribute, format knowledge rather than a printed word",
+        )],
+    ),
+    (
+        "src/writing/xlsx/conditional.rs",
+        &[
+            (
+                "text",
+                "the `text` request field and `containsText` rule attribute, format knowledge rather than a printed word",
+            ),
+            (
+                "thresholds",
+                "the `thresholds` request field and threshold list, format knowledge rather than a printed word",
+            ),
+            (
+                "duplicates",
+                "the conditional-format kind name a workbook's `duplicateValues` rule states, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/reading/ooxml/xlsx_features.rs",
+        &[
+            (
+                "text",
+                "the `<cfRule>` `text` attribute name, format knowledge rather than a printed word",
+            ),
+            (
+                "thresholds",
+                "the conditional-format threshold list, format knowledge rather than a printed word",
+            ),
+            (
+                "blank",
+                "the `<filters>` `blank` attribute name, format knowledge rather than a printed word",
+            ),
+            (
+                "column",
+                "the `{column}` placeholder name the filter notes fill, format knowledge rather than a printed noun",
+            ),
+        ],
+    ),
+    (
+        "src/writing/xlsx/validation.rs",
+        &[
+            (
+                "text",
+                "the `text` field of an input message or alert, format knowledge rather than a printed word",
+            ),
+            (
+                "title",
+                "the `title` field of an input message or alert, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/writing/xlsx/view.rs",
+        &[(
+            "column",
+            "the `column` field a filter criterion names, format knowledge rather than a printed word",
+        )],
     ),
     (
         "src/writing/xlsx/shift.rs",
@@ -1765,34 +1837,43 @@ fn entries(section: &str) -> Vec<String> {
 fn half_sources() -> Vec<(Producer, String)> {
     let mut halves = Vec::new();
     for (half, directories) in [
-        // The formula engine is shared by all three halves — reading, writing and rendering each
-        // run it — so its sources count as each half's own, and a formula bound's `enforced`
-        // entry naming all three is checked against the module that reads it. The number-format
-        // module is shared the same way, by the two halves that show a cell's number: the reading
-        // that prints it and the rendering that draws it; the numbering module is shared by the
-        // reading that numbers notes and the rendering that draws them. `support` and `names` are every half's: a
-        // helper there reads a bound for whoever calls it, so a bound read only there is one all
-        // three halves apply — `engine.part_fault_chars_max` is read by the one helper that states a
-        // malformed part's fault, and every half prints that sentence, and
-        // `limits.xml_element_depth_max` is read by the one scope every half's walk holds. The
-        // shared `package` module is every half's too: it owns the archive bounds and the family
-        // metadata each half reads through it.
+        // The formula engine and the modules all three halves share — number formats, numbering,
+        // sheet rules, equation layout and the presentation model — count as each half's own, so
+        // a bound or printed mark read there is checked for the half that reads it. `support` and
+        // `names` are every half's too: a helper or scope there reads a bound for all three. The
+        // shared `package` module owns the archive bounds and family metadata.
         (
             Producer::Reading,
             &[
                 "reading",
                 "formula",
                 "numfmt",
+                "number",
                 "numbering",
+                "math",
+                "deck",
                 "package",
                 "picture",
                 "support",
                 "names",
+                "xlsx_rule",
             ][..],
         ),
         (
             Producer::Writing,
-            &["writing", "formula", "package", "support", "names"][..],
+            &[
+                "writing",
+                "formula",
+                "package",
+                "support",
+                "names",
+                "numfmt",
+                "number",
+                "numbering",
+                "math",
+                "deck",
+                "xlsx_rule",
+            ][..],
         ),
         // The rendering half draws with the font layer, and the layer states the bounds a face is
         // parsed under, so its sources are the rendering half's own.
@@ -1803,11 +1884,15 @@ fn half_sources() -> Vec<(Producer, String)> {
                 "font",
                 "formula",
                 "numfmt",
+                "number",
                 "numbering",
+                "math",
+                "deck",
                 "package",
                 "picture",
                 "support",
                 "names",
+                "xlsx_rule",
             ][..],
         ),
     ] {

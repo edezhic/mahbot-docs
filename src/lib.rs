@@ -75,6 +75,7 @@ mod symbols;
 mod unshown;
 pub mod vocabulary;
 mod writing;
+mod xlsx_rule;
 
 /// The moment and the random seed a formula evaluation uses, and the moment a printed date or time
 /// field reads.

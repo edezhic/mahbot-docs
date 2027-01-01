@@ -2,12 +2,14 @@
 
 use serde_json::Value;
 
-use super::super::Editor;
-use super::super::xml;
-use super::{grid_rect, insert_worksheet_child, sheet_edit, sheet_part};
+use super::super::{Editor, js_number, js_round, quoted, refuse_unknown_properties, stringified};
+use super::part_too_deep;
+use super::{ensure_sheet_unprotected, grid_rect, insert_worksheet_child, sheet_edit, sheet_part};
 use crate::operation::Failure;
 use crate::support::column_letters;
 use crate::vocabulary::vocabulary;
+use crate::writing::page;
+use crate::writing::xml;
 
 /// The sides a `pageMargins` element states.
 const SIDES: [&str; 6] = ["left", "right", "top", "bottom", "header", "footer"];
@@ -29,10 +31,10 @@ fn whole_u64(value: &Value) -> Option<u64> {
 
 fn paper_code(value: &Value) -> Option<u32> {
     match value {
-        Value::String(name) => crate::writing::page::named(name).map(|paper| paper.code),
+        Value::String(name) => page::named(name).map(|paper| paper.code),
         Value::Number(_) => whole_u64(value)
             .and_then(|code| u32::try_from(code).ok())
-            .filter(|code| crate::writing::page::size_pt(*code).is_some()),
+            .filter(|code| page::size_pt(*code).is_some()),
         _ => None,
     }
 }
@@ -52,28 +54,28 @@ fn default_margin_inches(side: &str) -> f64 {
 
 /// A margin in inches as the element states it.
 fn margin_text(inches: f64) -> String {
-    super::super::js_number(super::super::js_round(inches * 10_000.0) / 10_000.0)
+    js_number(js_round(inches * 10_000.0) / 10_000.0)
 }
 
 /// One margin side of an existing `pageMargins` element, in inches.
 fn existing_margin_inches(element: &str, side: &str) -> Option<f64> {
-    let open = xml::open_tag_of(element, "pageMargins");
+    let open = xml::open_of_local(element, "pageMargins");
     let value = xml::attribute_value(open, side)?.parse::<f64>().ok()?;
     value.is_finite().then_some(value)
 }
 
 /// The paper code an existing `pageSetup` element states, when the shared table knows it.
 fn existing_paper_code(element: &str) -> Option<u32> {
-    let open = xml::open_tag_of(element, "pageSetup");
+    let open = xml::open_of_local(element, "pageSetup");
     let code = xml::attribute_value(open, "paperSize")?
         .parse::<u32>()
         .ok()?;
-    crate::writing::page::size_pt(code).map(|_| code)
+    page::size_pt(code).map(|_| code)
 }
 
 /// Whether an existing `pageSetup` element states landscape.
 fn existing_landscape(element: &str) -> bool {
-    let open = xml::open_tag_of(element, "pageSetup");
+    let open = xml::open_of_local(element, "pageSetup");
     xml::attribute_value(open, "orientation") == Some("landscape")
 }
 
@@ -91,23 +93,20 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
             Failure::usage(marks.format(
                 "edit_sheet_page_size",
                 &[
-                    ("value", &super::super::stringified(Some(value))),
-                    ("names", &crate::writing::page::names()),
+                    ("value", &stringified(Some(value))),
+                    ("names", &page::names()),
                 ],
             ))
         })?),
     };
     let orientation = match edit.get("orientation").filter(|value| !value.is_null()) {
         None => None,
-        Some(value) => match value
-            .as_str()
-            .and_then(crate::writing::page::orientation_landscape)
-        {
+        Some(value) => match value.as_str().and_then(page::orientation_landscape) {
             Some(landscape) => Some(landscape),
             None => {
                 return Err(Failure::usage(marks.format(
                     "edit_sheet_page_orientation",
-                    &[("value", &super::super::stringified(Some(value)))],
+                    &[("value", &stringified(Some(value)))],
                 )));
             }
         },
@@ -128,7 +127,7 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
                     &[
                         ("min", &min.to_string()),
                         ("max", &max.to_string()),
-                        ("value", &super::super::stringified(Some(value))),
+                        ("value", &stringified(Some(value))),
                     ],
                 )));
             };
@@ -140,7 +139,7 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
         Some(value) => Some(value.as_bool().ok_or_else(|| {
             Failure::usage(marks.format(
                 "edit_sheet_fit_boolean",
-                &[("value", &super::super::stringified(Some(value)))],
+                &[("value", &stringified(Some(value)))],
             ))
         })?),
     };
@@ -156,7 +155,7 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
                         "edit_sheet_fit",
                         &[
                             ("max", &max.to_string()),
-                            ("value", &super::super::stringified(Some(value))),
+                            ("value", &stringified(Some(value))),
                         ],
                     ))
                 }),
@@ -178,36 +177,31 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
                     marks.get("edit_sheet_margins_shape").to_string(),
                 ));
             };
-            super::super::refuse_unknown_properties(
+            refuse_unknown_properties(
                 object,
                 &["unit", "left", "right", "top", "bottom", "header", "footer"],
                 "the margins",
             )?;
-            let units = crate::writing::page::margin_unit_names(true);
+            let units = page::margin_unit_names(true);
             let unit = match object.get("unit").filter(|value| !value.is_null()) {
-                None => crate::writing::page::default_margin_unit(true).to_string(),
+                None => page::default_margin_unit(true).to_string(),
                 Some(Value::String(unit)) => unit.clone(),
                 Some(value) => {
                     return Err(Failure::usage(marks.format(
                         "edit_sheet_page_unit",
-                        &[
-                            ("units", &units),
-                            ("value", &super::super::stringified(Some(value))),
-                        ],
+                        &[("units", &units), ("value", &stringified(Some(value)))],
                     )));
                 }
             };
-            let Some(margin_unit) = crate::writing::page::margin_unit(&unit, true) else {
+            let Some(margin_unit) = page::margin_unit(&unit, true) else {
                 return Err(Failure::usage(marks.format(
                     "edit_sheet_page_unit",
-                    &[("units", &units), ("value", &super::super::quoted(&unit))],
+                    &[("units", &units), ("value", &quoted(&unit))],
                 )));
             };
             let factor = margin_unit.twips / 1440.0;
             let max_in = vocabulary().limits.sheet_margin_max_in;
-            let max_text = super::super::js_number(
-                super::super::js_round((max_in / factor) * 10_000.0) / 10_000.0,
-            );
+            let max_text = js_number(js_round((max_in / factor) * 10_000.0) / 10_000.0);
             let mut stated = Vec::new();
             for side in SIDES {
                 let Some(value) = object.get(side).filter(|value| !value.is_null()) else {
@@ -221,7 +215,7 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
                             ("min", "0"),
                             ("max", &max_text),
                             ("unit", &unit),
-                            ("value", &super::super::stringified(Some(value))),
+                            ("value", &stringified(Some(value))),
                         ],
                     ))
                 };
@@ -240,13 +234,27 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
             Some(stated)
         }
     };
-    sheet_edit(editor, &sheet.part, |sheet_xml, _| {
+    let name = sheet.name;
+    let part = sheet.part;
+    sheet_edit(editor, &part, &name, |sheet_xml, _| {
         let mut out = sheet_xml.to_string();
         if let Some(fit_to_page) = fit {
-            out = set_fit_to_page(&out, fit_to_page)?;
+            out = set_fit_to_page(&out, fit_to_page, &part)?;
         }
-        let existing_margins = xml::writable_element(&out, "pageMargins", "the sheet part")?;
-        let existing_setup = xml::writable_element(&out, "pageSetup", "the sheet part")?;
+        let existing_margins = xml::writable_root_child_in_scope(
+            &out,
+            "pageMargins",
+            "spreadsheetml",
+            &xml::root_prefix(&out),
+            "the sheet part",
+        )?;
+        let existing_setup = xml::writable_root_child_in_scope(
+            &out,
+            "pageSetup",
+            "spreadsheetml",
+            &xml::root_prefix(&out),
+            "the sheet part",
+        )?;
         let page = &vocabulary().page;
         let (paper_width, paper_height) = paper
             .or_else(|| {
@@ -254,7 +262,7 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
                     .as_ref()
                     .and_then(|span| existing_paper_code(&span.text))
             })
-            .and_then(crate::writing::page::size_pt)
+            .and_then(page::size_pt)
             .unwrap_or((page.width_pt, page.height_pt));
         let landscape = orientation.unwrap_or_else(|| {
             existing_setup
@@ -296,11 +304,17 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
             || fit_to_width.is_some()
             || fit_to_height.is_some()
         {
-            let current = xml::writable_element(&out, "pageSetup", "the sheet part")?;
+            let current = xml::writable_root_child_in_scope(
+                &out,
+                "pageSetup",
+                "spreadsheetml",
+                &xml::root_prefix(&out),
+                "the sheet part",
+            )?;
             let element = write_page_setup(
                 current.as_ref(),
                 paper,
-                orientation.map(crate::writing::page::orientation_word),
+                orientation.map(page::orientation_word),
                 scale,
                 fit_to_width,
                 fit_to_height,
@@ -311,55 +325,84 @@ pub(super) fn set_page_setup(editor: &mut Editor, edit: &Value) -> Result<(), Fa
     })
 }
 
-fn set_fit_to_page(sheet: &str, on: bool) -> Result<String, Failure> {
+fn set_fit_to_page(sheet: &str, on: bool, part: &str) -> Result<String, Failure> {
     let value = if on { "1" } else { "0" };
-    let element = format!("<pageSetUpPr fitToPage=\"{value}\"/>");
-    if let Some(properties) = xml::writable_element(sheet, "sheetPr", "the sheet part")? {
-        let Some(parts) = xml::element_parts(&properties.text, "sheetPr") else {
+    let prefix = xml::root_prefix(sheet);
+    let raw = format!("<pageSetUpPr fitToPage=\"{value}\"/>");
+    let element = xml::qualify_elements(&prefix, &raw);
+    if let Some(properties) = xml::writable_root_child_in_scope(
+        sheet,
+        "sheetPr",
+        "spreadsheetml",
+        &prefix,
+        "the sheet part",
+    )? {
+        let Some(parts) = xml::element_parts_local(&properties.text, "sheetPr") else {
             return Err(Failure::engine());
         };
-        let body = if let Some(existing) =
-            xml::writable_element(&parts.body, "pageSetUpPr", "the sheet part")?
-        {
-            let updated = xml::set_xml_attribute(&existing.text, "fitToPage", Some(value));
+        xml::ensure_local_closed(&properties.text, "pageSetUpPr", "the sheet part")?;
+        let outer =
+            xml::namespace_layers_at(sheet, properties.start).map_err(|_| part_too_deep(part))?;
+        let children = xml::child_element_spans_in_scope(
+            &properties.text,
+            "sheetPr",
+            "pageSetUpPr",
+            &outer,
+            "spreadsheetml",
+            &prefix,
+        );
+        let text = if let Some((start, end)) = children.first().copied() {
+            let updated =
+                xml::set_xml_attribute(&properties.text[start..end], "fitToPage", Some(value));
             format!(
                 "{}{updated}{}",
-                &parts.body[..existing.start],
-                &parts.body[existing.end..]
+                &properties.text[..start],
+                &properties.text[end..]
             )
         } else {
-            xml::insert_ordered_child(
+            let body = xml::insert_ordered_child(
                 &parts.body,
                 "pageSetUpPr",
                 &element,
                 &["tabColor", "outlinePr", "pageSetUpPr", "extLst"],
-            )
+            );
+            let name = xml::first_tag_name(&parts.open)
+                .map_or_else(|| xml::qualified_local(&prefix, "sheetPr"), str::to_string);
+            format!("{}{body}</{name}>", parts.open)
         };
-        let rebuilt = format!("{}{body}</sheetPr>", parts.open);
         return Ok(format!(
             "{}{}{}",
             &sheet[..properties.start],
-            rebuilt,
+            text,
             &sheet[properties.end..]
         ));
     }
-    insert_sheet_pr(sheet, &format!("<sheetPr>{element}</sheetPr>"))
+    insert_sheet_pr(sheet, &format!("<sheetPr>{raw}</sheetPr>"))
 }
 
 /// `sheet` with a `<sheetPr>` as the worksheet's first child, opening a self-closing root if it
 /// has one.
 fn insert_sheet_pr(sheet: &str, element: &str) -> Result<String, Failure> {
     let marks = &vocabulary().marks;
-    let Some(found) = xml::writable_element(sheet, "worksheet", "the sheet part")? else {
+    if xml::root_element(sheet).is_none_or(|root| xml::local_of(root.name) != "worksheet")
+        || xml::root_namespace_prefix(sheet, "spreadsheetml").is_none()
+    {
+        return Err(Failure::usage(
+            marks.format("edit_worksheet_no_close", &[("name", "sheetPr")]),
+        ));
+    }
+    let Some(found) = xml::writable_local_element(sheet, "worksheet", "the sheet part")? else {
         return Err(Failure::usage(
             marks.format("edit_worksheet_no_close", &[("name", "sheetPr")]),
         ));
     };
-    let Some(edges) = xml::element_edges(&found.text, "worksheet") else {
+    let Some(edges) = xml::element_edges_local(&found.text, "worksheet") else {
         return Err(Failure::engine());
     };
+    let element = xml::qualify_elements(&xml::root_prefix(sheet), element);
     if edges.self_closing {
-        let rebuilt = format!("{}{element}</worksheet>", xml::open_to_paired(edges.open));
+        let name = xml::first_tag_name(&found.text).unwrap_or("worksheet");
+        let rebuilt = format!("{}{element}</{name}>", xml::open_to_paired(edges.open));
         return Ok(format!(
             "{}{}{}",
             &sheet[..found.start],
@@ -389,7 +432,8 @@ fn write_page_margins(existing: Option<&xml::ElementSpan>, stated: &[(&str, f64)
             .map(|(_, amount)| *amount);
         if let Some(amount) = stated {
             element = xml::set_xml_attribute(&element, side, Some(&margin_text(amount)));
-        } else if xml::attribute_value(xml::open_tag_of(&element, "pageMargins"), side).is_none() {
+        } else if xml::attribute_value(xml::open_of_local(&element, "pageMargins"), side).is_none()
+        {
             element = xml::set_xml_attribute(
                 &element,
                 side,
@@ -417,7 +461,7 @@ fn write_page_setup(
         element = xml::set_xml_attribute(&element, "orientation", Some(orientation));
     }
     if let Some(scale) = scale {
-        element = xml::set_xml_attribute(&element, "scale", Some(&super::super::js_number(scale)));
+        element = xml::set_xml_attribute(&element, "scale", Some(&js_number(scale)));
     }
     if let Some(width) = fit_to_width {
         element = xml::set_xml_attribute(&element, "fitToWidth", Some(&width.to_string()));
@@ -429,7 +473,10 @@ fn write_page_setup(
 }
 
 fn set_worksheet_child(sheet: &str, name: &str, element: &str) -> Result<String, Failure> {
-    if let Some(existing) = xml::writable_element(sheet, name, "the sheet part")? {
+    let prefix = xml::root_prefix(sheet);
+    if let Some(existing) =
+        xml::writable_root_child_in_scope(sheet, name, "spreadsheetml", &prefix, "the sheet part")?
+    {
         return Ok(format!(
             "{}{}{}",
             &sheet[..existing.start],
@@ -453,7 +500,7 @@ pub(super) fn set_print_area(editor: &mut Editor, edit: &Value) -> Result<(), Fa
     let empty = || {
         Failure::usage(marks.format(
             "edit_print_area_empty",
-            &[("value", &super::super::stringified(Some(value)))],
+            &[("value", &stringified(Some(value)))],
         ))
     };
     let ranges: Vec<&str> = match value {
@@ -491,19 +538,13 @@ pub(super) fn set_print_area(editor: &mut Editor, edit: &Value) -> Result<(), Fa
         {
             return Err(Failure::usage(marks.format(
                 "edit_print_area_sheet",
-                &[
-                    ("sheet", &sheet.name),
-                    ("value", &super::super::quoted(range)),
-                ],
+                &[("sheet", &sheet.name), ("value", &quoted(range))],
             )));
         }
         let rect = grid_rect(Some(&Value::String(cells))).map_err(|_failure| {
             Failure::usage(marks.format(
                 "edit_print_area_range",
-                &[
-                    ("sheet", &sheet.name),
-                    ("value", &super::super::quoted(range)),
-                ],
+                &[("sheet", &sheet.name), ("value", &quoted(range))],
             ))
         })?;
         let absolute = format!(
@@ -522,6 +563,7 @@ pub(super) fn set_print_area(editor: &mut Editor, edit: &Value) -> Result<(), Fa
         .collect::<Vec<_>>()
         .join(",");
     let local = sheet.index;
+    ensure_sheet_unprotected(editor, &sheet.part, &sheet.name)?;
     editor.part_edit(super::WORKBOOK, |workbook| {
         super::names::set_print_area_name(workbook, local, &formula)
     })
@@ -529,6 +571,7 @@ pub(super) fn set_print_area(editor: &mut Editor, edit: &Value) -> Result<(), Fa
 
 #[cfg(test)]
 mod tests {
+    use super::super::edit as run_edit;
     use super::*;
     use crate::testing::opened_workbook;
     use serde_json::json;
@@ -569,7 +612,7 @@ mod tests {
                 "print_area": "A1:B2",
             }),
         ];
-        super::super::edit(&mut editor, &edits).expect("a page setup and a print area");
+        run_edit(&mut editor, &edits).expect("a page setup and a print area");
         let sheet = editor
             .peek("xl/worksheets/sheet1.xml")
             .expect("the sheet part");
@@ -610,7 +653,7 @@ mod tests {
                 "fit_to_page": true,
             }),
         ];
-        super::super::edit(&mut editor, &edits).expect("page setups");
+        run_edit(&mut editor, &edits).expect("page setups");
         let sheet = editor
             .peek("xl/worksheets/sheet1.xml")
             .expect("the sheet part");
@@ -646,8 +689,12 @@ mod tests {
 
     #[test]
     fn fit_to_page_expands_a_self_closing_sheet_properties_element() {
-        let updated = set_fit_to_page("<worksheet><sheetPr/></worksheet>", true)
-            .expect("a self-closing sheetPr");
+        let updated = set_fit_to_page(
+            "<worksheet><sheetPr/></worksheet>",
+            true,
+            "xl/worksheets/sheet1.xml",
+        )
+        .expect("a self-closing sheetPr");
         let sheet_pr = xml::first_element(&updated, "sheetPr").expect("a sheetPr");
         let body = xml::element_parts(&sheet_pr.text, "sheetPr")
             .expect("the sheetPr body")
@@ -660,6 +707,7 @@ mod tests {
         let existing = set_fit_to_page(
             "<worksheet><sheetPr><tabColor rgb=\"FF0000\"/><pageSetUpPr showGridLines=\"1\"/></sheetPr></worksheet>",
             false,
+            "xl/worksheets/sheet1.xml",
         )
         .expect("an existing pageSetUpPr");
         assert_eq!(
@@ -713,7 +761,7 @@ mod tests {
                 "fit_to_width and fit_to_height need fit_to_page on",
             ),
         ] {
-            let failure = super::super::edit(&mut editor, &[edit]).expect_err("a refusal");
+            let failure = run_edit(&mut editor, &[edit]).expect_err("a refusal");
             assert!(failure.reason.contains(expected), "{}", failure.reason);
         }
         let edits = [
@@ -733,7 +781,7 @@ mod tests {
                 "fit_to_width": 2,
             }),
         ];
-        super::super::edit(&mut editor, &edits).expect("the inclusive bound");
+        run_edit(&mut editor, &edits).expect("the inclusive bound");
         let sheet = editor
             .peek("xl/worksheets/sheet1.xml")
             .expect("the sheet part");
@@ -750,7 +798,7 @@ mod tests {
     #[test]
     fn a_print_area_takes_a_large_range_and_a_quoted_sheet_name() {
         let (mut editor, _directory) = opened_workbook();
-        super::super::edit(
+        run_edit(
             &mut editor,
             &[json!({
                 "op": "set_print_area",
@@ -764,7 +812,7 @@ mod tests {
             defined_names(&workbook, "_xlnm.Print_Area"),
             ["People!$A$1:$Z$1000"]
         );
-        super::super::edit(
+        run_edit(
             &mut editor,
             &[json!({
                 "op": "set_print_area",
@@ -793,7 +841,7 @@ mod tests {
                 "print_area range must be an A1:B2 range on sheet People",
             ),
         ] {
-            let failure = super::super::edit(
+            let failure = run_edit(
                 &mut editor,
                 &[json!({"op": "set_print_area", "sheet": "People", "print_area": value})],
             )
@@ -804,7 +852,7 @@ mod tests {
             json!({"op": "set_print_area", "sheet": "People", "print_area": "A1:B2"}),
             json!({"op": "set_print_area", "sheet": "People", "print_area": "C3:D4"}),
         ];
-        super::super::edit(&mut editor, &edits).expect("a replaced print area");
+        run_edit(&mut editor, &edits).expect("a replaced print area");
         let workbook = editor.peek("xl/workbook.xml").expect("the workbook part");
         assert_eq!(
             defined_names(&workbook, "_xlnm.Print_Area"),
@@ -814,9 +862,11 @@ mod tests {
 
     #[test]
     fn a_malformed_worksheet_is_refused_rather_than_losing_fit_to_page() {
-        let failure = set_fit_to_page("<foo/>", true).expect_err("no worksheet root");
+        let failure = set_fit_to_page("<foo/>", true, "xl/worksheets/sheet1.xml")
+            .expect_err("no worksheet root");
         assert!(failure.reason.contains("no </worksheet>"), "{failure:?}");
-        let failure = set_fit_to_page("<worksheet>", true).expect_err("an unclosed worksheet");
+        let failure = set_fit_to_page("<worksheet>", true, "xl/worksheets/sheet1.xml")
+            .expect_err("an unclosed worksheet");
         assert!(
             failure.reason.contains("opened and never closed"),
             "{failure:?}"

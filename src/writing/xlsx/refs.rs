@@ -15,10 +15,11 @@
 use std::collections::{HashMap, HashSet};
 
 use super::super::opc::relationships;
-use super::xml;
+use super::part_too_deep;
 use super::{
-    CHART_PART, COLUMN, Editor, PIVOT_CACHE_DEFINITION_PART, PIVOT_TABLE_PART, ROW, SheetList,
-    TABLE_PART, WORKBOOK, sheet_column_max, sheet_row_max, workbook_sheet_list,
+    CHART_PART, COLUMN, Editor, PIVOT_CACHE_DEFINITION_PART, PIVOT_TABLE_PART, ROW, Rect,
+    SheetList, TABLE_PART, WORKBOOK, reference_rect, sheet_column_max, sheet_row_max,
+    workbook_sheet_list,
 };
 use crate::formula::Error;
 use crate::formula::lexer::{self, Spanned, Token};
@@ -26,10 +27,11 @@ use crate::formula::refs::{parse_area, parse_cell_ref, parse_column, parse_row};
 use crate::operation::Failure;
 use crate::package::rels::Relationship;
 use crate::support::{
-    escaped_x_string, escaped_x_string_attribute, part_directory, percent_decode, rels_part_for,
-    resolve_part,
+    escaped_x_string, escaped_x_string_attribute, part_directory, percent_decode, plural,
+    rels_part_for, resolve_part,
 };
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The chart parts' series formula elements.
 const CHART_FORMULA_ELEMENTS: &[&str] = &["c:f", "cx:f"];
@@ -150,7 +152,7 @@ impl ReferenceKinds {
                 "edit_kind_formulas",
                 &[
                     ("count", &self.formulas.to_string()),
-                    ("s", crate::support::plural(self.formulas)),
+                    ("s", plural(self.formulas)),
                 ],
             ));
         }
@@ -243,7 +245,7 @@ impl Outcome {
                 marks.format(
                     "edit_name_ref_error",
                     &[
-                        ("s", crate::support::plural(count)),
+                        ("s", plural(count)),
                         ("names", &xml::listed(&self.name_errors, "and")),
                     ],
                 ),
@@ -965,15 +967,30 @@ fn span_includes(first: &str, second: &str, target: &str, order: &[String]) -> b
 /// # Errors
 ///
 /// The shift inserts or deletes strictly inside such a formula's range.
-pub(super) fn check_shift_cut(sheet: &str, kind: &str, at: u64, delta: i64) -> Result<(), Failure> {
-    let pattern = xml::element_pattern("f");
+pub(super) fn check_shift_cut(
+    sheet: &str,
+    kind: &str,
+    at: u64,
+    delta: i64,
+    part: &str,
+) -> Result<(), Failure> {
+    let root_prefix = xml::root_prefix(sheet);
+    let root_layers: Vec<Vec<(String, String)>> = xml::root_element(sheet)
+        .map(|root| vec![xml::namespace_layer(root.edges.open)])
+        .unwrap_or_default();
     let mut cut = None;
-    for row in super::sheet_rows(sheet)? {
-        for cell in super::row_cells(&row.xml)? {
+    for row in super::sheet_rows(sheet, part)? {
+        for cell in super::row_cells(&row, part)? {
             let address = format!("{}{}", super::column_letters(cell.column), row.number);
-            for found in pattern.find_iter(&cell.xml) {
-                let element = found.as_str();
-                let Some(edges) = xml::element_edges(element, "f") else {
+            for (start, end) in xml::scoped_element_spans_in(
+                &cell.xml,
+                "f",
+                "spreadsheetml",
+                &root_prefix,
+                &root_layers,
+            ) {
+                let element = &cell.xml[start..end];
+                let Some(edges) = xml::element_edges_local(element, "f") else {
                     continue;
                 };
                 let open = edges.open;
@@ -1295,8 +1312,13 @@ pub(super) trait CarrierRewriter {
         None
     }
     fn record(&mut self, report: &FormulaTextReport);
-    fn extra(&mut self, _carrier: &Carrier, _context: Option<&str>, text: &str) -> String {
-        text.to_string()
+    fn extra(
+        &mut self,
+        _carrier: &Carrier,
+        _context: Option<&str>,
+        text: &str,
+    ) -> Result<String, Failure> {
+        Ok(text.to_string())
     }
 }
 
@@ -1317,6 +1339,12 @@ pub(super) fn rewrite_carriers(
         let Some(text) = editor.read(&carrier.part)? else {
             continue;
         };
+        if xml::nests_too_deep(&text) {
+            return Err(part_too_deep(&carrier.part));
+        }
+        if carrier.kind == CarrierKind::Sheet {
+            xml::ensure_local_closed(&text, "hyperlink", "the sheet part")?;
+        }
         let context = carrier
             .sheet
             .and_then(|index| sheets.get(index))
@@ -1325,7 +1353,14 @@ pub(super) fn rewrite_carriers(
         let context = context.as_deref();
         let (mut rewritten, report) = rewrite_carrier_formulas(&text, &carrier, context, rewriter);
         rewriter.record(&report);
-        rewritten = rewriter.extra(&carrier, context, &rewritten);
+        rewritten = rewriter.extra(&carrier, context, &rewritten)?;
+        if write
+            && carrier.kind == CarrierKind::Sheet
+            && rewritten != text
+            && !super::sheet_is_protected(&rewritten)
+        {
+            rewritten = super::rules::normalize_sheet_charged(editor, &rewritten, &carrier.part)?;
+        }
         if write && rewritten != text {
             editor.rewrite(&carrier.part, &text, &rewritten);
             editor.mark_content();
@@ -1346,35 +1381,7 @@ fn rewrite_carrier_formulas(
     let mut out = text.to_string();
     match carrier.kind {
         CarrierKind::Sheet => {
-            if !rewriter.handles_cell_formulas() {
-                let (next, count) =
-                    rewrite_formula_groups(&out, &["f"], carrier, context, rewriter, &mut report);
-                out = next;
-                report.kinds.formulas = report.kinds.formulas.saturating_add(count);
-            }
-            let (next, count) = rewrite_formula_groups(
-                &out,
-                RULE_FORMULA_ELEMENTS,
-                carrier,
-                context,
-                rewriter,
-                &mut report,
-            );
-            out = next;
-            report.kinds.rule_formulas |= count > 0;
-            let (next, rule_count, sparkline_count) = rewrite_xm_f(&out, |body| {
-                let outcome = scan_body(rewriter, &mut report, body, context, carrier.sheet);
-                (outcome.text, outcome.hit)
-            });
-            out = next;
-            report.kinds.rule_formulas |= rule_count > 0;
-            report.kinds.sparklines |= sparkline_count > 0;
-            let (next, found) = rewrite_hyperlink_location_bodies(&out, |body| {
-                let outcome = scan_body(rewriter, &mut report, body, context, carrier.sheet);
-                (outcome.text, outcome.hit)
-            });
-            out = next;
-            report.kinds.links |= found;
+            out = rewrite_sheet_formulas(&out, carrier, context, rewriter, &mut report);
         }
         CarrierKind::SheetRels => {
             let (next, hit) = rewrite_hyperlink_targets(&out, |fragment| {
@@ -1392,6 +1399,7 @@ fn rewrite_carrier_formulas(
                 context,
                 rewriter,
                 &mut report,
+                false,
             );
             out = next;
             report.kinds.chart_series |= count > 0;
@@ -1404,15 +1412,16 @@ fn rewrite_carrier_formulas(
                 context,
                 rewriter,
                 &mut report,
+                false,
             );
             out = next;
             report.kinds.table_formulas |= count > 0;
         }
         CarrierKind::PivotCache => {
-            out = xml::element_pattern("worksheetSource")
+            out = xml::local_element_pattern("worksheetSource")
                 .replace_all(&out, |captures: &regex::Captures<'_>| {
                     let element = captures.get(0).map_or("", |found| found.as_str());
-                    let open = xml::open_tag_of(element, "worksheetSource");
+                    let open = xml::open_of_local(element, "worksheetSource");
                     let Some(name) = xml::x_string_attribute(open, "name") else {
                         return element.to_string();
                     };
@@ -1440,6 +1449,49 @@ fn rewrite_carrier_formulas(
     (out, report)
 }
 
+/// A sheet's cell formulas, rule formulas, sparklines and link locations rewritten through
+/// `rewriter`.
+fn rewrite_sheet_formulas(
+    sheet: &str,
+    carrier: &Carrier,
+    context: Option<&str>,
+    rewriter: &mut impl CarrierRewriter,
+    report: &mut FormulaTextReport,
+) -> String {
+    let mut out = sheet.to_string();
+    if !rewriter.handles_cell_formulas() {
+        let (next, count) =
+            rewrite_formula_groups(&out, &["f"], carrier, context, rewriter, report, true);
+        out = next;
+        report.kinds.formulas = report.kinds.formulas.saturating_add(count);
+    }
+    let (next, count) = rewrite_formula_groups(
+        &out,
+        RULE_FORMULA_ELEMENTS,
+        carrier,
+        context,
+        rewriter,
+        report,
+        true,
+    );
+    out = next;
+    report.kinds.rule_formulas |= count > 0;
+    let (next, rule_count, sparkline_count) = rewrite_xm_f(&out, |body| {
+        let outcome = scan_body(rewriter, report, body, context, carrier.sheet);
+        (outcome.text, outcome.hit)
+    });
+    out = next;
+    report.kinds.rule_formulas |= rule_count > 0;
+    report.kinds.sparklines |= sparkline_count > 0;
+    let (next, found) = rewrite_hyperlink_location_bodies(&out, |body| {
+        let outcome = scan_body(rewriter, report, body, context, carrier.sheet);
+        (outcome.text, outcome.hit)
+    });
+    out = next;
+    report.kinds.links |= found;
+    out
+}
+
 /// Every formula element named in `names` rewritten through `rewriter`, counting the changed ones.
 fn rewrite_formula_groups(
     out: &str,
@@ -1448,11 +1500,12 @@ fn rewrite_formula_groups(
     context: Option<&str>,
     rewriter: &mut impl CarrierRewriter,
     report: &mut FormulaTextReport,
+    scoped: bool,
 ) -> (String, usize) {
     let mut out = out.to_string();
     let mut count = 0usize;
     for name in names {
-        out = rewrite_element_bodies(&out, name, |body| {
+        out = rewrite_element_bodies(&out, name, scoped, |body| {
             let outcome = scan_body(rewriter, report, body, context, carrier.sheet);
             count = count.saturating_add(usize::from(outcome.hit));
             outcome.text
@@ -1524,19 +1577,35 @@ impl CarrierRewriter for EditRewriter<'_> {
         );
     }
 
-    fn extra(&mut self, carrier: &Carrier, context: Option<&str>, text: &str) -> String {
+    fn extra(
+        &mut self,
+        carrier: &Carrier,
+        context: Option<&str>,
+        text: &str,
+    ) -> Result<String, Failure> {
         let mut rewritten = text.to_string();
         match carrier.kind {
             CarrierKind::Sheet => {
                 if let Some(context) = context {
                     rewritten = rewrite_cell_formulas(&rewritten, context, self.ctx, self.outcome);
-                    rewritten =
-                        rewrite_sparkline_sqrefs(&rewritten, context, self.ctx, self.outcome);
+                    rewritten = rewrite_sparkline_sqrefs(
+                        &rewritten,
+                        context,
+                        self.ctx,
+                        self.outcome,
+                        &carrier.part,
+                    )?;
                 }
             }
             CarrierKind::Table => {
                 if let Some(context) = context {
-                    rewritten = rewrite_table_ranges(&rewritten, context, self.ctx, self.outcome);
+                    rewritten = rewrite_table_ranges(
+                        &rewritten,
+                        context,
+                        self.ctx,
+                        self.outcome,
+                        &carrier.part,
+                    )?;
                 }
             }
             CarrierKind::PivotCache => {
@@ -1585,7 +1654,7 @@ impl CarrierRewriter for EditRewriter<'_> {
             }
             CarrierKind::SheetRels | CarrierKind::Chart => {}
         }
-        rewritten
+        Ok(rewritten)
     }
 }
 
@@ -1753,11 +1822,15 @@ fn rewrite_cell_formulas(
     let mut formula_errors = 0usize;
     let mut other_sheets = false;
     let mut reports = FormulaReport::default();
-    let rewritten = xml::element_pattern("f")
-        .replace_all(part, |captures: &regex::Captures<'_>| {
-            let element = captures.get(0).map_or("", |found| found.as_str());
-            let Some(edges) = xml::element_edges(element, "f") else {
-                return element.to_string();
+    let root_prefix = xml::root_prefix(part);
+    let rewritten = xml::scoped_replace_elements(
+        part,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == "f",
+        |element, _| {
+            let Some(edges) = xml::element_edges_local(element, "f") else {
+                return Some(element.to_string());
             };
             let mut open = edges.open.to_string();
             let formula_type = xml::attribute_value(&open, "t");
@@ -1799,18 +1872,18 @@ fn rewrite_cell_formulas(
                 open = xml::set_xml_attribute(&open, "ref", Some(&moved));
             }
             if open == edges.open && body_new.is_none() {
-                return element.to_string();
+                return Some(element.to_string());
             }
             if edges.self_closing {
-                return open;
+                return Some(open);
             }
             let close = edges.close.unwrap_or(element.len());
             let body = body_new.as_deref().unwrap_or_else(|| {
                 &element[edges.body_start..edges.close.unwrap_or(element.len())]
             });
-            format!("{open}{body}{}", &element[close..])
-        })
-        .into_owned();
+            Some(format!("{open}{body}{}", &element[close..]))
+        },
+    );
     if formula_errors > 0 {
         outcome.kinds.formulas = outcome.kinds.formulas.saturating_add(formula_errors);
     }
@@ -1819,28 +1892,77 @@ fn rewrite_cell_formulas(
     rewritten
 }
 
+/// The sheet with every sparkline source sqref rewritten.
+///
+/// # Errors
+///
+/// The sheet's `sparklineGroups` element is opened and never closed, or the part nests past the
+/// vocabulary's element-depth bound (`part_too_deep`).
 fn rewrite_sparkline_sqrefs(
     part: &str,
     context: &str,
     ctx: &Ctx<'_>,
     outcome: &mut Outcome,
-) -> String {
+    sheet_part: &str,
+) -> Result<String, Failure> {
+    xml::ensure_local_closed(part, "sparklineGroups", "the sheet part")?;
     let mut total = FormulaReport::default();
-    let rewritten = xml::element_pattern("x14:sparklineGroups")
-        .replace_all(part, |captures: &regex::Captures<'_>| {
-            let block = captures.get(0).map_or("", |found| found.as_str());
-            let (next, report) = rewrite_formula_elements(block, "xm:sqref", Some(context), ctx);
-            total.merge(&report);
-            next
-        })
-        .into_owned();
+    let root_prefix = xml::root_prefix(part);
+    let mut out = String::with_capacity(part.len());
+    let mut walk = xml::ScopeWalk::of_layers(&[]).map_err(|_| part_too_deep(sheet_part))?;
+    let mut copied = 0usize;
+    let mut skip_until = 0usize;
+    for token in xml::tag_token_iter(part) {
+        if matches!(token.kind, xml::TagKind::Close) {
+            walk.leave();
+            continue;
+        }
+        let tag = &part[token.start..token.end];
+        walk.enter(xml::namespace_layer(tag))
+            .map_err(|_| part_too_deep(sheet_part))?;
+        if token.start >= skip_until
+            && xml::local_of(token.name) == "sparklineGroups"
+            && walk.matches(token.name, "x14", &root_prefix)
+            && let Some(end) = xml::element_end_from_open(part, &token)
+        {
+            let block = &part[token.start..end];
+            out.push_str(&part[copied..token.start]);
+            let block = xml::scoped_replace_elements_in(
+                block,
+                "xm",
+                &root_prefix,
+                walk.outer_layers(),
+                |local, _| local == "sqref",
+                |element, _| {
+                    Some(rewrite_element_body(
+                        element,
+                        xml::element_edges_local(element, "sqref"),
+                        |decoded| {
+                            let mut report = FormulaReport::default();
+                            let moved = rewrite_formula(decoded, Some(context), ctx, &mut report);
+                            total.merge(&report);
+                            moved
+                        },
+                    ))
+                },
+            );
+            out.push_str(&block);
+            copied = end;
+            skip_until = end;
+        }
+        if matches!(token.kind, xml::TagKind::Empty) {
+            walk.leave();
+        }
+    }
+    out.push_str(&part[copied..]);
     outcome.merge_report(&total);
     if total.error {
         outcome.kinds.sparklines = true;
     }
-    rewritten
+    Ok(out)
 }
 
+#[cfg(test)]
 fn rewrite_formula_elements(
     part: &str,
     name: &str,
@@ -1848,7 +1970,7 @@ fn rewrite_formula_elements(
     ctx: &Ctx<'_>,
 ) -> (String, FormulaReport) {
     let mut total = FormulaReport::default();
-    let rewritten = rewrite_element_bodies(part, name, |decoded| {
+    let rewritten = rewrite_element_bodies(part, name, false, |decoded| {
         let mut report = FormulaReport::default();
         let moved = rewrite_formula(decoded, context, ctx, &mut report);
         total.merge(&report);
@@ -1857,78 +1979,154 @@ fn rewrite_formula_elements(
     (rewritten, total)
 }
 
-/// Every element `name`'s text body passed through `rewrite`.
+/// The element's text body passed through `rewrite`, keeping every other byte.
+fn rewrite_element_body(
+    element: &str,
+    edges: Option<xml::ElementEdges<'_>>,
+    mut rewrite: impl FnMut(&str) -> String,
+) -> String {
+    let Some(edges) = edges else {
+        return element.to_string();
+    };
+    if edges.self_closing {
+        return element.to_string();
+    }
+    let close = edges.close.unwrap_or(element.len());
+    let body = &element[edges.body_start..close];
+    let decoded = xml::element_text(body);
+    let moved = rewrite(&decoded);
+    if moved == decoded {
+        return element.to_string();
+    }
+    format!(
+        "{}{}{}",
+        edges.open,
+        escaped_x_string(&moved),
+        &element[close..]
+    )
+}
+
+/// Every element `name`'s text body passed through `rewrite`. A scoped name matches the
+/// spreadsheetml namespace with its real in-scope declarations.
 fn rewrite_element_bodies(
     part: &str,
     name: &str,
+    scoped: bool,
     mut rewrite: impl FnMut(&str) -> String,
 ) -> String {
-    xml::element_pattern(name)
+    if scoped {
+        let root_prefix = xml::root_prefix(part);
+        return xml::scoped_replace_elements(
+            part,
+            "spreadsheetml",
+            &root_prefix,
+            |local, _| local == name,
+            |element, _| {
+                Some(rewrite_element_body(
+                    element,
+                    xml::element_edges_local(element, name),
+                    &mut rewrite,
+                ))
+            },
+        );
+    }
+    let plain = name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'-' | b'.'));
+    let pattern = if plain {
+        xml::local_element_pattern(name)
+    } else {
+        xml::element_pattern(name)
+    };
+    pattern
         .replace_all(part, |captures: &regex::Captures<'_>| {
             let element = captures.get(0).map_or("", |found| found.as_str());
-            let Some(edges) = xml::element_edges(element, name) else {
-                return element.to_string();
+            let edges = if plain {
+                xml::element_edges_local(element, name)
+            } else {
+                xml::element_edges(element, name)
             };
-            if edges.self_closing {
-                return element.to_string();
-            }
-            let close = edges.close.unwrap_or(element.len());
-            let body = &element[edges.body_start..close];
-            let decoded = xml::element_text(body);
-            let moved = rewrite(&decoded);
-            if moved == decoded {
-                return element.to_string();
-            }
-            format!(
-                "{}{}{}",
-                edges.open,
-                escaped_x_string(&moved),
-                &element[close..]
-            )
+            rewrite_element_body(element, edges, &mut rewrite)
         })
         .into_owned()
 }
 
 /// `xm:f` is both an extended rule formula and a sparkline source: the source inside a
-/// `x14:sparklineGroups` block is reported separately from the rule formulas outside it.
+/// `x14:sparklineGroups` block is reported separately from the rule formulas outside it. The walk
+/// stops silently at the vocabulary's element-depth bound.
 fn rewrite_xm_f(
     part: &str,
     mut rewrite: impl FnMut(&str) -> (String, bool),
 ) -> (String, usize, usize) {
+    let root_prefix = xml::root_prefix(part);
     let mut out = String::with_capacity(part.len());
-    let mut cursor = 0usize;
+    let Ok(mut walk) = xml::ScopeWalk::of_layers(&[]) else {
+        return (part.to_string(), 0, 0);
+    };
+    let mut copied = 0usize;
+    let mut skip_until = 0usize;
     let mut rule_count = 0usize;
     let mut sparkline_count = 0usize;
-    let mut rewrite_block = |block: &str, count: &mut usize| {
-        rewrite_element_bodies(block, "xm:f", |body| {
-            let (moved, hit) = rewrite(body);
-            *count = count.saturating_add(usize::from(hit));
-            moved
-        })
-    };
-    for found in xml::element_pattern("x14:sparklineGroups").find_iter(part) {
-        let before = rewrite_block(&part[cursor..found.start()], &mut rule_count);
-        out.push_str(&before);
-        let block = rewrite_block(found.as_str(), &mut sparkline_count);
-        out.push_str(&block);
-        cursor = found.end();
+    for token in xml::tag_token_iter(part) {
+        if matches!(token.kind, xml::TagKind::Close) {
+            walk.leave();
+            continue;
+        }
+        let tag = &part[token.start..token.end];
+        if walk.enter(xml::namespace_layer(tag)).is_err() {
+            break;
+        }
+        if token.start >= skip_until {
+            let local = xml::local_of(token.name);
+            if local == "sparklineGroups" && walk.matches(token.name, "x14", &root_prefix) {
+                let end = xml::element_end_from_open(part, &token).unwrap_or(part.len());
+                let block = &part[token.start..end];
+                out.push_str(&part[copied..token.start]);
+                let block = xml::scoped_replace_elements_in(
+                    block,
+                    "xm",
+                    &root_prefix,
+                    walk.outer_layers(),
+                    |local, _| local == "f",
+                    |element, _| {
+                        Some(rewrite_element_body(
+                            element,
+                            xml::element_edges_local(element, "f"),
+                            |decoded| {
+                                let (moved, hit) = rewrite(decoded);
+                                sparkline_count = sparkline_count.saturating_add(usize::from(hit));
+                                moved
+                            },
+                        ))
+                    },
+                );
+                out.push_str(&block);
+                copied = end;
+                skip_until = end;
+            } else if local == "f"
+                && walk.matches(token.name, "xm", &root_prefix)
+                && let Some(end) = xml::element_end_from_open(part, &token)
+            {
+                out.push_str(&part[copied..token.start]);
+                let element = &part[token.start..end];
+                out.push_str(&rewrite_element_body(
+                    element,
+                    xml::element_edges_local(element, "f"),
+                    |decoded| {
+                        let (moved, hit) = rewrite(decoded);
+                        rule_count = rule_count.saturating_add(usize::from(hit));
+                        moved
+                    },
+                ));
+                copied = end;
+                skip_until = end;
+            }
+        }
+        if matches!(token.kind, xml::TagKind::Empty) {
+            walk.leave();
+        }
     }
-    let tail = &part[cursor..];
-    if let Some(open) = xml::tag_pattern("x14:sparklineGroups")
-        .find_iter(tail)
-        .find(|found| {
-            let tag = found.as_str();
-            !tag.starts_with("</") && !tag.ends_with("/>")
-        })
-    {
-        let before = rewrite_block(&tail[..open.start()], &mut rule_count);
-        out.push_str(&before);
-        let block = rewrite_block(&tail[open.start()..], &mut sparkline_count);
-        out.push_str(&block);
-    } else {
-        let tail = rewrite_block(tail, &mut rule_count);
-        out.push_str(&tail);
-    }
+    out.push_str(&part[copied..]);
     (out, rule_count, sparkline_count)
 }
 
@@ -1939,23 +2137,27 @@ fn rewrite_hyperlink_location_bodies(
     mut rewrite: impl FnMut(&str) -> (String, bool),
 ) -> (String, bool) {
     let mut found = false;
-    let rewritten = xml::element_pattern("hyperlink")
-        .replace_all(part, |captures: &regex::Captures<'_>| {
-            let element = captures.get(0).map_or("", |found| found.as_str());
-            let open = xml::open_tag_of(element, "hyperlink");
+    let root_prefix = xml::root_prefix(part);
+    let rewritten = xml::scoped_replace_elements(
+        part,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == "hyperlink",
+        |element, _| {
+            let open = xml::open_of_local(element, "hyperlink");
             let Some(raw) = xml::attribute_value(open, "location") else {
-                return element.to_string();
+                return Some(element.to_string());
             };
             let decoded = xml::decoded_x_string(raw).into_owned();
             let (moved, hit) = rewrite(&decoded);
             found |= hit;
             if moved == decoded {
-                return element.to_string();
+                return Some(element.to_string());
             }
             let value = escaped_x_string_attribute(&moved);
-            xml::set_xml_attribute(element, "location", Some(&value))
-        })
-        .into_owned();
+            Some(xml::set_xml_attribute(element, "location", Some(&value)))
+        },
+    );
     (rewritten, found)
 }
 
@@ -2007,9 +2209,54 @@ fn rewrite_defined_names(
     }
 }
 
+/// The rectangle a table's filter covers: its `autoFilter` ref, or the table's own ref when none.
+///
+/// # Errors
+///
+/// The table part opens an element it never closes.
+fn table_filter_rect(part: &str) -> Result<Option<Rect>, Failure> {
+    xml::ensure_local_closed(part, "table", "the table part")?;
+    let Some(root) = xml::root_element(part) else {
+        return Ok(None);
+    };
+    if xml::local_of(root.name) != "table"
+        || xml::root_namespace_prefix(part, "spreadsheetml").is_none()
+    {
+        return Ok(None);
+    }
+    let filter =
+        xml::root_child_in_scope(part, "autoFilter", "spreadsheetml", &xml::root_prefix(part))
+            .and_then(|element| {
+                xml::x_string_attribute(xml::open_of_local(&element.text, "autoFilter"), "ref")
+            })
+            .and_then(|reference| reference_rect(&reference));
+    Ok(filter.or_else(|| {
+        xml::x_string_attribute(root.edges.open, "ref")
+            .and_then(|reference| reference_rect(&reference))
+    }))
+}
+
 /// A table's own range, filter range and sort state, moved by a shift or turned into `#REF!` when
 /// the table's sheet is deleted.
-fn rewrite_table_ranges(part: &str, context: &str, ctx: &Ctx<'_>, outcome: &mut Outcome) -> String {
+fn rewrite_table_ranges(
+    part: &str,
+    context: &str,
+    ctx: &Ctx<'_>,
+    outcome: &mut Outcome,
+    part_name: &str,
+) -> Result<String, Failure> {
+    xml::ensure_local_closed(part, "table", "the table part")?;
+    let Some(root) = xml::root_element(part) else {
+        return Ok(part.to_string());
+    };
+    if xml::local_of(root.name) != "table"
+        || xml::root_namespace_prefix(part, "spreadsheetml").is_none()
+    {
+        return Ok(part.to_string());
+    }
+    xml::ensure_local_closed(part, "autoFilter", "the table part")?;
+    xml::ensure_local_closed(part, "tableColumns", "the table part")?;
+    xml::ensure_local_closed(part, "tableColumn", "the table part")?;
     let mut rewritten = part.to_string();
     match ctx.edit {
         Edit::Shift {
@@ -2018,6 +2265,11 @@ fn rewrite_table_ranges(part: &str, context: &str, ctx: &Ctx<'_>, outcome: &mut 
             at,
             delta,
         } if eq_ignore_case(context, sheet) => {
+            let old_filter = if *axis == COLUMN {
+                table_filter_rect(&rewritten)?
+            } else {
+                None
+            };
             if *axis == COLUMN {
                 rewritten = if *delta == -1 {
                     remove_table_column(&rewritten, *at)
@@ -2039,6 +2291,31 @@ fn rewrite_table_ranges(part: &str, context: &str, ctx: &Ctx<'_>, outcome: &mut 
                     &mut vanished,
                 );
             }
+            if let Some(old) = old_filter
+                && let Some(new) = table_filter_rect(&rewritten)?
+                && let Some(span) = xml::root_child_in_scope(
+                    &rewritten,
+                    "autoFilter",
+                    "spreadsheetml",
+                    &xml::root_prefix(&rewritten),
+                )
+            {
+                let replaced = super::shift::shift_filter_columns(
+                    &span.text,
+                    &old,
+                    &new,
+                    *at,
+                    *delta,
+                    &xml::namespace_layers_at(&rewritten, span.start)
+                        .map_err(|_| part_too_deep(part_name))?,
+                    &xml::root_prefix(&rewritten),
+                );
+                rewritten = format!(
+                    "{}{replaced}{}",
+                    &rewritten[..span.start],
+                    &rewritten[span.end..]
+                );
+            }
             if vanished {
                 outcome.kinds.table_ranges = true;
             }
@@ -2054,43 +2331,63 @@ fn rewrite_table_ranges(part: &str, context: &str, ctx: &Ctx<'_>, outcome: &mut 
         }
         _ => {}
     }
-    rewritten
+    Ok(rewritten)
 }
 
 /// Remove the table's column entry at the deleted column, keeping its list in step with the
 /// narrowed range.
 fn remove_table_column(part: &str, at: u64) -> String {
-    xml::element_pattern("table")
-        .replace_all(part, |captures: &regex::Captures<'_>| {
-            let element = captures.get(0).map_or("", |found| found.as_str());
+    let root_prefix = xml::root_prefix(part);
+    xml::scoped_replace_elements(
+        part,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == "table",
+        |element, layers| {
             let Some((low, high)) = table_columns(element) else {
-                return element.to_string();
+                return Some(element.to_string());
             };
             let Ok(column) = u32::try_from(at) else {
-                return element.to_string();
+                return Some(element.to_string());
             };
             if column < low || column > high {
-                return element.to_string();
+                return Some(element.to_string());
             }
+            let table_prefix = xml::root_prefix(element);
+            let Some(span) =
+                xml::root_child_in_scope(element, "tableColumns", "spreadsheetml", &table_prefix)
+            else {
+                return Some(element.to_string());
+            };
             let index = usize::try_from(column - low).unwrap_or(usize::MAX);
-            xml::element_pattern("tableColumns")
-                .replace_all(element, |captures: &regex::Captures<'_>| {
-                    let block = captures.get(0).map_or("", |found| found.as_str());
-                    let mut seen = 0usize;
-                    xml::counted_container(block, &xml::element_pattern("tableColumn"), |entry| {
-                        let keep = seen != index;
-                        seen = seen.saturating_add(1);
-                        keep.then(|| entry.to_string())
-                    })
-                })
-                .into_owned()
-        })
-        .into_owned()
+            let mut seen = 0usize;
+            let mut inner = layers.to_vec();
+            inner.push(xml::namespace_layer(xml::open_of_local(element, "table")));
+            let block = xml::counted_container_in_scope(
+                &span.text,
+                "tableColumns",
+                "tableColumn",
+                &inner,
+                "spreadsheetml",
+                &table_prefix,
+                |entry| {
+                    let keep = seen != index;
+                    seen = seen.saturating_add(1);
+                    keep.then(|| entry.to_string())
+                },
+            );
+            Some(format!(
+                "{}{block}{}",
+                &element[..span.start],
+                &element[span.end..]
+            ))
+        },
+    )
 }
 
 /// The table's own range columns as a 1-based `(low, high)` pair.
 fn table_columns(element: &str) -> Option<(u32, u32)> {
-    let open = xml::open_tag_of(element, "table");
+    let open = xml::open_of_local(element, "table");
     let raw_ref = xml::attribute_value(open, "ref")?;
     let area = parse_area(&xml::decoded_x_string(raw_ref))?;
     let (Some(first), Some(last)) = (area.first.column, area.last.column) else {
@@ -2101,110 +2398,147 @@ fn table_columns(element: &str) -> Option<(u32, u32)> {
 
 /// Insert a table column entry at the inserted column, keeping its list in step with the widened
 /// range.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table-column insertion edits the range, the ids and the carried entry in one pass"
+)]
 fn insert_table_column(part: &str, at: u64) -> String {
-    xml::element_pattern("table")
-        .replace_all(part, |captures: &regex::Captures<'_>| {
-            let element = captures.get(0).map_or("", |found| found.as_str());
+    let root_prefix = xml::root_prefix(part);
+    xml::scoped_replace_elements(
+        part,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == "table",
+        |element, layers| {
             let Some((low, high)) = table_columns(element) else {
-                return element.to_string();
+                return Some(element.to_string());
             };
             let Ok(column) = u32::try_from(at) else {
-                return element.to_string();
+                return Some(element.to_string());
             };
             if column <= low || column > high {
-                return element.to_string();
+                return Some(element.to_string());
             }
+            let table_prefix = xml::root_prefix(element);
+            let Some(span) =
+                xml::root_child_in_scope(element, "tableColumns", "spreadsheetml", &table_prefix)
+            else {
+                return Some(element.to_string());
+            };
             let index = usize::try_from(column - low).unwrap_or(usize::MAX);
-            xml::element_pattern("tableColumns")
-                .replace_all(element, |captures: &regex::Captures<'_>| {
-                    let block = captures.get(0).map_or("", |found| found.as_str());
-                    let Some(edges) = xml::element_edges(block, "tableColumns") else {
-                        return block.to_string();
-                    };
-                    let (Some(close), false) = (edges.close, edges.self_closing) else {
-                        return block.to_string();
-                    };
-                    let mut names = HashSet::new();
-                    let mut ids = HashSet::new();
-                    let mut existing = 0usize;
-                    let mut max_id = 0u64;
-                    for found in xml::element_pattern("tableColumn").find_iter(block) {
-                        existing = existing.saturating_add(1);
-                        let open = xml::open_tag_of(found.as_str(), "tableColumn");
-                        if let Some(name) = xml::x_string_attribute(open, "name") {
-                            names.insert(name.to_lowercase());
-                        }
-                        if let Some(id) =
-                            xml::attribute_value(open, "id").and_then(|raw| raw.parse::<u64>().ok())
-                        {
-                            ids.insert(id);
-                            max_id = max_id.max(id);
-                        }
-                    }
-                    let mut number = 1usize;
-                    while names.contains(&format!("column{number}")) {
-                        number += 1;
-                    }
-                    let name = format!("Column{number}");
-                    let mut id = max_id.checked_add(1).unwrap_or(1);
-                    while ids.contains(&id) {
-                        id = id.wrapping_add(1);
-                    }
-                    let entry = format!(
-                        "<tableColumn id=\"{id}\" name=\"{}\"/>",
-                        escaped_x_string_attribute(&name)
-                    );
-                    let body = if index < existing {
-                        let mut seen = 0usize;
-                        xml::element_pattern("tableColumn")
-                            .replace_all(block, |captures: &regex::Captures<'_>| {
-                                let current = captures.get(0).map_or("", |found| found.as_str());
-                                let replacement = if seen == index {
-                                    format!("{entry}{current}")
-                                } else {
-                                    current.to_string()
-                                };
-                                seen = seen.saturating_add(1);
-                                replacement
-                            })
-                            .into_owned()
-                    } else {
-                        let mut body =
-                            String::with_capacity(block.len().saturating_add(entry.len()));
-                        body.push_str(&block[..close]);
-                        body.push_str(&entry);
-                        body.push_str(&block[close..]);
-                        body
-                    };
-                    let count = existing.saturating_add(1);
-                    let open = xml::open_tag_of(&body, "tableColumns");
-                    if xml::attribute_value(open, "count").is_some() {
-                        xml::set_xml_attribute(&body, "count", Some(&count.to_string()))
-                    } else {
-                        body
-                    }
-                })
-                .into_owned()
-        })
-        .into_owned()
+            let block = span.text;
+            let Some(edges) = xml::element_edges_local(&block, "tableColumns") else {
+                return Some(element.to_string());
+            };
+            let (Some(close), false) = (edges.close, edges.self_closing) else {
+                return Some(element.to_string());
+            };
+            let mut inner = layers.to_vec();
+            inner.push(xml::namespace_layer(xml::open_of_local(element, "table")));
+            let mut names = HashSet::new();
+            let mut ids = HashSet::new();
+            let mut max_id = 0u64;
+            let children = xml::child_elements_in_scope(
+                &block,
+                "tableColumns",
+                "tableColumn",
+                &inner,
+                "spreadsheetml",
+                &table_prefix,
+            );
+            let existing = children.len();
+            for found in children {
+                let open = xml::open_of_local(found, "tableColumn");
+                if let Some(name) = xml::x_string_attribute(open, "name") {
+                    names.insert(name.to_lowercase());
+                }
+                if let Some(id) =
+                    xml::attribute_value(open, "id").and_then(|raw| raw.parse::<u64>().ok())
+                {
+                    ids.insert(id);
+                    max_id = max_id.max(id);
+                }
+            }
+            let mut number = 1usize;
+            while names.contains(&format!("column{number}")) {
+                number += 1;
+            }
+            let name = format!("Column{number}");
+            let mut id = max_id.checked_add(1).unwrap_or(1);
+            while ids.contains(&id) {
+                id = id.wrapping_add(1);
+            }
+            let column_name = xml::qualified_local(&table_prefix, "tableColumn");
+            let entry = format!(
+                "<{column_name} id=\"{id}\" name=\"{}\"/>",
+                escaped_x_string_attribute(&name)
+            );
+            let body = if index < existing {
+                let mut seen = 0usize;
+                xml::map_children_in_scope(
+                    &block,
+                    "tableColumns",
+                    "tableColumn",
+                    &inner,
+                    "spreadsheetml",
+                    &table_prefix,
+                    &mut |current| {
+                        let replacement = if seen == index {
+                            format!("{entry}{current}")
+                        } else {
+                            current.to_string()
+                        };
+                        seen = seen.saturating_add(1);
+                        Some(replacement)
+                    },
+                )
+            } else {
+                let mut body = String::with_capacity(block.len().saturating_add(entry.len()));
+                body.push_str(&block[..close]);
+                body.push_str(&entry);
+                body.push_str(&block[close..]);
+                body
+            };
+            let count = existing.saturating_add(1);
+            let open = xml::open_of_local(&body, "tableColumns");
+            let body = if xml::attribute_value(open, "count").is_some() {
+                xml::set_xml_attribute(&body, "count", Some(&count.to_string()))
+            } else {
+                body
+            };
+            Some(format!(
+                "{}{body}{}",
+                &element[..span.start],
+                &element[span.end..]
+            ))
+        },
+    )
 }
 
 /// Every element `name`'s own `attribute` set to `#REF!`, setting `vanished` when one was changed.
 fn error_range_attribute(part: &str, name: &str, attribute: &str, vanished: &mut bool) -> String {
-    xml::element_pattern(name)
-        .replace_all(part, |captures: &regex::Captures<'_>| {
-            let element = captures.get(0).map_or("", |found| found.as_str());
-            let open = xml::open_tag_of(element, name);
+    let root_prefix = xml::root_prefix(part);
+    xml::scoped_replace_elements(
+        part,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == name,
+        |element, _| {
+            let open = xml::open_of_local(element, name);
             let Some(raw) = xml::attribute_value(open, attribute) else {
-                return element.to_string();
+                return Some(element.to_string());
             };
             if Error::from_literal(xml::decoded_x_string(raw).trim()) == Some(Error::Ref) {
-                return element.to_string();
+                return Some(element.to_string());
             }
             *vanished = true;
-            xml::set_xml_attribute(element, attribute, Some(Error::Ref.literal()))
-        })
-        .into_owned()
+            Some(xml::set_xml_attribute(
+                element,
+                attribute,
+                Some(Error::Ref.literal()),
+            ))
+        },
+    )
 }
 
 /// Every element `name`'s own `attribute` holding a range, moved; a range that vanishes becomes
@@ -2218,12 +2552,16 @@ fn rewrite_range_attribute(
     delta: i64,
     vanished: &mut bool,
 ) -> String {
-    xml::element_pattern(name)
-        .replace_all(part, |captures: &regex::Captures<'_>| {
-            let element = captures.get(0).map_or("", |found| found.as_str());
-            let open = xml::open_tag_of(element, name);
+    let root_prefix = xml::root_prefix(part);
+    xml::scoped_replace_elements(
+        part,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == name,
+        |element, _| {
+            let open = xml::open_of_local(element, name);
             let Some(raw) = xml::attribute_value(open, attribute) else {
-                return element.to_string();
+                return Some(element.to_string());
             };
             let reference = xml::decoded_x_string(raw).into_owned();
             let changed = match super::shift::delete_range_ref(&reference, axis, at, delta, false) {
@@ -2235,18 +2573,18 @@ fn rewrite_range_attribute(
                 Some(_) => None,
             };
             let Some(value) = changed else {
-                return element.to_string();
+                return Some(element.to_string());
             };
-            xml::set_xml_attribute(element, attribute, Some(&value))
-        })
-        .into_owned()
+            Some(xml::set_xml_attribute(element, attribute, Some(&value)))
+        },
+    )
 }
 
 fn rewrite_pivot_cache_text(part: &str, ctx: &Ctx<'_>, outcome: &mut Outcome) -> String {
-    xml::element_pattern("worksheetSource")
+    xml::local_element_pattern("worksheetSource")
         .replace_all(part, |captures: &regex::Captures<'_>| {
             let element = captures.get(0).map_or("", |found| found.as_str());
-            let open = xml::open_tag_of(element, "worksheetSource");
+            let open = xml::open_of_local(element, "worksheetSource");
             let Some(raw_sheet) = xml::attribute_value(open, "sheet") else {
                 return element.to_string();
             };
@@ -2620,7 +2958,7 @@ mod tests {
         let order = order(&["Data"]);
         let columns = Edit::Shift {
             sheet: "Data",
-            axis: super::super::COLUMN,
+            axis: COLUMN,
             at: 1,
             delta: 1,
         };
@@ -2810,26 +3148,26 @@ mod tests {
     #[test]
     fn a_shift_that_would_cut_a_shared_or_array_formula_range_is_refused() {
         let shared = r#"<sheetData><row r="1"><c r="A1"><f t="shared" ref="A1:A3" si="0">A1</f></c></row></sheetData>"#;
-        assert!(check_shift_cut(shared, ROW, 2, 1).is_err());
-        assert!(check_shift_cut(shared, ROW, 1, 1).is_ok());
-        assert!(check_shift_cut(shared, ROW, 4, 1).is_ok());
-        assert!(check_shift_cut(shared, ROW, 2, -1).is_err());
-        assert!(check_shift_cut(shared, ROW, 1, -1).is_err());
-        assert!(check_shift_cut(shared, ROW, 4, -1).is_ok());
+        assert!(check_shift_cut(shared, ROW, 2, 1, "").is_err());
+        assert!(check_shift_cut(shared, ROW, 1, 1, "").is_ok());
+        assert!(check_shift_cut(shared, ROW, 4, 1, "").is_ok());
+        assert!(check_shift_cut(shared, ROW, 2, -1, "").is_err());
+        assert!(check_shift_cut(shared, ROW, 1, -1, "").is_err());
+        assert!(check_shift_cut(shared, ROW, 4, -1, "").is_ok());
         let single =
             r#"<sheetData><row r="2"><c r="B2"><f t="array">A1:A3</f></c></row></sheetData>"#;
-        assert!(check_shift_cut(single, ROW, 2, -1).is_ok());
-        assert!(check_shift_cut(single, ROW, 3, 1).is_ok());
-        assert!(check_shift_cut(single, ROW, 2, 1).is_ok());
+        assert!(check_shift_cut(single, ROW, 2, -1, "").is_ok());
+        assert!(check_shift_cut(single, ROW, 3, 1, "").is_ok());
+        assert!(check_shift_cut(single, ROW, 2, 1, "").is_ok());
         let multi = r#"<sheetData><row r="2"><c r="B2"><f t="array" ref="B2:B3">A1:A3</f></c></row></sheetData>"#;
-        assert!(check_shift_cut(multi, ROW, 2, -1).is_err());
+        assert!(check_shift_cut(multi, ROW, 2, -1, "").is_err());
         let unaddressed =
             r#"<sheetData><row r="2"><c><f t="array">A1:A3</f></c></row></sheetData>"#;
-        assert!(check_shift_cut(unaddressed, ROW, 2, -1).is_ok());
-        assert!(check_shift_cut(unaddressed, ROW, 10, 1).is_ok());
+        assert!(check_shift_cut(unaddressed, ROW, 2, -1, "").is_ok());
+        assert!(check_shift_cut(unaddressed, ROW, 10, 1, "").is_ok());
         let unaddressed_multi =
             r#"<sheetData><row r="2"><c><f t="array" ref="A2:A3">A1:A3</f></c></row></sheetData>"#;
-        assert!(check_shift_cut(unaddressed_multi, ROW, 2, -1).is_err());
+        assert!(check_shift_cut(unaddressed_multi, ROW, 2, -1, "").is_err());
     }
 
     #[test]
@@ -2847,7 +3185,7 @@ mod tests {
             "<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:row>2</xdr:row></xdr:from><xdr:to><xdr:col>1</xdr:col><xdr:row>3</xdr:row></xdr:to>"
         ));
         assert!(outcome.left.contains(&"edit_kind_absolute_anchors"));
-        let columns = shift_anchors(drawing, super::super::COLUMN, 1, 1, &mut Outcome::default());
+        let columns = shift_anchors(drawing, COLUMN, 1, 1, &mut Outcome::default());
         assert!(columns.contains(
             "<xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row>"
         ));
@@ -2877,10 +3215,41 @@ mod tests {
             kind: CarrierKind::Sheet,
         };
         let (text, _) = rewrite_carrier_formulas(part, &carrier, Some("Data"), &mut rewriter);
-        let text = rewrite_sparkline_sqrefs(&text, "Data", &ctx, &mut outcome);
+        let text = rewrite_sparkline_sqrefs(&text, "Data", &ctx, &mut outcome, "")
+            .expect("a closed sparkline group");
         assert!(text.contains("<xm:sqref>A2:A3</xm:sqref>"), "{text}");
         assert!(text.contains("<xm:f>Data!B3</xm:f>"), "{text}");
         assert!(text.contains("<xm:sqref>F3</xm:sqref>"), "{text}");
+    }
+
+    #[test]
+    fn extended_rule_formulas_and_sparklines_match_alternate_namespace_prefixes() {
+        let order = order(&["Data"]);
+        let ctx = Ctx {
+            order: &order,
+            edit: &Edit::Shift {
+                sheet: "Data",
+                axis: ROW,
+                at: 2,
+                delta: 1,
+            },
+        };
+        let part = r#"<worksheet xmlns:xf="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xq="http://schemas.microsoft.com/office/excel/2006/main"><extLst><ext uri="x"><xf:conditionalFormattings><xf:conditionalFormatting><xf:cfRule><xq:f>Data!B2</xq:f></xf:cfRule><xq:sqref>A2:A3</xq:sqref></xf:conditionalFormatting></xf:conditionalFormattings><xf:sparklineGroups><xf:sparkline><xq:f>Data!B2</xq:f><xq:sqref>F2</xq:sqref></xf:sparkline></xf:sparklineGroups></ext></extLst></worksheet>"#;
+        let mut outcome = Outcome::default();
+        let mut rewriter = EditRewriter {
+            ctx: &ctx,
+            outcome: &mut outcome,
+        };
+        let carrier = Carrier {
+            part: String::new(),
+            sheet: None,
+            kind: CarrierKind::Sheet,
+        };
+        let (text, _) = rewrite_carrier_formulas(part, &carrier, Some("Data"), &mut rewriter);
+        let text = rewrite_sparkline_sqrefs(&text, "Data", &ctx, &mut outcome, "")
+            .expect("a closed sparkline group");
+        assert!(text.contains("<xq:f>Data!B3</xq:f>"), "{text}");
+        assert!(text.contains("<xq:sqref>F3</xq:sqref>"), "{text}");
     }
 
     #[test]
@@ -2914,7 +3283,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unclosed_sparkline_group_reports_its_source_as_a_sparkline() {
+    fn an_unclosed_sparkline_group_is_refused() {
         let order = order(&["Data"]);
         let ctx = Ctx {
             order: &order,
@@ -2936,10 +3305,8 @@ mod tests {
             sheet: None,
             kind: CarrierKind::Sheet,
         };
-        let (text, report) = rewrite_carrier_formulas(part, &carrier, Some("Data"), &mut rewriter);
-        assert!(report.kinds.sparklines);
-        assert!(!report.kinds.rule_formulas);
-        assert!(text.contains("<xm:f>#REF!</xm:f>"), "{text}");
+        let (text, _) = rewrite_carrier_formulas(part, &carrier, Some("Data"), &mut rewriter);
+        assert!(rewrite_sparkline_sqrefs(&text, "Data", &ctx, &mut outcome, "").is_err());
     }
 
     #[test]
@@ -3030,7 +3397,8 @@ mod tests {
         };
         let mut outcome = Outcome::default();
         let part = r#"<table id="1" name="Table1" displayName="Table1" ref="A2:B3"><autoFilter ref="A2:B3"/><tableColumns count="2"><tableColumn id="1" name="Alpha"/><tableColumn id="2" name="Value"/></tableColumns></table>"#;
-        let rewritten = rewrite_table_ranges(part, "Data", &ctx, &mut outcome);
+        let rewritten =
+            rewrite_table_ranges(part, "Data", &ctx, &mut outcome, "").expect("a table rewrite");
         assert!(rewritten.contains(r#"ref="A2:A3""#), "{rewritten}");
         assert!(
             rewritten.contains(
@@ -3038,6 +3406,27 @@ mod tests {
             ),
             "{rewritten}"
         );
+    }
+
+    #[test]
+    fn an_unclosed_table_filter_or_column_list_is_refused() {
+        let order = order(&["Data"]);
+        let ctx = Ctx {
+            order: &order,
+            edit: &Edit::Shift {
+                sheet: "Data",
+                axis: COLUMN,
+                at: 2,
+                delta: -1,
+            },
+        };
+        for part in [
+            r#"<table id="1" name="Table1" ref="A2:B3"><autoFilter ref="A2:B3"><tableColumns count="2"><tableColumn id="1" name="A"/><tableColumn id="2" name="B"/></tableColumns></table>"#,
+            r#"<table id="1" name="Table1" ref="A2:B3"><tableColumns count="2"><tableColumn id="1" name="A"/><tableColumn id="2" name="B"/></table>"#,
+        ] {
+            let mut outcome = Outcome::default();
+            assert!(rewrite_table_ranges(part, "Data", &ctx, &mut outcome, "").is_err());
+        }
     }
 
     #[test]
@@ -3054,7 +3443,8 @@ mod tests {
             },
         };
         let mut outcome = Outcome::default();
-        let rewritten = rewrite_table_ranges(part, "Data", &ctx, &mut outcome);
+        let rewritten =
+            rewrite_table_ranges(part, "Data", &ctx, &mut outcome, "").expect("a table rewrite");
         assert!(
             rewritten.contains(r#"ref="A2:C3"><autoFilter ref="A2:C3""#),
             "{rewritten}"
@@ -3074,7 +3464,8 @@ mod tests {
                 delta: 1,
             },
         };
-        let rewritten = rewrite_table_ranges(part, "Data", &ctx, &mut outcome);
+        let rewritten =
+            rewrite_table_ranges(part, "Data", &ctx, &mut outcome, "").expect("a table rewrite");
         assert!(rewritten.contains(r#"ref="B2:C3""#), "{rewritten}");
         assert!(
             rewritten.contains(
@@ -3092,16 +3483,19 @@ mod tests {
                 delta: 1,
             },
         };
-        let rewritten = rewrite_table_ranges(self_closing, "Data", &ctx, &mut outcome);
+        let rewritten = rewrite_table_ranges(self_closing, "Data", &ctx, &mut outcome, "")
+            .expect("a table rewrite");
         assert!(
             rewritten.contains(r#"<tableColumns count="2"/>"#),
             "{rewritten}"
         );
         let taken = r#"<table id="1" ref="A2:B3"><tableColumns count="2"><tableColumn id="1" name="Column1"/><tableColumn id="2" name="Value"/></tableColumns></table>"#;
-        let rewritten = rewrite_table_ranges(taken, "Data", &ctx, &mut outcome);
+        let rewritten =
+            rewrite_table_ranges(taken, "Data", &ctx, &mut outcome, "").expect("a table rewrite");
         assert!(rewritten.contains(r#"name="Column2""#), "{rewritten}");
         let spaced = r#"<table id="1" ref="A2:C3"><tableColumns count="1"><tableColumn id="1" name="Alpha"/></tableColumns ></table>"#;
-        let rewritten = rewrite_table_ranges(spaced, "Data", &ctx, &mut outcome);
+        let rewritten =
+            rewrite_table_ranges(spaced, "Data", &ctx, &mut outcome, "").expect("a table rewrite");
         assert!(
             rewritten.contains(
                 r#"<tableColumns count="2"><tableColumn id="1" name="Alpha"/><tableColumn id="2" name="Column1"/></tableColumns >"#
@@ -3109,7 +3503,8 @@ mod tests {
             "{rewritten}"
         );
         let saturated = r#"<table id="1" ref="A2:B3"><tableColumns count="2"><tableColumn id="18446744073709551615" name="Alpha"/><tableColumn id="1" name="Value"/></tableColumns></table>"#;
-        let rewritten = rewrite_table_ranges(saturated, "Data", &ctx, &mut outcome);
+        let rewritten = rewrite_table_ranges(saturated, "Data", &ctx, &mut outcome, "")
+            .expect("a table rewrite");
         assert!(
             rewritten.contains(r#"<tableColumn id="2" name="Column1"/>"#),
             "{rewritten}"
@@ -3130,7 +3525,8 @@ mod tests {
         };
         let mut outcome = Outcome::default();
         let part = r#"<table id="1" note="a > b" ref="A2:B3"><autoFilter note="x > y" ref="A2:B3"/><tableColumns count="2"><tableColumn id="1" name="Alpha"/><tableColumn id="2" name="Value"/></tableColumns></table>"#;
-        let rewritten = rewrite_table_ranges(part, "Data", &ctx, &mut outcome);
+        let rewritten =
+            rewrite_table_ranges(part, "Data", &ctx, &mut outcome, "").expect("a table rewrite");
         assert!(
             rewritten.contains(r#"note="a > b" ref="A2:C3""#),
             "{rewritten}"
@@ -3324,5 +3720,44 @@ mod tests {
             text,
             r#"<hyperlinks><hyperlink ref="A1" location="&apos;My Sheet&apos;!A2"/></hyperlinks>"#
         );
+    }
+
+    #[test]
+    fn a_table_filter_column_follows_a_column_shift() {
+        let order = order(&["Data"]);
+        let part = r#"<table id="1" name="Table1" displayName="Table1" ref="A2:C4"><autoFilter ref="A2:C4"><filterColumn colId="1"><filters><filter val="x"/></filters></filterColumn></autoFilter><tableColumns count="3"><tableColumn id="1" name="A"/><tableColumn id="2" name="B"/><tableColumn id="3" name="C"/></tableColumns></table>"#;
+        let insert = Ctx {
+            order: &order,
+            edit: &Edit::Shift {
+                sheet: "Data",
+                axis: COLUMN,
+                at: 2,
+                delta: 1,
+            },
+        };
+        let mut outcome = Outcome::default();
+        let rewritten =
+            rewrite_table_ranges(part, "Data", &insert, &mut outcome, "").expect("a table rewrite");
+        assert!(
+            rewritten.contains(r#"<autoFilter ref="A2:D4"><filterColumn colId="2">"#),
+            "{rewritten}"
+        );
+        let delete = Ctx {
+            order: &order,
+            edit: &Edit::Shift {
+                sheet: "Data",
+                axis: COLUMN,
+                at: 2,
+                delta: -1,
+            },
+        };
+        let mut outcome = Outcome::default();
+        let rewritten =
+            rewrite_table_ranges(part, "Data", &delete, &mut outcome, "").expect("a table rewrite");
+        assert!(
+            rewritten.contains(r#"<autoFilter ref="A2:B4">"#),
+            "{rewritten}"
+        );
+        assert!(!rewritten.contains("filterColumn"), "{rewritten}");
     }
 }

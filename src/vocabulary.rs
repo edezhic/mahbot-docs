@@ -14,6 +14,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use crate::support::plural;
+
 pub use crate::symbols::Symbols;
 
 /// The one statement of the engine's vocabulary, embedded at build time.
@@ -134,6 +136,19 @@ fn marks_from_rules(rules: &Value) -> Vec<(String, String, &'static str)> {
             format!("docx_note_kind_{kind}"),
             kind.to_string(),
             "docx_peripheral_parts",
+        ));
+    }
+    for (key, phrase) in rules["xlsx_phrases"]
+        .as_object()
+        .expect("the rules state the phrases a workbook refusal fills")
+    {
+        marks.push((
+            format!("xlsx_phrase_{key}"),
+            phrase
+                .as_str()
+                .expect("a workbook refusal phrase is a string")
+                .to_string(),
+            "xlsx_phrases",
         ));
     }
     marks
@@ -337,6 +352,14 @@ pub struct Limits {
     pub link_target_chars_max: usize,
     /// The most range-to-cell tests one sheet's marks may cost.
     pub xlsx_range_probes_max: usize,
+    /// The most conditional-format rules one sheet may state.
+    pub xlsx_conditional_formats_max: usize,
+    /// The most data validations one sheet may state.
+    pub xlsx_validations_max: usize,
+    /// The longest hyperlink target a workbook may state.
+    pub xlsx_hyperlink_target_chars_max: usize,
+    /// The most rows or columns one edit may hide, and the most a reading states at once.
+    pub xlsx_hidden_lines_max: usize,
     /// The most chart parts one package's reading describes.
     pub chart_parts_max: usize,
     /// The most series one chart's reading prints.
@@ -1180,10 +1203,7 @@ pub(crate) fn boxes_note(count: usize) -> Option<String> {
     (count > 0).then(|| {
         vocabulary().marks.format(
             "render_face_boxes",
-            &[
-                ("count", &count.to_string()),
-                ("s", crate::support::plural(count)),
-            ],
+            &[("count", &count.to_string()), ("s", plural(count))],
         )
     })
 }
@@ -1744,6 +1764,159 @@ rule_view!(
     Span,
     "dimension_points",
     "The sizes a placed picture may be given."
+);
+
+rule_view!(
+    pub(crate) xlsx_conditional_kinds,
+    Vec<String>,
+    "xlsx_conditional_kinds",
+    "The conditional-format kinds a request may name, in the refusal's own order."
+);
+rule_view!(
+    pub(crate) xlsx_conditional_text_operators,
+    Vec<String>,
+    "xlsx_conditional_text_operators",
+    "The text operators a conditional format may name, in the refusal's own order."
+);
+rule_view!(
+    pub(crate) xlsx_conditional_periods,
+    Vec<String>,
+    "xlsx_conditional_periods",
+    "The date periods a conditional format may name, in the refusal's own order."
+);
+rule_view!(
+    pub(crate) xlsx_conditional_thresholds,
+    Vec<[String; 2]>,
+    "xlsx_conditional_thresholds",
+    "The threshold words a conditional format may name, and the OOXML type each writes."
+);
+/// The word `allowed` states equal to `raw`, or `None` when the vocabulary does not list it.
+#[must_use]
+pub(crate) fn canonical_word<'a>(allowed: &'a [String], raw: &str) -> Option<&'a str> {
+    allowed.iter().map(String::as_str).find(|word| *word == raw)
+}
+
+/// The OOXML threshold type a caller's threshold word names.
+#[must_use]
+pub(crate) fn xlsx_conditional_threshold(raw: &str) -> Option<&'static str> {
+    let pairs: &'static Vec<[String; 2]> = xlsx_conditional_thresholds();
+    pairs
+        .iter()
+        .find(|pair| pair[0] == raw)
+        .map(|pair| pair[1].as_str())
+}
+/// The threshold word an OOXML threshold type names.
+#[must_use]
+pub(crate) fn xlsx_conditional_threshold_word(ooxml: &str) -> Option<&'static str> {
+    let pairs: &'static Vec<[String; 2]> = xlsx_conditional_thresholds();
+    pairs
+        .iter()
+        .find(|pair| pair[1] == ooxml)
+        .map(|pair| pair[0].as_str())
+}
+
+rule_view!(
+    pub(crate) xlsx_comparison_operators,
+    Vec<String>,
+    "xlsx_comparison_operators",
+    "The comparison operators a conditional format or validation may name, in the refusal's own order."
+);
+rule_view!(
+    pub(crate) xlsx_validation_types,
+    Vec<String>,
+    "xlsx_validation_types",
+    "The validation types a request may name, in the refusal's own order."
+);
+rule_view!(
+    pub(crate) xlsx_link_kinds,
+    BTreeMap<String, String>,
+    "xlsx_link_kinds",
+    "The hyperlink kinds a request may name, with the word each is printed as."
+);
+/// The printed word a hyperlink kind's key names.
+///
+/// # Panics
+///
+/// The vocabulary states every link kind; an unknown key is a defect here.
+#[must_use]
+pub(crate) fn xlsx_link_kind(key: &str) -> &'static str {
+    xlsx_link_kinds().get(key).map_or_else(
+        || panic!("the vocabulary has no link kind `{key}`"),
+        String::as_str,
+    )
+}
+rule_view!(
+    pub(crate) xlsx_filter_operators,
+    Vec<[String; 2]>,
+    "xlsx_filter_operators",
+    "The filter operators a criterion may name, and the comparison sign a reading prints."
+);
+/// The operator's own OOXML word and the comparison sign a reading prints.
+#[must_use]
+pub(crate) fn xlsx_filter_operator(raw: &str) -> Option<(&'static str, &'static str)> {
+    xlsx_filter_operators()
+        .iter()
+        .map(|pair| (pair[0].as_str(), pair[1].as_str()))
+        .find(|(word, _)| *word == raw)
+}
+
+rule_view!(
+    pub(crate) xlsx_validation_alert_styles,
+    Vec<String>,
+    "xlsx_validation_alert_styles",
+    "The alert styles a validation may name, in the refusal's own order."
+);
+rule_view!(
+    pub(crate) xlsx_conditional_icon_default,
+    String,
+    "xlsx_conditional_icon_default",
+    "The icon-set an icon-set rule states when it names none."
+);
+rule_view!(
+    pub(crate) xlsx_conditional_icon_sets,
+    Vec<[String; 2]>,
+    "xlsx_conditional_icon_sets",
+    "The base icon-set names a conditional format may name, and the icon count each draws."
+);
+rule_view!(
+    pub(crate) xlsx_conditional_icon_sets_extended,
+    Vec<[String; 2]>,
+    "xlsx_conditional_icon_sets_extended",
+    "The icon-set names only the extended spelling states, and the icon count each draws."
+);
+rule_view!(
+    pub(crate) xlsx_conditional_ext_uri,
+    String,
+    "xlsx_conditional_ext_uri",
+    "The extension URI a worksheet's extended conditional-formatting block carries."
+);
+/// A phrase a workbook edit refusal fills a placeholder with.
+#[must_use]
+pub(crate) fn xlsx_phrase(key: &str) -> &'static str {
+    rules()
+        .get("xlsx_phrases")
+        .and_then(|phrases| phrases.get(key))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| panic!("the rules must state the phrase `{key}`"))
+}
+
+rule_view!(
+    pub(crate) xlsx_format_none,
+    String,
+    "xlsx_format_none",
+    "The OOXML value that states no fill or border style."
+);
+rule_view!(
+    pub(crate) xlsx_percent_suffix,
+    String,
+    "xlsx_percent_suffix",
+    "The sign a reading prints after a top or bottom count stated as a percent."
+);
+rule_view!(
+    pub(crate) xlsx_data_bar_color_default,
+    String,
+    "xlsx_data_bar_color_default",
+    "The colour a written data bar carries when the request names none."
 );
 
 // The PDF page actions' rules: the bounds `writing/pdf` validates a request against.

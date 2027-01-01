@@ -1033,6 +1033,27 @@
       "reason": "the engine keeps the cell's overflowing text whole and clips it at the cell edge, where the reference truncates it to the column"
     },
     {
+      "key": "xlsx/hidden-filter/1/page-size",
+      "count": 1,
+      "cause": "default-paper",
+      "category": "out-of-scope",
+      "reason": "The workbook states no page setup, so each side prints it on its own default paper: the record's pages are Letter (612 by 792 pt), the paper the outside suite's pinned en-US locale gives a document that states none, and the engine's are A4 (595.28 by 841.89 pt), the vocabulary's stated default. Neither side is wrong about a paper the document never states."
+    },
+    {
+      "key": "xlsx/hidden-filter/1/text/moved",
+      "count": 3,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt, and the engine's at 51.9 pt, Excel's own 0.7 inch left margin and 0.75 inch top margin around the vocabulary's stated default column. Every visible word agrees, including the hidden rows and the filtered rows omitted on both sides; only where the lines sit differs."
+    },
+    {
+      "key": "xlsx/hidden-filter/1/text/resized",
+      "count": 3,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The created workbook states one default style but names it on no cell, so the reference lays its cells out in its plain ten-point fallback while the engine uses the workbook's stated eleven-point default; every visible word agrees and only the size differs."
+    },
+    {
       "key": "xlsx/workbook/1/page-size",
       "count": 1,
       "cause": "default-paper",

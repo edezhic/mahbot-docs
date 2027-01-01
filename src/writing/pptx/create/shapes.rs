@@ -15,10 +15,11 @@
 
 use std::fmt::Write as _;
 
-use super::super::super::{js_number, js_round, pptx_anchor_attr, pptx_solid_fill, xml};
+use super::super::super::{js_number, js_round, pptx_anchor_attr, pptx_solid_fill};
 use super::super::{EMU_PER_INCH, SLIDE_LANG, TABLE_TEXT_POINTS};
 use super::text::{self, TextBody};
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// A shape's frame, in EMU. A side is a number rather than an integer because the library writes a
 /// length of a hundred inches or more as the caller stated it, and such a side can be fractional.

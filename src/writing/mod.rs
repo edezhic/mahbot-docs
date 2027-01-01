@@ -37,7 +37,7 @@ use serde_json::Value;
 use sha2::Digest as _;
 
 use crate::operation::{Failure, Outcome, Request};
-use crate::support::one_line;
+use crate::support::{file_name_or_path, one_line, utf8_fault};
 use crate::vocabulary::{Family, Span, vocabulary};
 
 /// A number as JavaScript's `String()` renders it, which is the stored-value spelling
@@ -62,10 +62,10 @@ pub(crate) mod page;
 pub(crate) mod pdf;
 pub(crate) mod pptx;
 mod text;
+pub(crate) mod xml;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use xlsx::stored_formula;
 mod xlsx;
-mod xml;
 
 /// The package reader, for the test scaffolding that reads a produced part the way the engine does.
 #[cfg(any(test, feature = "test-support"))]
@@ -626,6 +626,99 @@ pub(super) fn hex_digits(value: Option<&Value>) -> Result<String, Failure> {
 /// The 1024² the work budget's sentence divides by: it calls the result MB.
 const MEBIBYTE: u64 = 1024 * 1024;
 
+/// The two readings of OOXML a part may be written in.
+///
+/// A dialect spells the same vocabulary under its own URI; the vocabulary's `namespaces` table
+/// states the transitional spelling first and the strict one second. Every prefix written has both
+/// spellings, and a missing one is a vocabulary defect this lookup names rather than a silent empty
+/// URI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dialect {
+    Transitional,
+    Strict,
+}
+
+impl Dialect {
+    /// The dialect `part` is written in: `Strict` when its root's namespace is the strict spelling
+    /// of a vocabulary namespace.
+    pub(crate) fn of(part: &str) -> Self {
+        Self::of_uri(crate::names::root_uri(part).as_deref())
+    }
+
+    /// The dialect of a part whose root element is `root`.
+    pub(in crate::writing) fn of_root(root: &xml::RootElement<'_>) -> Self {
+        Self::of_uri(xml::root_namespace_uri(root).as_deref())
+    }
+
+    /// The dialect of a part whose root namespace URI is `uri`.
+    pub(crate) fn of_uri(uri: Option<&str>) -> Self {
+        let strict = uri.is_some_and(|uri| {
+            vocabulary()
+                .namespaces
+                .iter()
+                .any(|namespace| namespace.uris.get(1).is_some_and(|strict| strict == uri))
+        });
+        if strict {
+            Self::Strict
+        } else {
+            Self::Transitional
+        }
+    }
+
+    /// The other dialect's own spelling of a fact a part may state twice.
+    pub(crate) const fn other(self) -> Self {
+        match self {
+            Self::Strict => Self::Transitional,
+            Self::Transitional => Self::Strict,
+        }
+    }
+
+    /// The URI this dialect spells the vocabulary namespace `prefix` with.
+    pub(crate) fn uri(self, prefix: &str) -> &'static str {
+        let index = match self {
+            Self::Transitional => 0,
+            Self::Strict => 1,
+        };
+        vocabulary().namespaces.uri(prefix, index)
+    }
+
+    /// The relationship namespace this dialect uses.
+    pub(crate) fn relationship_ns(self) -> &'static str {
+        self.uri("r")
+    }
+
+    /// A vocabulary namespace URI respelled in this dialect: a transitional spelling becomes the
+    /// strict one when this dialect is strict; any other URI is answered as given.
+    pub(crate) fn spelling(self, uri: &str) -> &str {
+        if self == Self::Transitional {
+            return uri;
+        }
+        vocabulary()
+            .namespaces
+            .iter()
+            .find_map(|namespace| {
+                (namespace.uris.first().is_some_and(|first| first == uri)
+                    && namespace.uris.len() > 1)
+                    .then(|| namespace.uris[1].as_str())
+            })
+            .unwrap_or(uri)
+    }
+
+    /// A relationship `Type` URI respelled in this dialect: a transitional relationship type, or a
+    /// relationship suffix such as `/image`, is written under this dialect's relationship namespace;
+    /// any other type — Microsoft's own extensions included — is answered as given.
+    pub(crate) fn relationship_type(self, rel_type: &str) -> String {
+        let transitional = Self::Transitional.relationship_ns();
+        if let Some(suffix) = rel_type.strip_prefix(transitional) {
+            return format!("{}{suffix}", self.relationship_ns());
+        }
+        if rel_type.starts_with('/') {
+            return format!("{}{rel_type}", self.relationship_ns());
+        }
+        rel_type.to_string()
+    }
+}
+
 /// A finished package: its bytes, and the notes and losses the call raised.
 pub(crate) struct Finished {
     /// The package's bytes.
@@ -684,6 +777,14 @@ pub(crate) struct Editor {
     /// Advanced whenever a part is stored or removed, so a cached walk over the package knows when
     /// it is stale.
     generation: u64,
+    /// The dialect each part was last read in, so repeated lookups for one part read its root
+    /// once. A part stored or removed loses its entry.
+    dialects: HashMap<String, Dialect>,
+    /// A whole-workbook computation a view-only edit already made for this call, with the generation
+    /// after that edit and the formula input. The caller guarantees its edits since the computation
+    /// were formula-neutral; [`Editor::refresh_formulas`] reuses the computation while that
+    /// generation stands.
+    computed: Option<(u64, crate::FormulaInput, crate::formula::Computed)>,
 }
 
 impl Editor {
@@ -737,6 +838,8 @@ impl Editor {
             signed,
             source: (family == Family::Pptx).then(|| Arc::new(opened.bytes)),
             generation: 0,
+            dialects: HashMap::new(),
+            computed: None,
         })
     }
 
@@ -746,10 +849,36 @@ impl Editor {
         &self.input
     }
 
+    /// The package's parts in archive order.
+    #[must_use]
+    pub(crate) fn parts(&self) -> &[(String, Vec<u8>)] {
+        &self.parts
+    }
+
     /// Whether the package holds a part under `name`.
     #[must_use]
     pub(crate) fn holds(&self, name: &str) -> bool {
         package::part_exists(&self.parts, name)
+    }
+
+    /// The dialect the part `part` is written in, read from its root's namespace and charging the
+    /// bytes read to reach it. A part the package does not hold is transitional.
+    ///
+    /// # Errors
+    ///
+    /// The walk takes the call past its work budget.
+    pub(crate) fn part_dialect(&mut self, part: &str) -> Result<Dialect, Failure> {
+        if let Some(dialect) = self.dialects.get(part) {
+            return Ok(*dialect);
+        }
+        let Some((_, bytes)) = self.parts.iter().find(|(name, _)| name == part) else {
+            return Ok(Dialect::Transitional);
+        };
+        let (uri, scanned) = crate::names::root_uri_scanned_bytes(bytes);
+        let dialect = Dialect::of_uri(uri.as_deref());
+        self.charge(code_units_of(&bytes[..scanned]))?;
+        self.dialects.insert(part.to_string(), dialect);
+        Ok(dialect)
     }
 
     /// The file's own bytes, for a family that derives something from the package as it was opened;
@@ -799,7 +928,7 @@ impl Editor {
             return Ok(());
         }
         let input = self.input.to_string_lossy().into_owned();
-        let name = crate::support::file_name_or_path(&input);
+        let name = file_name_or_path(&input);
         Err(Failure::usage(
             vocabulary()
                 .marks
@@ -882,10 +1011,7 @@ impl Editor {
         };
         match std::str::from_utf8(bytes) {
             Ok(text) => PartText::Text(text.to_owned()),
-            Err(error) => PartText::Held(package::malformed_failure(
-                part,
-                &crate::support::utf8_fault(error),
-            )),
+            Err(error) => PartText::Held(package::malformed_failure(part, &utf8_fault(error))),
         }
     }
 
@@ -1034,6 +1160,7 @@ impl Editor {
         let before = self.parts.len();
         self.parts.retain(|(name, _)| name != part);
         self.held.remove(part);
+        self.dialects.remove(part);
         if self.parts.len() != before {
             self.changed = true;
             self.generation = self.generation.wrapping_add(1);
@@ -1043,6 +1170,14 @@ impl Editor {
     /// The work this call has been charged, in UTF-16 code units.
     pub(crate) fn work(&self) -> u64 {
         self.work
+    }
+
+    /// The work a walk over one part's text may still spend within this call's budget.
+    pub(crate) fn remaining_work(&self) -> u64 {
+        vocabulary()
+            .limits
+            .edit_work_max_code_units
+            .saturating_sub(self.work)
     }
 
     /// How many times the package's parts have been stored or removed.
@@ -1098,10 +1233,7 @@ impl Editor {
         &mut self,
         input: &crate::FormulaInput,
     ) -> Result<xlsx::Refreshed, Failure> {
-        let remaining = vocabulary()
-            .limits
-            .edit_work_max_code_units
-            .saturating_sub(self.work());
+        let remaining = self.remaining_work();
         let held: Vec<HeldPart> = self
             .held
             .iter()
@@ -1114,7 +1246,18 @@ impl Editor {
                 })
             })
             .collect();
-        let refreshed = xlsx::refresh(&mut self.parts, input, remaining);
+        let cached = match self.computed.take() {
+            Some((generation, saved_input, computed))
+                if generation == self.generation && saved_input == *input =>
+            {
+                Some(computed)
+            }
+            _ => None,
+        };
+        let refreshed = match cached {
+            Some(computed) => xlsx::refresh_from(&mut self.parts, &computed, remaining)?,
+            None => xlsx::refresh(&mut self.parts, input, remaining)?,
+        };
         if let Some(held) = held.iter().find(|held| {
             self.parts
                 .iter()
@@ -1129,6 +1272,7 @@ impl Editor {
         self.charge(usize::try_from(refreshed.work).unwrap_or(usize::MAX))?;
         if refreshed.changed {
             self.changed = true;
+            self.dialects.clear();
             self.generation = self.generation.wrapping_add(1);
         }
         for note in refreshed.notes() {
@@ -1141,6 +1285,18 @@ impl Editor {
     /// only the markup around it.
     pub(crate) fn mark_content(&mut self) {
         self.touched = true;
+    }
+
+    /// Keep a whole-workbook computation made for this call at the current generation so the refresh
+    /// pass reuses it while no later store or removal stales it. The caller guarantees its edits
+    /// since the computation were formula-neutral: `set_filter` hides rows and rewrites filter
+    /// markup, which changes no formula value.
+    pub(crate) fn remember_computed(
+        &mut self,
+        input: &crate::FormulaInput,
+        computed: crate::formula::Computed,
+    ) {
+        self.computed = Some((self.generation, *input, computed));
     }
 
     /// Whether the call changed the package's content.
@@ -1182,6 +1338,7 @@ impl Editor {
             self.parts.push((part.to_string(), bytes));
         }
         self.held.remove(part);
+        self.dialects.remove(part);
         self.generation = self.generation.wrapping_add(1);
     }
 }
@@ -1211,6 +1368,16 @@ pub(super) fn code_units(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// A text's length in the work tallies, saturating at the largest count.
+pub(super) fn work_units(text: &str) -> u64 {
+    u64::try_from(code_units(text)).unwrap_or(u64::MAX)
+}
+
+/// A byte slice's length in UTF-16 code units when it is UTF-8, and its byte length otherwise.
+pub(super) fn code_units_of(bytes: &[u8]) -> usize {
+    std::str::from_utf8(bytes).map_or(bytes.len(), code_units)
+}
+
 /// The refusal a call earns when the work it walked passes the vocabulary's edit-work bound — the
 /// one sentence every walk over a part's text is refused with, whether an [`Editor`] charged it or
 /// the refresh's own pass walked it.
@@ -1231,17 +1398,23 @@ fn rounded_mebibytes(count: u64) -> String {
 }
 
 /// The function that edits one family's package: the edits list applied to an open package.
-pub(crate) type Port = fn(&mut Editor, &[Value]) -> Result<(), Failure>;
+#[derive(Clone, Copy)]
+pub(crate) enum Port {
+    /// An edit that reads no formula input.
+    Plain(fn(&mut Editor, &[Value]) -> Result<(), Failure>),
+    /// An edit whose results depend on the request's formula input.
+    Formula(fn(&mut Editor, &[Value], &crate::FormulaInput) -> Result<(), Failure>),
+}
 
 /// The `fill_template` operation's handler.
 pub(crate) use fill::fill_operation;
 
 /// The Word edit's port, named by the statement row for the Word edit.
-pub(crate) const DOCX_PORT: Port = docx::edit;
+pub(crate) const DOCX_PORT: Port = Port::Plain(docx::edit);
 /// The workbook edit's port.
-pub(crate) const XLSX_PORT: Port = xlsx::edit;
+pub(crate) const XLSX_PORT: Port = Port::Formula(xlsx::edit_with);
 /// The presentation edit's port.
-pub(crate) const PPTX_PORT: Port = pptx::edit;
+pub(crate) const PPTX_PORT: Port = Port::Plain(pptx::edit);
 
 /// Carry out one edit operation, writing `output`. On any failure after the write starts, the file
 /// is removed: a call that fails partway leaves nothing behind.
@@ -1332,7 +1505,10 @@ fn run_edit(
             ],
         )));
     }
-    port(&mut editor, edits)?;
+    match port {
+        Port::Plain(edit) => edit(&mut editor, edits)?,
+        Port::Formula(edit) => edit(&mut editor, edits, formula)?,
+    }
     // A workbook's formula caches are refreshed from one computation of the whole package, after
     // the edits have written what they write and before the file is finished.
     if family == Family::Xlsx {
@@ -1752,6 +1928,34 @@ mod tests {
         // 10 + 1 + 2 + 11: one code unit for `é`, two for the supplementary character, where the
         // UTF-8 bytes would be 10 + 2 + 4 + 11.
         assert_eq!(editor.work, 24);
+    }
+
+    #[test]
+    fn a_part_dialect_is_read_in_code_units_and_cached() {
+        let directory = scratch();
+        let main = vocabulary().namespaces.uri("spreadsheetml", 0);
+        let body = format!("<!-- é𝄞 --><workbook xmlns=\"{main}\"><sheets/></workbook>");
+        let parts = vec![("xl/workbook.xml".to_string(), body.as_bytes().to_vec())];
+        let bytes = crate::writing::package::write_package(&parts).expect("a package");
+        let path = directory.path().join("book.xlsx");
+        std::fs::write(&path, &bytes).expect("a workbook");
+        let mut editor = Editor::open(&path, Family::Xlsx).expect("a workbook");
+        let (_, scanned) = crate::names::root_uri_scanned_bytes(body.as_bytes());
+        let expected = u64::try_from(code_units_of(&body.as_bytes()[..scanned])).expect("a length");
+        assert!(
+            expected < u64::try_from(scanned).expect("a length"),
+            "the prefix has non-ASCII bytes"
+        );
+        assert_eq!(
+            editor.part_dialect("xl/workbook.xml").expect("a dialect"),
+            Dialect::Transitional
+        );
+        assert_eq!(editor.work, expected);
+        assert_eq!(
+            editor.part_dialect("xl/workbook.xml").expect("a dialect"),
+            Dialect::Transitional
+        );
+        assert_eq!(editor.work, expected, "a cached dialect is not read again");
     }
 
     #[test]

@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Read as _, Write as _};
 
 use super::font::{SQUARE_OUTLINE, TALL_OUTLINE};
+use crate::support::column_letters;
 
 // ── images ────────────────────────────────────────────────────────────────────────────────────
 
@@ -2314,6 +2315,16 @@ pub fn xlsx_foreign_namespace() -> Vec<u8> {
     xlsx_basic_with_sheet(&sheet)
 }
 
+/// The conventional workbook whose first sheet part is valid XML with a root that is not
+/// `<worksheet>`.
+#[must_use]
+pub fn xlsx_foreign_sheet_root() -> Vec<u8> {
+    xlsx_basic_with_sheet(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<grid xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></grid>"#,
+    ))
+}
+
 /// [`xlsx_basic`]'s package around the first worksheet's bytes.
 fn xlsx_basic_with_sheet(sheet_one: &str) -> Vec<u8> {
     let workbook = concat!(
@@ -2445,6 +2456,19 @@ fn xlsx_rel(id: &str, kind: &str, target: &str) -> String {
             r#"Target="{}"/>"#,
         ),
         id, kind, target,
+    )
+}
+
+/// One external workbook relationship: a hyperlink target outside the package.
+fn xlsx_external_rel(id: &str, target: &str) -> String {
+    format!(
+        concat!(
+            r#"<Relationship Id="{}" "#,
+            r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" "#,
+            r#"Target="{}" TargetMode="External"/>"#,
+        ),
+        id,
+        target.replace('&', "&amp;"),
     )
 }
 
@@ -5169,7 +5193,7 @@ pub fn xlsx_formulas_witnesses() -> Vec<u8> {
         );
         for shape in witness.shapes {
             // The column is the shape's kind, so the sheet states what each call is for.
-            let column = crate::support::column_letters(shape.kind.column());
+            let column = column_letters(shape.kind.column());
             let _ = write!(
                 witnesses,
                 r#"<c r="{column}{first}"><f>{}</f></c>"#,
@@ -5178,8 +5202,8 @@ pub fn xlsx_formulas_witnesses() -> Vec<u8> {
         }
         if let Some(array) = &witness.array {
             let last = first + array.rows.saturating_sub(1);
-            let start = crate::support::column_letters(super::formulas::ARRAY_COLUMN);
-            let end_column = crate::support::column_letters(
+            let start = column_letters(super::formulas::ARRAY_COLUMN);
+            let end_column = column_letters(
                 super::formulas::ARRAY_COLUMN + usize::try_from(array.cols).unwrap_or(1) - 1,
             );
             let _ = write!(
@@ -6932,6 +6956,355 @@ pub fn pptx_shape_filled_outlined_rotated() -> Vec<u8> {
         r#"</p:spPr></p:sp>"#,
     );
     pptx_deck(&[PptxSlide::new(pptx_slide(shape))], "", "", &[])
+}
+
+/// A workbook whose sheets state conditional formats, data validations, panes, filters, hidden
+/// lines, tables and hyperlinks of every kind the reader reports.
+#[must_use]
+pub fn xlsx_sheet_features() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets>"#,
+        r#"<sheet name="Rules" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Filter" sheetId="2" r:id="rId2"/>"#,
+        r#"<sheet name="FilterNone" sheetId="3" r:id="rId3"/>"#,
+        r#"<sheet name="TableFilter" sheetId="4" r:id="rId4"/>"#,
+        r#"<sheet name="Split" sheetId="5" r:id="rId5"/>"#,
+        r#"<sheet name="Other" sheetId="6" r:id="rId6"/>"#,
+        r#"<sheet name="Protected" sheetId="7" r:id="rId8"/>"#,
+        r#"</sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "worksheet", "worksheets/sheet3.xml"),
+        ("rId4", "worksheet", "worksheets/sheet4.xml"),
+        ("rId5", "worksheet", "worksheets/sheet5.xml"),
+        ("rId6", "worksheet", "worksheets/sheet6.xml"),
+        ("rId7", "styles", "styles.xml"),
+        ("rId8", "worksheet", "worksheets/sheet7.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet3.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet4.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet5.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet6.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet7.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        (
+            "/xl/tables/table1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
+        ),
+    ]);
+    let rules_sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+        r#"xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" "#,
+        r#"xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#,
+        r#"<dimension ref="A1:H5"/>"#,
+        r#"<sheetViews><sheetView workbookViewId="0">"#,
+        r#"<pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/>"#,
+        r#"</sheetView></sheetViews>"#,
+        r#"<cols><col min="8" max="8" hidden="1"/></cols>"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Title</t></is></c><c r="B1" t="inlineStr"><is><t>Data</t></is></c><c r="C1" t="inlineStr"><is><t>Jump</t></is></c><c r="D1" t="inlineStr"><is><t>Value</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>12</v></c><c r="B2"><v>3</v></c><c r="C2"><v>45000</v></c><c r="D2" t="inlineStr"><is><t>yes</t></is></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>4</v></c><c r="B3"><v>8</v></c><c r="F3" t="inlineStr"><is><t>F3</t></is></c><c r="G3" t="inlineStr"><is><t>G3</t></is></c></row>"#,
+        r#"<row r="4"><c r="A4"><v>4</v></c><c r="F4" t="inlineStr"><is><t>F4</t></is></c><c r="G4" t="inlineStr"><is><t>G4</t></is></c></row>"#,
+        r#"<row r="5" hidden="1"><c r="A5"><v>1</v></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<conditionalFormatting sqref="A2:A5"><cfRule type="cellIs" dxfId="2" priority="1" operator="greaterThan"><formula>5</formula></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="B2:B5"><cfRule type="cellIs" priority="2" operator="between"><formula>1</formula><formula>10</formula></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="C2:C5"><cfRule type="timePeriod" priority="3" timePeriod="today"/></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="D2:D5"><cfRule type="containsText" priority="4" operator="containsText" text="yes"><formula>NOT(ISERROR(SEARCH("yes",D2)))</formula></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="A1:A5"><cfRule type="top10" dxfId="3" priority="5" rank="2"/><cfRule type="uniqueValues" priority="9"/><cfRule type="iconSet" priority="13" iconSet="3Arrows" reverse="1" showValue="0"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="percent" val="67"/></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="B1:B5"><cfRule type="top10" priority="6" rank="10" percent="1" bottom="1"/><cfRule type="expression" priority="10"><formula>TRUE</formula></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="C1:C5"><cfRule type="aboveAverage" priority="7" aboveAverage="0" equalAverage="1"/><cfRule type="colorScale" priority="11"><cfvo type="min"/><cfvo type="num" val="50"/><cfvo type="max"/><color rgb="FFF8696B"/><color rgb="FFFFEB84"/><color rgb="FF63BE7B"/></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="D1:D5"><cfRule type="duplicateValues" priority="8"/><cfRule type="dataBar" priority="12" showValue="0"><cfvo type="min"/><cfvo type="max"/></cfRule><cfRule type="colorScale" priority="18"><cfvo type="min"/><cfvo type="percentile" val="50"/><cfvo type="max"/><color theme="4"/><color indexed="2"/><color rgb="FF112233"/></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="E1:E5"><cfRule type="aboveAverage" priority="14"/></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="F1:F5"><cfRule type="aboveAverage" priority="15" equalAverage="1"/></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="G1:G5"><cfRule type="aboveAverage" priority="16" aboveAverage="0"/></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="H1:H5"><cfRule type="duplicateValues" dxfId="99" priority="17"/></conditionalFormatting>"#,
+        r#"<dataValidations count="8">"#,
+        r#"<dataValidation type="whole" operator="between" allowBlank="1" showErrorMessage="1" errorStyle="stop" errorTitle="Bad" error="Must be 1 to 10" promptTitle="Enter" prompt="a number" showInputMessage="1" sqref="A2"><formula1>1</formula1><formula2>10</formula2></dataValidation>"#,
+        r#"<dataValidation type="decimal" operator="greaterThan" sqref="B2"><formula1>0</formula1></dataValidation>"#,
+        r#"<dataValidation type="list" showDropDown="1" showInputMessage="1" promptTitle="Pick" prompt="choose one" sqref="C2"><formula1>"A,B,C"</formula1></dataValidation>"#,
+        r#"<dataValidation type="list" sqref="D2"><formula1>$F$1:$F$3</formula1></dataValidation>"#,
+        r#"<dataValidation type="date" operator="between" sqref="E2"><formula1>45000</formula1><formula2>46000</formula2></dataValidation>"#,
+        r#"<dataValidation type="time" operator="lessThan" sqref="F2"><formula1>0.5</formula1></dataValidation>"#,
+        r#"<dataValidation type="textLength" operator="lessThanOrEqual" sqref="G2"><formula1>5</formula1></dataValidation>"#,
+        r#"<dataValidation type="custom" showErrorMessage="1" errorStyle="warning" errorTitle="Careful" error="not allowed" sqref="H2"><formula1>AND(A2&gt;0,B2&lt;10)</formula1></dataValidation>"#,
+        r#"</dataValidations>"#,
+        r#"<hyperlinks>"#,
+        r#"<hyperlink ref="A1" r:id="rId1" tooltip="Open report"/>"#,
+        r#"<hyperlink ref="B1" r:id="rId2" tooltip="Data file"/>"#,
+        r#"<hyperlink ref="C1" location="Other!A1" tooltip="Go there"/>"#,
+        r#"<hyperlink ref="D1" r:id="rId3" display="Caption"/>"#,
+        r#"<hyperlink ref="F1" r:id="rId1" tooltip="Empty cell link"/>"#,
+        r#"<hyperlink ref="F2" location="Other!A1" display="Empty caption"/>"#,
+        r#"<hyperlink ref="F3:G4" location="Other!A1"/>"#,
+        r#"</hyperlinks>"#,
+        r#"<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}">"#,
+        r#"<x14:conditionalFormattings>"#,
+        r#"<x14:conditionalFormatting><x14:cfRule type="top10" priority="5" rank="2" dxfId="1"><xm:sqref>A1:A5</xm:sqref></x14:cfRule></x14:conditionalFormatting>"#,
+        r#"<x14:conditionalFormatting><x14:cfRule type="expression" priority="16"><formula>1=1</formula><xm:sqref>C1:C5</xm:sqref></x14:cfRule></x14:conditionalFormatting>"#,
+        r#"</x14:conditionalFormattings>"#,
+        r#"<x14:dataValidations count="2">"#,
+        r#"<x14:dataValidation type="list" showDropDown="1" showInputMessage="1" promptTitle="Pick" prompt="choose one" sqref="C2"><x14:formula1><xm:f>"A,B,C"</xm:f></x14:formula1><xm:sqref>C2</xm:sqref></x14:dataValidation>"#,
+        r#"<x14:dataValidation type="list" sqref="A3"><x14:formula1><xm:f>"X,Y"</xm:f></x14:formula1><xm:sqref>A3</xm:sqref></x14:dataValidation>"#,
+        r#"</x14:dataValidations>"#,
+        r#"</ext></extLst>"#,
+        r#"</worksheet>"#,
+    );
+    let rules_rels = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"{}{}{}</Relationships>"#,
+        ),
+        xlsx_external_rel("rId1", "https://example.com/report"),
+        xlsx_external_rel("rId2", "/data.csv"),
+        xlsx_external_rel("rId3", "https://example.com/caption"),
+    );
+    let filter_sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<cols><col min="3" max="3" hidden="1"/></cols>"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Score</t></is></c><c r="C1" t="inlineStr"><is><t>Rank</t></is></c><c r="D1" t="inlineStr"><is><t>Pct</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>Alpha</t></is></c><c r="B2"><v>6</v></c><c r="C2"><v>1</v></c><c r="D2"><v>20</v></c></row>"#,
+        r#"<row r="3"><c r="A3" t="inlineStr"><is><t>Beta</t></is></c><c r="B3"><v>12</v></c><c r="C3"><v>2</v></c><c r="D3"><v>50</v></c></row>"#,
+        r#"<row r="4" hidden="1"><c r="A4" t="inlineStr"><is><t>Blank</t></is></c><c r="B4"><v>8</v></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<autoFilter ref="A1:D4">"#,
+        r#"<filterColumn colId="0"><filters blank="1"><filter val="Alpha"/><filter val="Beta"/></filters></filterColumn>"#,
+        r#"<filterColumn colId="1"><customFilters and="0"><customFilter operator="greaterThan" val="5"/><customFilter operator="lessThan" val="10"/></customFilters></filterColumn>"#,
+        r#"<filterColumn colId="2"><top10 val="2" top="1"/></filterColumn>"#,
+        r#"<filterColumn colId="3"><top10 val="20" percent="1" top="0"/></filterColumn>"#,
+        r#"</autoFilter>"#,
+        r#"</worksheet>"#,
+    );
+    let filter_none_sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#,
+        r#"<autoFilter ref="A1:B2"/>"#,
+        r#"</worksheet>"#,
+    );
+    let table_filter_sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>A</t></is></c><c r="B1" t="inlineStr"><is><t>B</t></is></c><c r="C1" t="inlineStr"><is><t>C</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>yes</t></is></c><c r="B2"><v>1</v></c><c r="C2"><v>2</v></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<tableParts count="1"><tablePart r:id="rId1"/></tableParts>"#,
+        r#"</worksheet>"#,
+    );
+    let table_filter_rels = xlsx_rels(&[("rId1", "table", "../tables/table1.xml")]);
+    let table_part = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Table1" displayName="Table1" ref="A1:C3">"#,
+        r#"<autoFilter ref="A1:C3"><filterColumn colId="0"><filters><filter val="yes"/></filters></filterColumn></autoFilter>"#,
+        r#"<tableColumns count="3"><tableColumn id="1" name="A"/><tableColumn id="2" name="B"/><tableColumn id="3" name="C"/></tableColumns>"#,
+        r#"<tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>"#,
+        r#"</table>"#,
+    );
+    let split_sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetViews><sheetView workbookViewId="0">"#,
+        r#"<pane xSplit="1200" ySplit="600" topLeftCell="B2" state="split"/>"#,
+        r#"</sheetView></sheetViews>"#,
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFF0000"/></font></fonts>"#,
+        r#"<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/><bgColor indexed="64"/></patternFill></fill></fills>"#,
+        r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
+        r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+        r#"<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>"#,
+        r#"<dxfs count="4"><dxf><font><b/><color rgb="FFFF0000"/></font><fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/><bgColor indexed="64"/></patternFill></fill></dxf><dxf><numFmt numFmtId="164" formatCode="0.00"/></dxf><dxf><font><b/><i/><u val="single"/><strike/><color rgb="FF0000FF"/><sz val="12"/><name val="Arial"/></font><fill><patternFill patternType="solid"><fgColor rgb="FF00FF00"/><bgColor indexed="64"/></patternFill></fill><border><left style="thin"/><right style="thin"/></border><alignment horizontal="center" vertical="top" wrapText="1"/><numFmt numFmtId="164" formatCode="0.00"/></dxf><dxf><border/></dxf></dxfs>"#,
+        r#"</styleSheet>"#,
+    );
+    let other_sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Target</t></is></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let protected_sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetProtection sheet="1" objects="1" scenarios="1"/>"#,
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", rules_sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", rules_rels.as_bytes()),
+            ("xl/worksheets/sheet2.xml", filter_sheet.as_bytes()),
+            ("xl/worksheets/sheet3.xml", filter_none_sheet.as_bytes()),
+            ("xl/worksheets/sheet4.xml", table_filter_sheet.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet4.xml.rels",
+                table_filter_rels.as_bytes(),
+            ),
+            ("xl/worksheets/sheet5.xml", split_sheet.as_bytes()),
+            ("xl/worksheets/sheet6.xml", other_sheet.as_bytes()),
+            ("xl/worksheets/sheet7.xml", protected_sheet.as_bytes()),
+            ("xl/tables/table1.xml", table_part.as_bytes()),
+            ("xl/styles.xml", styles.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose one sheet passes every new bound: more hidden lines, conditional rules and
+/// validations than a sheet states, and a hyperlink target longer than one may.
+#[must_use]
+pub fn xlsx_sheet_bounds() -> Vec<u8> {
+    let max_rules = crate::vocabulary::vocabulary()
+        .limits
+        .xlsx_conditional_formats_max;
+    let max_validations = crate::vocabulary::vocabulary().limits.xlsx_validations_max;
+    let max_rows = crate::vocabulary::vocabulary().limits.xlsx_hidden_lines_max;
+    let max_columns = max_rows;
+    let max_target = crate::vocabulary::vocabulary()
+        .limits
+        .xlsx_hyperlink_target_chars_max;
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Bounds" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    let mut sheet = String::from(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<cols><col min="1" max=""#,
+    ));
+    sheet.push_str(&(max_columns + 1).to_string());
+    sheet.push_str(r#"" hidden="1"/></cols><sheetData>"#);
+    for row in 1..=max_rows + 1 {
+        sheet.push_str(&format!(
+            r#"<row r="{row}" hidden="1"><c r="A{row}"><v>{row}</v></c></row>"#
+        ));
+    }
+    sheet.push_str("</sheetData><conditionalFormatting sqref=\"A1\">");
+    for priority in 1..=max_rules + 1 {
+        sheet.push_str(&format!(
+            r#"<cfRule type="expression" priority="{priority}"><formula>{priority}</formula></cfRule>"#
+        ));
+    }
+    sheet.push_str("</conditionalFormatting><dataValidations count=\"");
+    sheet.push_str(&(max_validations + 1).to_string());
+    sheet.push_str("\">");
+    for index in 0..=max_validations {
+        if index == 0 {
+            sheet.push_str(r#"<dataValidation type="whole" operator="greaterThan" showInputMessage="1" showErrorMessage="1" sqref="A1"><formula1>0</formula1></dataValidation>"#);
+        } else {
+            sheet.push_str(&format!(
+                r#"<dataValidation type="whole" operator="greaterThan" sqref="A1"><formula1>{index}</formula1></dataValidation>"#
+            ));
+        }
+    }
+    sheet.push_str("</dataValidations><hyperlinks><hyperlink ref=\"A1\" r:id=\"rId1\"/></hyperlinks></worksheet>");
+    let long_target = format!("https://example.com/{}", "a".repeat(max_target));
+    let sheet_rels = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"{}</Relationships>"#,
+        ),
+        xlsx_external_rel("rId1", &long_target),
+    );
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>"#,
+        r#"<fills count="1"><fill><patternFill patternType="none"/></fill></fills>"#,
+        r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
+        r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+        r#"<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>"#,
+        r#"</styleSheet>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/styles.xml", styles.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose one sheet holds a cell and a subtree nested to exactly the vocabulary's
+/// element-depth bound: the boundary accepts the part and reads the cell above it.
+#[must_use]
+pub fn xlsx_depth_bound() -> Vec<u8> {
+    xlsx_deep_sheet(false)
+}
+
+/// The same sheet nested one element past the element-depth bound: the part is read down to the
+/// bound, the cell above it is delivered, and the reading names the part.
+#[must_use]
+pub fn xlsx_depth_past() -> Vec<u8> {
+    xlsx_deep_sheet(true)
+}
+
+/// A one-sheet workbook holding cell A1 and a subtree inside `<extLst>` that nests one element
+/// past the vocabulary's element-depth bound when `past` is set, and exactly at it otherwise.
+fn xlsx_deep_sheet(past: bool) -> Vec<u8> {
+    let bound = crate::vocabulary::vocabulary().limits.xml_element_depth_max;
+    // worksheet, extLst and ext stand above the wrappers.
+    let wrappers = bound - if past { 2 } else { 3 };
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Depth" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let content_types = xlsx_content_types(&[("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE)]);
+    let mut sheet = String::from(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData>"#,
+        r#"<extLst><ext uri="x">"#,
+    ));
+    sheet.push_str(&"<x>".repeat(wrappers));
+    sheet.push_str(&"</x>".repeat(wrappers));
+    sheet.push_str("</ext></extLst></worksheet>");
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[("xl/worksheets/sheet1.xml", sheet.as_bytes())],
+    )
 }
 
 /// A workbook whose one sheet holds a filled, outlined and rotated ellipse.

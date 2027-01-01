@@ -866,6 +866,11 @@ pub const WITNESSES: &[Witness] = &[
         witness: "the part xl/_rels/workbook.xml.rels is cut short, so what it states after that point is not read",
     },
     Witness {
+        mark: "part_too_deep",
+        document: "depth-past.xlsx",
+        witness: "the part xl/worksheets/sheet1.xml nests past",
+    },
+    Witness {
         mark: "pdf_annotation",
         document: "every-annotation.pdf",
         witness: "note on page 1",
@@ -1256,11 +1261,6 @@ pub const WITNESSES: &[Witness] = &[
         witness: "B1: extra (in merged range A1:B1)",
     },
     Witness {
-        mark: "xlsx_cell_link",
-        document: "rich.xlsx",
-        witness: "A1: Title (merged A1:B1) (link: https://example.com/report)",
-    },
-    Witness {
         mark: "xlsx_cell_merged",
         document: "rich.xlsx",
         witness: "A1: Title (merged A1:B1)",
@@ -1343,12 +1343,12 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "xlsx_link_line",
         document: "rich.xlsx",
-        witness: "G6: Jump (link: Data!A2)",
+        witness: "G6: Jump (link location: Data!A2)",
     },
     Witness {
         mark: "xlsx_link_line_bare",
         document: "rich.xlsx",
-        witness: "G5: (link: Data!A1)",
+        witness: "G5: (link location: Data!A1)",
     },
     Witness {
         mark: "xlsx_merged",
@@ -1770,6 +1770,376 @@ pub const WITNESSES: &[Witness] = &[
         document: "comment-cell.xlsx",
         witness: "B3 reply to comment 1: An anonymous reply",
     },
+    Witness {
+        mark: "xlsx_link",
+        document: "sheet-features.xlsx",
+        witness: "(link external: https://example.com/report)",
+    },
+    Witness {
+        mark: "xlsx_tooltip",
+        document: "sheet-features.xlsx",
+        witness: "(tooltip: Open report)",
+    },
+    Witness {
+        mark: "xlsx_frozen_pane",
+        document: "sheet-features.xlsx",
+        witness: "(frozen pane: 1 rows, 1 columns, top-left B2)",
+    },
+    Witness {
+        mark: "xlsx_split_pane",
+        document: "sheet-features.xlsx",
+        witness: "(split pane: 1200 by 600 twips)",
+    },
+    Witness {
+        mark: "xlsx_filter",
+        document: "sheet-features.xlsx",
+        witness: "(filter on A1:D4: column A: values",
+    },
+    Witness {
+        mark: "xlsx_table_filter",
+        document: "sheet-features.xlsx",
+        witness: "(table Table1 filter on A1:C3:",
+    },
+    Witness {
+        mark: "xlsx_filter_values",
+        document: "sheet-features.xlsx",
+        witness: "column A: values \"Alpha\", \"Beta\", blank",
+    },
+    Witness {
+        mark: "xlsx_filter_custom",
+        document: "sheet-features.xlsx",
+        witness: "column B: custom > 5 or < 10",
+    },
+    Witness {
+        mark: "xlsx_filter_operator_value",
+        document: "sheet-features.xlsx",
+        witness: "> 5",
+    },
+    Witness {
+        mark: "xlsx_filter_quoted_value",
+        document: "sheet-features.xlsx",
+        witness: "\"Alpha\"",
+    },
+    Witness {
+        mark: "xlsx_filter_top",
+        document: "sheet-features.xlsx",
+        witness: "column C: top 2",
+    },
+    Witness {
+        mark: "xlsx_filter_bottom",
+        document: "sheet-features.xlsx",
+        witness: "column D: bottom 20%",
+    },
+    Witness {
+        mark: "xlsx_filter_none",
+        document: "sheet-features.xlsx",
+        witness: "(filter on A1:B2: no criteria)",
+    },
+    Witness {
+        mark: "xlsx_conditional_format",
+        document: "sheet-features.xlsx",
+        witness: "(conditional format A2:A5 #1: comparison greaterThan 5",
+    },
+    Witness {
+        mark: "xlsx_cf_comparison",
+        document: "sheet-features.xlsx",
+        witness: "comparison greaterThan 5",
+    },
+    Witness {
+        mark: "xlsx_cf_top",
+        document: "sheet-features.xlsx",
+        witness: "top 2",
+    },
+    Witness {
+        mark: "xlsx_cf_bottom",
+        document: "sheet-features.xlsx",
+        witness: "bottom 10%",
+    },
+    Witness {
+        mark: "xlsx_cf_above_average",
+        document: "sheet-features.xlsx",
+        witness: "above average",
+    },
+    Witness {
+        mark: "xlsx_cf_below_average",
+        document: "sheet-features.xlsx",
+        witness: "below average",
+    },
+    Witness {
+        mark: "xlsx_cf_above_average_equal",
+        document: "sheet-features.xlsx",
+        witness: "above average or equal",
+    },
+    Witness {
+        mark: "xlsx_cf_below_average_equal",
+        document: "sheet-features.xlsx",
+        witness: "below average or equal",
+    },
+    Witness {
+        mark: "xlsx_cf_duplicates",
+        document: "sheet-features.xlsx",
+        witness: "duplicates",
+    },
+    Witness {
+        mark: "xlsx_cf_unique",
+        document: "sheet-features.xlsx",
+        witness: "unique values",
+    },
+    Witness {
+        mark: "xlsx_cf_text",
+        document: "sheet-features.xlsx",
+        witness: "text containsText yes",
+    },
+    Witness {
+        mark: "xlsx_cf_date",
+        document: "sheet-features.xlsx",
+        witness: "date today",
+    },
+    Witness {
+        mark: "xlsx_cf_formula",
+        document: "sheet-features.xlsx",
+        witness: "formula TRUE",
+    },
+    Witness {
+        mark: "xlsx_cf_color_scale",
+        document: "sheet-features.xlsx",
+        witness: "color scale minimum, number 50, maximum colors FFF8696B, FFFFEB84, FF63BE7B",
+    },
+    Witness {
+        mark: "xlsx_cf_data_bar",
+        document: "sheet-features.xlsx",
+        witness: "data bar minimum, maximum color default",
+    },
+    Witness {
+        mark: "xlsx_cf_icon_set",
+        document: "sheet-features.xlsx",
+        witness: "icon set 3Arrows percent 0, percent 33, percent 67",
+    },
+    Witness {
+        mark: "xlsx_cf_icon_set_with_thresholds",
+        document: "sheet-features.xlsx",
+        witness: "icon set 3Arrows percent 0, percent 33, percent 67",
+    },
+    Witness {
+        mark: "xlsx_cf_threshold_value",
+        document: "sheet-features.xlsx",
+        witness: "percent 33",
+    },
+    Witness {
+        mark: "xlsx_cf_format",
+        document: "sheet-features.xlsx",
+        witness: "format bold text, italic text, underlined text, struck through, font name Arial, font size 12, font color FF0000FF, fill color FF00FF00, border styling left, right, number format 0.00, alignment center, vertical alignment top, wrap text",
+    },
+    Witness {
+        mark: "xlsx_dxf_bold",
+        document: "sheet-features.xlsx",
+        witness: "bold text",
+    },
+    Witness {
+        mark: "xlsx_dxf_italic",
+        document: "sheet-features.xlsx",
+        witness: "italic text",
+    },
+    Witness {
+        mark: "xlsx_dxf_underline",
+        document: "sheet-features.xlsx",
+        witness: "underlined text",
+    },
+    Witness {
+        mark: "xlsx_dxf_strike",
+        document: "sheet-features.xlsx",
+        witness: "struck through",
+    },
+    Witness {
+        mark: "xlsx_dxf_font_name",
+        document: "sheet-features.xlsx",
+        witness: "font name Arial",
+    },
+    Witness {
+        mark: "xlsx_dxf_font_size",
+        document: "sheet-features.xlsx",
+        witness: "font size 12",
+    },
+    Witness {
+        mark: "xlsx_dxf_font_color",
+        document: "sheet-features.xlsx",
+        witness: "font color FF0000FF",
+    },
+    Witness {
+        mark: "xlsx_dxf_fill_color",
+        document: "sheet-features.xlsx",
+        witness: "fill color FF00FF00",
+    },
+    Witness {
+        mark: "xlsx_dxf_border_sides",
+        document: "sheet-features.xlsx",
+        witness: "border styling left, right",
+    },
+    Witness {
+        mark: "xlsx_dxf_borders",
+        document: "sheet-features.xlsx",
+        witness: "; format border styling)",
+    },
+    Witness {
+        mark: "xlsx_dxf_number_format",
+        document: "sheet-features.xlsx",
+        witness: "number format 0.00",
+    },
+    Witness {
+        mark: "xlsx_dxf_alignment",
+        document: "sheet-features.xlsx",
+        witness: "alignment center",
+    },
+    Witness {
+        mark: "xlsx_dxf_vertical",
+        document: "sheet-features.xlsx",
+        witness: "vertical alignment top",
+    },
+    Witness {
+        mark: "xlsx_dxf_wrap",
+        document: "sheet-features.xlsx",
+        witness: "wrap text",
+    },
+    Witness {
+        mark: "xlsx_cf_data_bar_color_default",
+        document: "sheet-features.xlsx",
+        witness: "data bar minimum, maximum color default",
+    },
+    Witness {
+        mark: "xlsx_color_theme",
+        document: "sheet-features.xlsx",
+        witness: "theme 4",
+    },
+    Witness {
+        mark: "xlsx_color_indexed",
+        document: "sheet-features.xlsx",
+        witness: "indexed 2",
+    },
+    Witness {
+        mark: "xlsx_none",
+        document: "sheet-features.xlsx",
+        witness: "input none, alert none",
+    },
+    Witness {
+        mark: "xlsx_data_validation",
+        document: "sheet-features.xlsx",
+        witness: "(data validation A2 #1: whole between 1 to 10",
+    },
+    Witness {
+        mark: "xlsx_validation_rule",
+        document: "sheet-features.xlsx",
+        witness: "whole between 1 to 10",
+    },
+    Witness {
+        mark: "xlsx_validation_list",
+        document: "sheet-features.xlsx",
+        witness: "list \"A,B,C\"",
+    },
+    Witness {
+        mark: "xlsx_validation_custom",
+        document: "sheet-features.xlsx",
+        witness: "custom formula AND(A2>0,B2<10)",
+    },
+    Witness {
+        mark: "xlsx_validation_flags",
+        document: "sheet-features.xlsx",
+        witness: "allow blank yes, dropdown shown, input Enter: a number, alert stop Bad: Must be 1 to 10",
+    },
+    Witness {
+        mark: "xlsx_message_join",
+        document: "sheet-features.xlsx",
+        witness: "Enter: a number",
+    },
+    Witness {
+        mark: "xlsx_error_message_join",
+        document: "sheet-features.xlsx",
+        witness: "stop Bad: Must be 1 to 10",
+    },
+    Witness {
+        mark: "xlsx_empty",
+        document: "sheet-bounds.xlsx",
+        witness: "input empty, alert stop",
+    },
+    Witness {
+        mark: "xlsx_allow_blank_yes",
+        document: "sheet-features.xlsx",
+        witness: "allow blank yes",
+    },
+    Witness {
+        mark: "xlsx_allow_blank_no",
+        document: "sheet-features.xlsx",
+        witness: "allow blank no",
+    },
+    Witness {
+        mark: "xlsx_dropdown_shown",
+        document: "sheet-features.xlsx",
+        witness: "dropdown shown",
+    },
+    Witness {
+        mark: "xlsx_dropdown_hidden",
+        document: "sheet-features.xlsx",
+        witness: "dropdown hidden",
+    },
+    Witness {
+        mark: "xlsx_dxf_ref",
+        document: "sheet-features.xlsx",
+        witness: "format dxf 99",
+    },
+    Witness {
+        mark: "xlsx_join_and",
+        document: "sheet-features.xlsx",
+        witness: "comparison between 1 and 10",
+    },
+    Witness {
+        mark: "xlsx_join_or",
+        document: "sheet-features.xlsx",
+        witness: "custom > 5 or < 10",
+    },
+    Witness {
+        mark: "xlsx_join_to",
+        document: "sheet-features.xlsx",
+        witness: "whole between 1 to 10",
+    },
+    Witness {
+        mark: "xlsx_cf_reversed",
+        document: "sheet-features.xlsx",
+        witness: "icon set 3Arrows percent 0, percent 33, percent 67, reversed",
+    },
+    Witness {
+        mark: "xlsx_cf_hide_value",
+        document: "sheet-features.xlsx",
+        witness: "data bar minimum, maximum color default, show value hidden",
+    },
+    Witness {
+        mark: "xlsx_filter_blank",
+        document: "sheet-features.xlsx",
+        witness: "values \"Alpha\", \"Beta\", blank",
+    },
+    Witness {
+        mark: "note_xlsx_conditional_formats_truncated",
+        document: "sheet-bounds.xlsx",
+        witness: "sheet \"Bounds\": 1 conditional format rule(s) left out: more than the 1000 one sheet states",
+    },
+    Witness {
+        mark: "note_xlsx_validations_truncated",
+        document: "sheet-bounds.xlsx",
+        witness: "sheet \"Bounds\": 1 validation(s) left out: more than the 1000 one sheet states",
+    },
+    Witness {
+        mark: "note_xlsx_hidden_rows_left_out",
+        document: "sheet-bounds.xlsx",
+        witness: "sheet \"Bounds\": 1 hidden row(s) left out: the sheet hides more than the 1000 this reading states",
+    },
+    Witness {
+        mark: "note_xlsx_hidden_columns_left_out",
+        document: "sheet-bounds.xlsx",
+        witness: "sheet \"Bounds\": 1 hidden column(s) left out: the sheet hides more than the 1000 this reading states",
+    },
+    Witness {
+        mark: "note_xlsx_link_target_truncated",
+        document: "sheet-bounds.xlsx",
+        witness: "sheet \"Bounds\": 1 link target(s) cut to the 300 characters one may state",
+    },
 ];
 
 /// Why no generated document names a part whose ZIP entry cannot be read.
@@ -1800,10 +2170,6 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
     Unproducible {
         reason: UNREADABLE_ENTRY,
         marks: &["part_unreadable"],
-    },
-    Unproducible {
-        reason: "a part nested past the depth bound is read down to it and named; the rendering half's own fixture (`deep-part.docx`) states one, and no generated document is that deep.",
-        marks: &["part_too_deep"],
     },
     Unproducible {
         reason: "the reading prints it for a part one of whose chunks is not valid UTF-8. `undecodable-run.docx` states one and is the rendering ledger's witness for the sentence; `undecodable-run.pptx` states one too, and `tests/reading.rs` witnesses both families. Both are rendering fixtures, so no recorded reading states it.",
@@ -3520,7 +3886,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "the body story has no number other than 1",
     },
     WritingWitness {
-        mark: "edit_docx_cell_number",
+        mark: "edit_number_minimum",
         case: "docx/docx_edit/page_setup@page_columns",
         witness: "columns must be a whole number of at least 1, got: 0",
     },
@@ -3899,12 +4265,229 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         case: "docx/docx_edit/anchor_image@picture_rect",
         witness: "[picture 1 lands at (10, 20) points from the page's top-left corner, 3 by 1.5 points]",
     },
+    WritingWitness {
+        mark: "edit_sheet_protected",
+        case: "xlsx/xlsx_edit/set_cell@protected",
+        witness: "is protected and refuses content edits",
+    },
+    WritingWitness {
+        mark: "edit_conditional_format_limit",
+        case: "xlsx/xlsx_edit/add_conditional_format@conditional_limit",
+        witness: "the sheet already states 1001 conditional format rule(s), at the 1000 one sheet may state",
+    },
+    WritingWitness {
+        mark: "edit_validation_limit",
+        case: "xlsx/xlsx_edit/add_validation@validation_limit",
+        witness: "the sheet already states 1001 validation(s), at the 1000 one sheet may state",
+    },
+    WritingWitness {
+        mark: "edit_hidden_rows_limit",
+        case: "xlsx/xlsx_edit/set_hidden@hidden_limit",
+        witness: "hiding 1001 rows passes the 1000 rows one edit may hide",
+    },
+    WritingWitness {
+        mark: "edit_hidden_columns_limit",
+        case: "xlsx/xlsx_edit/set_hidden@hidden_columns_limit",
+        witness: "hiding 1001 columns passes the 1000 columns one edit may hide",
+    },
+    WritingWitness {
+        mark: "edit_hide_all_rows",
+        case: "xlsx/xlsx_edit/set_hidden@hide_all_rows",
+        witness: "hiding these rows would leave every row of",
+    },
+    WritingWitness {
+        mark: "edit_hidden_selection",
+        case: "xlsx/xlsx_edit/set_hidden@hidden_selection",
+        witness: "set_hidden needs rows or columns, got none",
+    },
+    WritingWitness {
+        mark: "edit_conditional_format_position",
+        case: "xlsx/xlsx_edit/remove_conditional_format@conditional_position",
+        witness: "no conditional format rule 2 on B2:B3: the range has 1 rule(s)",
+    },
+    WritingWitness {
+        mark: "edit_worksheet_root",
+        case: "xlsx/xlsx_edit/set_freeze@foreign_sheet_root",
+        witness: "the sheet part's <worksheet> root is missing or is not the root element",
+    },
+    WritingWitness {
+        mark: "edit_conditional_format_kind",
+        case: "xlsx/xlsx_edit/add_conditional_format@conditional_kind",
+        witness: "conditional format kind must be one of",
+    },
+    WritingWitness {
+        mark: "edit_conditional_format_operator",
+        case: "xlsx/xlsx_edit/add_conditional_format@conditional_operator",
+        witness: "conditional format operator must be one of",
+    },
+    WritingWitness {
+        mark: "edit_conditional_format_criteria",
+        case: "xlsx/xlsx_edit/add_conditional_format@conditional_criteria",
+        witness: "the comparison conditional format needs",
+    },
+    WritingWitness {
+        mark: "edit_conditional_format_threshold",
+        case: "xlsx/xlsx_edit/add_conditional_format@conditional_threshold",
+        witness: "a conditional format threshold must be one of",
+    },
+    WritingWitness {
+        mark: "edit_conditional_format_icon_set",
+        case: "xlsx/xlsx_edit/add_conditional_format@conditional_icon_set",
+        witness: "icon set name must be one of",
+    },
+    WritingWitness {
+        mark: "edit_validation_index",
+        case: "xlsx/xlsx_edit/remove_validation@validation_index",
+        witness: "no validation 2 on B2:B3: the range has 1 validation(s)",
+    },
+    WritingWitness {
+        mark: "edit_validation_type",
+        case: "xlsx/xlsx_edit/add_validation@validation_type",
+        witness: "validation type must be one of",
+    },
+    WritingWitness {
+        mark: "edit_validation_operator",
+        case: "xlsx/xlsx_edit/add_validation@validation_operator",
+        witness: "validation operator must be one of",
+    },
+    WritingWitness {
+        mark: "edit_validation_criteria",
+        case: "xlsx/xlsx_edit/add_validation@validation_criteria",
+        witness: "a list validation needs",
+    },
+    WritingWitness {
+        mark: "edit_hyperlink_shape",
+        case: "xlsx/xlsx_edit/set_cell@hyperlink_shape",
+        witness: "a hyperlink must be an object carrying kind and target",
+    },
+    WritingWitness {
+        mark: "edit_hyperlink_target_empty",
+        case: "xlsx/xlsx_edit/set_cell@hyperlink_empty",
+        witness: "a hyperlink target cannot be empty",
+    },
+    WritingWitness {
+        mark: "edit_hyperlink_target_control",
+        case: "xlsx/xlsx_edit/set_cell@hyperlink_control",
+        witness: "a hyperlink target cannot carry a control character",
+    },
+    WritingWitness {
+        mark: "edit_hyperlink_target_file_path",
+        case: "xlsx/xlsx_edit/set_cell@hyperlink_external_slash",
+        witness: "an external hyperlink target cannot start with '/'",
+    },
+    WritingWitness {
+        mark: "edit_hyperlink_kind",
+        case: "xlsx/xlsx_edit/set_cell@hyperlink_kind",
+        witness: "hyperlink kind must be external, file or location, got: ftp",
+    },
+    WritingWitness {
+        mark: "edit_hyperlink_range_partial",
+        case: "xlsx/xlsx_edit/set_cell@hyperlink_partial",
+        witness: "a hyperlink covering F3:G4 must name the whole range",
+    },
+    WritingWitness {
+        mark: "edit_set_cell_range",
+        case: "xlsx/xlsx_edit/set_cell@range",
+        witness: "set_cell names one cell; a range needs a hyperlink, got: A1:B2",
+    },
+    WritingWitness {
+        mark: "edit_hyperlink_alone",
+        case: "xlsx/create@hyperlink_alone",
+        witness: "a created cell with a hyperlink also needs a value or a formula",
+    },
+    WritingWitness {
+        mark: "create_cell_shape",
+        case: "xlsx/create@cell_shape",
+        witness: "a created cell must be a value, a formula object or an object carrying a value or formula and a hyperlink",
+    },
+    WritingWitness {
+        mark: "edit_hyperlink_split",
+        case: "xlsx/xlsx_edit/clear_cell@hyperlink_split",
+        witness: "split link F3:G4 into 2 hyperlink(s)",
+    },
+    WritingWitness {
+        mark: "edit_filter_removed_note",
+        case: "xlsx/xlsx_edit/remove_filter",
+        witness: "the filter was removed; rows it hid stay hidden",
+    },
+    WritingWitness {
+        mark: "edit_filter_shape",
+        case: "xlsx/xlsx_edit/set_filter@filter_shape",
+        witness: "a filter needs a range or a table",
+    },
+    WritingWitness {
+        mark: "edit_filter_table_missing",
+        case: "xlsx/xlsx_edit/set_filter@filter_table_range",
+        witness: "has the range",
+    },
+    WritingWitness {
+        mark: "edit_filter_table_name_missing",
+        case: "xlsx/xlsx_edit/set_filter@filter_table_missing",
+        witness: "is named",
+    },
+    WritingWitness {
+        mark: "edit_filter_column_outside",
+        case: "xlsx/xlsx_edit/set_filter@filter_column_outside",
+        witness: "filter column Z is outside the range A1:B3",
+    },
+    WritingWitness {
+        mark: "edit_filter_criteria",
+        case: "xlsx/xlsx_edit/set_filter@filter_criteria",
+        witness: "a filter criterion must be a value list",
+    },
+    WritingWitness {
+        mark: "edit_filter_duplicate_column",
+        case: "xlsx/xlsx_edit/set_filter@filter_duplicate_column",
+        witness: "filter column A appears more than once in the range A1:B3",
+    },
+    WritingWitness {
+        mark: "edit_freeze_shape",
+        case: "xlsx/xlsx_edit/set_freeze@freeze_shape",
+        witness: "a freeze needs a cell, rows and columns, or split offsets",
+    },
+    WritingWitness {
+        mark: "edit_shift_split_pane",
+        case: "xlsx/xlsx_edit/insert_row@split_pane",
+        witness: "the sheet's split pane keeps its 1200 by 600 twip offsets",
+    },
 ];
 
 pub const WRITING_UNREACHED: &[Unreached] = &[
     Unreached {
         reason: "docxtemplater lexes every part a sample's content types declare as templated, and the well-formedness gate validates only the family's own part and its sheets or slides; a malformed body is refused by name before the lexer runs, so only a header, footer or custom-XML item can reach the lexer's own invalid-XML sentence, and no recorded case carries one",
         marks: &["fill_invalid_xml"],
+    },
+    Unreached {
+        reason: "these request-vocabulary phrase fragments are filled into refusal sentences rather than printed as a line of their own, so no recorded answer prints one alone",
+        marks: &[
+            "xlsx_phrase_alert_message",
+            "xlsx_phrase_alert_object",
+            "xlsx_phrase_alert_style",
+            "xlsx_phrase_alert_title",
+            "xlsx_phrase_bool",
+            "xlsx_phrase_color",
+            "xlsx_phrase_count",
+            "xlsx_phrase_formula",
+            "xlsx_phrase_icon_set_name",
+            "xlsx_phrase_input_message_object",
+            "xlsx_phrase_input_message_text",
+            "xlsx_phrase_input_message_title",
+            "xlsx_phrase_list",
+            "xlsx_phrase_list_values",
+            "xlsx_phrase_one_or_two_operands",
+            "xlsx_phrase_operator_operands",
+            "xlsx_phrase_period",
+            "xlsx_phrase_text",
+            "xlsx_phrase_thresholds",
+            "xlsx_phrase_thresholds_colors",
+            "xlsx_phrase_what_alert",
+            "xlsx_phrase_what_conditional_format",
+            "xlsx_phrase_what_format",
+            "xlsx_phrase_what_hyperlink",
+            "xlsx_phrase_what_hyperlink_target",
+            "xlsx_phrase_what_input_message",
+            "xlsx_phrase_what_validation",
+        ],
     },
     Unreached {
         reason: "a part the writer cannot rewrite to the engine's spelling needs a package that binds a conventional prefix to a namespace the engine does not know, two declarations competing for one spelling, a tag that states the default namespace and undeclares it, or an element whose bare conventional name would stand in another default; no recorded case carries such a part, and `tests/operations.rs` raises the refusal from one",
@@ -4252,7 +4835,7 @@ pub const RENDER_WITNESSES: &[Witness] = &[
     Witness {
         mark: "part_too_deep",
         document: "deep-part.docx",
-        witness: "the part word/document.xml nests past the 128 levels a part may hold",
+        witness: "the part word/document.xml nests past",
     },
     Witness {
         mark: "part_malformed",

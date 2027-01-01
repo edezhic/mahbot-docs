@@ -10,15 +10,16 @@ use std::fmt::Write as _;
 use super::super::Editor;
 use super::super::opc;
 use super::super::package::CONTENT_TYPES;
-use super::super::xml;
 use super::DOCX_DOCUMENT;
 use super::DOCX_NUMBERING;
 use super::Dialect;
 use super::find::document_part;
 use crate::operation::Failure;
+use crate::package::family::REL_NUMBERING;
 use crate::vocabulary::paragraph_level_max;
 use crate::vocabulary::paragraph_lists;
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The OPC content type a numbering part is declared with.
 use crate::package::family::DOCX_NUMBERING_CONTENT_TYPE as NUMBERING_CONTENT_TYPE;
@@ -80,13 +81,10 @@ fn name_numbering_part(
     dialect: Dialect,
 ) -> Result<(), Failure> {
     let rels = working.relationship_list(editor, DOCX_DOCUMENT)?;
-    if rels
-        .iter()
-        .any(|rel| rel.kind.ends_with(crate::package::family::REL_NUMBERING))
-    {
+    if rels.iter().any(|rel| rel.kind.ends_with(REL_NUMBERING)) {
         return Ok(());
     }
-    let rel_type = format!("{}/numbering", dialect.relationship_ns());
+    let rel_type = dialect.relationship_type(REL_NUMBERING);
     working.add_relationship(editor, DOCX_DOCUMENT, &rel_type, name)?;
     Ok(())
 }

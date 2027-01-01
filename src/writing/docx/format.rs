@@ -13,7 +13,6 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::super::Editor;
-use super::super::xml;
 use super::super::{edit_text, in_span, js_round, quoted, span_bounds, stringified};
 use super::DOCX_STYLES;
 use super::Dialect;
@@ -24,6 +23,8 @@ use super::numbering;
 use super::target::Working;
 use super::text;
 use crate::operation::Failure;
+use crate::package::family::REL_FONT_TABLE;
+use crate::support::{attr, events};
 use crate::vocabulary::paragraph_alignments;
 use crate::vocabulary::paragraph_indent_points;
 use crate::vocabulary::paragraph_level_max;
@@ -31,6 +32,7 @@ use crate::vocabulary::paragraph_line_points;
 use crate::vocabulary::paragraph_lists;
 use crate::vocabulary::paragraph_spacing_points;
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 // ── the run properties a format request writes ───────────────────────────────────────────────
 
@@ -1200,12 +1202,12 @@ pub(super) fn resolve_paragraph_style(
 /// Whether `text` already holds a WordprocessingML `<font>` named `font`.
 fn font_in_word_namespace(text: &str, font: &str) -> bool {
     let mut found = false;
-    crate::support::events(text.as_bytes(), |scopes, event| {
+    events(text.as_bytes(), |scopes, event| {
         if let quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start) =
             &event
             && scopes.namespace(start.name().as_ref()) == Some("w")
             && start.local_name().as_ref() == "font"
-            && crate::support::attr(scopes, start, "w:name").is_some_and(|name| name == font)
+            && attr(scopes, start, "w:name").is_some_and(|name| name == font)
         {
             found = true;
         }
@@ -1239,7 +1241,7 @@ pub(super) fn ensure_font_in_table(
             dialect.word_ns(),
             dialect.relationship_ns()
         );
-        let rel_type = format!("{}/fontTable", dialect.relationship_ns());
+        let rel_type = dialect.relationship_type(REL_FONT_TABLE);
         working.add_relationship(editor, super::DOCX_DOCUMENT, &rel_type, &part)?;
         editor.part_edit(CONTENT_TYPES, |types| {
             opc::with_override(types, &part, DOCX_FONT_TABLE_CONTENT_TYPE)

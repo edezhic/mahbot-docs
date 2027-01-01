@@ -131,6 +131,16 @@ const fn builtin(id: u32) -> Option<&'static str> {
     })
 }
 
+/// The ECMA-376 built-in id whose code is `code`, when one has it.
+pub(crate) fn builtin_id(code: &str) -> Option<u32> {
+    (0..=49).find(|id| builtin(*id) == Some(code))
+}
+
+/// The ECMA-376 built-in format code for `id`, when the id has one.
+pub(crate) fn builtin_code(id: u32) -> Option<&'static str> {
+    builtin(id)
+}
+
 /// The format `id` and `code` resolve to: a non-empty declared code wins over the built-in
 /// meaning of `id`, while an empty declared code names no format this reader can show.
 fn resolved_format(id: u32, code: Option<&str>) -> Option<&str> {

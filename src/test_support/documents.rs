@@ -238,6 +238,11 @@ pub const XLSX_CUT_SHEET_ROOT: Document = Document {
     name: "cut-sheet-root.xlsx",
     build: build::xlsx_cut_sheet_root,
 };
+/// A workbook whose first sheet part is valid XML whose root is not `<worksheet>`.
+pub const XLSX_FOREIGN_SHEET_ROOT: Document = Document {
+    name: "foreign-sheet-root.xlsx",
+    build: build::xlsx_foreign_sheet_root,
+};
 
 /// A workbook whose workbook part is cut inside its root start tag, before `<workbook>` opens: the
 /// part names no sheet, so both halves decline the file whole.
@@ -3154,6 +3159,31 @@ pub const CROP_CAP_DOCX: Document = Document {
     build: build::docx_with_crop_cap,
 };
 
+/// A workbook whose sheets state conditional formats, data validations, panes, filters, hidden
+/// lines, tables and hyperlinks of every kind the reader reports.
+pub const SHEET_FEATURES_XLSX: Document = Document {
+    name: "sheet-features.xlsx",
+    build: build::xlsx_sheet_features,
+};
+
+/// A workbook whose one sheet passes every new sheet bound.
+pub const SHEET_BOUNDS_XLSX: Document = Document {
+    name: "sheet-bounds.xlsx",
+    build: build::xlsx_sheet_bounds,
+};
+
+/// A workbook whose one sheet nests a subtree to exactly the vocabulary's element-depth bound.
+pub const DEPTH_BOUND_XLSX: Document = Document {
+    name: "depth-bound.xlsx",
+    build: build::xlsx_depth_bound,
+};
+
+/// A workbook whose one sheet nests a subtree one element past the element-depth bound.
+pub const DEPTH_PAST_XLSX: Document = Document {
+    name: "depth-past.xlsx",
+    build: build::xlsx_depth_past,
+};
+
 /// Every document a reading is recorded on, in the order it is recorded: the original corpus
 /// first, the deeper-reading documents after it, and the fixed mutations last.
 #[must_use]
@@ -3218,6 +3248,10 @@ pub fn reader_documents() -> Vec<Document> {
         RASTER_FORMATS_DOCX,
         MANY_PICTURES_DOCX,
         RICH_XLSX,
+        SHEET_FEATURES_XLSX,
+        SHEET_BOUNDS_XLSX,
+        DEPTH_BOUND_XLSX,
+        DEPTH_PAST_XLSX,
         COMMENTS_XLSX,
         CUT_STRINGS_XLSX,
         CUT_WORKBOOK_XLSX,
@@ -3391,6 +3425,7 @@ pub fn writer_documents() -> Vec<Document> {
         XLSX_BAD_MERGE_REF,
         XLSX_BROKEN_MERGES,
         XLSX_EDIT,
+        XLSX_FOREIGN_SHEET_ROOT,
         XLSX_MACRO,
         XLSX_NO_CONTENT_TYPES,
         XLSX_NO_FAMILY,

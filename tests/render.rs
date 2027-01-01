@@ -3074,7 +3074,8 @@ fn line_words(
         // address is the link's display text, not a value a page shows. A cell a merged range covers
         // is drawn once, by the range's anchor.
         let lower = part.to_lowercase();
-        if lower.contains("link:") || lower.contains("in merged range") {
+        if lower.contains("link:") || lower.contains("(link ") || lower.contains("in merged range")
+        {
             continue;
         }
         // A number-first value states the stored number beside its display; the page draws the

@@ -260,7 +260,7 @@ fn unknown_size(value: &Value) -> Failure {
         "create_unknown_size",
         &[
             ("size", &super::super::json_literal(value)),
-            ("sizes", &super::super::xml::listed(&names, "or")),
+            ("sizes", &crate::writing::xml::listed(&names, "or")),
         ],
     ))
 }

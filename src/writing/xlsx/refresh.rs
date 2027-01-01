@@ -55,7 +55,8 @@
 //! without its cells being parsed, and the workbook, content-type and relationship parts are written only
 //! when one of the rules above changes them. A sheet part that cannot be read is left exactly as it
 //! was, and because none of the values computed for it could be written the workbook asks for a
-//! recalculation — the pass still answers. A cell the pass would change whose own value
+//! recalculation — the pass still answers; a sheet part nested past the vocabulary's element-depth
+//! bound is refused instead, with the part and the bound. A cell the pass would change whose own value
 //! [`readable_value`] cannot read — two of them, one nested in another, one opened and never closed,
 //! one with a close it does not need, a close with no value at all — or that spells a comment or a
 //! CDATA section anywhere, is left as it stands, and the workbook asks for a recalculation; a cell
@@ -67,7 +68,9 @@
 //! goes, exactly as every other walk in the writer is: every part it reads and every cell and row
 //! it writes is counted in UTF-16 code units, and a pass whose work passes the budget it was given
 //! stops writing further parts and answers what it did, so the caller's own charge refuses the
-//! call instead of the whole package having been walked first.
+//! call instead of the whole package having been walked first. A rewritten sheet's rule markup is
+//! normalized under that same budget, and markup that is opened and never closed, nests past the
+//! element-depth bound, or whose normalization passes the budget refuses the call.
 //!
 //! The computation the values come from is not an edit at all: [`formula::compute`] answers under
 //! the formula engine's own bounds (`engine.formula_work_max` and its siblings), which is what
@@ -77,8 +80,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+#[cfg(test)]
+use super::super::code_units;
 use super::super::package::CONTENT_TYPES;
-use super::super::{code_units, opc, xml};
+use super::super::{opc, over_budget, work_units};
+use super::part_too_deep;
 use super::{
     SheetCell, WORKBOOK, WORKBOOK_RELS, insert_cells, insert_rows, row_cells, sheet_rows,
     widen_dimension,
@@ -89,6 +95,7 @@ use crate::operation::Failure;
 use crate::package::family::{XLSX_BASE, XLSX_CALC_CHAIN_PART};
 use crate::support::{column_letters, escaped_x_string, plural, resolve_part};
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 /// The `CT_Workbook` order a `<calcPr>` is written in, so an element the pass adds lands where the
 /// schema puts it: after `definedNames` and before `oleSize`, `customWorkbookViews`, `pivotCaches`
@@ -178,22 +185,31 @@ impl Refreshed {
 /// `limit` is the work the call has left. The pass charges what it reads and what it writes as it
 /// goes — see this module's doc — and writes no further part once its work has passed the limit,
 /// so the answer's [`Refreshed::work`] is past the limit exactly when the pass was cut short.
+///
+/// # Errors
+///
+/// As [`refresh_from`] states them.
 pub(crate) fn refresh(
     parts: &mut Vec<(String, Vec<u8>)>,
     input: &crate::FormulaInput,
     limit: u64,
-) -> Refreshed {
+) -> Result<Refreshed, Failure> {
     let computed = formula::compute(&mut formula::MemoryPackage::new(parts.as_slice()), input);
     refresh_from(parts, &computed, limit)
 }
-
 /// [`refresh`] with the computation already made: every cache the model computed is written into
 /// the parts, and the answer states what the writes and the computation came to.
-fn refresh_from(
+///
+/// # Errors
+///
+/// A sheet part nests past the vocabulary's element-depth bound, a rewritten sheet's rule markup
+/// is opened and never closed or nests past that bound, or its normalization passes the work left
+/// in `limit`.
+pub(crate) fn refresh_from(
     parts: &mut Vec<(String, Vec<u8>)>,
     computed: &formula::Computed,
     limit: u64,
-) -> Refreshed {
+) -> Result<Refreshed, Failure> {
     let mut refreshed = Refreshed {
         uncomputed: computed.uncomputed,
         failed: computed.failed,
@@ -205,34 +221,46 @@ fn refresh_from(
     // already resolved: the mapping has one home, `formula::book`.
     for sheet in &computed.sheets {
         if refreshed.work > limit {
-            return refreshed;
+            return Ok(refreshed);
         }
         let Some(text) = part_text(parts, &sheet.part, &mut refreshed.work) else {
             continue;
         };
         if refreshed.work > limit {
-            return refreshed;
+            return Ok(refreshed);
+        }
+        if xml::nests_too_deep(&text) {
+            return Err(part_too_deep(&sheet.part));
         }
         // A part with no `<f>` holds no formula, and therefore no spill target and no data-table
         // body either: it is answered exactly as it stands without its cells being parsed.
         if !formula::holds_formula(text.as_bytes()) {
             continue;
         }
-        let (written, unwritable) = refresh_sheet(&text, sheet, &mut refreshed.work);
+        let (written, unwritable) = refresh_sheet(&text, sheet, &mut refreshed.work, &sheet.part)?;
         refreshed.unwritable |= unwritable;
         if written != text {
-            store(parts, &sheet.part, written);
+            let next = if super::sheet_is_protected(&written) {
+                written
+            } else {
+                let remaining = limit.saturating_sub(refreshed.work);
+                let (normalized, work) =
+                    super::rules::normalize_sheet_work(&written, &sheet.part, remaining)?;
+                refreshed.work = refreshed.work.saturating_add(work);
+                normalized
+            };
+            store(parts, &sheet.part, next);
             refreshed.changed = true;
         }
     }
     if refreshed.work > limit {
-        return refreshed;
+        return Ok(refreshed);
     }
     if drop_calc_chain(parts, &mut refreshed.work) {
         refreshed.changed = true;
     }
     if refreshed.work > limit {
-        return refreshed;
+        return Ok(refreshed);
     }
     if refreshed.needs_recalculation()
         && let Some(text) = part_text(parts, WORKBOOK, &mut refreshed.work)
@@ -240,7 +268,7 @@ fn refresh_from(
     {
         refreshed.changed = true;
     }
-    refreshed
+    Ok(refreshed)
 }
 
 /// [`refresh`] held to the whole edit-work budget, for a path that walks no part of its own: a pass
@@ -249,29 +277,25 @@ fn refresh_from(
 ///
 /// # Errors
 ///
-/// The refresh's work passes the vocabulary's edit-work bound.
+/// The refresh's work passes the vocabulary's edit-work bound, a sheet part nests past the
+/// element-depth bound, or a rewritten sheet's rule markup cannot be rewritten safely.
 pub(crate) fn refresh_within_budget(
     parts: &mut Vec<(String, Vec<u8>)>,
     input: &crate::FormulaInput,
 ) -> Result<Refreshed, Failure> {
     let limit = vocabulary().limits.edit_work_max_code_units;
-    let refreshed = refresh(parts, input, limit);
+    let refreshed = refresh(parts, input, limit)?;
     if refreshed.work > limit {
-        return Err(super::super::over_budget(refreshed.work));
+        return Err(over_budget(refreshed.work));
     }
     Ok(refreshed)
 }
 
 // ── the workbook's sheets and their parts ────────────────────────────────────────────────────
 
-/// A text's length in the work unit this pass is charged in: the writer's own UTF-16 code units.
-fn units(text: &str) -> u64 {
-    u64::try_from(code_units(text)).unwrap_or(u64::MAX)
-}
-
 /// Charge one element or row the pass appended against its work.
 fn charge(work: &mut u64, text: &str) {
-    *work = work.saturating_add(units(text));
+    *work = work.saturating_add(work_units(text));
 }
 
 /// A part's text, charging what reading it costs against the pass's work, or `None` when the
@@ -297,13 +321,18 @@ fn store(parts: &mut Vec<(String, Vec<u8>)>, name: &str, text: String) {
 /// materialised, and whether the pass must ask for a recalculation (this module's doc names the
 /// cases). A part it cannot read is answered exactly as it was handed; a cell it cannot read is left
 /// as it stands while the rest of its part is still written.
-fn refresh_sheet(sheet: &str, computed: &SheetComputed, work: &mut u64) -> (String, bool) {
+fn refresh_sheet(
+    sheet: &str,
+    computed: &SheetComputed,
+    work: &mut u64,
+    part: &str,
+) -> Result<(String, bool), Failure> {
     let mut unwritable = false;
-    let cells = rewrite_cells(sheet, computed, work, &mut unwritable);
-    (
-        insert_spills(&cells, computed, work, &mut unwritable),
+    let cells = rewrite_cells(sheet, computed, work, &mut unwritable, part)?;
+    Ok((
+        insert_spills(&cells, computed, work, &mut unwritable, part)?,
         unwritable,
-    )
+    ))
 }
 
 /// The sheet with the value of every formula cell it holds written from `computed`.
@@ -312,19 +341,29 @@ fn rewrite_cells(
     computed: &SheetComputed,
     work: &mut u64,
     unwritable: &mut bool,
-) -> String {
-    let Ok(rows) = sheet_rows(sheet) else {
-        // A part this pass cannot read is left as it stands, and the workbook asks a reader to
-        // recalculate what the computation had: the values it computed are not written anywhere.
-        *unwritable = true;
-        return sheet.to_string();
+    part: &str,
+) -> Result<String, Failure> {
+    let rows = match sheet_rows(sheet, part) {
+        Ok(rows) => rows,
+        Err(failure) if failure.is_usage() => {
+            // A part this pass cannot read is left as it stands, and the workbook asks a reader to
+            // recalculate what the computation had: the values it computed are not written anywhere.
+            *unwritable = true;
+            return Ok(sheet.to_string());
+        }
+        Err(failure) => return Err(failure),
     };
+    let prefix = xml::root_prefix(sheet);
     let mut out = String::with_capacity(sheet.len());
     let mut copied = 0usize;
     for row in &rows {
-        let Ok(cells) = row_cells(&row.xml) else {
-            *unwritable = true;
-            return sheet.to_string();
+        let cells = match row_cells(row, part) {
+            Ok(cells) => cells,
+            Err(failure) if failure.is_usage() => {
+                *unwritable = true;
+                return Ok(sheet.to_string());
+            }
+            Err(failure) => return Err(failure),
         };
         out.push_str(&sheet[copied..row.start]);
         let mut written = String::with_capacity(row.xml.len());
@@ -339,10 +378,13 @@ fn rewrite_cells(
                 Some(value) => {
                     let element = refreshed_cell(
                         &cell.xml,
+                        &cell.scope,
                         value,
                         computed.spill(position.0, position.1),
                         unwritable,
-                    );
+                        &prefix,
+                        part,
+                    )?;
                     charge(work, &element);
                     written.push_str(&element);
                 }
@@ -355,38 +397,46 @@ fn rewrite_cells(
         copied = row.end;
     }
     out.push_str(&sheet[copied..]);
-    out
+    Ok(out)
 }
 
 /// One cell's `<c>` element with the value the computation decided for it. `spill` is the array the
 /// cell anchors, when it anchors one.
 fn refreshed_cell(
     cell: &str,
+    outer_layers: &xml::ScopeChain,
     computed: &CellComputed,
     spill: Option<&Spill>,
     unwritable: &mut bool,
-) -> String {
-    if xml::first_element(cell, "f").is_none() {
+    prefix: &str,
+    part: &str,
+) -> Result<String, Failure> {
+    if xml::first_main_element_in(cell, "f", outer_layers, prefix)
+        .map_err(|_| part_too_deep(part))?
+        .is_none()
+    {
         // A cell the model computed without a formula of its own — a spill target or a data-table
         // body — keeps its own cache when that cache already states the model's value; only a
         // stale one is rewritten. A shared-string text cell whose stated value matches therefore
         // keeps its `t="s"` rather than becoming a `t="str"` literal.
         if computed.value == computed.stated {
-            return cell.to_string();
+            return Ok(cell.to_string());
         }
         let Some(value) = &computed.value else {
             // Nothing was computed, so there is no value to write over the file's own.
-            return cell.to_string();
+            return Ok(cell.to_string());
         };
         let Some((kind, body)) = serialized(value) else {
             *unwritable = true;
-            return cell.to_string();
+            return Ok(cell.to_string());
         };
-        return edited(cell, unwritable, |cell| with_value(cell, kind, &body));
+        return edited(cell, unwritable, |cell| {
+            with_value(cell, kind, &body, prefix, outer_layers, part)
+        });
     }
     let Some(value) = &computed.value else {
         // The engine computed nothing: the file's own value stands.
-        return cell.to_string();
+        return Ok(cell.to_string());
     };
     // An array's anchor writes the element at its own position in the rectangle the result filled
     // ([`Spill::element`]), so the file carries every element of the rectangle exactly once.
@@ -396,10 +446,13 @@ fn refreshed_cell(
         // the workbook asks for a recalculation: a value another program cannot read is worse than
         // one it computes.
         *unwritable = true;
-        return edited(cell, unwritable, without_value);
+        return edited(cell, unwritable, |cell| {
+            without_value(cell, outer_layers, prefix, part)
+        });
     };
     edited(cell, unwritable, |cell| {
-        with_value(&anchored(cell, spill), kind, &body)
+        let anchored = anchored(cell, spill, outer_layers, prefix, part)?;
+        with_value(&anchored, kind, &body, prefix, outer_layers, part)
     })
 }
 
@@ -408,16 +461,24 @@ fn refreshed_cell(
 /// array's `ref` is the rectangle it was entered over, which is the range this refresh filled, so it
 /// is left exactly as it stands; one the file states differently is held to the range filled. An
 /// array that filled nothing has no range to write: its declaration stands.
-fn anchored(cell: &str, spill: Option<&Spill>) -> String {
+fn anchored(
+    cell: &str,
+    spill: Option<&Spill>,
+    outer_layers: &xml::ScopeChain,
+    prefix: &str,
+    part: &str,
+) -> Result<String, Failure> {
     let Some(range) = spill.and_then(Spill::range) else {
-        return cell.to_string();
+        return Ok(cell.to_string());
     };
-    let Some(formula) = xml::first_element(cell, "f") else {
-        return cell.to_string();
+    let Some(formula) = xml::first_main_element_in(cell, "f", outer_layers, prefix)
+        .map_err(|_| part_too_deep(part))?
+    else {
+        return Ok(cell.to_string());
     };
-    let stated = xml::attribute_value(xml::open_tag_of(&formula.text, "f"), "ref");
+    let stated = xml::attribute_value(xml::open_of_local(&formula.text, "f"), "ref");
     if names(stated, &range) {
-        return cell.to_string();
+        return Ok(cell.to_string());
     }
     let element = if states_array(&formula.text) {
         formula.text.clone()
@@ -425,23 +486,27 @@ fn anchored(cell: &str, spill: Option<&Spill>) -> String {
         xml::set_xml_attribute(&formula.text, "t", Some("array"))
     };
     let element = xml::set_xml_attribute(&element, "ref", Some(&range));
-    format!(
+    Ok(format!(
         "{}{element}{}",
         &cell[..formula.start],
         &cell[formula.end..]
-    )
+    ))
 }
 
 /// The cell with `write` applied, or as it stands with the workbook asking for a recalculation when
 /// the write would change a cell whose own value the pass cannot read ([`readable_value`]). A write
 /// that changes nothing is answered as the cell stands, whatever the cell spells.
-fn edited(cell: &str, unwritable: &mut bool, write: impl FnOnce(&str) -> String) -> String {
-    let written = write(cell);
+fn edited(
+    cell: &str,
+    unwritable: &mut bool,
+    write: impl FnOnce(&str) -> Result<String, Failure>,
+) -> Result<String, Failure> {
+    let written = write(cell)?;
     if written == cell || readable_value(cell) {
-        return written;
+        return Ok(written);
     }
     *unwritable = true;
-    cell.to_string()
+    Ok(cell.to_string())
 }
 
 /// Whether the `ref` a file states names the range the result fills. The two spellings differ only
@@ -457,32 +522,52 @@ fn names(stated: Option<&str>, range: &str) -> bool {
 /// string, since a cell that states both a value and an inline string is one no reader accepts. A
 /// cell already stating the same value in the same kind is answered exactly as it stands, so a
 /// refresh that changed nothing rewrites nothing.
-fn with_value(cell: &str, kind: Option<&str>, body: &str) -> String {
-    let element = format!("<v>{body}</v>");
-    let existing = xml::first_element(cell, "v");
+fn with_value(
+    cell: &str,
+    kind: Option<&str>,
+    body: &str,
+    prefix: &str,
+    outer_layers: &xml::ScopeChain,
+    part: &str,
+) -> Result<String, Failure> {
+    let value_name = xml::qualified_local(prefix, "v");
+    let element = format!("<{value_name}>{body}</{value_name}>");
+    let existing = xml::first_main_element_in(cell, "v", outer_layers, prefix)
+        .map_err(|_| part_too_deep(part))?;
     if existing.as_ref().is_some_and(|found| found.text == element) && cell_kind(cell) == kind {
-        return cell.to_string();
+        return Ok(cell.to_string());
     }
     let mut text = if let Some(found) = &existing {
         format!("{}{element}{}", &cell[..found.start], &cell[found.end..])
-    } else if let Some(formula) = xml::first_element(cell, "f") {
+    } else if let Some(formula) = xml::first_main_element_in(cell, "f", outer_layers, prefix)
+        .map_err(|_| part_too_deep(part))?
+    {
         format!("{}{element}{}", &cell[..formula.end], &cell[formula.end..])
     } else {
         // A cell with neither a formula nor a value is opened to hold the value the model computed
         // for it — a spill target the file states but left without a cache.
-        let Some(parts) = xml::element_parts(cell, "c") else {
-            return cell.to_string();
+        let Some(parts) = xml::element_parts_local(cell, "c") else {
+            return Ok(cell.to_string());
         };
-        let (start, end) = xml::first_element(&parts.body, "is")
-            .map_or((0, 0), |inline| (inline.start, inline.end));
+        let body_start = parts.open.len();
+        let (start, end) = xml::first_main_element_in(cell, "is", outer_layers, prefix)
+            .map_err(|_| part_too_deep(part))?
+            .map_or((0, 0), |inline| {
+                (
+                    inline.start.saturating_sub(body_start),
+                    inline.end.saturating_sub(body_start),
+                )
+            });
         let held = format!("{}{element}{}", &parts.body[..start], &parts.body[end..]);
-        format!("{}{held}</c>", parts.open)
+        let name = xml::first_tag_name(&parts.open)
+            .map_or_else(|| xml::qualified_local(prefix, "c"), str::to_string);
+        format!("{}{held}</{name}>", parts.open)
     };
     // The value metadata names the value the cell no longer holds, so it goes with it. The cell
     // metadata is kept: the record it names is what marks a dynamic array, and a refresh that
     // dropped it would turn one into a legacy array for every program that opens the file.
     text = xml::set_xml_attribute(&text, "t", kind);
-    xml::set_xml_attribute(&text, "vm", None)
+    Ok(xml::set_xml_attribute(&text, "vm", None))
 }
 
 /// Whether the cell's own value is one this pass can rewrite: no comment and no CDATA section
@@ -497,21 +582,32 @@ fn readable_value(cell: &str) -> bool {
     if cell.contains("<!--") || cell.contains("<![CDATA[") {
         return false;
     }
-    let closes = cell.matches("</v").count();
-    let mut values = cell.match_indices("<v").map(|(at, _)| &cell[at + 2..]);
-    let Some(rest) = values.next() else {
+    let mut seen = 0usize;
+    let mut opened = 0usize;
+    let mut closes = 0usize;
+    for token in xml::tag_token_iter(cell) {
+        if xml::local_of(token.name) != "v" {
+            continue;
+        }
+        match token.kind {
+            xml::TagKind::Empty => seen += 1,
+            xml::TagKind::Open => {
+                seen += 1;
+                opened += 1;
+            }
+            xml::TagKind::Close => closes += 1,
+        }
+    }
+    if seen == 0 {
         return closes == 0;
-    };
-    if values.next().is_some() {
+    }
+    if seen > 1 {
         return false;
     }
-    let Some(close) = rest.find('>') else {
-        return false;
-    };
-    if rest[..close].trim_end().ends_with('/') {
-        closes == 0
-    } else {
+    if opened == 1 {
         closes == 1
+    } else {
+        closes == 0
     }
 }
 
@@ -519,23 +615,30 @@ fn readable_value(cell: &str) -> bool {
 /// value: the rewritten cell states no value, and therefore no kind and no value metadata either,
 /// and the `cm` cell metadata that marks a dynamic array is not the value's. A cell with no `<v>` is
 /// answered as it stands: there is no value to take out, and its attributes are not this pass's.
-fn without_value(cell: &str) -> String {
-    let Some(found) = xml::first_element(cell, "v") else {
-        return cell.to_string();
+fn without_value(
+    cell: &str,
+    outer_layers: &xml::ScopeChain,
+    prefix: &str,
+    part: &str,
+) -> Result<String, Failure> {
+    let Some(found) = xml::first_main_element_in(cell, "v", outer_layers, prefix)
+        .map_err(|_| part_too_deep(part))?
+    else {
+        return Ok(cell.to_string());
     };
     let text = format!("{}{}", &cell[..found.start], &cell[found.end..]);
     let text = xml::set_xml_attribute(&text, "t", None);
-    xml::set_xml_attribute(&text, "vm", None)
+    Ok(xml::set_xml_attribute(&text, "vm", None))
 }
 
 /// The `t` attribute the cell's own open tag states, if it states one.
 fn cell_kind(cell: &str) -> Option<&str> {
-    xml::attribute_value(xml::open_tag_of(cell, "c"), "t")
+    xml::attribute_value(xml::open_of_local(cell, "c"), "t")
 }
 
 /// Whether an `<f>` element already states that its formula is an array.
 fn states_array(formula: &str) -> bool {
-    xml::attribute_value(xml::open_tag_of(formula, "f"), "t") == Some("array")
+    xml::attribute_value(xml::open_of_local(formula, "f"), "t") == Some("array")
 }
 
 /// A value as a cell's `<v>` states it: the `t` attribute its kind needs, and the text itself.
@@ -586,7 +689,10 @@ fn spilled_cells(
     stated: &HashSet<(u32, u32)>,
     styles: &HashMap<(u32, u32), String>,
     unwritable: &mut bool,
+    prefix: &str,
 ) -> BTreeMap<u64, Vec<(u32, String)>> {
+    let cell_name = xml::qualified_local(prefix, "c");
+    let value_name = xml::qualified_local(prefix, "v");
     let mut missing: BTreeMap<u64, Vec<(u32, String)>> = BTreeMap::new();
     for spill in &computed.spills {
         let Some((first_column, first_row, last_column, last_row)) = spill.filled else {
@@ -618,7 +724,9 @@ fn spilled_cells(
                     column_letters(usize::try_from(column.saturating_sub(1)).unwrap_or(0))
                 );
                 let attribute = kind.map_or_else(String::new, |kind| format!(" t=\"{kind}\""));
-                let element = format!("<c r=\"{reference}\"{style}{attribute}><v>{body}</v></c>");
+                let element = format!(
+                    "<{cell_name} r=\"{reference}\"{style}{attribute}><{value_name}>{body}</{value_name}></{cell_name}>"
+                );
                 let cells = missing.entry(u64::from(row)).or_default();
                 if let Err(at) = cells.binary_search_by_key(&column, |(held, _)| *held) {
                     cells.insert(at, (column, element));
@@ -636,14 +744,20 @@ fn insert_spills(
     computed: &SheetComputed,
     work: &mut u64,
     unwritable: &mut bool,
-) -> String {
+    part: &str,
+) -> Result<String, Failure> {
     if !computed.cells.values().any(|cell| cell.spill) {
-        return sheet.to_string();
+        return Ok(sheet.to_string());
     }
-    let Ok(rows) = sheet_rows(sheet) else {
-        *unwritable = true;
-        return sheet.to_string();
+    let rows = match sheet_rows(sheet, part) {
+        Ok(rows) => rows,
+        Err(failure) if failure.is_usage() => {
+            *unwritable = true;
+            return Ok(sheet.to_string());
+        }
+        Err(failure) => return Err(failure),
     };
+    let prefix = xml::root_prefix(sheet);
     // Every row's cells are parsed once, and the addresses the sheet states are collected so a
     // spill target the sheet already holds is left to [`rewrite_cells`]. An anchor's own `s` is
     // kept as well, for the cell written for the spill.
@@ -651,9 +765,13 @@ fn insert_spills(
     let mut stated: HashSet<(u32, u32)> = HashSet::new();
     let mut styles: HashMap<(u32, u32), String> = HashMap::new();
     for row in &rows {
-        let Ok(cells) = row_cells(&row.xml) else {
-            *unwritable = true;
-            return sheet.to_string();
+        let cells = match row_cells(row, part) {
+            Ok(cells) => cells,
+            Err(failure) if failure.is_usage() => {
+                *unwritable = true;
+                return Ok(sheet.to_string());
+            }
+            Err(failure) => return Err(failure),
         };
         for cell in &cells {
             let address = (
@@ -662,16 +780,16 @@ fn insert_spills(
             );
             stated.insert(address);
             if computed.spill(address.0, address.1).is_some()
-                && let Some(style) = xml::attribute_value(xml::open_tag_of(&cell.xml, "c"), "s")
+                && let Some(style) = xml::attribute_value(xml::open_of_local(&cell.xml, "c"), "s")
             {
                 styles.insert(address, style.to_string());
             }
         }
         parsed.push(cells);
     }
-    let mut missing = spilled_cells(computed, &stated, &styles, unwritable);
+    let mut missing = spilled_cells(computed, &stated, &styles, unwritable, &prefix);
     if missing.is_empty() {
-        return sheet.to_string();
+        return Ok(sheet.to_string());
     }
     let last_row = missing.keys().next_back().copied().unwrap_or(0);
     let last_column = missing
@@ -699,26 +817,35 @@ fn insert_spills(
     let mut text = out;
     // A row the sheet does not state is inserted once, with every cell it holds.
     let mut unstated: Vec<(u64, String)> = Vec::with_capacity(missing.len());
+    let row_name = xml::qualified_local(&prefix, super::ROW);
     for (row, cells) in missing {
-        let mut element = format!("<row r=\"{row}\">");
+        let mut element = format!("<{row_name} r=\"{row}\">");
         for (_, cell) in cells {
             element.push_str(&cell);
         }
-        element.push_str("</row>");
+        element.push_str("</");
+        element.push_str(&row_name);
+        element.push('>');
         charge(work, &element);
         unstated.push((row, element));
     }
     if !unstated.is_empty() {
         // A sheet that cannot hold a row is answered with the cells it did gain, as it stands.
-        text = insert_rows(&text, &unstated).unwrap_or(text);
+        text = match insert_rows(&text, &unstated, part) {
+            Ok(next) => next,
+            Err(failure) if failure.is_usage() => text,
+            Err(failure) => return Err(failure),
+        };
     }
     match widen_dimension(
         &text,
         last_row,
         usize::try_from(last_column.saturating_sub(1)).unwrap_or(0),
+        part,
     ) {
-        Ok(widened) => widened,
-        Err(_) => text,
+        Ok(widened) => Ok(widened),
+        Err(failure) if failure.is_usage() => Ok(text),
+        Err(failure) => Err(failure),
     }
 }
 
@@ -829,6 +956,7 @@ fn insert_calc_pr(workbook: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::too_deep_note;
 
     /// The declaration every part a test builds opens with.
     const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
@@ -921,7 +1049,7 @@ mod tests {
 
     /// The package refreshed with no moment and no stated seed, held to a budget it never reaches.
     fn refreshed(parts: &mut Vec<(String, Vec<u8>)>) -> Refreshed {
-        refresh(parts, &crate::FormulaInput::default(), u64::MAX)
+        refresh(parts, &crate::FormulaInput::default(), u64::MAX).expect("a refresh")
     }
 
     /// A computation that could not run leaves every cache as the file states it, asks for a
@@ -930,7 +1058,8 @@ mod tests {
     #[test]
     fn a_computation_that_could_not_run_asks_for_a_recalculation_and_says_so() {
         let mut parts = book("<row r=\"1\"><c r=\"A1\"><f>1+1</f></c></row>");
-        let answer = refresh_from(&mut parts, &formula::Computed::failed(), u64::MAX);
+        let answer =
+            refresh_from(&mut parts, &formula::Computed::failed(), u64::MAX).expect("a refresh");
         assert!(answer.failed);
         assert!(answer.needs_recalculation());
         assert_eq!(
@@ -972,7 +1101,7 @@ mod tests {
     /// were written the workbook asks a reader to recalculate.
     #[test]
     fn a_sheet_part_the_pass_cannot_read_asks_for_a_recalculation() {
-        let mut parts = book("<!-- <row r=\"9\"> --><row r=\"1\"><c r=\"A1\"><f>1+1</f></c></row>");
+        let mut parts = book("<row r=\"1\"><c r=\"A1\"><f>1+1</f></c></row><row r=\"9\">");
         let answer = refreshed(&mut parts);
         assert!(answer.unwritable);
         assert!(
@@ -1431,18 +1560,13 @@ mod tests {
         );
     }
 
-    /// The work one part's text costs, in UTF-16 code units.
-    fn units(text: &str) -> u64 {
-        u64::try_from(code_units(text)).unwrap_or(u64::MAX)
-    }
-
     /// The work a refresh is charged for reading the sheet part and the content-type and
     /// relationship parts, which the pass reads whether or not the package states a calculation
     /// chain.
     fn read_work(parts: &[(String, Vec<u8>)], sheet_part: &str) -> u64 {
-        units(&part(parts, sheet_part))
-            + units(&part(parts, CONTENT_TYPES))
-            + units(&part(parts, WORKBOOK_RELS))
+        work_units(&part(parts, sheet_part))
+            + work_units(&part(parts, CONTENT_TYPES))
+            + work_units(&part(parts, WORKBOOK_RELS))
     }
 
     #[test]
@@ -1466,7 +1590,7 @@ mod tests {
         assert!(answer.work > read);
         assert_eq!(
             answer.work,
-            read + units("<c r=\"A1\"><f>1+1</f><v>2</v></c>")
+            read + work_units("<c r=\"A1\"><f>1+1</f><v>2</v></c>")
         );
     }
 
@@ -1486,7 +1610,7 @@ mod tests {
     fn a_refresh_past_its_limit_stops_before_it_writes() {
         let mut parts = book("<row r=\"1\"><c r=\"A1\"><f>1+1</f></c></row>");
         let before = part(&parts, "xl/worksheets/sheet1.xml");
-        let answer = refresh(&mut parts, &crate::FormulaInput::default(), 1);
+        let answer = refresh(&mut parts, &crate::FormulaInput::default(), 1).expect("a refresh");
         assert!(
             answer.work > 1,
             "the pass reports the work it walked: {}",
@@ -1755,5 +1879,19 @@ mod tests {
             ),
             "{written}"
         );
+    }
+
+    #[test]
+    fn a_deeply_nested_formula_sheet_is_refused_rather_than_left_unrefreshed() {
+        let depth = vocabulary().limits.xml_element_depth_max;
+        let rows = format!(
+            "<row r=\"1\"><c r=\"A1\"><f>{}<n>1</n>{}</f></c></row>",
+            "<n>".repeat(depth),
+            "</n>".repeat(depth)
+        );
+        let mut parts = book(&rows);
+        let failure = refresh(&mut parts, &crate::FormulaInput::default(), u64::MAX)
+            .expect_err("a too-deep sheet");
+        assert_eq!(failure.reason, too_deep_note("xl/worksheets/sheet1.xml"));
     }
 }

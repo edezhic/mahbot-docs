@@ -16,7 +16,6 @@ use serde_json::Value;
 use super::super::Editor;
 use super::super::opc;
 use super::super::positive_integer;
-use super::super::xml;
 use super::DOCX_DOCUMENT;
 use super::Dialect;
 use super::archive::EditorArchive;
@@ -30,7 +29,9 @@ use crate::package::family::{
 };
 use crate::package::rels::Relationship;
 use crate::reading::ooxml::{AddressPart, AlternateBranches, NoteKind, StoryIndex, StoryParts};
+use crate::support::{part_directory, plural, rels_owner, rels_part_for, resolve_part};
 use crate::vocabulary::vocabulary;
+use crate::writing::xml;
 
 pub(super) use crate::vocabulary::StoryKind;
 
@@ -261,7 +262,7 @@ fn parse_cell(value: &Value) -> Result<CellSelector, Failure> {
         let value = object.get(name).filter(|value| !value.is_null());
         positive_integer(value).ok_or_else(|| {
             Failure::usage(marks.format(
-                "edit_docx_cell_number",
+                "edit_number_minimum",
                 &[("what", name), ("value", &super::super::stringified(value))],
             ))
         })
@@ -446,7 +447,7 @@ impl Working {
         match relationships.entry(part.to_string()) {
             Entry::Occupied(entry) => Ok(entry.into_mut()),
             Entry::Vacant(entry) => {
-                let rels_part = crate::support::rels_part_for(part);
+                let rels_part = rels_part_for(part);
                 let cached = current.get(&rels_part).cloned();
                 let text = if let Some(text) = cached {
                     RelationshipText::Readable(text)
@@ -522,7 +523,7 @@ impl Working {
         self.originals.remove(part);
         self.fresh.remove(part);
         self.relationships.remove(part);
-        if let Some(owner) = crate::support::rels_owner(part) {
+        if let Some(owner) = rels_owner(part) {
             self.relationships.remove(&owner);
         }
     }
@@ -533,17 +534,11 @@ impl Working {
         editor: &mut Editor,
         part: &str,
     ) -> Result<Vec<RelationshipEntry>, Failure> {
-        let base = crate::support::part_directory(part);
+        let base = part_directory(part);
         Ok(self
             .relationship_list(editor, part)?
             .into_iter()
-            .map(|rel| {
-                (
-                    rel.id,
-                    rel.kind,
-                    crate::support::resolve_part(base, &rel.target),
-                )
-            })
+            .map(|rel| (rel.id, rel.kind, resolve_part(base, &rel.target)))
             .collect())
     }
 
@@ -569,7 +564,7 @@ impl Working {
         rel_type: &str,
         target: &str,
     ) -> Result<Relationship, Failure> {
-        let rels_part = crate::support::rels_part_for(part);
+        let rels_part = rels_part_for(part);
         // A missing relationship part is created from the holder's existing ids, loaded through the
         // working set before the cache is borrowed.
         let missing = !self.holds(&rels_part) && !editor.holds(&rels_part);
@@ -618,7 +613,7 @@ impl Working {
         part: &str,
         matches: impl Fn(&Relationship) -> bool,
     ) -> Result<(), Failure> {
-        let rels_part = crate::support::rels_part_for(part);
+        let rels_part = rels_part_for(part);
         let mut written = None;
         {
             let cache = self.relationship_cache(editor, part)?;
@@ -794,7 +789,7 @@ impl Working {
                 let text = text.into_owned();
                 self.originals.insert(part.clone(), Some(text.clone()));
                 self.current.insert(part.clone(), text.clone());
-                if let Some(owner) = crate::support::rels_owner(&part) {
+                if let Some(owner) = rels_owner(&part) {
                     self.relationships.remove(&owner);
                 }
                 self.refresh_address(editor, &text);
@@ -821,7 +816,7 @@ impl Working {
         if !owner.is_empty() && !self.current.contains_key(owner) && !editor.holds(owner) {
             return false;
         }
-        let rels_part = crate::support::rels_part_for(owner);
+        let rels_part = rels_part_for(owner);
         match &cache.text {
             RelationshipText::Missing => !editor.holds(&rels_part),
             RelationshipText::Readable(text) => {
@@ -1040,7 +1035,7 @@ fn attach_story_part(
     dialect: Dialect,
 ) -> Result<(String, Vec<RelationshipEntry>), Failure> {
     let rels = working.relationship_entries(editor, DOCX_DOCUMENT)?;
-    let rel_type = format!("{}{}", dialect.relationship_ns(), kind.rel_suffix());
+    let rel_type = dialect.relationship_type(kind.rel_suffix());
     let id = if let Some((id, _, _)) = rels
         .iter()
         .find(|(_, rel_kind, target)| rel_kind.ends_with(kind.rel_suffix()) && target == part)
@@ -1092,21 +1087,24 @@ fn create_header_footer(
     resolvable.insert(id.clone());
     // A reference goes in every section that states none of that kind.
     let mut document = document;
-    let rel = if let Some(prefix) = super::declared_prefix(&document, dialect.relationship_ns()) {
-        prefix
-    } else {
-        let root = xml::root_local(&document).expect("a document has a root element");
-        document = opc::with_namespace(&document, &root, "r", dialect.relationship_ns());
-        "r:".to_string()
-    };
+    let root = xml::root_local(&document).expect("a document has a root element");
+    let (namespaced, rel_prefix) =
+        opc::with_namespace_charged(editor, &document, &root, "r", dialect.relationship_ns())?;
+    document = namespaced;
+    let rel = format!("{rel_prefix}:");
+    let rel_declaration = rel_prefix.declaration();
     let word = super::word_prefix(&document, dialect);
     let (reference, reference_name) = match kind {
         StoryKind::Header => (
-            format!("<{word}headerReference {word}type=\"default\" {rel}id=\"{id}\"/>"),
+            format!(
+                "<{word}headerReference{rel_declaration} {word}type=\"default\" {rel}id=\"{id}\"/>"
+            ),
             "headerReference",
         ),
         _ => (
-            format!("<{word}footerReference {word}type=\"default\" {rel}id=\"{id}\"/>"),
+            format!(
+                "<{word}footerReference{rel_declaration} {word}type=\"default\" {rel}id=\"{id}\"/>"
+            ),
             "footerReference",
         ),
     };
@@ -1335,19 +1333,20 @@ fn create_note_definition(
         ));
     }
     let part_dialect = Dialect::of(&text);
-    if super::declared_prefix(&text, part_dialect.word_ns()).is_none() {
-        let root_local = xml::root_local(&text).expect("a story part has a root element");
-        text = opc::with_namespace(&text, &root_local, "w", part_dialect.word_ns());
-    }
-    let prefix = super::word_prefix(&text, part_dialect);
+    let root_local = xml::root_local(&text).expect("a story part has a root element");
+    let (namespaced, word_use) =
+        opc::with_namespace_charged(editor, &text, &root_local, "w", part_dialect.word_ns())?;
+    text = namespaced;
+    let declaration = word_use.declaration();
+    let prefix = format!("{}:", word_use.prefix());
     let next_id = next_definition_id(&text, tag);
     let definition = match kind {
         StoryKind::Comment => {
             format!(
-                "<{prefix}comment {prefix}id=\"{next_id}\" {prefix}author=\"\"></{prefix}comment>"
+                "<{prefix}comment{declaration} {prefix}id=\"{next_id}\" {prefix}author=\"\"></{prefix}comment>"
             )
         }
-        _ => format!("<{prefix}{tag} {prefix}id=\"{next_id}\"></{prefix}{tag}>"),
+        _ => format!("<{prefix}{tag}{declaration} {prefix}id=\"{next_id}\"></{prefix}{tag}>"),
     };
     let root = xml::root_element(&text).ok_or_else(|| {
         Failure::usage(
@@ -1811,7 +1810,7 @@ pub(super) fn table_by_number(
                 &[
                     ("number", &number.to_string()),
                     ("count", &count.to_string()),
-                    ("s", crate::support::plural(count)),
+                    ("s", plural(count)),
                 ],
             ))
         })
@@ -2171,7 +2170,7 @@ mod tests {
     #[test]
     fn a_dangling_header_relationship_is_reused_not_duplicated() {
         let (mut editor, _directory) = opened_edit_docx();
-        let rels_part = crate::support::rels_part_for(DOCX_DOCUMENT);
+        let rels_part = rels_part_for(DOCX_DOCUMENT);
         editor
             .part_edit(&rels_part, |rels| {
                 Ok(rels.replace(
