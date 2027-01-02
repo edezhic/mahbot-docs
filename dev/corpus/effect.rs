@@ -237,6 +237,65 @@ pub enum Effect {
         index: usize,
         text: &'static str,
     },
+    /// A classic chart part's kind and grouping.
+    ChartKind {
+        output: Option<&'static str>,
+        part: &'static str,
+        kind: &'static str,
+        grouping: Option<&'static str>,
+    },
+    /// One series reference formula in a chart part: the `series`-th `ser`, the element
+    /// `role` names (`cat`, `val`, `xVal`, `yVal`, `bubbleSize`, `tx`), and the formula it states.
+    ChartRange {
+        output: Option<&'static str>,
+        part: &'static str,
+        series: usize,
+        role: &'static str,
+        formula: &'static str,
+    },
+    /// A chart part's title text, or no title when `title` is `None`.
+    ChartTitle {
+        output: Option<&'static str>,
+        part: &'static str,
+        title: Option<&'static str>,
+    },
+    /// Whether a chart part shows a legend.
+    ChartLegend {
+        output: Option<&'static str>,
+        part: &'static str,
+        present: bool,
+    },
+    /// A pivot table part's name and location range.
+    PivotTable {
+        output: Option<&'static str>,
+        part: &'static str,
+        name: &'static str,
+        location: &'static str,
+    },
+    /// A pivot cache definition part's worksheet source (`Sheet!A1:C5`), record count and field
+    /// count.
+    PivotCache {
+        output: Option<&'static str>,
+        part: &'static str,
+        source: &'static str,
+        record_count: usize,
+        fields: usize,
+    },
+    /// A pivot cache records part's record count and the first record's field values.
+    PivotRecords {
+        output: Option<&'static str>,
+        part: &'static str,
+        count: usize,
+        first: &'static [&'static str],
+    },
+    /// A relationship a part's `.rels` part declares (`present`) or does not.
+    Relationship {
+        output: Option<&'static str>,
+        part: &'static str,
+        kind: &'static str,
+        target: &'static str,
+        present: bool,
+    },
     /// The presentation's slide count.
     SlideCount {
         output: Option<&'static str>,
@@ -773,6 +832,199 @@ impl Effect {
                     format!("{part} {element}[{index}] is {found:?}, expected {text:?}")
                 })
             }
+            Self::ChartKind {
+                part,
+                kind,
+                grouping,
+                ..
+            } => {
+                let tree = part_tree(value, part)?;
+                let (found, found_grouping) = chart_kind(tree)?;
+                expect(
+                    found == kind && found_grouping.as_deref() == grouping,
+                    || {
+                        format!(
+                            "{part} is a {found:?} chart with grouping {found_grouping:?}, expected {kind:?} with {grouping:?}"
+                        )
+                    },
+                )
+            }
+            Self::ChartRange {
+                part,
+                series,
+                role,
+                formula,
+                ..
+            } => {
+                let tree = part_tree(value, part)?;
+                let found = chart_range(tree, series, role)?;
+                expect(found == formula, || {
+                    format!("{part} series {series} {role} is {found:?}, expected {formula:?}")
+                })
+            }
+            Self::ChartTitle { part, title, .. } => {
+                let tree = part_tree(value, part)?;
+                let found = chart_title(tree);
+                expect(found.as_deref() == title, || {
+                    format!("{part} title is {found:?}, expected {title:?}")
+                })
+            }
+            Self::ChartLegend { part, present, .. } => {
+                let tree = part_tree(value, part)?;
+                let found = !elements_local(tree, "legend").is_empty();
+                expect(found == present, || {
+                    format!("{part} legend presence is {found}, expected {present}")
+                })
+            }
+            Self::PivotTable {
+                part,
+                name,
+                location,
+                ..
+            } => {
+                let tree = part_tree(value, part)?;
+                let found_name = attribute_local(tree, "name").unwrap_or_default();
+                let found_location = elements_local(tree, "location")
+                    .first()
+                    .and_then(|node| attribute_local(node, "ref"))
+                    .unwrap_or_default();
+                expect(found_name == name && found_location == location, || {
+                    format!(
+                        "{part} is {found_name:?} at {found_location:?}, expected {name:?} at {location:?}"
+                    )
+                })
+            }
+            Self::PivotCache {
+                part,
+                source,
+                record_count,
+                fields,
+                ..
+            } => {
+                let tree = part_tree(value, part)?;
+                let found_source = elements_local(tree, "worksheetSource")
+                    .first()
+                    .map(|node| {
+                        let sheet = attribute_local(node, "sheet").unwrap_or_default();
+                        let range = attribute_local(node, "ref").unwrap_or_default();
+                        format!("{sheet}!{range}")
+                    })
+                    .unwrap_or_default();
+                let found_count = attribute_local(tree, "recordCount")
+                    .and_then(|value| value.parse::<usize>().ok());
+                let found_fields = elements_local(tree, "cacheField").len();
+                expect(
+                    found_source == source
+                        && found_count == Some(record_count)
+                        && found_fields == fields,
+                    || {
+                        format!(
+                            "{part} reads {found_source:?} with record count {found_count:?} and {found_fields} field(s), expected {source:?} with {record_count} and {fields}"
+                        )
+                    },
+                )
+            }
+            Self::PivotRecords {
+                part, count, first, ..
+            } => {
+                let tree = part_tree(value, part)?;
+                let rows = elements_local(tree, "r");
+                let found_count =
+                    attribute_local(tree, "count").and_then(|value| value.parse::<usize>().ok());
+                let cache_part = part.rsplit_once('/').map(|(directory, name)| {
+                    format!(
+                        "{directory}/{}",
+                        name.replacen("pivotCacheRecords", "pivotCacheDefinition", 1)
+                    )
+                });
+                let shared: Vec<Vec<String>> = cache_part
+                    .as_deref()
+                    .and_then(|cache_part| part_tree(value, cache_part).ok())
+                    .map(|tree| {
+                        elements_local(tree, "cacheField")
+                            .into_iter()
+                            .map(|field| {
+                                elements_local(field, "sharedItems")
+                                    .first()
+                                    .and_then(|items| {
+                                        items.get("children").and_then(Value::as_array)
+                                    })
+                                    .map(|children| {
+                                        children
+                                            .iter()
+                                            .filter(|child| child.get("name").is_some())
+                                            .map(|child| {
+                                                attribute_local(child, "v")
+                                                    .unwrap_or_default()
+                                                    .to_string()
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let values: Vec<String> = rows
+                    .first()
+                    .and_then(|row| row.get("children").and_then(Value::as_array))
+                    .map(|children| {
+                        children
+                            .iter()
+                            .filter(|child| child.get("name").is_some())
+                            .enumerate()
+                            .map(|(field, child)| {
+                                let raw = attribute_local(child, "v").unwrap_or_default();
+                                let name = child
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                if local(name) == "x" {
+                                    raw.parse::<usize>()
+                                        .ok()
+                                        .and_then(|index| {
+                                            shared
+                                                .get(field)
+                                                .and_then(|items| items.get(index))
+                                                .cloned()
+                                        })
+                                        .unwrap_or_else(|| raw.to_string())
+                                } else {
+                                    raw.to_string()
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                expect(
+                    found_count == Some(count) && rows.len() == count && values == first,
+                    || {
+                        format!(
+                            "{part} holds {found_count:?} declared and {} record(s) with first {values:?}, expected {count} with {first:?}",
+                            rows.len()
+                        )
+                    },
+                )
+            }
+            Self::Relationship {
+                part,
+                kind,
+                target,
+                present,
+                ..
+            } => {
+                let found = part_tree(value, part).is_ok_and(|tree| {
+                    elements_local(tree, "Relationship")
+                        .into_iter()
+                        .any(|node| {
+                            attribute_local(node, "Type").is_some_and(|value| value.ends_with(kind))
+                                && attribute_local(node, "Target") == Some(target)
+                        })
+                });
+                expect(found == present, || {
+                    format!("{part} declares {kind} to {target}: {found}, expected {present}")
+                })
+            }
             Self::SlideCount { count, .. } => {
                 let found = slide_parts(value)?.len();
                 expect(found == count, || {
@@ -1103,6 +1355,14 @@ impl Effect {
             | Self::DefinedName { output, .. }
             | Self::PartAttribute { output, .. }
             | Self::PartElementText { output, .. }
+            | Self::ChartKind { output, .. }
+            | Self::ChartRange { output, .. }
+            | Self::ChartTitle { output, .. }
+            | Self::ChartLegend { output, .. }
+            | Self::PivotTable { output, .. }
+            | Self::PivotCache { output, .. }
+            | Self::PivotRecords { output, .. }
+            | Self::Relationship { output, .. }
             | Self::SlideCount { output, .. }
             | Self::SlideText { output, .. }
             | Self::NotesText { output, .. }
@@ -1354,6 +1614,64 @@ impl Effect {
             }
             .to_string(),
             Self::ImageParts { count, .. } => format!("{count} media part(s)"),
+            Self::ChartKind {
+                part,
+                kind,
+                grouping,
+                ..
+            } => match grouping {
+                Some(grouping) => format!("{part} is a {grouping} {kind} chart"),
+                None => format!("{part} is a {kind} chart"),
+            },
+            Self::ChartRange {
+                part,
+                series,
+                role,
+                formula,
+                ..
+            } => {
+                format!("{part} series {series} {role} is {formula}")
+            }
+            Self::ChartTitle { part, title, .. } => match title {
+                Some(title) => format!("{part} title is {title:?}"),
+                None => format!("{part} has no title"),
+            },
+            Self::ChartLegend { part, present, .. } => format!(
+                "{part} {} a legend",
+                if present { "shows" } else { "shows no" }
+            ),
+            Self::PivotTable {
+                part,
+                name,
+                location,
+                ..
+            } => {
+                format!("{part} names {name:?} at {location}")
+            }
+            Self::PivotCache {
+                part,
+                source,
+                record_count,
+                fields,
+                ..
+            } => {
+                format!("{part} reads {source} with {record_count} record(s) and {fields} field(s)")
+            }
+            Self::PivotRecords {
+                part, count, first, ..
+            } => {
+                format!("{part} holds {count} record(s), the first {first:?}")
+            }
+            Self::Relationship {
+                part,
+                kind,
+                target,
+                present,
+                ..
+            } => format!(
+                "{part} {} the {kind} relationship to {target}",
+                if present { "declares" } else { "declares no" }
+            ),
         }
     }
 }
@@ -1666,6 +1984,88 @@ fn attribute_local<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
 /// Every element with this local name, whatever its prefix.
 fn elements_local<'a>(tree: &'a Value, name: &str) -> Vec<&'a Value> {
     elements_where(tree, |candidate| local(candidate) == name)
+}
+
+/// A chart part's classic kind and its grouping, mapped from the plot element it states.
+fn chart_kind(tree: &Value) -> Result<(String, Option<String>), String> {
+    let plot = elements_where(tree, |name| {
+        matches!(
+            local(name),
+            "barChart"
+                | "lineChart"
+                | "areaChart"
+                | "pieChart"
+                | "doughnutChart"
+                | "scatterChart"
+                | "bubbleChart"
+                | "radarChart"
+        )
+    });
+    let Some(plot) = plot.first() else {
+        return Err("the chart part states no classic plot".to_string());
+    };
+    let kind = match local(plot.get("name").and_then(Value::as_str).unwrap_or_default()) {
+        "barChart" => {
+            let bar = elements_local(plot, "barDir")
+                .first()
+                .and_then(|node| attribute_local(node, "val"))
+                .map_or("col", |value| value);
+            if bar == "bar" { "bar" } else { "column" }
+        }
+        "lineChart" => "line",
+        "areaChart" => "area",
+        "pieChart" => "pie",
+        "doughnutChart" => "doughnut",
+        "scatterChart" => "scatter",
+        "bubbleChart" => "bubble",
+        "radarChart" => "radar",
+        _ => return Err("the chart part states no classic plot".to_string()),
+    };
+    let grouping = elements_local(plot, "grouping")
+        .first()
+        .and_then(|node| attribute_local(node, "val"))
+        .map(|value| match value {
+            "standard" | "clustered" => "clustered",
+            "stacked" => "stacked",
+            "percentStacked" => "percent_stacked",
+            other => other,
+        })
+        .map(str::to_string);
+    Ok((kind.to_string(), grouping))
+}
+
+/// The formula one series role element states in a chart part.
+fn chart_range(tree: &Value, series: usize, role: &str) -> Result<String, String> {
+    let series_nodes = elements_local(tree, "ser");
+    let node = series_nodes.get(series).ok_or_else(|| {
+        format!(
+            "the chart states {} series, no index {series}",
+            series_nodes.len()
+        )
+    })?;
+    let container = elements_local(node, role)
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("series {series} states no {role} element"))?;
+    let formula = elements_local(container, "f")
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("series {series} {role} states no formula"))?;
+    Ok(element_text(formula).trim().to_string())
+}
+
+/// A chart part's title text, when it states one.
+fn chart_title(tree: &Value) -> Option<String> {
+    elements_local(tree, "title")
+        .into_iter()
+        .next()
+        .map(|title| {
+            let mut text = all_text(title);
+            while let Some(rest) = text.strip_prefix(' ') {
+                text = rest.to_string();
+            }
+            text.trim().to_string()
+        })
 }
 
 /// `(name, part)` for every sheet, in workbook order.

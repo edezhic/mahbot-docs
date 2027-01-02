@@ -2,7 +2,9 @@
 
 use serde_json::Value;
 
-use super::super::{Editor, js_number, js_round, quoted, refuse_unknown_properties, stringified};
+use super::super::{
+    Editor, js_number, js_round, quoted, quoted_name, refuse_unknown_properties, stringified,
+};
 use super::part_too_deep;
 use super::{ensure_sheet_unprotected, grid_rect, insert_worksheet_child, sheet_edit, sheet_part};
 use crate::operation::Failure;
@@ -538,13 +540,19 @@ pub(super) fn set_print_area(editor: &mut Editor, edit: &Value) -> Result<(), Fa
         {
             return Err(Failure::usage(marks.format(
                 "edit_print_area_sheet",
-                &[("sheet", &sheet.name), ("value", &quoted(range))],
+                &[
+                    ("sheet", &quoted_name(&sheet.name)),
+                    ("value", &quoted(range)),
+                ],
             )));
         }
         let rect = grid_rect(Some(&Value::String(cells))).map_err(|_failure| {
             Failure::usage(marks.format(
                 "edit_print_area_range",
-                &[("sheet", &sheet.name), ("value", &quoted(range))],
+                &[
+                    ("sheet", &quoted_name(&sheet.name)),
+                    ("value", &quoted(range)),
+                ],
             ))
         })?;
         let absolute = format!(
@@ -838,7 +846,7 @@ mod tests {
             (json!(["A1:B2", ""]), "at least one A1:B2 range"),
             (
                 json!("not-a-range"),
-                "print_area range must be an A1:B2 range on sheet People",
+                "print_area range must be an A1:B2 range on sheet \"People\"",
             ),
         ] {
             let failure = run_edit(

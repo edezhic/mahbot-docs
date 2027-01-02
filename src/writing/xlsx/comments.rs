@@ -894,7 +894,10 @@ fn target_sheet(editor: &mut Editor, edit: &Value) -> Result<super::SheetRef, Fa
     if !editor.holds(&entry.part) {
         return Err(Failure::usage(vocabulary().marks.format(
             "edit_sheet_no_part",
-            &[("name", &super::quoted(&entry.name)), ("part", &entry.part)],
+            &[
+                ("name", &super::quoted_name(&entry.name)),
+                ("part", &entry.part),
+            ],
         )));
     }
     Ok(super::SheetRef {

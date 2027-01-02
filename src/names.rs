@@ -677,7 +677,7 @@ fn namespace_of(uri: &str) -> Option<&'static crate::vocabulary::Namespace> {
 }
 
 /// The engine's name for the namespace `uri` means, or `None` when it does not recognise it.
-fn name_of(uri: &str) -> Option<&'static str> {
+pub(crate) fn name_of(uri: &str) -> Option<&'static str> {
     namespace_of(uri).map(|namespace| namespace.name.as_str())
 }
 

@@ -13,7 +13,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::super::Editor;
-use super::super::{edit_text, in_span, js_round, quoted, span_bounds, stringified};
+use super::super::{edit_text, in_span, js_round, quoted_name, span_bounds, stringified};
 use super::DOCX_STYLES;
 use super::Dialect;
 use super::OFF_VALUES;
@@ -1174,7 +1174,7 @@ pub(super) fn resolve_paragraph_style(
         if entry.kind != "paragraph" {
             return Err(Failure::usage(marks.format(
                 "edit_docx_style_not_paragraph",
-                &[("name", &quoted(name)), ("kind", &entry.kind)],
+                &[("name", &quoted_name(name)), ("kind", &entry.kind)],
             )));
         }
         return Ok(id.clone());
@@ -1189,13 +1189,13 @@ pub(super) fn resolve_paragraph_style(
         .collect();
     if names.is_empty() {
         return Err(Failure::usage(
-            marks.format("edit_docx_no_styles", &[("name", &quoted(name))]),
+            marks.format("edit_docx_no_styles", &[("name", &quoted_name(name))]),
         ));
     }
     let shown: Vec<&str> = names.iter().take(20).copied().collect();
     Err(Failure::usage(marks.format(
         "edit_docx_no_style",
-        &[("name", &quoted(name)), ("names", &shown.join(", "))],
+        &[("name", &quoted_name(name)), ("names", &shown.join(", "))],
     )))
 }
 

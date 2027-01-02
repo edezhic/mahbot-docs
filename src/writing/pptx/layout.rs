@@ -23,7 +23,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::super::{code_units, interpolated, quoted, stringified};
+use super::super::{code_units, interpolated, quoted_name, stringified};
 use super::Editor;
 use super::draw::{BODY_PLACEHOLDER, BODY_SHAPE, TITLE_PLACEHOLDER, TITLE_SHAPE};
 use crate::deck::{self, Listed};
@@ -302,7 +302,7 @@ impl Layouts {
                 .join(", ");
             return Err(Failure::usage(vocabulary().marks.format(
                 "edit_pptx_no_layout_named",
-                &[("name", &quoted(name)), ("layouts", &layouts)],
+                &[("name", &quoted_name(name)), ("layouts", &layouts)],
             )));
         };
         let count = 1 + matching.count();
@@ -428,9 +428,10 @@ impl Listed {
     /// The name as the answer quotes it in prose: the deck's own, quoted, or the vocabulary's
     /// `(no name)` as it stands.
     fn quoted_name(&self) -> String {
-        self.name
-            .as_deref()
-            .map_or_else(|| self.display_name().to_string(), quoted)
+        self.name.as_deref().map_or_else(
+            || self.display_name().to_string(),
+            super::super::quoted_name,
+        )
     }
 
     /// The refusal a layout that states placeholders but not the kind the content needs answers.

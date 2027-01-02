@@ -12,8 +12,8 @@ use super::super::Editor;
 use super::part_too_deep;
 use super::{
     COL, COLUMN, Rect, col_entries, grid_rect, insert_rows, insert_worksheet_child, js_number,
-    quoted, rect_label, reference_rect, relationships, row_cells, sheet_column_max, sheet_part,
-    sheet_row_max, sheet_rows, sheet_view_edit, stringified,
+    quoted_name, rect_label, reference_rect, relationships, row_cells, sheet_column_max,
+    sheet_part, sheet_row_max, sheet_rows, sheet_view_edit, stringified,
 };
 use crate::formula::{self, Value as FormulaValue};
 use crate::operation::Failure;
@@ -632,9 +632,10 @@ pub(super) fn set_hidden(editor: &mut Editor, edit: &Value) -> Result<(), Failur
             after.extend(row_set.iter().copied());
             let present: BTreeSet<u64> = parsed.iter().map(|row| row.number).collect();
             if !present.is_empty() && present.is_subset(&after) {
-                return Err(Failure::usage(
-                    marks.format("edit_hide_all_rows", &[("sheet", &quoted(&sheet.name))]),
-                ));
+                return Err(Failure::usage(marks.format(
+                    "edit_hide_all_rows",
+                    &[("sheet", &quoted_name(&sheet.name))],
+                )));
             }
         }
         let mut next = sheet_text.to_string();
@@ -1016,7 +1017,10 @@ fn table_named(
         .ok_or_else(|| {
             Failure::usage(vocabulary().marks.format(
                 "edit_filter_table_name_missing",
-                &[("sheet", &quoted(sheet_name)), ("name", &quoted(name))],
+                &[
+                    ("sheet", &quoted_name(sheet_name)),
+                    ("name", &quoted_name(name)),
+                ],
             ))
         })
 }
@@ -1163,89 +1167,6 @@ fn without_auto_filter(part: &str) -> Result<String, Failure> {
     ))
 }
 
-/// The text of `element`'s `<t>` runs in the spreadsheetml namespace, skipping phonetic `<rPh>`
-/// runs. The walk stops silently at the vocabulary's element-depth bound.
-fn run_text(element: &str, local: &str, outer: &xml::ScopeChain, root_prefix: &str) -> String {
-    let Some(edges) = xml::element_edges_local(element, local) else {
-        return String::new();
-    };
-    if edges.self_closing {
-        return String::new();
-    }
-    let Some(close) = edges.close else {
-        return String::new();
-    };
-    let mut text = String::new();
-    let scope = outer.push(xml::namespace_layer(edges.open));
-    collect_run_text(
-        &element[edges.body_start..close],
-        &scope,
-        root_prefix,
-        &mut text,
-    );
-    text
-}
-
-/// Walk `body` once, appending the text of every `<t>` run its matching `<r>` runs enclose. The walk
-/// stops silently at the vocabulary's element-depth bound.
-fn collect_run_text(body: &str, outer: &xml::ScopeChain, root_prefix: &str, out: &mut String) {
-    let Ok(mut walk) = xml::ScopeWalk::of_chain(outer) else {
-        return;
-    };
-    let mut ignored = 0usize;
-    let mut skip_until = 0usize;
-    for token in xml::tag_token_iter(body) {
-        if token.start < skip_until {
-            continue;
-        }
-        if matches!(token.kind, xml::TagKind::Close) {
-            walk.leave();
-            ignored = ignored.saturating_sub(1);
-            continue;
-        }
-        let tag = &body[token.start..token.end];
-        if ignored > 0 {
-            if matches!(token.kind, xml::TagKind::Open) {
-                if walk.enter(Vec::new()).is_err() {
-                    return;
-                }
-                ignored += 1;
-            } else if walk.check_depth().is_err() {
-                return;
-            }
-            continue;
-        }
-        let empty = matches!(token.kind, xml::TagKind::Empty);
-        if walk.enter(xml::namespace_layer(tag)).is_err() {
-            return;
-        }
-        let local = xml::local_of(token.name);
-        let matching = walk.matches(token.name, "spreadsheetml", root_prefix);
-        if matching && local == "t" {
-            let Some(end) = xml::element_end_from_open(body, &token) else {
-                walk.leave();
-                continue;
-            };
-            skip_until = end;
-            if !empty
-                && let Some(edges) = xml::element_edges_local(&body[token.start..end], local)
-                && let Some(close) = edges.close
-            {
-                out.push_str(&xml::element_text(
-                    &body[token.start + edges.body_start..token.start + close],
-                ));
-            }
-            walk.leave();
-            continue;
-        }
-        if empty {
-            walk.leave();
-        } else if !(matching && local == "r") {
-            ignored += 1;
-        }
-    }
-}
-
 /// The number formats a filter reads to show a numeric cell the way the sheet does.
 #[derive(Default)]
 struct FilterFormats {
@@ -1295,8 +1216,6 @@ fn cell_value(
         number: None,
     };
     let xml_text = cell_xml;
-    let open = xml::open_of_local(xml_text, "c");
-    let kind = xml::attribute_value(open, "t").unwrap_or_default();
     let has_formula = xml::first_main_element_in(xml_text, "f", outer, root_prefix)?.is_some();
     let computed_cell = computed.and_then(|computed| {
         let address = parse_cell(reference, Accept::EDIT)?;
@@ -1320,68 +1239,27 @@ fn cell_value(
             return Ok(formula_scalar(value, style, formats));
         }
     }
-    if let Some(value) = xml::first_main_element_in(xml_text, "v", outer, root_prefix)? {
-        let text = xml::element_text(
-            &xml::element_parts_local(&value.text, "v")
-                .map(|parts| parts.body)
-                .unwrap_or_default(),
-        )
-        .into_owned();
-        match kind {
-            "s" => {
-                let Some(index) = text.trim().parse::<usize>().ok() else {
-                    return Ok(blank());
-                };
-                return Ok(FilterCell {
-                    text: shared.get(index).cloned().filter(|text| !text.is_empty()),
-                    number: None,
-                });
-            }
-            "b" => {
-                return Ok(FilterCell {
-                    text: Some(if text.trim() == "1" { "true" } else { "false" }.to_string()),
-                    number: None,
-                });
-            }
-            "e" => {
-                return Ok(FilterCell {
-                    text: Some(text),
-                    number: None,
-                });
-            }
-            "str" => {
-                return Ok(FilterCell {
-                    text: Some(text).filter(|text| !text.is_empty()),
-                    number: None,
-                });
-            }
-            "inlineStr" => {}
-            _ => {
-                if let Ok(number) = text.trim().parse::<f64>() {
-                    return Ok(FilterCell {
-                        text: Some(formats.numeric_display(number, style)),
-                        number: Some(number),
-                    });
-                }
-                return Ok(FilterCell {
-                    text: Some(text).filter(|text| !text.is_empty()),
-                    number: None,
-                });
-            }
-        }
-    }
-    if kind == "inlineStr" {
-        let Some(is) = xml::first_main_element_in(xml_text, "is", outer, root_prefix)? else {
-            return Ok(blank());
-        };
-        let cell_scope = outer.push(xml::namespace_layer(xml::open_of_local(xml_text, "c")));
-        let text = one_line(run_text(&is.text, "is", &cell_scope, root_prefix));
-        return Ok(FilterCell {
-            text: (!text.is_empty()).then_some(text),
-            number: None,
-        });
-    }
-    Ok(blank())
+    Ok(
+        match super::cell::scalar(xml_text, shared, outer, root_prefix)? {
+            super::cell::Scalar::Empty => blank(),
+            super::cell::Scalar::Number(number) => FilterCell {
+                text: Some(formats.numeric_display(number, style)),
+                number: Some(number),
+            },
+            super::cell::Scalar::Text(text) => FilterCell {
+                text: Some(text).filter(|text| !text.is_empty()),
+                number: None,
+            },
+            super::cell::Scalar::Bool(flag) => FilterCell {
+                text: Some(flag.to_string()),
+                number: None,
+            },
+            super::cell::Scalar::Error(error) => FilterCell {
+                text: Some(error).filter(|text| !text.is_empty()),
+                number: None,
+            },
+        },
+    )
 }
 
 /// A formula value as a filter reads it.
@@ -1412,33 +1290,6 @@ fn formula_scalar(
             number: None,
         },
     }
-}
-
-/// The shared string table a workbook states, read for a filter's comparison of text cells.
-fn shared_strings(editor: &mut Editor, part: &str) -> Result<Vec<String>, Failure> {
-    let Some(text) = editor.read(part)? else {
-        return Ok(Vec::new());
-    };
-    let root_prefix = xml::root_prefix(&text);
-    let elements = xml::scoped_named_elements(
-        &text,
-        "si",
-        "spreadsheetml",
-        &root_prefix,
-        &xml::ScopeChain::default(),
-    )
-    .map_err(|_| part_too_deep(part))?;
-    Ok(elements
-        .into_iter()
-        .map(|element| {
-            one_line(run_text(
-                &text[element.start..element.end],
-                "si",
-                &element.scope,
-                &root_prefix,
-            ))
-        })
-        .collect())
 }
 
 /// Whether a cell's text satisfies one comparison, text compared without case.
@@ -1804,11 +1655,6 @@ fn apply_filter_rows(
     )
 }
 
-fn computed(editor: &Editor, input: &FormulaInput) -> formula::Computed {
-    let mut package = formula::MemoryPackage::new(editor.parts());
-    formula::compute(&mut package, input)
-}
-
 /// `set_filter`: declare a filter on the sheet or on a table, and optionally apply it to rows.
 #[expect(
     clippy::too_many_lines,
@@ -1847,7 +1693,7 @@ pub(super) fn set_filter(
                 return Err(Failure::usage(marks.format(
                     "edit_filter_table_missing",
                     &[
-                        ("sheet", &quoted(&sheet.name)),
+                        ("sheet", &quoted_name(&sheet.name)),
                         ("range", &stringified(range_value)),
                     ],
                 )));
@@ -1862,7 +1708,11 @@ pub(super) fn set_filter(
         (rect, None)
     };
     let criteria = fit_criteria(parsed, &rect)?;
-    let computed = apply.then(|| computed(editor, formula_input));
+    let computed = if apply {
+        Some(editor.computed(formula_input)?)
+    } else {
+        None
+    };
     let rels = if apply {
         editor.read(super::WORKBOOK_RELS)?.unwrap_or_default()
     } else {
@@ -1871,7 +1721,7 @@ pub(super) fn set_filter(
     let shared = if apply {
         let shared_part =
             super::workbook_related_target(&rels, REL_SHARED_STRINGS, SHARED_STRINGS_PART);
-        shared_strings(editor, &shared_part)?
+        super::cell::shared_strings(editor, &shared_part)?
     } else {
         Vec::new()
     };
@@ -1901,8 +1751,8 @@ pub(super) fn set_filter(
             return Err(Failure::usage(marks.format(
                 "edit_filter_table_name_missing",
                 &[
-                    ("sheet", &quoted(&sheet.name)),
-                    ("name", &quoted(&table_name)),
+                    ("sheet", &quoted_name(&sheet.name)),
+                    ("name", &quoted_name(&table_name)),
                 ],
             )));
         }
@@ -1954,8 +1804,8 @@ pub(super) fn set_filter(
             super::names::set_filter_database_name(workbook, sheet.index, Some(&formula))
         })?;
     }
-    if let Some(computed) = computed {
-        editor.remember_computed(formula_input, computed);
+    if computed.is_some() {
+        editor.mark_computed_current();
     }
     Ok(())
 }
@@ -2010,6 +1860,7 @@ pub(super) fn remove_filter(editor: &mut Editor, edit: &Value) -> Result<(), Fai
 
 #[cfg(test)]
 mod tests {
+    use super::super::cell::run_text;
     use super::super::edit as run_edit;
     use super::super::test_helpers::{
         ROWS_SHEET_HEAD as SHEET_HEAD, SHEET_OPEN, SHEET_OPEN_RELS, part, produced, refused,

@@ -49,7 +49,7 @@ use crate::reading::output::{labeled_block, lines_of, note, text_lines};
 use crate::reading::pictures::{self, Place, Placement};
 use crate::support::{
     Ending, Step, attr, counted, mark, one_line, part_directory, reader_position, rels_part_for,
-    step, truncate,
+    step, truncate, unescaped_x_string,
 };
 use crate::symbols::FaceStatement;
 use crate::vocabulary::Family;
@@ -457,6 +457,8 @@ struct Word {
     charts: HashMap<String, chart::ChartRead>,
     /// The chart parts already printed in place: the package's census leaves them out.
     described: HashSet<String>,
+    /// The number the next chart block the document prints carries.
+    next_chart: usize,
     /// The identity of the run's `w:rPr` `rPrChange`, when it carries one.
     run_revised: Option<usize>,
     /// Header and footer parts the body's section properties reference, with their variants.
@@ -496,6 +498,8 @@ struct Word {
     /// One set per open drawing anchor, so a drawing's two references to one media part print its
     /// text once.
     anchors: Vec<HashSet<String>>,
+    /// Each open drawing anchor's `wp:docPr` name, the name a chart in that drawing prints under.
+    anchor_names: Vec<Option<String>>,
     /// The picture placements the walk met, in reader order.
     pictures: Vec<Placement>,
     /// The open drawing anchors' picture captures, innermost last.
@@ -628,6 +632,7 @@ impl Word {
             move_ranges: HashMap::new(),
             charts,
             described: HashSet::new(),
+            next_chart: 1,
             run_revised: None,
             headers: PartRefs::default(),
             footers: PartRefs::default(),
@@ -645,6 +650,7 @@ impl Word {
             vector,
             diagrams,
             anchors: Vec::new(),
+            anchor_names: Vec::new(),
             pictures: Vec::new(),
             picture_captures: Vec::new(),
             picture_spans: Vec::new(),
@@ -721,9 +727,11 @@ impl Word {
             return Ok(());
         }
         self.anchors.push(HashSet::new());
+        self.anchor_names.push(None);
         self.picture_captures.push(PictureCapture::default());
         let result = self.flow(reader, level, false);
         self.anchors.pop();
+        self.anchor_names.pop();
         if let Some(capture) = self.picture_captures.pop() {
             self.finish_word_picture(capture);
         }
@@ -1166,6 +1174,7 @@ impl Word {
         self.comment_ranges.clear();
         self.move_ranges.clear();
         self.described.clear();
+        self.next_chart = 1;
         self.run_revised = None;
         self.headers = PartRefs::default();
         self.footers = PartRefs::default();
@@ -1917,6 +1926,17 @@ impl Word {
             // subtree is read into the shared equation tree and printed in the linear form
             // `crate::math` states, marked so an agent can tell an equation from prose.
             (Some("m"), "oMath" | "oMathPara") => self.equation(reader, elem, empty),
+            (Some("wp"), "docPr") => {
+                if let Some(name) = elem
+                    .attr("name")
+                    .map(|name| unescaped_x_string(name).trim().to_owned())
+                    .filter(|name| !name.is_empty())
+                    && let Some(slot) = self.anchor_names.last_mut()
+                {
+                    *slot = Some(crate::support::sentence_value(name));
+                }
+                self.ignored(reader, level, empty)
+            }
             (Some("c" | "cx"), "chart") => {
                 self.chart(elem);
                 self.ignored(reader, level, empty)
@@ -2047,8 +2067,10 @@ impl Word {
         else {
             return;
         };
-        let (lines, described) = chart::lines(&self.charts, std::slice::from_ref(&part));
+        let name = self.anchor_names.last().and_then(Clone::clone);
+        let (lines, described) = chart::lines_from(self.next_chart, &self.charts, &[(part, name)]);
         if !lines.is_empty() {
+            self.next_chart += 1;
             self.block(&lines.join("\n"), described);
         }
     }
@@ -6603,7 +6625,7 @@ mod tests {
                 "a body chart",
                 body_chart,
                 "Before\n\
-                 Chart (column chart):\n  \
+                 Chart 1 (column chart):\n  \
                  Title: Sales\n  \
                  Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n  \
                  the values shown are the last values the chart used\n\
@@ -6615,7 +6637,7 @@ mod tests {
                 header_chart,
                 "Body\n\
                  Header (default):\n  \
-                 Chart (column chart):\n    \
+                 Chart 1 (column chart):\n    \
                  Title: Sales\n    \
                  Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n    \
                  the values shown are the last values the chart used",
@@ -8562,10 +8584,10 @@ xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
         let marks = crate::vocabulary::docx_marks();
         assert!(!marks.is_empty(), "the shared list of docx marks is empty");
         for mark in marks {
-            let example = mark.example.as_str();
             assert!(
-                corpus.contains(example),
-                "the reader never prints {example:?} (entry {})",
+                corpus.contains(mark.example.as_str()),
+                "the reader never prints {:?} (entry {})",
+                mark.example,
                 mark.pattern
             );
         }

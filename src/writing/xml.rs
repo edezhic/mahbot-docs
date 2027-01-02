@@ -448,6 +448,11 @@ impl ScopeWalk {
         self.bindings.matches(&[], name, namespace, root_prefix)
     }
 
+    /// The URI the prefix `prefix` is bound to in the declarations this walk stands inside.
+    pub(super) fn uri(&self, prefix: &str) -> Option<&str> {
+        self.bindings.uri(prefix)
+    }
+
     pub(super) fn layers(&self) -> &[Vec<(String, String)>] {
         &self.layers
     }
@@ -971,6 +976,84 @@ pub(super) struct TagToken<'a> {
     pub(super) end: usize,
     pub(super) name: &'a str,
     pub(super) kind: TagKind,
+}
+
+/// Whether a local name opens a drawing's anchor or shape frame, where a pending anchor name ends.
+pub(super) fn is_anchor_local(local: &str) -> bool {
+    matches!(
+        local,
+        "twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor" | "inline" | "anchor" | "graphicFrame"
+    )
+}
+
+/// The starts of the `chart` elements in `text` whose declared namespace is the chart or chartEx
+/// namespace, in one pass over the part.
+#[must_use]
+pub(super) fn chart_element_starts(text: &str) -> Vec<usize> {
+    let Ok(mut walk) = ScopeWalk::of_layers(&[]) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for token in tag_token_iter(text) {
+        if matches!(token.kind, TagKind::Close) {
+            walk.leave();
+            continue;
+        }
+        let tag = &text[token.start..token.end];
+        if walk.enter(namespace_layer(tag)).is_err() {
+            break;
+        }
+        let prefix = token.name.split_once(':').map_or("", |(prefix, _)| prefix);
+        if local_of(token.name) == "chart"
+            && let Some(uri) = walk.uri(prefix)
+            && (crate::names::uri_in_namespace(uri, "c")
+                || crate::names::uri_in_namespace(uri, "cx"))
+        {
+            out.push(token.start);
+        }
+        if matches!(token.kind, TagKind::Empty) {
+            walk.leave();
+        }
+    }
+    out
+}
+
+/// The id a shape this call adds takes: one past the highest `cNvPr` id the part states in
+/// `namespace`, at least 2.
+pub(super) fn next_shape_id(xml_text: &str, namespace: &str) -> u64 {
+    let mut highest = 0u64;
+    let Ok(mut walk) = ScopeWalk::of_layers(&[]) else {
+        return 2;
+    };
+    for token in tag_token_iter(xml_text) {
+        if matches!(token.kind, TagKind::Close) {
+            walk.leave();
+            continue;
+        }
+        let open = &xml_text[token.start..token.end];
+        if walk.enter(namespace_layer(open)).is_err() {
+            break;
+        }
+        if local_of(token.name) == "cNvPr" {
+            let prefix = token.name.split_once(':').map_or("", |(prefix, _)| prefix);
+            if walk
+                .uri(prefix)
+                .is_some_and(|uri| uri_in_namespace(uri, namespace))
+                && let Some(id) = attribute_value(open, "id").and_then(|id| id.parse::<u64>().ok())
+            {
+                highest = highest.max(id);
+            }
+        }
+        if matches!(token.kind, TagKind::Empty) {
+            walk.leave();
+        }
+    }
+    highest.saturating_add(1).max(2)
+}
+
+/// The namespace declarations the root element of `xml_text` states.
+pub(super) fn root_open_layer(xml_text: &str) -> Vec<(String, String)> {
+    root_element(xml_text).map_or_else(Vec::new, |root| namespace_layer(root.edges.open))
 }
 
 /// Every tag of `xml_text` in order, skipping comments, processing instructions, declarations and
@@ -1770,15 +1853,17 @@ pub(super) fn decoded_x_string(text: &str) -> Cow<'_, str> {
     Cow::Owned(unescaped_x_string(&xml_unescape(text)).into_owned())
 }
 
-/// An element's body as a reader sees it: a comment dropped, a CDATA section's content taken as
-/// itself, every other run's entities undone, and then the `_xHHHH_` escape — so a formula or a
-/// defined name a part wrote with markup is the text it states, not the markup around it. A body
-/// that states no markup is [`decoded_x_string`]'s, and one that states neither is answered
-/// borrowed.
+/// An element's body with its XML markup resolved and its entities undone, before the `_xHHHH_`
+/// layer: a comment dropped, a CDATA section's content taken as itself, every other run's entities
+/// undone.
 #[must_use]
-pub(super) fn element_text(body: &str) -> Cow<'_, str> {
+pub(super) fn element_xml_text(body: &str) -> Cow<'_, str> {
     if !body.contains('<') {
-        return decoded_x_string(body);
+        return if holds_entity(body) {
+            Cow::Owned(xml_unescape(body))
+        } else {
+            Cow::Borrowed(body)
+        };
     }
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
@@ -1797,7 +1882,22 @@ pub(super) fn element_text(body: &str) -> Cow<'_, str> {
         }
     }
     out.push_str(&xml_unescape(rest));
-    Cow::Owned(unescaped_x_string(&out).into_owned())
+    Cow::Owned(out)
+}
+
+/// An element's body as a reader sees it: [`element_xml_text`], and then the `_xHHHH_` escape — so
+/// a formula or a defined name a part wrote with markup is the text it states, not the markup
+/// around it. A body that states no markup is [`decoded_x_string`]'s, and one that states neither is
+/// answered borrowed.
+#[must_use]
+pub(super) fn element_text(body: &str) -> Cow<'_, str> {
+    match element_xml_text(body) {
+        Cow::Owned(text) => Cow::Owned(unescaped_x_string(&text).into_owned()),
+        Cow::Borrowed(text) if text.contains("_x") => {
+            Cow::Owned(unescaped_x_string(text).into_owned())
+        }
+        Cow::Borrowed(text) => Cow::Borrowed(text),
+    }
 }
 
 /// The text a body holds, with child tags skipped, a comment dropped and a CDATA section's
@@ -1888,6 +1988,76 @@ pub(super) fn attribute_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 #[must_use]
 pub(super) fn local_attribute_value<'a>(tag: &'a str, local: &str) -> Option<&'a str> {
     attribute_any_quote_local(tag, local).map(|attribute| attribute.value)
+}
+
+/// The value of the attribute with local name `local` whose prefix is bound to vocabulary namespace
+/// `namespace` in `scope`, with its entity references undone.
+#[must_use]
+pub(super) fn attribute_in_namespace(
+    open: &str,
+    scope: &ScopeWalk,
+    local: &str,
+    namespace: &str,
+) -> Option<String> {
+    let mut value = None;
+    for_each_attribute(open, |name, raw| {
+        if value.is_some() {
+            return;
+        }
+        let Some((prefix, attr_local)) = name.split_once(':') else {
+            return;
+        };
+        if attr_local == local
+            && scope
+                .uri(prefix)
+                .is_some_and(|uri| uri_in_namespace(uri, namespace))
+        {
+            value = Some(xml_unescape(raw));
+        }
+    });
+    value
+}
+
+/// The relationship id (`r:id`) of `open`, resolved below `outer` and the element's own
+/// declarations.
+pub(super) fn relationship_id_in_layers(
+    open: &str,
+    outer: &[Vec<(String, String)>],
+) -> Option<String> {
+    let mut walk = ScopeWalk::of_layers(outer).ok()?;
+    walk.enter(namespace_layer(open)).ok()?;
+    attribute_in_namespace(open, &walk, "id", "r")
+}
+
+/// `element` with the attribute with local name `local` in vocabulary namespace `namespace` set to
+/// `value`, or removed when `None`. `scope` must stand inside the element's own declarations; an
+/// existing attribute keeps its prefix, and a new one takes `preferred`.
+#[must_use]
+pub(super) fn set_attribute_in_namespace(
+    element: &str,
+    scope: &ScopeWalk,
+    local: &str,
+    namespace: &str,
+    preferred: &str,
+    value: Option<&str>,
+) -> String {
+    let mut name: Option<String> = None;
+    for_each_attribute(element, |attribute, _| {
+        if name.is_some() {
+            return;
+        }
+        if let Some((prefix, attribute_local)) = attribute.split_once(':')
+            && !prefix.is_empty()
+            && attribute_local == local
+            && scope
+                .uri(prefix)
+                .is_some_and(|uri| uri_in_namespace(uri, namespace))
+        {
+            name = Some(attribute.to_string());
+        }
+    });
+    let name = name.unwrap_or_else(|| format!("{preferred}{local}"));
+    set_xml_attribute(element, &name, value)
 }
 
 /// `element` with the attribute whose local name is `local` set to `value`, or removed when
@@ -2246,6 +2416,47 @@ pub(super) fn child_element_spans_sharing_containers(
         spans.sort_by_key(|(start, _)| *start);
     }
     spans
+}
+
+/// The spans, relative to `element`, of its direct children whose local name is not `skip_local`
+/// or whose resolved namespace is not `namespace`, in document order.
+#[must_use]
+pub(super) fn direct_children_except_in_scope(
+    element: &str,
+    local: &str,
+    skip_local: &str,
+    outer_layers: &[Vec<(String, String)>],
+    namespace: &str,
+    root_prefix: &str,
+) -> Vec<(usize, usize)> {
+    let Some(edges) = element_edges_local(element, local) else {
+        return Vec::new();
+    };
+    if edges.self_closing {
+        return Vec::new();
+    }
+    let Some(close) = edges.close else {
+        return Vec::new();
+    };
+    if outer_layers.len().saturating_add(2) > vocabulary().limits.xml_element_depth_max {
+        return Vec::new();
+    }
+    let own_layer = namespace_layer(edges.open);
+    let mut bindings = Bindings::of_layers(outer_layers);
+    bindings.push(&own_layer);
+    let body = &element[edges.body_start..close];
+    any_element_spans(body)
+        .into_iter()
+        .filter(|(start, end, name)| {
+            if local_of(name) != skip_local {
+                return true;
+            }
+            let open = open_text(&body[*start..*end]);
+            let child_own = namespace_layer(open);
+            !bindings.matches(&child_own, name, namespace, root_prefix)
+        })
+        .map(|(start, end, _)| (edges.body_start + start, edges.body_start + end))
+        .collect()
 }
 
 /// The spans, relative to `element`, of its direct children in `namespace`, resolved below

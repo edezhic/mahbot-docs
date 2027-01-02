@@ -33,8 +33,9 @@ use crate::support::{
 use crate::vocabulary::vocabulary;
 use crate::writing::xml;
 
-/// The chart parts' series formula elements.
-const CHART_FORMULA_ELEMENTS: &[&str] = &["c:f", "cx:f"];
+/// The chart parts' series formula elements, matched by local name under whatever prefix the part
+/// binds the chart namespace to.
+const CHART_FORMULA_ELEMENTS: &[&str] = &["f"];
 /// The table parts' formula elements.
 const TABLE_FORMULA_ELEMENTS: &[&str] = &["calculatedColumnFormula", "totalsRowFormula"];
 /// The worksheet rule formula elements; `xm:f` is classified separately because it is both a rule
@@ -1220,6 +1221,11 @@ pub(super) fn rewrite_workbook(
     if let Some(workbook) = &workbook {
         super::names::ensure_defined_names_closed(workbook)?;
     }
+    if let Edit::Shift { axis, .. } = edit
+        && (*axis == COLUMN || *axis == ROW)
+    {
+        super::pivot::maintain_shifted_caches(editor, edit)?;
+    }
     {
         let mut rewriter = EditRewriter {
             ctx: &ctx,
@@ -1336,7 +1342,7 @@ pub(super) fn rewrite_carriers(
         if !rewriter.accepts(carrier.kind) {
             continue;
         }
-        let Some(text) = editor.read(&carrier.part)? else {
+        let Some(text) = editor.read_skippable(&carrier.part)? else {
             continue;
         };
         if xml::nests_too_deep(&text) {
@@ -1392,16 +1398,20 @@ fn rewrite_carrier_formulas(
             report.kinds.links |= hit;
         }
         CarrierKind::Chart => {
-            let (next, count) = rewrite_formula_groups(
-                &out,
-                CHART_FORMULA_ELEMENTS,
-                carrier,
-                context,
-                rewriter,
-                &mut report,
-                false,
-            );
-            out = next;
+            let mut count = 0usize;
+            for namespace in ["c", "cx"] {
+                let (next, hit) = rewrite_formula_groups(
+                    &out,
+                    CHART_FORMULA_ELEMENTS,
+                    carrier,
+                    context,
+                    rewriter,
+                    &mut report,
+                    Some(namespace),
+                );
+                out = next;
+                count = count.saturating_add(hit);
+            }
             report.kinds.chart_series |= count > 0;
         }
         CarrierKind::Table => {
@@ -1412,33 +1422,37 @@ fn rewrite_carrier_formulas(
                 context,
                 rewriter,
                 &mut report,
-                false,
+                None,
             );
             out = next;
             report.kinds.table_formulas |= count > 0;
         }
         CarrierKind::PivotCache => {
-            out = xml::local_element_pattern("worksheetSource")
-                .replace_all(&out, |captures: &regex::Captures<'_>| {
-                    let element = captures.get(0).map_or("", |found| found.as_str());
+            let root_prefix = xml::root_prefix(&out);
+            out = xml::scoped_replace_elements(
+                &out,
+                "spreadsheetml",
+                &root_prefix,
+                |local, _| local == "worksheetSource",
+                |element, _| {
                     let open = xml::open_of_local(element, "worksheetSource");
                     let Some(name) = xml::x_string_attribute(open, "name") else {
-                        return element.to_string();
+                        return Some(element.to_string());
                     };
                     let source_sheet = xml::x_string_attribute(open, "sheet");
                     let outcome = rewriter.pivot_name(&name, source_sheet.as_deref());
                     report.absorb(&outcome);
                     report.kinds.pivot_cache |= outcome.hit;
                     if outcome.text == name {
-                        return element.to_string();
+                        return Some(element.to_string());
                     }
-                    xml::set_xml_attribute(
+                    Some(xml::set_xml_attribute(
                         element,
                         "name",
                         Some(&escaped_x_string_attribute(&outcome.text)),
-                    )
-                })
-                .into_owned();
+                    ))
+                },
+            );
         }
         CarrierKind::PivotTable
         | CarrierKind::Drawing
@@ -1460,8 +1474,15 @@ fn rewrite_sheet_formulas(
 ) -> String {
     let mut out = sheet.to_string();
     if !rewriter.handles_cell_formulas() {
-        let (next, count) =
-            rewrite_formula_groups(&out, &["f"], carrier, context, rewriter, report, true);
+        let (next, count) = rewrite_formula_groups(
+            &out,
+            &["f"],
+            carrier,
+            context,
+            rewriter,
+            report,
+            Some("spreadsheetml"),
+        );
         out = next;
         report.kinds.formulas = report.kinds.formulas.saturating_add(count);
     }
@@ -1472,7 +1493,7 @@ fn rewrite_sheet_formulas(
         context,
         rewriter,
         report,
-        true,
+        Some("spreadsheetml"),
     );
     out = next;
     report.kinds.rule_formulas |= count > 0;
@@ -1500,12 +1521,12 @@ fn rewrite_formula_groups(
     context: Option<&str>,
     rewriter: &mut impl CarrierRewriter,
     report: &mut FormulaTextReport,
-    scoped: bool,
+    namespace: Option<&str>,
 ) -> (String, usize) {
     let mut out = out.to_string();
     let mut count = 0usize;
     for name in names {
-        out = rewrite_element_bodies(&out, name, scoped, |body| {
+        out = rewrite_element_bodies(&out, name, namespace, |body| {
             let outcome = scan_body(rewriter, report, body, context, carrier.sheet);
             count = count.saturating_add(usize::from(outcome.hit));
             outcome.text
@@ -1970,7 +1991,7 @@ fn rewrite_formula_elements(
     ctx: &Ctx<'_>,
 ) -> (String, FormulaReport) {
     let mut total = FormulaReport::default();
-    let rewritten = rewrite_element_bodies(part, name, false, |decoded| {
+    let rewritten = rewrite_element_bodies(part, name, None, |decoded| {
         let mut report = FormulaReport::default();
         let moved = rewrite_formula(decoded, context, ctx, &mut report);
         total.merge(&report);
@@ -2006,19 +2027,19 @@ fn rewrite_element_body(
     )
 }
 
-/// Every element `name`'s text body passed through `rewrite`. A scoped name matches the
-/// spreadsheetml namespace with its real in-scope declarations.
+/// Every element `name`'s text body passed through `rewrite`. A scoped name matches the given
+/// vocabulary namespace with its real in-scope declarations.
 fn rewrite_element_bodies(
     part: &str,
     name: &str,
-    scoped: bool,
+    namespace: Option<&str>,
     mut rewrite: impl FnMut(&str) -> String,
 ) -> String {
-    if scoped {
+    if let Some(namespace) = namespace {
         let root_prefix = xml::root_prefix(part);
         return xml::scoped_replace_elements(
             part,
-            "spreadsheetml",
+            namespace,
             &root_prefix,
             |local, _| local == name,
             |element, _| {
@@ -2581,12 +2602,16 @@ fn rewrite_range_attribute(
 }
 
 fn rewrite_pivot_cache_text(part: &str, ctx: &Ctx<'_>, outcome: &mut Outcome) -> String {
-    xml::local_element_pattern("worksheetSource")
-        .replace_all(part, |captures: &regex::Captures<'_>| {
-            let element = captures.get(0).map_or("", |found| found.as_str());
+    let root_prefix = xml::root_prefix(part);
+    xml::scoped_replace_elements(
+        part,
+        "spreadsheetml",
+        &root_prefix,
+        |local, _| local == "worksheetSource",
+        |element, _| {
             let open = xml::open_of_local(element, "worksheetSource");
             let Some(raw_sheet) = xml::attribute_value(open, "sheet") else {
-                return element.to_string();
+                return Some(element.to_string());
             };
             let sheet_name = xml::decoded_x_string(raw_sheet).into_owned();
             match ctx.edit {
@@ -2597,49 +2622,53 @@ fn rewrite_pivot_cache_text(part: &str, ctx: &Ctx<'_>, outcome: &mut Outcome) ->
                     delta,
                 } => {
                     if !eq_ignore_case(&sheet_name, sheet) {
-                        return element.to_string();
+                        return Some(element.to_string());
                     }
                     let Some(raw_ref) = xml::attribute_value(open, "ref") else {
-                        return element.to_string();
+                        return Some(element.to_string());
                     };
                     let reference = xml::decoded_x_string(raw_ref).into_owned();
                     match super::shift::delete_range_ref(&reference, axis, *at, *delta, false) {
                         None => {
                             outcome.kinds.pivot_cache = true;
-                            xml::set_xml_attribute(element, "ref", Some(Error::Ref.literal()))
+                            Some(xml::set_xml_attribute(
+                                element,
+                                "ref",
+                                Some(Error::Ref.literal()),
+                            ))
                         }
                         Some(next) if next != reference => {
-                            xml::set_xml_attribute(element, "ref", Some(&next))
+                            Some(xml::set_xml_attribute(element, "ref", Some(&next)))
                         }
-                        Some(_) => element.to_string(),
+                        Some(_) => Some(element.to_string()),
                     }
                 }
                 Edit::Rename { from, to } => {
                     if !eq_ignore_case(&sheet_name, from) {
-                        return element.to_string();
+                        return Some(element.to_string());
                     }
                     let value = escaped_x_string_attribute(to);
-                    xml::set_xml_attribute(element, "sheet", Some(&value))
+                    Some(xml::set_xml_attribute(element, "sheet", Some(&value)))
                 }
                 Edit::DeleteSheet { sheet } => {
                     if !eq_ignore_case(&sheet_name, sheet) {
-                        return element.to_string();
+                        return Some(element.to_string());
                     }
                     let Some(raw_ref) = xml::attribute_value(open, "ref") else {
-                        return xml::set_xml_attribute(element, "sheet", None);
+                        return Some(xml::set_xml_attribute(element, "sheet", None));
                     };
                     if Error::from_literal(xml::decoded_x_string(raw_ref).trim())
                         == Some(Error::Ref)
                     {
-                        return xml::set_xml_attribute(element, "sheet", None);
+                        return Some(xml::set_xml_attribute(element, "sheet", None));
                     }
                     outcome.kinds.pivot_cache = true;
                     let next = xml::set_xml_attribute(element, "ref", Some(Error::Ref.literal()));
-                    xml::set_xml_attribute(&next, "sheet", None)
+                    Some(xml::set_xml_attribute(&next, "sheet", None))
                 }
             }
-        })
-        .into_owned()
+        },
+    )
 }
 
 /// Rewrite a pivot table's `location` range for a shift or a deleted sheet.

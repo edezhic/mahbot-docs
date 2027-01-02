@@ -2709,11 +2709,11 @@ mod tests {
             .expect("the branches");
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("header1.xml.rels")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -3276,11 +3276,11 @@ mod tests {
         assert!(!tables.is_empty());
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("word/header1.xml")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -3301,12 +3301,12 @@ mod tests {
         assert!(!tables.is_empty());
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("word/header1.xml")
                     && note.contains("cannot be rewritten")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 

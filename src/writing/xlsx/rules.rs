@@ -3165,7 +3165,7 @@ type RuleAttach<'a> = &'a mut dyn FnMut(
 
 /// The ranges a rule edit names: a range, a whitespace- or comma-separated list as a reading
 /// prints it, or a non-empty array of either. Each `$` marker is dropped and each range canonical.
-fn rule_ranges(value: Option<&Value>) -> Result<Vec<(Rect, String)>, Failure> {
+pub(super) fn rule_ranges(value: Option<&Value>) -> Result<Vec<(Rect, String)>, Failure> {
     let marks = &vocabulary().marks;
     let shape = |value: Option<&Value>| {
         Failure::usage(marks.format("edit_range_shape", &[("range", &stringified(value))]))

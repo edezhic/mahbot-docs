@@ -58,6 +58,7 @@ use std::rc::Rc;
 
 mod chart;
 mod docx;
+mod pivot;
 pub(crate) use docx::{
     AddressPart, AddressSession, AlternateBranches, ContainerAddress, ContainerKind, MoveHalf,
     MoveRangeAddress, NoteKind, PartAddresses, PictureSpan, RevisionKind, StoryIndex, StoryParts,

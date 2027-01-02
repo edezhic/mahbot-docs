@@ -132,12 +132,12 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "chart_header",
         document: "every-chart-kind.docx",
-        witness: "Chart:",
+        witness: "Chart 2:",
     },
     Witness {
         mark: "chart_header_kind",
         document: "chart.docx",
-        witness: "Chart (column chart):",
+        witness: "Chart 1 (column chart):",
     },
     Witness {
         mark: "chart_kind_area",
@@ -337,7 +337,7 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "chart_unreadable_line",
         document: "broken-chart.docx",
-        witness: "Chart: (the chart part could not be read)",
+        witness: "Chart 1: (the chart part could not be read)",
     },
     Witness {
         mark: "chart_values_attached",
@@ -1103,7 +1103,7 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "unshown_chart",
         document: "broken-chart.docx",
-        witness: "4 chart(s) not shown",
+        witness: "1 chart(s) not shown",
     },
     Witness {
         mark: "unshown_chart_sheet",
@@ -1122,8 +1122,8 @@ pub const WITNESSES: &[Witness] = &[
     },
     Witness {
         mark: "unshown_line",
-        document: "every-chart-kind.docx",
-        witness: "2 chart(s) not shown",
+        document: "broken-chart.docx",
+        witness: "1 chart(s) not shown",
     },
     Witness {
         mark: "unshown_media",
@@ -1139,6 +1139,11 @@ pub const WITNESSES: &[Witness] = &[
         mark: "unshown_object",
         document: "all-media.docx",
         witness: "1 embedded object part(s) not shown",
+    },
+    Witness {
+        mark: "unshown_pivot",
+        document: "many-pivots.xlsx",
+        witness: "1 pivot table(s) not shown",
     },
     Witness {
         mark: "unshown_video",
@@ -2140,6 +2145,201 @@ pub const WITNESSES: &[Witness] = &[
         document: "sheet-bounds.xlsx",
         witness: "sheet \"Bounds\": 1 link target(s) cut to the 300 characters one may state",
     },
+    Witness {
+        mark: "chart_header_name",
+        document: "chart-named.xlsx",
+        witness: r#"Chart 2 "Mystery":"#,
+    },
+    Witness {
+        mark: "chart_header_name_kind",
+        document: "chart-named.xlsx",
+        witness: r#"Chart 1 "Sales chart" (column chart):"#,
+    },
+    Witness {
+        mark: "pivot_header",
+        document: "pivots.xlsx",
+        witness: r#"Pivot table "Aggregations":"#,
+    },
+    Witness {
+        mark: "pivot_location_line",
+        document: "pivots.xlsx",
+        witness: r#"Location: A1:H9"#,
+    },
+    Witness {
+        mark: "pivot_source_line",
+        document: "pivots.xlsx",
+        witness: r#"Source: Data!A1:C5"#,
+    },
+    Witness {
+        mark: "pivot_rows_line",
+        document: "pivots.xlsx",
+        witness: r#"Rows: Category"#,
+    },
+    Witness {
+        mark: "pivot_columns_line",
+        document: "pivots.xlsx",
+        witness: r#"Columns: (none)"#,
+    },
+    Witness {
+        mark: "pivot_values_line",
+        document: "pivots.xlsx",
+        witness: r#"Values: Sales (sum), Sales (count of values), Sales (count of numbers), Sales (average value), Sales (minimum), Sales (maximum), Sales (product value)"#,
+    },
+    Witness {
+        mark: "pivot_filters_line",
+        document: "pivots.xlsx",
+        witness: r#"Filters: (none)"#,
+    },
+    Witness {
+        mark: "pivot_filter_selected",
+        document: "pivots.xlsx",
+        witness: r#"Filters: Category (selected: Alpha)"#,
+    },
+    Witness {
+        mark: "pivot_selection_excess",
+        document: "pivots.xlsx",
+        witness: r#", 5 more item(s)"#,
+    },
+    Witness {
+        mark: "pivot_noun_item",
+        document: "pivots.xlsx",
+        witness: r#", 5 more item(s)"#,
+    },
+    Witness {
+        mark: "pivot_recompute_line",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine can recompute it"#,
+    },
+    Witness {
+        mark: "pivot_not_recompute_line",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (sorting, field subtotals, field grouping, calculated fields, value or label filters, a source that is not a worksheet range)"#,
+    },
+    Witness {
+        mark: "list_none",
+        document: "pivots.xlsx",
+        witness: r#"Columns: (none)"#,
+    },
+    Witness {
+        mark: "pivot_value_item",
+        document: "pivots.xlsx",
+        witness: r#"Sales (sum)"#,
+    },
+    Witness {
+        mark: "pivot_aggregation_sum",
+        document: "pivots.xlsx",
+        witness: r#"Sales (sum)"#,
+    },
+    Witness {
+        mark: "pivot_aggregation_count",
+        document: "pivots.xlsx",
+        witness: r#"Sales (count of values)"#,
+    },
+    Witness {
+        mark: "pivot_aggregation_count_numbers",
+        document: "pivots.xlsx",
+        witness: r#"Sales (count of numbers)"#,
+    },
+    Witness {
+        mark: "pivot_aggregation_average",
+        document: "pivots.xlsx",
+        witness: r#"Sales (average value)"#,
+    },
+    Witness {
+        mark: "pivot_aggregation_minimum",
+        document: "pivots.xlsx",
+        witness: r#"Sales (minimum)"#,
+    },
+    Witness {
+        mark: "pivot_aggregation_maximum",
+        document: "pivots.xlsx",
+        witness: r#"Sales (maximum)"#,
+    },
+    Witness {
+        mark: "pivot_aggregation_product",
+        document: "pivots.xlsx",
+        witness: r#"Sales (product value)"#,
+    },
+    Witness {
+        mark: "pivot_noun_field",
+        document: "pivots.xlsx",
+        witness: r#"2 more field(s)"#,
+    },
+    Witness {
+        mark: "pivot_excess",
+        document: "pivots.xlsx",
+        witness: r#"2 more field(s)"#,
+    },
+    Witness {
+        mark: "pivot_unreadable",
+        document: "pivots.xlsx",
+        witness: r#"Pivot table "pivotTable6": (the pivot table part could not be read)"#,
+    },
+    Witness {
+        mark: "pivot_unreadable_line",
+        document: "pivots.xlsx",
+        witness: r#"Pivot table "pivotTable6": (the pivot table part could not be read)"#,
+    },
+    Witness {
+        mark: "pivot_reason_source_columns",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (a source range whose columns no longer match the cache's fields)"#,
+    },
+    Witness {
+        mark: "pivot_reason_sorting",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (sorting, field subtotals, field grouping, calculated fields, value or label filters, a source that is not a worksheet range)"#,
+    },
+    Witness {
+        mark: "pivot_reason_subtotals",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (sorting, field subtotals, field grouping, calculated fields, value or label filters, a source that is not a worksheet range)"#,
+    },
+    Witness {
+        mark: "pivot_reason_grouping",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (sorting, field subtotals, field grouping, calculated fields, value or label filters, a source that is not a worksheet range)"#,
+    },
+    Witness {
+        mark: "pivot_reason_calculated_fields",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (sorting, field subtotals, field grouping, calculated fields, value or label filters, a source that is not a worksheet range)"#,
+    },
+    Witness {
+        mark: "pivot_reason_value_filters",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (sorting, field subtotals, field grouping, calculated fields, value or label filters, a source that is not a worksheet range)"#,
+    },
+    Witness {
+        mark: "pivot_reason_source",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (sorting, field subtotals, field grouping, calculated fields, value or label filters, a source that is not a worksheet range)"#,
+    },
+    Witness {
+        mark: "pivot_reason_cache",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (a cache the engine cannot read)"#,
+    },
+    Witness {
+        mark: "pivot_reason_source_sheet",
+        document: "pivots.xlsx",
+        witness: r#"a source sheet the workbook does not hold"#,
+    },
+    Witness {
+        mark: "pivot_reason_part",
+        document: "pivots.xlsx",
+        witness: r#"Recompute: the engine cannot recompute it (a pivot table part that cannot be read)"#,
+    },
+    Witness {
+        mark: "pivot_noun_table",
+        document: "many-pivots.xlsx",
+        witness: r#"1 more pivot table(s) not read"#,
+    },
+    Witness {
+        mark: "pivot_tables_excess",
+        document: "many-pivots.xlsx",
+        witness: r#"1 more pivot table(s) not read"#,
+    },
 ];
 
 /// Why no generated document names a part whose ZIP entry cannot be read.
@@ -2594,7 +2794,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_chart_note",
         case: "xlsx/xlsx_edit/clear_cell@formula",
-        witness: "[the workbook's charts kept their cached values — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
+        witness: "[charts this call did not change kept their cached values — the changed cells are not recomputed into them, so a chart that reads those cells keeps the values it had]",
     },
     WritingWitness {
         mark: "edit_format_row_no_property",
@@ -2753,7 +2953,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     },
     WritingWitness {
         mark: "edit_kind_pivot_cache",
-        case: "xlsx/xlsx_edit/delete_sheet@parts_and_names",
+        case: "xlsx/xlsx_edit/delete_row@table_gone",
         witness: "the pivot caches",
     },
     WritingWitness {
@@ -2959,7 +3159,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_pivot_note",
         case: "xlsx/xlsx_edit/clear_cell@formula",
-        witness: "[the workbook's pivot tables kept their cached values — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
+        witness: "[pivot tables this call did not change kept their cached values — the changed cells are not recomputed into them, so a pivot that reads those cells keeps the values it had]",
     },
     WritingWitness {
         mark: "edit_range_cap",
@@ -4178,7 +4378,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_print_area_range",
         case: "xlsx/xlsx_edit/set_print_area@print_area_range",
-        witness: "print_area range must be an A1:B2 range on sheet First, got: \"First!not-a-range\"",
+        witness: "print_area range must be an A1:B2 range on sheet \"First\", got: \"First!not-a-range\"",
     },
     WritingWitness {
         mark: "edit_print_area_shape",
@@ -4188,7 +4388,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_print_area_sheet",
         case: "xlsx/xlsx_edit/set_print_area@print_area_sheet",
-        witness: "print_area must name cells on sheet First, got: \"Second!A1:B2\"",
+        witness: "print_area must name cells on sheet \"First\", got: \"Second!A1:B2\"",
     },
     WritingWitness {
         mark: "edit_selector_changed",
@@ -4450,9 +4650,403 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         case: "xlsx/xlsx_edit/insert_row@split_pane",
         witness: "the sheet's split pane keeps its 1200 by 600 twip offsets",
     },
+    WritingWitness {
+        mark: "edit_chart_kind_unknown",
+        case: "xlsx/xlsx_edit/add_chart@kind_unknown",
+        witness: r#"unknown chart kind "5": the kinds are column, bar, line, area, pie, doughnut, scatter, bubble, radar"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_kind_refused",
+        case: "xlsx/xlsx_edit/add_chart@kind_out_of_scope",
+        witness: r#"chart kind "pie3d" is refused because it is a 3-D, stock, surface, pie-of-pie or extended kind the engine does not produce; the kinds are column, bar, line, area, pie, doughnut, scatter, bubble, radar"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_reason_out_of_scope",
+        case: "xlsx/xlsx_edit/add_chart@kind_out_of_scope",
+        witness: r#"it is a 3-D, stock, surface, pie-of-pie or extended kind the engine does not produce"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_reason_unknown",
+        case: "xlsx/xlsx_edit/add_chart@kind_refused_unknown",
+        witness: r#"the engine does not know it"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_kind_missing",
+        case: "xlsx/xlsx_edit/add_chart@kind_missing",
+        witness: r#"a chart needs a kind: the kinds are column, bar, line, area, pie, doughnut, scatter, bubble, radar"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_grouping_unknown",
+        case: "xlsx/xlsx_edit/add_chart@grouping_unknown",
+        witness: r#"unknown chart grouping "bogus": the groupings are clustered, stacked, percent_stacked"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_grouping_refused",
+        case: "xlsx/xlsx_edit/add_chart@grouping_refused",
+        witness: r#"a "pie" chart does not take a grouping, got "stacked""#,
+    },
+    WritingWitness {
+        mark: "edit_chart_existing_kind",
+        case: "xlsx/xlsx_edit/edit_chart@existing_kind",
+        witness: r#"chart #4 "Legacy 3D" has kind 3-D column, which the engine cannot change; only 2-D column, bar, line, area, pie, doughnut, scatter, bubble, radar can be changed"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_combo",
+        case: "pptx/pptx_edit/edit_chart@combo_kind",
+        witness: r#"chart #1 "Chart" combines several plots, so its kind, series and grouping cannot be changed"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_one",
+        case: "xlsx/xlsx_edit/add_chart@series_one",
+        witness: r#"a pie chart takes one series, got 2"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_none",
+        case: "xlsx/xlsx_edit/add_chart@series_none",
+        witness: r#"a column chart needs at least one series"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_count",
+        case: "xlsx/xlsx_edit/add_chart@series_count",
+        witness: r#"the chart states 9 series, more than the 8 one chart may hold"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_points_count",
+        case: "xlsx/xlsx_edit/add_chart@points_count",
+        witness: r#"the chart's values holds 26 points, more than the 25 one series may hold"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_parts_count",
+        case: "xlsx/xlsx_edit/add_chart@parts_count",
+        witness: r#"the document would hold 65 charts, more than the 64 one package may hold"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_role_missing",
+        case: "xlsx/xlsx_edit/add_chart@role_missing",
+        witness: r#"a scatter chart's series 1 states no x values"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_role_unexpected",
+        case: "xlsx/xlsx_edit/add_chart@role_unexpected",
+        witness: r#"a column chart's series 1 states x values, which a column chart does not take"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_values_both",
+        case: "xlsx/xlsx_edit/add_chart@values_and_y",
+        witness: r#"series 1 states both values and y"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_no_numeric",
+        case: "xlsx/xlsx_edit/add_chart@series_no_numeric",
+        witness: r#"the scatter chart's series 1 holds no numeric values"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_length",
+        case: "xlsx/xlsx_edit/add_chart@series_length",
+        witness: r#"series 1: values has 3 points, while categories has 2"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_data_missing",
+        case: "xlsx/xlsx_edit/add_chart@data_missing",
+        witness: r#"a chart needs a range or series and categories"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_data_both",
+        case: "xlsx/xlsx_edit/add_chart@data_both",
+        witness: r#"a chart is created from a range or from series, not both"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_range_empty",
+        case: "xlsx/xlsx_edit/add_chart@range_empty",
+        witness: r#"the chart range "A1:B1" holds no data"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_range_bubble",
+        case: "xlsx/xlsx_edit/add_chart@range_bubble",
+        witness: r#"a bubble chart's range needs two value columns per series after the categories, got 3"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_missing",
+        case: "xlsx/xlsx_edit/edit_chart@missing",
+        witness: r#"there is no chart #9 on sheet "First": it has (none)"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_name_duplicate",
+        case: "xlsx/xlsx_edit/add_chart@name_duplicate",
+        witness: r#"a chart named "Stacked" already exists in this document: it has "Stacked", "Scatter", "Bubbles", "Legacy 3D", "Broken", "Copy""#,
+    },
+    WritingWitness {
+        mark: "edit_chart_name_empty",
+        case: "xlsx/xlsx_edit/add_chart@name_empty",
+        witness: r#"a chart name must not be empty"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_whole_sheet",
+        case: "xlsx/xlsx_edit/edit_chart@whole_sheet",
+        witness: r#"chart #1 is the chart sheet "Chart1": it cannot be edited or removed without removing the sheet"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_shared",
+        case: "xlsx/xlsx_edit/remove_chart@shared",
+        witness: r#"[chart #1 "Stacked" is also drawn by "Mirror", so only this reference was detached and the chart part was kept]"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_side_span",
+        case: "xlsx/xlsx_edit/add_chart@side_span",
+        witness: r#"a chart's width and height must be greater than 0 and at most 20000 points, got: 0"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_loss",
+        case: "xlsx/xlsx_edit/edit_chart@kind",
+        witness: r#"changing the chart dropped its stacked grouping"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_loss_grouping",
+        case: "xlsx/xlsx_edit/edit_chart@kind",
+        witness: r#"changing the chart dropped its stacked grouping"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_loss_x_values",
+        case: "xlsx/xlsx_edit/edit_chart@kind_bubble",
+        witness: r#"changing the chart dropped its series' x values"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_loss_sizes",
+        case: "xlsx/xlsx_edit/edit_chart@kind_bubble",
+        witness: r#"changing the chart dropped its series' sizes"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_loss_axes",
+        case: "xlsx/xlsx_edit/edit_chart@kind_pie",
+        witness: r#"changing the chart dropped its axes"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_loss_plot",
+        case: "xlsx/xlsx_edit/edit_chart@kind",
+        witness: r#"changing the chart dropped its plot settings"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_loss_series_style",
+        case: "xlsx/xlsx_edit/edit_chart@kind",
+        witness: r#"changing the chart dropped its series styling"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_loss_reference",
+        case: "xlsx/xlsx_edit/edit_chart@unresolved_reference",
+        witness: r#"changing the chart dropped its series' cached values"#,
+    },
+    WritingWitness {
+        mark: "edit_pptx_no_shape_tree_chart",
+        case: "pptx/pptx_edit/add_chart@no_shape_tree",
+        witness: r#"the slide has no shape tree to place a chart in"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_missing",
+        case: "xlsx/xlsx_edit/edit_pivot@missing",
+        witness: r#"there is no pivot table "Nope" on sheet "Report": it has "SalesPivot""#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_name_duplicate",
+        case: "xlsx/xlsx_edit/add_pivot@name_duplicate",
+        witness: r#"a pivot table named "SalesPivot" already exists: the workbook has "SalesPivot""#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_name_empty",
+        case: "xlsx/xlsx_edit/add_pivot@name_empty",
+        witness: r#"a pivot table name must not be empty"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_source_missing",
+        case: "xlsx/xlsx_edit/add_pivot@source_missing",
+        witness: r#"a pivot table needs a source range"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_field_unknown",
+        case: "xlsx/xlsx_edit/add_pivot@field_unknown",
+        witness: r#"the source range A1:C5 has no field "Nope": it has "Category", "Region", "Sales""#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_fields_none",
+        case: "xlsx/xlsx_edit/add_pivot@fields_none",
+        witness: r#"a pivot table needs at least one field in rows, columns or values"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_aggregation_unknown",
+        case: "xlsx/xlsx_edit/add_pivot@aggregation_unknown",
+        witness: r#"unknown pivot aggregation "bogus": the aggregations are sum, count, count_numbers, average, minimum, maximum, product"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_value_shape",
+        case: "xlsx/xlsx_edit/add_pivot@value_shape",
+        witness: r#"a pivot value needs a field and an aggregation, got: 5"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_filter_shape",
+        case: "xlsx/xlsx_edit/add_pivot@filter_shape",
+        witness: r#"a pivot filter must be a field name or a {field, items} object, got: 5"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_items_shape",
+        case: "xlsx/xlsx_edit/add_pivot@items_shape",
+        witness: r#"a pivot filter's items must be a list, got: "x""#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_item_unknown",
+        case: "xlsx/xlsx_edit/add_pivot@item_unknown",
+        witness: r#"field "Category" has no value "Zeta": its values are Alpha, Beta, Gamma"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_item_ambiguous",
+        case: "xlsx/xlsx_edit/edit_pivot@item_ambiguous",
+        witness: "has more than one value shortened to",
+    },
+    WritingWitness {
+        mark: "edit_pivot_fields_max",
+        case: "xlsx/xlsx_edit/add_pivot@fields_max",
+        witness: r#"a pivot table may state at most 8 fields, got 10"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_tables_max",
+        case: "xlsx/xlsx_edit/add_pivot@tables_max",
+        witness: r#"the workbook would hold 35 pivot tables, more than the 32 one package may hold"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_records_max",
+        case: "xlsx/xlsx_edit/add_pivot@records_max",
+        witness: r#"the pivot source A1:B10002 holds 10001 records, more than the 10000 one pivot may hold"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_source_cells_max",
+        case: "xlsx/xlsx_edit/add_pivot@source_cells_max",
+        witness: r#"the pivot source A1:XFD8 covers 131072 cells, more than the 100000 one pivot may read"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_selection_max",
+        case: "xlsx/xlsx_edit/add_pivot@selection_max",
+        witness: r#"a pivot filter may select at most 200 items, got 201"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_display_occupied",
+        case: "xlsx/xlsx_edit/add_pivot@display_occupied",
+        witness: r#"a pivot table cannot be created over A1:B5, which holds values"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_grow_occupied",
+        case: "xlsx/xlsx_edit/edit_pivot@grow_occupied",
+        witness: r#"changing the pivot table "SalesPivot" would grow its displayed area into E3, which holds values"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_inside_display",
+        case: "xlsx/xlsx_edit/set_cell@pivot_inside",
+        witness: r#"the cell A4 is inside the displayed area A3:D8 of the pivot table "SalesPivot"; change the pivot table instead"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_shrink_cleared",
+        case: "xlsx/xlsx_edit/edit_pivot@shrink",
+        witness: r#"[the pivot table "SalesPivot" no longer displays A5:D8; the cells it covered were cleared]"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_unsupported",
+        case: "xlsx/xlsx_edit/edit_pivot@unsupported",
+        witness: r#"cannot change the pivot table "Unsupported": it carries sorting, field subtotals, field grouping, calculated fields, value or label filters, a source that is not a worksheet range, which the engine does not compute; it can be removed"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_cache_shared",
+        case: "xlsx/xlsx_edit/remove_pivot@shared",
+        witness: r#"[the pivot cache is also used by "Right", so it was kept]"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_source_deleted",
+        case: "xlsx/xlsx_edit/delete_sheet@pivot_source",
+        witness: r#"[the pivot table "SalesPivot" on "Report" was removed because its source sheet "Data" was deleted; its displayed values in A3:D8 were removed]"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_sheet_deleted",
+        case: "xlsx/xlsx_edit/delete_sheet@pivot_sheet",
+        witness: r#"[the pivot table "SalesPivot" was removed with its sheet "Report"]"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_default_cell",
+        case: "xlsx/xlsx_edit/add_pivot@default_cell",
+        witness: r#"a pivot table needs a cell to sit at"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_unreadable",
+        case: "xlsx/xlsx_edit/edit_chart@unreadable",
+        witness: r#"the chart part xl/charts/chart5.xml cannot be read as a chart"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_list",
+        case: "xlsx/xlsx_edit/add_chart@series_list",
+        witness: r#"a chart's series must be a list, got: "x""#,
+    },
+    WritingWitness {
+        mark: "edit_chart_series_object",
+        case: "xlsx/xlsx_edit/add_chart@series_object",
+        witness: r#"a chart's series 1 must be an object, got: 5"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_list",
+        case: "xlsx/create@charts_not_list",
+        witness: r#"a sheet's charts must be a list, got: 5"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_object",
+        case: "xlsx/create@chart_not_object",
+        witness: r#"a chart 1 must be an object, got: 5"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_source_shape",
+        case: "xlsx/xlsx_edit/add_chart@source_shape",
+        witness: r#"range must be a list of values or an A1 range, got: 5"#,
+    },
+    WritingWitness {
+        mark: "edit_chart_headers_boolean",
+        case: "xlsx/xlsx_edit/add_chart@headers_boolean",
+        witness: r#"header_row and header_column must be true or false, got: "yes""#,
+    },
+    WritingWitness {
+        mark: "edit_chart_legend_boolean",
+        case: "xlsx/xlsx_edit/add_chart@legend_boolean",
+        witness: r#"legend must be true or false, got: "yes""#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_rows_list",
+        case: "xlsx/xlsx_edit/edit_pivot@rows_list",
+        witness: r#"rows must be a list of field names, got: "x""#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_columns_list",
+        case: "xlsx/xlsx_edit/edit_pivot@columns_list",
+        witness: r#"columns must be a list of field names, got: 5"#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_values_list",
+        case: "xlsx/xlsx_edit/edit_pivot@values_list",
+        witness: r#"values must be a list of field and aggregation objects, got: "x""#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_filters_list",
+        case: "xlsx/xlsx_edit/edit_pivot@filters_list",
+        witness: r#"filters must be a list, got: "x""#,
+    },
+    WritingWitness {
+        mark: "edit_pivot_layout_missing",
+        case: "xlsx/xlsx_edit/edit_pivot@layout_missing",
+        witness: r#"a pivot change states rows, columns and values"#,
+    },
+    WritingWitness {
+        mark: "edit_sheet_is_chart",
+        case: "xlsx/xlsx_edit/add_chart@chart_sheet",
+        witness: r#"the sheet "Chart1" is a chart sheet, and this tool edits worksheets only"#,
+    },
 ];
 
 pub const WRITING_UNREACHED: &[Unreached] = &[
+    Unreached {
+        reason: "a pivot scheduled for recompute keeps its cache fields consistent through a column shift, and every other same-call edit either removes the pivot or refuses it before recompute, so no recorded case prints the skip note",
+        marks: &["edit_pivot_recompute_skipped"],
+    },
     Unreached {
         reason: "docxtemplater lexes every part a sample's content types declare as templated, and the well-formedness gate validates only the family's own part and its sheets or slides; a malformed body is refused by name before the lexer runs, so only a header, footer or custom-XML item can reach the lexer's own invalid-XML sentence, and no recorded case carries one",
         marks: &["fill_invalid_xml"],
@@ -4642,8 +5236,8 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         marks: &["edit_relationships_unreadable"],
     },
     Unreached {
-        reason: "a sheet list naming a chart sheet or another non-worksheet part; every generated workbook holds worksheets",
-        marks: &["edit_sheet_is_chart", "edit_sheet_not_worksheet"],
+        reason: "a sheet list naming another non-worksheet part; every generated workbook holds worksheets",
+        marks: &["edit_sheet_not_worksheet"],
     },
     Unreached {
         reason: "a sheet whose part neither the workbook's relationships nor the package holds; every generated sheet has its part, and its drawing when it has one",
@@ -4810,6 +5404,30 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
     Unreached {
         reason: "an archive would have to fail to open; the writing refusal names an unreadable archive through `edit_open_unreadable`, whose recorded message is a placeholder",
         marks: &["package_unreadable"],
+    },
+    Unreached {
+        reason: "the grand total labels a rendered pivot layout's subtotal row and column inside the sheet XML; no answer line states it",
+        marks: &["edit_pivot_grand_total"],
+    },
+    Unreached {
+        reason: "no recorded chart request states categories for a scatter or bubble chart, which takes none",
+        marks: &["edit_chart_categories_unexpected"],
+    },
+    Unreached {
+        reason: "no recorded chart part holds a point index past the chart_points_max bound an edit refuses",
+        marks: &["edit_chart_oversized"],
+    },
+    Unreached {
+        reason: "no recorded chart request meets a sheet whose drawing part is missing or lacks its root close",
+        marks: &["edit_chart_no_drawing", "edit_chart_drawing_no_close"],
+    },
+    Unreached {
+        reason: "no recorded presentation chart names a range as a source, which a slide chart cannot resolve",
+        marks: &["edit_chart_source_list"],
+    },
+    Unreached {
+        reason: "no recorded pivot's displayed grid reaches the cell bound",
+        marks: &["edit_pivot_display_cells_max"],
     },
 ];
 

@@ -1504,14 +1504,14 @@ mod tests {
         )
         .expect("a header edit");
         assert!(
-            editor.notes.contains(&too_deep_note("word/header1.xml")),
+            editor.notes().contains(&too_deep_note("word/header1.xml")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
         assert!(
-            !editor.notes.contains(&too_deep_note(DOCX_DOCUMENT)),
+            !editor.notes().contains(&too_deep_note(DOCX_DOCUMENT)),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -1537,9 +1537,9 @@ mod tests {
         )
         .expect("a deep body edit");
         assert!(
-            editor.notes.contains(&too_deep_note(DOCX_DOCUMENT)),
+            editor.notes().contains(&too_deep_note(DOCX_DOCUMENT)),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -1558,11 +1558,11 @@ mod tests {
         .expect("a no-op header edit");
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note == "[changed 0 stories]"),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -2229,11 +2229,11 @@ mod tests {
         );
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("changed 1 occurrence")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
 
         let (mut editor, _directory) = opened_edit_docx();
@@ -2249,11 +2249,11 @@ mod tests {
         .expect("every paragraph formatted");
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("changed 4 occurrences")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
 
         let (mut editor, _directory) = opened_edit_docx();
@@ -2280,11 +2280,11 @@ mod tests {
         assert_eq!(centered, ["Beta paragraph two"]);
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("changed 1 occurrence")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -2713,11 +2713,11 @@ mod tests {
         .expect("the revisions accepted");
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("cached table of contents")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -3024,11 +3024,11 @@ mod tests {
             .expect("an edit");
             assert!(
                 editor
-                    .notes
+                    .notes()
                     .iter()
                     .any(|note| note.contains("cached table of contents")),
                 "{part}: {:?}",
-                editor.notes
+                editor.notes()
             );
         }
     }
@@ -3055,11 +3055,11 @@ mod tests {
         .expect("an unchanged edit");
         assert!(
             !editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("cached table of contents")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -3083,11 +3083,11 @@ mod tests {
         .expect("an edit");
         assert!(
             !editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("cached table of contents")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -3136,11 +3136,11 @@ mod tests {
         .expect("an edit to the body");
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("word/_rels/document.xml.rels")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
         assert!(
             editor

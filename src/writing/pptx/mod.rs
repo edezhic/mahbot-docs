@@ -24,6 +24,7 @@
 //! diagram or a media file the edit never mentions is carried into the produced file — which is why
 //! a deleted slide's chart and media stay behind, and a copied slide shares them with its source.
 
+mod chart;
 mod comments;
 mod create;
 mod draw;
@@ -208,6 +209,31 @@ fn allowed_keys(op: &str) -> Option<&'static [&'static str]> {
         ],
         "edit_comment" => &["slide", "comment", "text", "author", "initials", "date"],
         "remove_comment" => &["slide", "comment"],
+        "add_chart" => &[
+            "slide",
+            "kind",
+            "grouping",
+            "title",
+            "legend",
+            "name",
+            "categories",
+            "series",
+            "x_fraction",
+            "y_fraction",
+            "width_fraction",
+            "height_fraction",
+        ],
+        "edit_chart" => &[
+            "slide",
+            "chart",
+            "kind",
+            "grouping",
+            "title",
+            "legend",
+            "categories",
+            "series",
+        ],
+        "remove_chart" => &["slide", "chart"],
         _ => return None,
     })
 }
@@ -238,6 +264,9 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
             "add_comment" => comments::add_comment(editor, edit)?,
             "edit_comment" => comments::edit_comment(editor, edit)?,
             "remove_comment" => comments::remove_comment(editor, edit)?,
+            "add_chart" => chart::add_chart(editor, edit)?,
+            "edit_chart" => chart::edit_chart(editor, edit)?,
+            "remove_chart" => chart::remove_chart(editor, edit)?,
             _ => {
                 // The request surface refuses an unknown edit name before dispatch, so no request
                 // reaches this; it answers with the vocabulary's sentence all the same.
@@ -345,7 +374,7 @@ fn numbered_slide_list(editor: &Editor) -> Option<SlideList> {
 )]
 pub(super) fn slide_number(value: Option<&Value>) -> Option<u64> {
     let number = value?.as_f64()?;
-    if !whole(number) || number < 0.0 || number >= u64::MAX as f64 {
+    if !super::whole_float(number) || number < 0.0 || number >= u64::MAX as f64 {
         return None;
     }
     #[expect(
@@ -363,18 +392,6 @@ pub(super) fn positive_index(value: Option<&Value>) -> Option<usize> {
     slide_number(value)
         .filter(|number| *number >= 1)
         .and_then(|number| usize::try_from(number).ok())
-}
-
-/// Whether a request's value is a whole number at all, whatever its size: the test behind the
-/// refusal that says a value is not one. A number that is whole but names nothing is refused by the
-/// count it misses instead, which states the range the deck has.
-pub(super) fn whole_number(value: &Value) -> bool {
-    value.as_f64().is_some_and(whole)
-}
-
-/// Whether a JSON number is a whole number: finite and stating no fraction.
-fn whole(number: f64) -> bool {
-    number.is_finite() && number.fract() == 0.0
 }
 
 /// The part slide number `number` addresses, with its zero-based position, refused when the deck

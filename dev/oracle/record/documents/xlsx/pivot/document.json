@@ -1,0 +1,755 @@
+{
+  "shape": "sha256-20f976013d104a31890daf31f25504646c27b9015c2cc6a1ba253533a3258784",
+  "id": "xlsx/pivot",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-3457642c67ab739fca2117f81e8498b3a78f4625f52cb77017db9a7e70015943",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-6c9c2b8a7e4389adf51aa05062afae59bf894e7690d239281a0f271e45361f6d"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "Category Region Sales",
+            "runs": [
+              {
+                "text": "Category Region Sales",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 65.198,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 177.996,
+            "order": 0
+          },
+          {
+            "text": "Alpha East 10",
+            "runs": [
+              {
+                "text": "Alpha East 10",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 80.193,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 231.07,
+            "order": 3
+          },
+          {
+            "text": "Beta West 20",
+            "runs": [
+              {
+                "text": "Beta West 20",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 95.188,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 231.07,
+            "order": 6
+          },
+          {
+            "text": "Alpha West 30",
+            "runs": [
+              {
+                "text": "Alpha West 30",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 110.184,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 231.07,
+            "order": 9
+          },
+          {
+            "text": "Gamma East 40",
+            "runs": [
+              {
+                "text": "Gamma East 40",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 125.179,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 231.07,
+            "order": 12
+          },
+          {
+            "text": "100",
+            "runs": [
+              {
+                "text": "100",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 265.748,
+            "y_pt": 140.174,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 16.695,
+            "order": 15
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": []
+      },
+      {
+        "page": 2,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito",
+          "Carlito-Bold"
+        ],
+        "lines": [
+          {
+            "text": "Category Sales (sum)",
+            "runs": [
+              {
+                "text": "Category Sales (sum)",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 80.193,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 128.3,
+            "order": 12
+          },
+          {
+            "text": "Alpha 40",
+            "runs": [
+              {
+                "text": "Alpha 40",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 95.188,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 153.373,
+            "order": 14
+          },
+          {
+            "text": "Beta 20",
+            "runs": [
+              {
+                "text": "Beta 20",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 110.184,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 153.373,
+            "order": 16
+          },
+          {
+            "text": "Gamma 40",
+            "runs": [
+              {
+                "text": "Gamma 40",
+                "face": "Carlito"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 125.179,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 153.373,
+            "order": 18
+          },
+          {
+            "text": "Total Result 100",
+            "runs": [
+              {
+                "text": "Total Result 100",
+                "face": "Carlito-Bold"
+              }
+            ],
+            "x_pt": 51.392,
+            "y_pt": 140.174,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 153.353,
+            "order": 20
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 49.861,
+                  "y_pt": 68.968
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 128.58,
+                  "y_pt": 68.968
+                }
+              }
+            ],
+            "width_pt": 1.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 0
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 50.372,
+                  "y_pt": 68.458
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 50.372,
+                  "y_pt": 84.955
+                }
+              }
+            ],
+            "width_pt": 1.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 1
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 127.559,
+                  "y_pt": 68.968
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 206.759,
+                  "y_pt": 68.968
+                }
+              }
+            ],
+            "width_pt": 2.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 2
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 128.069,
+                  "y_pt": 68.458
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 128.069,
+                  "y_pt": 144.936
+                }
+              }
+            ],
+            "width_pt": 1.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 3
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 205.767,
+                  "y_pt": 67.976
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 205.767,
+                  "y_pt": 144.936
+                }
+              }
+            ],
+            "width_pt": 2.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 4
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 205.767,
+                  "y_pt": 67.976
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 205.767,
+                  "y_pt": 144.936
+                }
+              }
+            ],
+            "width_pt": 2.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 5
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 49.861,
+                  "y_pt": 83.963
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 206.759,
+                  "y_pt": 83.963
+                }
+              }
+            ],
+            "width_pt": 2.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 6
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 50.372,
+                  "y_pt": 82.971
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 50.372,
+                  "y_pt": 144.936
+                }
+              }
+            ],
+            "width_pt": 2.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 7
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 127.559,
+                  "y_pt": 98.958
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 206.759,
+                  "y_pt": 98.958
+                }
+              }
+            ],
+            "width_pt": 1.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 8
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 49.38,
+                  "y_pt": 128.949
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 206.759,
+                  "y_pt": 128.949
+                }
+              }
+            ],
+            "width_pt": 1.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 9
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 49.38,
+                  "y_pt": 143.944
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 206.759,
+                  "y_pt": 143.944
+                }
+              }
+            ],
+            "width_pt": 2.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 10
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 49.38,
+                  "y_pt": 143.944
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 206.759,
+                  "y_pt": 143.944
+                }
+              }
+            ],
+            "width_pt": 2.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 11
+          }
+        ]
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Data",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "text": "Category"
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "text": "Region"
+            }
+          },
+          {
+            "cell": "C1",
+            "value": {
+              "text": "Sales"
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "text": "Alpha"
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "text": "East"
+            }
+          },
+          {
+            "cell": "C2",
+            "value": {
+              "number": 10.0
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "text": "Beta"
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "text": "West"
+            }
+          },
+          {
+            "cell": "C3",
+            "value": {
+              "number": 20.0
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "text": "Alpha"
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "text": "West"
+            }
+          },
+          {
+            "cell": "C4",
+            "value": {
+              "number": 30.0
+            }
+          },
+          {
+            "cell": "A5",
+            "value": {
+              "text": "Gamma"
+            }
+          },
+          {
+            "cell": "B5",
+            "value": {
+              "text": "East"
+            }
+          },
+          {
+            "cell": "C5",
+            "value": {
+              "number": 40.0
+            }
+          },
+          {
+            "cell": "C6",
+            "value": {
+              "number": 100.0
+            }
+          }
+        ]
+      },
+      {
+        "name": "Report",
+        "cells": [
+          {
+            "cell": "A2",
+            "value": {
+              "text": "Category"
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "text": "Sales (sum)"
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "text": "Alpha"
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "number": 40.0
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "text": "Beta"
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "number": 20.0
+            }
+          },
+          {
+            "cell": "A5",
+            "value": {
+              "text": "Gamma"
+            }
+          },
+          {
+            "cell": "B5",
+            "value": {
+              "number": 40.0
+            }
+          },
+          {
+            "cell": "A6",
+            "value": {
+              "text": "Total Result"
+            }
+          },
+          {
+            "cell": "B6",
+            "value": {
+              "number": 100.0
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito",
+      "Carlito-Bold"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}

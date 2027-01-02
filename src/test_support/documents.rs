@@ -569,6 +569,11 @@ pub const RICH_PPTX: Document = Document {
     name: "rich.pptx",
     build: build::pptx_rich,
 };
+/// A deck whose one chart carries a bar plot and a line plot.
+pub const PPTX_CHART_COMBO: Document = Document {
+    name: "chart-combo.pptx",
+    build: build::pptx_chart_combo,
+};
 
 /// A deck with a diagram, one whose data cannot be read, a slide with no text and every media kind.
 pub const DIAGRAM_MEDIA_PPTX: Document = Document {
@@ -2196,6 +2201,80 @@ pub const XLSX_CELL_PAINT: Document = Document {
     build: build::xlsx_cell_paint,
 };
 
+/// A workbook whose drawings name a classic chart, an extended chart and a 3-D chart, with one
+/// chart copied onto a second sheet.
+pub const CHART_NAMED_XLSX: Document = Document {
+    name: "chart-named.xlsx",
+    build: build::xlsx_chart_named,
+};
+/// A workbook whose drawing repeats one chart reference in an anchor and whose second chart
+/// shadows its chart namespace in a foreign title.
+pub const CHART_MALFORMED_XLSX: Document = Document {
+    name: "chart-malformed.xlsx",
+    build: build::xlsx_chart_malformed,
+};
+
+/// A workbook whose report names every pivot reading and one pivot that states no location.
+pub const PIVOTS_XLSX: Document = Document {
+    name: "pivots.xlsx",
+    build: build::xlsx_pivots,
+};
+
+/// A workbook whose one sheet names more pivot tables than a reading reads.
+pub const MANY_PIVOTS_XLSX: Document = Document {
+    name: "many-pivots.xlsx",
+    build: build::xlsx_many_pivots,
+};
+
+/// A workbook whose drawings hold classic, scatter, bubble and 3-D charts, one broken part and a
+/// chart drawn on two sheets.
+pub const CHARTS_EDIT_XLSX: Document = Document {
+    name: "charts-edit.xlsx",
+    build: build::xlsx_charts_edit,
+};
+/// A workbook whose chart references defined names rather than sheet ranges.
+pub const CHART_UNRESOLVED_XLSX: Document = Document {
+    name: "chart-unresolved.xlsx",
+    build: build::xlsx_chart_unresolved,
+};
+
+/// A workbook holding the most chart parts a package may hold.
+pub const MANY_CHARTS_XLSX: Document = Document {
+    name: "many-charts.xlsx",
+    build: build::xlsx_many_charts,
+};
+
+/// A workbook whose report displays a pivot exactly as the engine recomputes it.
+pub const PIVOT_EDIT_XLSX: Document = Document {
+    name: "pivot-edit.xlsx",
+    build: build::xlsx_pivot_edit,
+};
+
+/// A workbook whose report holds a pivot with a base-field reference and hidden items and another
+/// whose displayed filter can be cleared, both sharing one cache.
+pub const PIVOT_SHIFT_XLSX: Document = Document {
+    name: "pivot-shift.xlsx",
+    build: build::xlsx_pivot_shift,
+};
+
+/// A workbook whose pivot source holds two labels that shorten to the same display cap.
+pub const PIVOT_AMBIGUOUS_XLSX: Document = Document {
+    name: "pivot-ambiguous.xlsx",
+    build: build::xlsx_pivot_ambiguous,
+};
+
+/// A workbook whose report holds two pivots sharing one cache.
+pub const PIVOTS_SHARED_XLSX: Document = Document {
+    name: "pivots-shared.xlsx",
+    build: build::xlsx_pivots_shared,
+};
+
+/// A workbook whose malformed pivot table and cache parts sit beside sheets an edit changes.
+pub const PIVOT_MALFORMED_XLSX: Document = Document {
+    name: "pivot-malformed.xlsx",
+    build: build::xlsx_pivot_malformed_parts,
+};
+
 /// The generated document with this name, when the generated corpus declares one: a reading document, one the
 /// writing half's own cases build, or one the renderer's own tests render.
 #[must_use]
@@ -3276,6 +3355,7 @@ pub fn reader_documents() -> Vec<Document> {
         FORMULAS_BOUNDS_XLSX,
         ESCAPES_XLSX,
         RICH_PPTX,
+        PPTX_CHART_COMBO,
         DIAGRAM_MEDIA_PPTX,
         MANY_PICTURES_PPTX,
         BROKEN_DECK_PPTX,
@@ -3330,6 +3410,10 @@ pub fn reader_documents() -> Vec<Document> {
         EXTERNAL_CHART_DOCX,
         EXTERNAL_CHART_XLSX,
         EXTENDED_CHART_DOCX,
+        CHART_NAMED_XLSX,
+        CHART_MALFORMED_XLSX,
+        PIVOTS_XLSX,
+        MANY_PIVOTS_XLSX,
         PLACED_OBJECT_DOCX,
         IMAGE_EDGES_PDF,
         PLACED_PICTURE_PPTX,
@@ -3566,6 +3650,15 @@ pub fn writer_documents() -> Vec<Document> {
         FILL_WORD_AS_XLSX,
         FILL_UNREADABLE_XLSX,
         FILL_ZERO_XLSX,
+        CHARTS_EDIT_XLSX,
+        CHART_UNRESOLVED_XLSX,
+        MANY_CHARTS_XLSX,
+        PIVOT_EDIT_XLSX,
+        PIVOT_SHIFT_XLSX,
+        PIVOT_AMBIGUOUS_XLSX,
+        PIVOTS_SHARED_XLSX,
+        PIVOT_MALFORMED_XLSX,
+        CHART_SHEET_XLSX,
         PICTURE_OVERSIZE,
     ]
 }

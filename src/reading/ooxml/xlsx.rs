@@ -34,6 +34,7 @@
 //!   `crate::formula`'s rule, stated there and not here.
 
 use super::chart;
+use super::pivot;
 use super::xlsx_features;
 use super::{
     DiagramCache, Part, Rels, VectorTexts, append_entity, bound_unreadable, discard_artifacts,
@@ -197,7 +198,7 @@ fn convert_xlsx_package<R: Read + Seek>(
     };
     let charts = chart::read_charts(archive, XLSX_CHARTS_PREFIX, workbook.date1904);
     let mut diagrams = DiagramCache::default();
-    let (mut blocks, lost, chart_sheets, described) = sheet_blocks(
+    let (mut blocks, lost, chart_sheets, described, pivots_described) = sheet_blocks(
         archive,
         SheetWalk {
             workbook: &workbook,
@@ -239,6 +240,14 @@ fn convert_xlsx_package<R: Read + Seek>(
         &named_objects,
         &mut notes,
     ));
+    unshown.add(
+        UnshownKind::Pivot,
+        archive
+            .names()
+            .into_iter()
+            .filter(|name| pivot::is_pivot_table_part(name) && !pivots_described.contains(name))
+            .count(),
+    );
     // Defined names are workbook-level: they follow every sheet, never repeated into one.
     if !workbook.defined_names.is_empty() {
         blocks.push(text_lines(
@@ -298,7 +307,13 @@ struct SheetWalk<'a> {
 fn sheet_blocks<R: Read + Seek>(
     archive: &mut Package<R>,
     walk: SheetWalk<'_>,
-) -> (Vec<String>, usize, HashSet<String>, HashSet<String>) {
+) -> (
+    Vec<String>,
+    usize,
+    HashSet<String>,
+    HashSet<String>,
+    HashSet<String>,
+) {
     let SheetWalk {
         workbook,
         rels,
@@ -320,6 +335,13 @@ fn sheet_blocks<R: Read + Seek>(
     let mut described = HashSet::new();
     let mut seen_drawings: HashSet<String> = HashSet::new();
     let mut drawing_cache = SheetDrawingCache::default();
+    let sheet_names: Vec<String> = workbook
+        .sheets
+        .iter()
+        .map(|entry| entry.name.clone())
+        .collect();
+    let mut pivots_read = 0_usize;
+    let mut pivots_described: HashSet<String> = HashSet::new();
     for (index, entry) in workbook.sheets.iter().enumerate() {
         let name = entry.shown();
         let (part, is_chart_sheet) = resolve_sheet(rels, entry, index);
@@ -345,7 +367,7 @@ fn sheet_blocks<R: Read + Seek>(
             if !all_described {
                 unshown.add(UnshownKind::ChartSheet, 1);
             }
-            chart_sheets.extend(charts_here);
+            chart_sheets.extend(charts_here.iter().map(|(part, _)| part.clone()));
             chart_lines.insert(0, mark("xlsx_chart_sheet").to_owned());
         }
         let link_targets = targets(&sheet_rels);
@@ -395,6 +417,19 @@ fn sheet_blocks<R: Read + Seek>(
                 let comments = cell_comments(archive, &sheet_rels, &name, persons, notes);
                 lines.extend(comment_lines(comments, &name, notes));
                 lines.extend(chart_lines);
+                let pivots = pivot::Pivots {
+                    sheets: &sheet_names,
+                    rels,
+                    caches: &workbook.pivot_caches,
+                };
+                lines.extend(pivot::sheet_pivots(
+                    archive,
+                    &part,
+                    &sheet_rels,
+                    &pivots,
+                    &mut pivots_read,
+                    &mut pivots_described,
+                ));
                 lines.extend(sheet_drawings(
                     &drawings,
                     &name,
@@ -424,7 +459,7 @@ fn sheet_blocks<R: Read + Seek>(
             }
         }
     }
-    (blocks, lost, chart_sheets, described)
+    (blocks, lost, chart_sheets, described, pivots_described)
 }
 
 /// One sheet's block: the header its name and state print, over its lines — or
@@ -558,6 +593,8 @@ struct Workbook {
     date1904: bool,
     /// The workbook's defined names in document order, each with its text.
     defined_names: Vec<DefinedName>,
+    /// The workbook's `<pivotCache cacheId>` entries: cache id and relationship id.
+    pivot_caches: Vec<(String, String)>,
     /// Whether the part was cut short — at an element boundary or inside a tag — so
     /// the sheets and names it would have listed after that point were not read.
     cut: bool,
@@ -617,6 +654,10 @@ pub(crate) fn workbook_date1904(xml: &[u8]) -> bool {
 /// Every `<sheet>` element is kept, even one this reader cannot fully place: a sheet that vanished
 /// here would lose its cells and shift the position every later sheet's scoped defined name is
 /// matched by.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the workbook's sheets, date system, defined names and pivot cache list are read in one walk"
+)]
 fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -626,6 +667,7 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     let mut sheets = Vec::new();
     let mut date1904: Option<String> = None;
     let mut names = Vec::new();
+    let mut pivot_caches = Vec::new();
     let mut current: Option<DefinedName> = None;
     let mut text = String::new();
     // The walk ends where the part does, so the sheets and names read before a cut are delivered;
@@ -672,6 +714,13 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
                     text.clear();
                     current = defined_name(scopes, &event);
                 }
+                (Some("spreadsheetml"), "pivotCache") => {
+                    if let (Some(id), Some(rid)) =
+                        (attr(scopes, &event, "cacheId"), rel_id(scopes, &event))
+                    {
+                        pivot_caches.push((id, rid));
+                    }
+                }
                 _ => {}
             },
             Event::Empty(event) => match (
@@ -686,6 +735,13 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
                 (Some("spreadsheetml"), "definedName") => {
                     if let Some(name) = defined_name(scopes, &event) {
                         names.push(name);
+                    }
+                }
+                (Some("spreadsheetml"), "pivotCache") => {
+                    if let (Some(id), Some(rid)) =
+                        (attr(scopes, &event, "cacheId"), rel_id(scopes, &event))
+                    {
+                        pivot_caches.push((id, rid));
                     }
                 }
                 _ => {}
@@ -729,6 +785,7 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
         sheets,
         date1904: date1904.as_deref().is_some_and(is_true),
         defined_names: names,
+        pivot_caches,
         cut,
         lost_chunk,
     })
@@ -1429,16 +1486,16 @@ fn sheet_charts(
     rels: &[Relationship],
     drawings: &[Rc<SheetDrawing>],
     notes: &mut Vec<String>,
-) -> Vec<String> {
+) -> Vec<(String, Option<String>)> {
     let base = part_directory(part);
-    let mut charts: Vec<String> = Vec::new();
-    for rel in rels
-        .iter()
-        .filter(|rel| rel.kind.ends_with(REL_CHART) || rel.kind.ends_with(REL_CHART_EX))
-    {
+    let mut charts: Vec<(String, Option<String>)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for rel in rels.iter().filter(|rel| {
+        !rel.external && (rel.kind.ends_with(REL_CHART) || rel.kind.ends_with(REL_CHART_EX))
+    }) {
         let chart = resolve_part(base, &rel.target);
-        if !charts.contains(&chart) {
-            charts.push(chart);
+        if seen.insert(chart.clone()) {
+            charts.push((chart, None));
         }
     }
     for drawing in drawings {
@@ -1454,9 +1511,9 @@ fn sheet_charts(
         for line in lines {
             note_once(notes, line);
         }
-        for chart in named {
-            if !charts.contains(&chart) {
-                charts.push(chart);
+        for (chart, name) in named {
+            if seen.insert(chart.clone()) {
+                charts.push((chart, name));
             }
         }
     }
@@ -4293,16 +4350,16 @@ mod tests {
                     ),
                 ]),
                 "Sheet \"Data\":\n  A1: 1\n\n\
-                 Sheet \"Chart1\":\n  (chart sheet)\n  Chart: (the chart part could not be read)\n\n\
-                 Sheet \"Chart2\":\n  (chart sheet)\n  Chart:\n    (no values in the chart part)",
-                &["2 chart sheet(s) not shown"][..],
+                 Sheet \"Chart1\":\n  (chart sheet)\n  Chart 1: (the chart part could not be read)\n\n\
+                 Sheet \"Chart2\":\n  (chart sheet)\n  Chart 1:\n    (no values in the chart part)",
+                &["1 chart sheet(s) not shown"][..],
                 &[] as &[&str],
             ),
             (
                 "a chart sheet whose chart is described",
                 charted_workbook("Chart1", true, &[("chart1.xml", COLUMN_CHART.as_bytes())]),
                 "Sheet \"Chart1\":\n  (chart sheet)\n  \
-                 Chart (column chart):\n    \
+                 Chart 1 (column chart):\n    \
                  Title: Sales\n    \
                  Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n    \
                  the values shown are the last values the chart used",
@@ -4455,11 +4512,11 @@ mod tests {
         assert_eq!(
             text,
             "Sheet \"S\":\n  A1: 1\n  \
-             Chart (column chart):\n    \
+             Chart 1 (column chart):\n    \
              Title: Sales\n    \
              Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1\n    \
              the values shown are the last values the chart used\n  \
-             Chart (pie chart):\n    \
+             Chart 2 (pie chart):\n    \
              Series \"Share\": East: 7\n    \
              the values shown are the last values the chart used"
         );
@@ -4470,6 +4527,11 @@ mod tests {
         );
     }
 
+    /// A worksheet's pivot table prints its name, location, source, resolved field layout and
+    /// whether the engine can recompute it, and an unreadable pivot part prints its own line.
+    /// A pivot whose layout carries sorting, subtotals, grouping, calculated fields, filters or a
+    /// non-worksheet source still prints its block, with every reason the engine cannot recompute it.
+    /// A pivot part that is missing or not readable prints one unreadable line instead of a block.
     /// The shared-string table is named by a workbook relationship like the styles part, so a
     /// producer laying it out at a non-conventional path still has its strings read. An index the
     /// table does not hold — a table stopping mid-entry, an index past its end, or no table at

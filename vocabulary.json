@@ -473,8 +473,8 @@
         "example": "(authors: Anna)"
       },
       {
-        "pattern": "Chart \\([^)]*\\):",
-        "example": "Chart (column chart):"
+        "pattern": "Chart \\d+(?: \"[^\"]*\")?(?: \\([^)]*\\))?:",
+        "example": "Chart 1 (column chart):"
       },
       {
         "pattern": "Series (?:\\d+|\"[^\"]*\"):",
@@ -725,7 +725,45 @@
     },
     "xlsx_format_none": "none",
     "xlsx_percent_suffix": "%",
-    "xlsx_data_bar_color_default": "638EC6"
+    "xlsx_data_bar_color_default": "638EC6",
+    "chart_kinds": [
+      "column",
+      "bar",
+      "line",
+      "area",
+      "pie",
+      "doughnut",
+      "scatter",
+      "bubble",
+      "radar"
+    ],
+    "chart_groupings": [
+      "clustered",
+      "stacked",
+      "percent_stacked"
+    ],
+    "pivot_aggregations": [
+      "sum",
+      "count",
+      "count_numbers",
+      "average",
+      "minimum",
+      "maximum",
+      "product"
+    ],
+    "pivot_cache_version": "1",
+    "chart_default_cell": "A1",
+    "chart_default_width_points": 480,
+    "chart_default_height_points": 300,
+    "chart_default_legend": true,
+    "chart_default_x_fraction": 0.1,
+    "chart_default_y_fraction": 0.1,
+    "chart_default_width_fraction": 0.8,
+    "chart_default_height_fraction": 0.5,
+    "chart_name_prefix": "Chart ",
+    "pivot_default_cell": "A3",
+    "pivot_name_prefix": "PivotTable",
+    "pivot_aggregation_xml": [["sum", "sum"], ["count", "count"], ["count_numbers", "countNums"], ["average", "average"], ["minimum", "min"], ["maximum", "max"], ["product", "product"]]
   },
   "reading": {
     "head_sniff_bytes": 16,
@@ -780,7 +818,14 @@
     "sheet_scale_percent_min": 10,
     "sheet_scale_percent_max": 400,
     "sheet_margin_max_in": 49,
-    "sheet_fit_max": 32767
+    "sheet_fit_max": 32767,
+    "pivot_fields_max": 8,
+    "pivot_tables_max": 32,
+    "pivot_records_max": 10000,
+    "pivot_source_cells_max": 100000,
+    "pivot_selection_items_max": 200,
+    "pivot_selection_item_chars_max": 120,
+    "pivot_display_cells_max": 100000
   },
   "engine": {
     "paragraph_nesting_max": 1000,
@@ -1767,13 +1812,13 @@
       ]
     },
     "chart_header": {
-      "text": "Chart:",
+      "text": "Chart {number}:",
       "printed_by": [
         "reading"
       ]
     },
     "chart_header_kind": {
-      "text": "Chart ({kind}):",
+      "text": "Chart {number} ({kind}):",
       "printed_by": [
         "reading"
       ]
@@ -2001,7 +2046,7 @@
       ]
     },
     "chart_unreadable_line": {
-      "text": "Chart: {mark}",
+      "text": "Chart {number}: {mark}",
       "printed_by": [
         "reading"
       ]
@@ -3098,6 +3143,12 @@
         "reading"
       ]
     },
+    "unshown_pivot": {
+      "text": "pivot table(s)",
+      "printed_by": [
+        "reading"
+      ]
+    },
     "unshown_video": {
       "text": "embedded video(s)",
       "printed_by": [
@@ -3611,13 +3662,19 @@
       ]
     },
     "edit_chart_note": {
-      "text": "[the workbook's charts kept their cached values — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
+      "text": "[charts this call did not change kept their cached values — the changed cells are not recomputed into them, so a chart that reads those cells keeps the values it had]",
       "printed_by": [
         "writing"
       ]
     },
     "edit_pivot_note": {
-      "text": "[the workbook's pivot tables kept their cached values — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
+      "text": "[pivot tables this call did not change kept their cached values — the changed cells are not recomputed into them, so a pivot that reads those cells keeps the values it had]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_recompute_skipped": {
+      "text": "[the pivot table {name} was not recomputed: {reason}]",
       "printed_by": [
         "writing"
       ]
@@ -7878,7 +7935,8 @@
     "xlsx_none": {
       "text": "none",
       "printed_by": [
-        "reading"
+        "reading",
+        "writing"
       ]
     },
     "xlsx_empty": {
@@ -8264,6 +8322,764 @@
       "printed_by": [
         "reading"
       ]
+    },
+    "chart_header_name": {
+      "text": "Chart {number} \"{name}\":",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "chart_header_name_kind": {
+      "text": "Chart {number} \"{name}\" ({kind}):",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_header": {
+      "text": "Pivot table \"{name}\":",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_location_line": {
+      "text": "Location: {range}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_source_line": {
+      "text": "Source: {source}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_rows_line": {
+      "text": "Rows: {fields}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_columns_line": {
+      "text": "Columns: {fields}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_values_line": {
+      "text": "Values: {values}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_filters_line": {
+      "text": "Filters: {filters}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_filter_selected": {
+      "text": "{field} (selected: {items})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_selection_excess": {
+      "text": ", {count} more {noun}",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_recompute_line": {
+      "text": "Recompute: the engine can recompute it",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_not_recompute_line": {
+      "text": "Recompute: the engine cannot recompute it ({reasons})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "list_none": {
+      "text": "(none)",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_value_item": {
+      "text": "{field} ({aggregation})",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_aggregation_sum": {
+      "text": "sum",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_aggregation_count": {
+      "text": "count of values",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_aggregation_count_numbers": {
+      "text": "count of numbers",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_aggregation_average": {
+      "text": "average value",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_aggregation_minimum": {
+      "text": "minimum",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_aggregation_maximum": {
+      "text": "maximum",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_aggregation_product": {
+      "text": "product value",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_noun_field": {
+      "text": "field(s)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_noun_item": {
+      "text": "item(s)",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_excess": {
+      "text": "{count} more {noun}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_unreadable": {
+      "text": "(the pivot table part could not be read)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_unreadable_line": {
+      "text": "Pivot table \"{name}\": {mark}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_reason_sorting": {
+      "text": "sorting",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_subtotals": {
+      "text": "field subtotals",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_grouping": {
+      "text": "field grouping",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_calculated_fields": {
+      "text": "calculated fields",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_value_filters": {
+      "text": "value or label filters",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_source": {
+      "text": "a source that is not a worksheet range",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_cache": {
+      "text": "a cache the engine cannot read",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_source_sheet": {
+      "text": "a source sheet the workbook does not hold",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_source_columns": {
+      "text": "a source range whose columns no longer match the cache's fields",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pivot_reason_part": {
+      "text": "a pivot table part that cannot be read",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "edit_chart_kind_unknown": {
+      "text": "unknown chart kind {kind}: the kinds are {kinds}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_kind_refused": {
+      "text": "chart kind {kind} is refused because {reason}; the kinds are {kinds}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_reason_out_of_scope": {
+      "text": "it is a 3-D, stock, surface, pie-of-pie or extended kind the engine does not produce",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_reason_unknown": {
+      "text": "the engine does not know it",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_kind_missing": {
+      "text": "a chart needs a kind: the kinds are {kinds}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_grouping_unknown": {
+      "text": "unknown chart grouping {grouping}: the groupings are {groupings}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_grouping_refused": {
+      "text": "a {kind} chart does not take a grouping, got {grouping}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_existing_kind": {
+      "text": "chart {chart} has kind {kind}, which the engine cannot change; only 2-D {kinds} can be changed",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_one": {
+      "text": "a {kind} chart takes one series, got {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_none": {
+      "text": "a {kind} chart needs at least one series",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_count": {
+      "text": "the chart states {count} series, more than the {max} one chart may hold",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_points_count": {
+      "text": "the chart's {role} holds {count} points, more than the {max} one series may hold",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_parts_count": {
+      "text": "the document would hold {count} charts, more than the {max} one package may hold",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_role_missing": {
+      "text": "a {kind} chart's series {index} states no {role}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_role_unexpected": {
+      "text": "a {kind} chart's series {index} states {role}, which a {kind} chart does not take",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_length": {
+      "text": "series {index}: {role} has {count} points, while {other} has {expected}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_data_missing": {
+      "text": "a chart needs a range or series and categories",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_data_both": {
+      "text": "a chart is created from a range or from series, not both",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_range_empty": {
+      "text": "the chart range {range} holds no data",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_range_bubble": {
+      "text": "a bubble chart's range needs two value columns per series after the categories, got {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_missing": {
+      "text": "there is no chart {chart} on {where}: it has {charts}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_name_duplicate": {
+      "text": "a chart named {name} already exists in this document: it has {names}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_name_empty": {
+      "text": "a chart name must not be empty",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_whole_sheet": {
+      "text": "chart {chart} is the chart sheet {sheet}: it cannot be edited or removed without removing the sheet",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_shared": {
+      "text": "[chart {chart} is also drawn by {where}, so only this reference was detached and the chart part was kept]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_side_span": {
+      "text": "a chart's width and height must be {bounds} points, got: {side}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_loss": {
+      "text": "changing the chart dropped {feature}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_loss_grouping": {
+      "text": "its {grouping} grouping",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_loss_x_values": {
+      "text": "its series' x values",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_loss_sizes": {
+      "text": "its series' sizes",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_loss_axes": {
+      "text": "its axes",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_loss_plot": {
+      "text": "its plot settings",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_loss_reference": {
+      "text": "its series' cached values",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_loss_series_style": {
+      "text": "its series styling",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_no_shape_tree_chart": {
+      "text": "the slide has no shape tree to place a chart in",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_missing": {
+      "text": "there is no pivot table {pivot} on {where}: it has {names}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_name_duplicate": {
+      "text": "a pivot table named {name} already exists: the workbook has {names}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_name_empty": {
+      "text": "a pivot table name must not be empty",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_source_missing": {
+      "text": "a pivot table needs a source range",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_field_unknown": {
+      "text": "the source range {range} has no field {field}: it has {fields}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_fields_none": {
+      "text": "a pivot table needs at least one field in rows, columns or values",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_aggregation_unknown": {
+      "text": "unknown pivot aggregation {aggregation}: the aggregations are {aggregations}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_value_shape": {
+      "text": "a pivot value needs a field and an aggregation, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_filter_shape": {
+      "text": "a pivot filter must be a field name or a {field, items} object, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_items_shape": {
+      "text": "a pivot filter's items must be a list, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_item_unknown": {
+      "text": "field {field} has no value {item}: its values are {items}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_item_ambiguous": {
+      "text": "field {field} has more than one value shortened to {item}; name the whole value: its values are {items}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_fields_max": {
+      "text": "a pivot table may state at most {max} fields, got {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_tables_max": {
+      "text": "the workbook would hold {count} pivot tables, more than the {max} one package may hold",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_records_max": {
+      "text": "the pivot source {range} holds {count} records, more than the {max} one pivot may hold",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_source_cells_max": {
+      "text": "the pivot source {range} covers {count} cells, more than the {max} one pivot may read",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_display_cells_max": {
+      "text": "the pivot table display would cover {count} cells, more than the {max} one pivot may cover",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_selection_max": {
+      "text": "a pivot filter may select at most {max} items, got {count}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_display_occupied": {
+      "text": "a pivot table cannot be created over {cells}, which holds values",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_grow_occupied": {
+      "text": "changing the pivot table {name} would grow its displayed area into {cells}, which holds values",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_inside_display": {
+      "text": "the cell {cell} is inside the displayed area {range} of the pivot table {name}; change the pivot table instead",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_shrink_cleared": {
+      "text": "[the pivot table {name} no longer displays {range}; the cells it covered were cleared]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_unsupported": {
+      "text": "cannot change the pivot table {name}: it carries {features}, which the engine does not compute; it can be removed",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_cache_shared": {
+      "text": "[the pivot cache is also used by {pivots}, so it was kept]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_source_deleted": {
+      "text": "[the pivot table {name} on {sheet} was removed because its source sheet {source} was deleted; its displayed values in {range} were removed]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_sheet_deleted": {
+      "text": "[the pivot table {name} was removed with its sheet {sheet}]",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_default_cell": {
+      "text": "a pivot table needs a cell to sit at",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_grand_total": {
+      "text": "Grand Total",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_unreadable": {
+      "text": "the chart part {part} cannot be read as a chart",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_oversized": {
+      "text": "the chart part {part} holds a point index past the engine's bound of {max} points per series",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_no_drawing": {
+      "text": "sheet {sheet} names a drawing part the package does not hold, so the chart was not added",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_drawing_no_close": {
+      "text": "the drawing part {part} has no closing tag to place a chart in",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_source_list": {
+      "text": "{what} must be a list of values, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_categories_unexpected": {
+      "text": "a {kind} chart takes no categories, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_combo": {
+      "text": "chart {chart} combines several plots, so its kind, series and grouping cannot be changed",
+      "printed_by": [
+        "writing"
+      ]
+    },    "edit_chart_series_list": {
+      "text": "a chart's series must be a list, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_object": {
+      "text": "a chart's series {index} must be an object, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_values_both": {
+      "text": "series {index} states both values and y",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_series_no_numeric": {
+      "text": "the {kind} chart's series {index} holds no numeric values",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_list": {
+      "text": "a sheet's charts must be a list, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_object": {
+      "text": "a chart {index} must be an object, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_source_shape": {
+      "text": "{what} must be a list of values or an A1 range, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_headers_boolean": {
+      "text": "header_row and header_column must be true or false, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_chart_legend_boolean": {
+      "text": "legend must be true or false, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_rows_list": {
+      "text": "rows must be a list of field names, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_columns_list": {
+      "text": "columns must be a list of field names, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_values_list": {
+      "text": "values must be a list of field and aggregation objects, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_filters_list": {
+      "text": "filters must be a list, got: {value}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pivot_layout_missing": {
+      "text": "a pivot change states rows, columns and values",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "pivot_noun_table": {
+      "text": "pivot table(s)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pivot_tables_excess": {
+      "text": "{count} more {noun} not read",
+      "printed_by": [
+        "reading"
+      ]
     }
   },
   "derived_marks": {
@@ -8411,13 +9227,16 @@
       "rendering"
     ],
     "chart_parts_max": [
-      "reading"
+      "reading",
+      "writing"
     ],
     "chart_series_max": [
-      "reading"
+      "reading",
+      "writing"
     ],
     "chart_points_max": [
-      "reading"
+      "reading",
+      "writing"
     ],
     "chart_texts_max": [
       "reading"
@@ -8853,6 +9672,31 @@
     ],
     "xlsx_hidden_lines_max": [
       "reading",
+      "writing"
+    ],
+    "pivot_fields_max": [
+      "reading",
+      "writing"
+    ],
+    "pivot_tables_max": [
+      "reading",
+      "writing"
+    ],
+    "pivot_records_max": [
+      "writing"
+    ],
+    "pivot_source_cells_max": [
+      "writing"
+    ],
+    "pivot_selection_items_max": [
+      "reading",
+      "writing"
+    ],
+    "pivot_selection_item_chars_max": [
+      "reading",
+      "writing"
+    ],
+    "pivot_display_cells_max": [
       "writing"
     ]
   }

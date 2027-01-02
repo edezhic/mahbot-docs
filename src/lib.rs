@@ -68,6 +68,7 @@ mod numfmt;
 pub mod operation;
 mod package;
 mod picture;
+mod pivot;
 pub mod reading;
 pub mod render;
 mod support;

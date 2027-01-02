@@ -9,16 +9,17 @@
 //! references each series plots — so a reading tells a model what a chart says instead of only that
 //! one is there. Nothing is drawn, and nothing beside the chart part is opened.
 //!
-//! # What is not described
+//! # Charts without cached values
 //!
-//! A chart part that carries only references to its attached table (no caches) says per series that
-//! its values are in that table and names the cells it plots, and a part that cannot be read says
-//! so: neither is passed off as a chart with no content, and both keep their place in the package's
-//! report ([`crate::unshown::Unshown`]). An extended part is read with the layout facts it records
-//! and its cached values; a part that records no layout has no named kind.
+//! A chart part that carries only references to its attached table (no caches) is still described
+//! where it sits: each series says its values are in that table and names the cells it plots. A
+//! part that cannot be read says so instead of passing itself off as a chart with no content, and
+//! keeps its place in the package's report ([`crate::unshown::Unshown`]). An extended part is read
+//! with the layout facts it records and its cached values; a part that records no layout has no
+//! named kind.
 //!
-//! A chart whose values are printed is not a loss the report names; the readers exclude every part
-//! this module describes from their census. The parts read are the ones that census names —
+//! A chart part this module describes where it sits is not a loss the report names; the readers
+//! exclude every described part from their census. The parts read are the ones that census names —
 //! `charts/chart<N>.xml` and the `chartEx<N>.xml` beside them — so a part a producer files under
 //! another name is outside the reading and its report alike.
 //!
@@ -53,12 +54,14 @@ use crate::package::Entry;
 #[cfg(test)]
 use crate::package::Package;
 use crate::package::PartSource;
+use crate::package::family::{REL_CHART, REL_CHART_EX};
 use crate::package::rels::Relationship;
 use crate::reading::output::{
     chart_excess, chart_header, chart_series, chart_size, note, stated_number,
 };
 use crate::support::{
-    Step, attr, mark, one_line, percent_decode, printed_x_string, rel_id, step, unescaped_x_string,
+    Step, attr, events, mark, one_line, percent_decode, printed_x_string, rel_id, sentence_value,
+    step, unescaped_x_string,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -96,13 +99,11 @@ pub(crate) enum ChartRead {
     Content {
         kind: Option<String>,
         body: Vec<String>,
-        /// Whether the part carried the values its lines show. When it did not, each series' line
-        /// says where its values are instead of printing them, and the chart stays in the report
-        /// because what it says did not reach the answer.
-        values: bool,
     },
     /// The part cannot be read, or is a kind whose own schema this reading does not parse.
     Unreadable(ChartLoss),
+    /// The part lies past the reading's part bound; the census still reports it.
+    Capped,
 }
 
 /// Why a chart part's content is not described.
@@ -128,11 +129,14 @@ impl ChartLoss {
     }
 
     /// The line the reading prints where the chart sits.
-    fn line(&self) -> String {
+    fn line(&self, number: usize) -> String {
         match self {
             Self::Part => note(
                 "chart_unreadable_line",
-                &[("mark", mark("chart_unreadable"))],
+                &[
+                    ("number", &number.to_string()),
+                    ("mark", mark("chart_unreadable")),
+                ],
             ),
             Self::Fault { part, fault } => crate::support::part_note(part, fault),
             Self::Cut { part } => crate::support::part_cut_note(part),
@@ -300,19 +304,31 @@ fn stack_ancestor_is(
 
 impl ChartRead {
     pub(crate) fn described(&self) -> bool {
-        matches!(self, Self::Content { values: true, .. })
+        matches!(self, Self::Content { .. })
     }
 
-    /// The chart's lines: a `Chart (<kind>):` header over its content indented by two spaces — or
-    /// the one line naming why there is no content.
-    pub(crate) fn lines(&self) -> Vec<String> {
+    /// The chart's lines: a numbered header naming the drawing and kind over its content indented
+    /// by two spaces — or the numbered header naming the drawing over why there is no content.
+    pub(crate) fn lines(&self, number: usize, name: Option<&str>) -> Vec<String> {
         match self {
             Self::Content { kind, body, .. } => {
-                let mut lines = vec![chart_header(kind.as_deref())];
+                let mut lines = vec![chart_header(number, name, kind.as_deref())];
                 lines.extend(body.iter().map(|line| format!("  {line}")));
                 lines
             }
-            Self::Unreadable(loss) => vec![loss.line()],
+            Self::Unreadable(loss) => match name {
+                None => vec![loss.line(number)],
+                Some(name) => {
+                    let mut lines = vec![chart_header(number, Some(name), None)];
+                    let body = match loss {
+                        ChartLoss::Part => mark("chart_unreadable").to_owned(),
+                        ChartLoss::Fault { .. } | ChartLoss::Cut { .. } => loss.line(number),
+                    };
+                    lines.extend(body.lines().map(|line| format!("  {line}")));
+                    lines
+                }
+            },
+            Self::Capped => Vec::new(),
         }
     }
 }
@@ -329,15 +345,20 @@ pub(crate) fn read_charts<A: PartSource>(
     let parts: Vec<String> = names
         .iter()
         .filter(|name| is_chart_part(name, prefix))
-        .take(max_charts())
         .cloned()
         .collect();
     let external = Rc::new(external_workbooks(archive, &names));
+    let name_set: std::collections::HashSet<&str> = names.iter().map(String::as_str).collect();
+    let max = max_charts();
     parts
         .into_iter()
-        .map(|part| {
+        .enumerate()
+        .map(|(index, part)| {
+            if index >= max {
+                return (part, ChartRead::Capped);
+            }
             let workbooks = Workbooks {
-                carried: carried_workbook(archive, &part, &names),
+                carried: carried_workbook(archive, &part, &name_set),
                 external: Rc::clone(&external),
             };
             let read = match archive.read(&part) {
@@ -410,7 +431,7 @@ fn external_workbook_name(target: &str) -> String {
 fn carried_workbook<A: PartSource>(
     archive: &mut A,
     part: &str,
-    names: &[String],
+    names: &std::collections::HashSet<&str>,
 ) -> Option<String> {
     let rels_part = crate::support::rels_part_for(part);
     let declared = super::read_relationships(archive, &rels_part).ok()?;
@@ -420,7 +441,7 @@ fn carried_workbook<A: PartSource>(
         .iter()
         .filter(|rel| rel.kind.ends_with("/package") || rel.kind.ends_with("/oleObject"))
         .map(|rel| resolve_part(base, &rel.target))
-        .find(|target| names.iter().any(|name| name == target))
+        .find(|target| names.contains(target.as_str()))
         .map(|target| crate::support::file_name_or_path(&target).to_owned())
 }
 
@@ -434,20 +455,63 @@ pub(crate) fn chart_parts(
     rels: &[Relationship],
     base: &str,
     part: &str,
-) -> (Vec<String>, Vec<String>) {
-    let (ids, lines) =
-        match crate::support::scan_names_in_checked(xml, part, &["c", "cx"], "chart", rel_id) {
-            Ok(found) => found,
-            Err(line) => return (Vec::new(), vec![line]),
-        };
-    let mut parts = Vec::new();
-    for id in ids {
-        let Some(rel) = rels.iter().find(|rel| rel.id == id) else {
+) -> (Vec<(String, Option<String>)>, Vec<String>) {
+    let mut ids: Vec<(String, Option<String>)> = Vec::new();
+    let mut anchor: Option<String> = None;
+    let (ending, scopes) = events(xml, |scopes, event| {
+        if let Event::Start(start) | Event::Empty(start) = &event {
+            let local = start.local_name();
+            let local = local.as_ref();
+            if matches!(
+                local,
+                "twoCellAnchor"
+                    | "oneCellAnchor"
+                    | "absoluteAnchor"
+                    | "inline"
+                    | "anchor"
+                    | "graphicFrame"
+            ) {
+                anchor = None;
+            } else if crate::support::anchor_name_element(
+                local,
+                scopes.namespace(start.name().as_ref()),
+            ) {
+                anchor = attr(scopes, start, "name")
+                    .map(|name| unescaped_x_string(&name).trim().to_owned())
+                    .filter(|name| !name.is_empty())
+                    .map(sentence_value);
+            } else if local == "chart"
+                && scopes
+                    .namespace(start.name().as_ref())
+                    .is_some_and(|name| matches!(name, "c" | "cx"))
+                && let Some(id) = rel_id(scopes, start)
+            {
+                ids.push((id, anchor.clone()));
+            }
+        }
+        true
+    });
+    let ending = ending.finish(&scopes);
+    let mut lines = Vec::new();
+    if ending.report(&mut lines, part) {
+        return (Vec::new(), vec![lines.pop().unwrap_or_default()]);
+    }
+    let mut parts: Vec<(String, Option<String>)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rel_targets: std::collections::HashMap<&str, &Relationship> =
+        std::collections::HashMap::new();
+    for rel in rels {
+        if !rel.external && (rel.kind.ends_with(REL_CHART) || rel.kind.ends_with(REL_CHART_EX)) {
+            rel_targets.entry(rel.id.as_str()).or_insert(rel);
+        }
+    }
+    for (id, name) in ids {
+        let Some(rel) = rel_targets.get(id.as_str()) else {
             continue;
         };
         let target = resolve_part(base, &rel.target);
-        if !parts.contains(&target) {
-            parts.push(target);
+        if seen.insert(target.clone()) {
+            parts.push((target, name));
         }
     }
     (parts, lines)
@@ -459,18 +523,36 @@ pub(crate) fn chart_parts(
 /// none of them, so no chart leaves both the reading and the report.
 pub(crate) fn lines(
     charts: &HashMap<String, ChartRead>,
-    parts: &[String],
+    parts: &[(String, Option<String>)],
+) -> (Vec<String>, Vec<String>) {
+    lines_from(1, charts, parts)
+}
+
+/// [`lines`], numbering the first chart block `start` — a caller printing charts across parts of
+/// one document continues the document's numbering rather than restarting it.
+pub(crate) fn lines_from(
+    start: usize,
+    charts: &HashMap<String, ChartRead>,
+    parts: &[(String, Option<String>)],
 ) -> (Vec<String>, Vec<String>) {
     let mut lines = Vec::new();
     let mut described = Vec::new();
-    for part in parts {
-        let Some(read) = charts.get(part) else {
-            continue;
-        };
-        if read.described() {
-            described.push(part.clone());
+    let mut number = start;
+    for (part, name) in parts {
+        match charts.get(part) {
+            Some(ChartRead::Capped) => {}
+            Some(read) => {
+                if read.described() {
+                    described.push(part.clone());
+                }
+                lines.extend(read.lines(number, name.as_deref()));
+                number = number.saturating_add(1);
+            }
+            None => {
+                lines.extend(ChartRead::Unreadable(ChartLoss::Part).lines(number, name.as_deref()));
+                number = number.saturating_add(1);
+            }
         }
-        lines.extend(read.lines());
     }
     (lines, described)
 }
@@ -1154,7 +1236,7 @@ impl Parser {
             .is_some_and(|capture| capture.depth == depth + 1)
             && let Some(capture) = self.capture.take()
         {
-            let text = one_line(capture.text.trim().to_owned());
+            let text = printed_x_string(capture.text.trim());
             if !text.is_empty() {
                 self.text_read(capture.kind, text);
             }
@@ -1301,10 +1383,10 @@ fn finish_chart(
     if summary.more_texts > 0 {
         body.push(chart_excess(summary.more_texts, mark("chart_noun_text")));
     }
-    let mut described = false;
+    let mut shown = false;
     let mut external = BTreeSet::new();
     for (index, series) in summary.series.iter().enumerate() {
-        let (mut line, values) = series_line(
+        let (mut line, series_shown) = series_line(
             index,
             series,
             summary.date1904,
@@ -1312,7 +1394,7 @@ fn finish_chart(
             summary.workbooks,
             &mut external,
         );
-        described |= values;
+        shown |= series_shown;
         decorate(&mut line, series);
         body.push(line);
     }
@@ -1324,18 +1406,14 @@ fn finish_chart(
         // values does.
         body.push(values_mark(summary.attached).to_owned());
     }
-    if described {
+    if shown {
         body.push(mark("chart_cached_values").to_owned());
     }
     for workbook in external {
         body.push(note("chart_external_workbook", &[("workbook", &workbook)]));
     }
     crate::support::note_ending(&mut body, part, cut, lost_chunk);
-    ChartRead::Content {
-        kind,
-        body,
-        values: described,
-    }
+    ChartRead::Content { kind, body }
 }
 
 /// The mark standing in for values a chart part does not carry.
@@ -1367,7 +1445,7 @@ enum Role {
 /// category label for the value, the value alone where it does not, and a bubble's size beside its
 /// value — or, when the part carries none of its values, the categories it does carry and the mark
 /// standing in for them, followed by every reference the series plots. `index` numbers an unnamed
-/// series, and the second value says whether the part carried a value for it at all.
+/// series, and the second value says whether its line printed the values it carries.
 fn series_line(
     index: usize,
     series: &Series,
@@ -1993,7 +2071,7 @@ impl ExParser {
             .is_some_and(|capture| capture.depth == depth + 1)
             && let Some(capture) = self.capture.take()
         {
-            let text = one_line(capture.text.trim().to_owned());
+            let text = printed_x_string(capture.text.trim());
             if !text.is_empty() {
                 self.text_read(capture.kind, text);
             }
@@ -2411,7 +2489,7 @@ mod tests {
     const PART: &str = "word/charts/chart1.xml";
 
     fn lines_of(xml: &str) -> Vec<String> {
-        read_part(PART, xml.as_bytes(), false, Workbooks::default()).lines()
+        read_part(PART, xml.as_bytes(), false, Workbooks::default()).lines(1, None)
     }
 
     /// A chart's content is printed as its kind, its title, its other text and one line per series
@@ -2436,7 +2514,7 @@ mod tests {
                 "a kind, a title, an axis text and two series",
                 chart_space(&plot, title, ""),
                 &[
-                    "Chart (column chart):",
+                    "Chart 1 (column chart):",
                     "  Title: Sales by region",
                     "  Text: Month",
                     "  Series \"Revenue\": Jan: 10, Feb: 20; name: Sheet1!$B$1",
@@ -2448,7 +2526,7 @@ mod tests {
                 "a rich-text title and a data label kept apart",
                 chart_space(&labelled, rich_title, ""),
                 &[
-                    "Chart (column chart):",
+                    "Chart 1 (column chart):",
                     "  Title: Sales by region",
                     "  Label: Peak",
                     "  Series 1: 10",
@@ -2479,7 +2557,7 @@ mod tests {
                 "a date and a percentage",
                 chart_space(&formatted, "", ""),
                 &[
-                    "Chart (line chart):",
+                    "Chart 1 (line chart):",
                     "  Series \"Sales\": Oct-23: 0.25 (25.00%), Nov-23: 0.5 (50.00%)",
                     "  the values shown are the last values the chart used",
                 ][..],
@@ -2488,7 +2566,7 @@ mod tests {
                 "a format this reading does not reproduce",
                 chart_space(&unreproduced, "", ""),
                 &[
-                    "Chart (pie chart):",
+                    "Chart 1 (pie chart):",
                     "  Series \"Share\": 1.5 (stored number, format not shown)",
                     "  the values shown are the last values the chart used",
                 ][..],
@@ -2509,7 +2587,7 @@ mod tests {
         assert_eq!(
             lines_of(&chart_space(&plot, "", "")),
             [
-                "Chart (line chart):",
+                "Chart 1 (line chart):",
                 "  Series \"Sales\": Oct-23: 1",
                 "  the values shown are the last values the chart used",
             ]
@@ -2521,7 +2599,7 @@ mod tests {
         assert_eq!(
             lines_of(&chart_space(&plot, "", "")),
             [
-                "Chart (line chart):",
+                "Chart 1 (line chart):",
                 "  Series \"Share\": 0.25 (25.00%)",
                 "  the values shown are the last values the chart used",
             ]
@@ -2540,7 +2618,7 @@ mod tests {
             assert_eq!(
                 lines_of(&chart_space(&plot, "", "")),
                 [
-                    "Chart (line chart):",
+                    "Chart 1 (line chart):",
                     "  Series \"Sales\": Oct-23: 1",
                     "  the values shown are the last values the chart used",
                 ],
@@ -2560,7 +2638,7 @@ mod tests {
         assert_eq!(
             lines_of(&chart_space(&plot, "", "")),
             [
-                "Chart (line chart):",
+                "Chart 1 (line chart):",
                 "  Series \"Sales\": 1234 (\u{20ac}1,234)",
                 "  the values shown are the last values the chart used",
             ]
@@ -2579,7 +2657,7 @@ mod tests {
         assert_eq!(
             lines_of(&chart_space(&plot, "", "")),
             [
-                "Chart (line chart):",
+                "Chart 1 (line chart):",
                 "  Series \"A sales\": B: 1",
                 "  the values shown are the last values the chart used",
             ]
@@ -2622,7 +2700,7 @@ mod tests {
                 "several kinds, a numbered series and a scatter chart",
                 chart_space(&plot, "", ""),
                 &[
-                    "Chart (stacked bar chart + scatter chart):",
+                    "Chart 1 (stacked bar chart + scatter chart):",
                     "  Series 1: A: 1",
                     "  Series \"Points\": 1: 10, 2: 20",
                     "  the values shown are the last values the chart used",
@@ -2631,13 +2709,13 @@ mod tests {
             (
                 "a chart naming no kind",
                 chart_space("", "", ""),
-                &["Chart:", "  (no values in the chart part)"][..],
+                &["Chart 1:", "  (no values in the chart part)"][..],
             ),
             (
                 "multi-level categories and bubble sizes",
                 chart_space(&bubble(&two_levels), "", ""),
                 &[
-                    "Chart (bubble chart):",
+                    "Chart 1 (bubble chart):",
                     "  Series 1: East / Q1: 10 (size 5), West / Q2: 20 (size 7)",
                     "  the values shown are the last values the chart used",
                 ][..],
@@ -2646,7 +2724,7 @@ mod tests {
                 "a group label stated once spanning its points",
                 chart_space(&bubble(&spanning), "", ""),
                 &[
-                    "Chart (bubble chart):",
+                    "Chart 1 (bubble chart):",
                     "  Series 1: East / Q1: 10 (size 5), East / Q2: 20 (size 7)",
                     "  the values shown are the last values the chart used",
                 ][..],
@@ -2668,16 +2746,16 @@ mod tests {
             "</c:x>".repeat(max_depth()),
         );
         assert_eq!(
-            read_part(PART, cut.as_bytes(), false, Workbooks::default()).lines(),
+            read_part(PART, cut.as_bytes(), false, Workbooks::default()).lines(1, None),
             [
-                "Chart:",
+                "Chart 1:",
                 "  (no values in the chart part)",
                 "  the part word/charts/chart1.xml is cut short, so what it states after that point is not read",
             ],
             "a part cut short delivers what it states and names the cut"
         );
         assert_eq!(
-            read_part(PART, deep.as_bytes(), false, Workbooks::default()).lines(),
+            read_part(PART, deep.as_bytes(), false, Workbooks::default()).lines(1, None),
             [crate::support::too_deep_note(PART)],
             "a part nested past the bound"
         );
@@ -2705,7 +2783,7 @@ mod tests {
                 "a series whose values are only referenced",
                 chart_space(plot, "", ""),
                 &[
-                    "Chart (column chart):",
+                    "Chart 1 (column chart):",
                     "  Series 1: (no values in the chart part); values: Sheet1!$B$2:$B$3; name: Sheet1!$B$1",
                 ][..],
             ),
@@ -2713,7 +2791,7 @@ mod tests {
                 "a chart with its table attached",
                 chart_space(plot, "", external),
                 &[
-                    "Chart (column chart):",
+                    "Chart 1 (column chart):",
                     "  Series 1: (values only in the attached table); values: Sheet1!$B$2:$B$3; name: Sheet1!$B$1",
                 ][..],
             ),
@@ -2721,7 +2799,7 @@ mod tests {
                 "the title and the name the part does carry",
                 chart_space(named, title, external),
                 &[
-                    "Chart (column chart):",
+                    "Chart 1 (column chart):",
                     "  Title: Sales",
                     "  Series \"Revenue\": (values only in the attached table); values: Sheet1!$B$2:$B$3; name: Sheet1!$B$1",
                 ][..],
@@ -2730,7 +2808,7 @@ mod tests {
                 "the categories the part still caches",
                 chart_space(&labelled, "", ""),
                 &[
-                    "Chart (column chart):",
+                    "Chart 1 (column chart):",
                     "  Series 1: Jan, Feb (no values in the chart part); values: Sheet1!$B$2:$B$3",
                 ][..],
             ),
@@ -2738,7 +2816,7 @@ mod tests {
                 "one cached series beside one that is not",
                 chart_space(&mixed, "", ""),
                 &[
-                    "Chart (column chart):",
+                    "Chart 1 (column chart):",
                     "  Series \"Revenue\": 10",
                     "  Series 2: (no values in the chart part); values: Sheet1!$C$2:$C$3; name: Sheet1!$C$1",
                     "  the values shown are the last values the chart used",
@@ -2747,9 +2825,9 @@ mod tests {
         ] {
             assert_eq!(lines_of(&xml), shown, "{label}");
         }
-        // A chart whose every series is uncached keeps its place in the report.
+        // A chart with no cached values is still described where it sits.
         assert!(
-            !read_part(
+            read_part(
                 PART,
                 chart_space(plot, "", "").as_bytes(),
                 false,
@@ -2796,7 +2874,7 @@ mod tests {
         });
         let plot = format!(r"<c:lineChart>{sers}{axes}</c:lineChart>");
         let lines = lines_of(&chart_space(&plot, "", ""));
-        assert_eq!(lines[0], "Chart (line chart):", "the kind line");
+        assert_eq!(lines[0], "Chart 1 (line chart):", "the kind line");
         assert_eq!(
             lines.len(),
             1 + max_texts() + 1 + max_series() + 1 + 1,
@@ -2819,9 +2897,9 @@ mod tests {
         );
     }
 
-    /// The chart block's header, its series label and every mark and annotation a chart's lines
-    /// carry are names `docx_marks` matches, so a find copied out of a reading that carries one is
-    /// refused for what it is rather than searched for as the document's own text.
+    /// The series label and every mark and annotation a chart's lines carry are names `docx_marks`
+    /// matches, so a find copied out of a reading that carries one is refused for what it is rather
+    /// than searched for as the document's own text.
     #[test]
     fn the_marks_a_chart_prints_are_the_ones_the_vocabulary_names() {
         let patterns: Vec<regex::Regex> = crate::vocabulary::docx_marks()
@@ -2829,7 +2907,10 @@ mod tests {
             .map(|mark| regex::Regex::new(&mark.pattern).expect("a mark's own pattern"))
             .collect();
         for mark in [
-            chart_header(Some("column chart")),
+            chart_header(1, None, None),
+            chart_header(1, Some("Sales"), None),
+            chart_header(1, None, Some("column chart")),
+            chart_header(1, Some("Sales"), Some("column chart")),
             chart_series(Some("Revenue"), 0),
             chart_size("12"),
             chart_excess(3, "value(s)"),
@@ -2846,18 +2927,16 @@ mod tests {
                  names — a mark a chart reading prints belongs in the vocabulary's docx_marks"
             );
         }
-        assert!(
-            !patterns
-                .iter()
-                .any(|pattern| pattern.is_match(&chart_header(None))),
-            "a bare `Chart:` is a document's own word, never a refusal"
-        );
     }
 
     /// An extended chart is read with its recorded layout facts and cached values: binning makes a
     /// histogram, a Pareto line a Pareto line, subtotals a waterfall and a quartile method a
     /// box-and-whisker, and a part that records no layout has no named kind.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fixture table for every extended chart layout fact"
+    )]
     fn an_extended_chart_reads_its_layout_facts_and_values() {
         let space = |series: &str, layout: &str| {
             format!(
@@ -2899,24 +2978,28 @@ mod tests {
         let stacked_column = space("", r#" layoutId="stackedColumn""#);
         let none = space("", "");
         for (label, xml, header) in [
-            ("histogram", histogram.clone(), "Chart (histogram chart):"),
-            ("waterfall", waterfall.clone(), "Chart (waterfall chart):"),
+            ("histogram", histogram.clone(), "Chart 1 (histogram chart):"),
+            ("waterfall", waterfall.clone(), "Chart 1 (waterfall chart):"),
             (
                 "box-and-whisker",
                 box_whisker.clone(),
-                "Chart (box-and-whisker chart):",
+                "Chart 1 (box-and-whisker chart):",
             ),
-            ("Pareto line", pareto.clone(), "Chart (Pareto line chart):"),
-            ("line", line, "Chart (line chart):"),
-            ("scatter", scatter, "Chart (scatter chart):"),
-            ("bubble", bubble, "Chart (bubble chart):"),
-            ("clustered bar", clustered_bar, "Chart (bar chart):"),
+            (
+                "Pareto line",
+                pareto.clone(),
+                "Chart 1 (Pareto line chart):",
+            ),
+            ("line", line, "Chart 1 (line chart):"),
+            ("scatter", scatter, "Chart 1 (scatter chart):"),
+            ("bubble", bubble, "Chart 1 (bubble chart):"),
+            ("clustered bar", clustered_bar, "Chart 1 (bar chart):"),
             (
                 "stacked column",
                 stacked_column,
-                "Chart (stacked column chart):",
+                "Chart 1 (stacked column chart):",
             ),
-            ("no layout", none, "Chart:"),
+            ("no layout", none, "Chart 1:"),
         ] {
             let lines = lines_of(&xml);
             assert_eq!(lines[0], header, "{label}");
@@ -2974,7 +3057,7 @@ mod tests {
         assert_eq!(
             lines_of(&chart_space(&plot, "", "")),
             [
-                "Chart (column chart):",
+                "Chart 1 (column chart):",
                 "  Series 1: 0.25 (25.0%), 0.5 (50.00%)",
                 "  the values shown are the last values the chart used",
             ]
@@ -3068,7 +3151,7 @@ mod tests {
     /// without repeats, and only the ones the part's own relationships resolve.
     #[test]
     fn chart_references_resolve_in_part_order() {
-        let xml = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>"#;
+        let xml = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="First chart"/></p:nvGraphicFramePr><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="Second chart"/></p:nvGraphicFramePr><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Again"/></p:nvGraphicFramePr><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>"#;
         let rels = vec![
             Relationship {
                 id: "rId1".to_owned(),
@@ -3087,7 +3170,16 @@ mod tests {
         ];
         assert_eq!(
             chart_parts(xml, &rels, "ppt/slides/", "ppt/slides/slide1.xml").0,
-            ["ppt/charts/chart2.xml", "ppt/charts/chart1.xml"]
+            [
+                (
+                    "ppt/charts/chart2.xml".to_owned(),
+                    Some("First chart".to_owned())
+                ),
+                (
+                    "ppt/charts/chart1.xml".to_owned(),
+                    Some("Second chart".to_owned())
+                ),
+            ]
         );
     }
 }

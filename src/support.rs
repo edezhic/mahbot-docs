@@ -955,6 +955,12 @@ pub(crate) fn sentence_value(text: String) -> String {
         .collect()
 }
 
+/// Whether an element named `local` in `namespace` is the drawing element that carries an anchor's
+/// name: the spreadsheet drawing's, presentation's or wordprocessing drawing's shape properties.
+pub(crate) fn anchor_name_element(local: &str, namespace: Option<&str>) -> bool {
+    matches!(local, "cNvPr" | "docPr") && matches!(namespace, Some("xdr" | "p" | "wp"))
+}
+
 /// A fault or a reason in one line and with no control character, cut to the engine's own bound:
 /// what every sentence that names a malformed part states, and what a refusal's own reason is bounded
 /// with, whatever bytes the part supplied to it.

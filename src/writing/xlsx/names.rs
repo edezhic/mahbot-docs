@@ -12,8 +12,8 @@ use serde_json::Value;
 
 use super::super::refuse_unknown_properties;
 use super::{
-    Editor, SheetList, TABLE_PART, WORKBOOK, WorkbookSheet, listed_sheet_names, quoted, refs,
-    workbook_sheet_list,
+    Editor, SheetList, TABLE_PART, WORKBOOK, WorkbookSheet, listed_sheet_names, quoted,
+    quoted_name, refs, workbook_sheet_list,
 };
 use crate::formula::refs::parse_area;
 use crate::formula::{is_defined, is_word_character, lexer, parser};
@@ -211,12 +211,12 @@ fn missing_name(name: &str, scope: Option<usize>, entries: &[Entry], sheets: &[S
     let scope_label = scope
         .and_then(|index| sheets.get(index))
         .map_or_else(String::new, |sheet| {
-            marks.format("edit_name_in_scope", &[("sheet", &quoted(sheet))])
+            marks.format("edit_name_in_scope", &[("sheet", &quoted_name(sheet))])
         });
     Failure::usage(marks.format(
         "edit_name_missing",
         &[
-            ("name", &quoted(name)),
+            ("name", &quoted_name(name)),
             ("scope", &scope_label),
             ("names", &names_list(entries, sheets)),
         ],
@@ -244,7 +244,7 @@ fn scope_from(value: Option<&Value>, sheets: &[String]) -> Result<Option<usize>,
                 Failure::usage(vocabulary().marks.format(
                     "edit_sheet_missing",
                     &[
-                        ("name", &quoted(name)),
+                        ("name", &quoted_name(name)),
                         (
                             "sheets",
                             &listed_sheet_names(sheets.iter().map(String::as_str)),
@@ -285,7 +285,7 @@ fn checked_name(value: Option<&Value>) -> Result<String, Failure> {
         && !r1c1(name);
     if !legal {
         return Err(Failure::usage(
-            marks.format("edit_name_shape", &[("name", &quoted(name))]),
+            marks.format("edit_name_shape", &[("name", &quoted_name(name))]),
         ));
     }
     Ok(name.to_string())
@@ -441,7 +441,7 @@ fn check_collision(
 fn collision(name: &str, what: &str) -> Failure {
     Failure::usage(vocabulary().marks.format(
         "edit_name_collision",
-        &[("name", &quoted(name)), ("what", what)],
+        &[("name", &quoted_name(name)), ("what", what)],
     ))
 }
 
@@ -972,7 +972,7 @@ pub(super) fn delete_name(editor: &mut Editor, edit: &Value) -> Result<(), Failu
         return Err(Failure::usage(marks.format(
             "edit_name_in_use",
             &[
-                ("name", &quoted(&entry.name)),
+                ("name", &quoted_name(&entry.name)),
                 ("kinds", &xml::listed(&used, "and")),
             ],
         )));
@@ -991,7 +991,7 @@ pub(super) fn delete_name(editor: &mut Editor, edit: &Value) -> Result<(), Failu
             marks.format(
                 "edit_name_dangling",
                 &[
-                    ("name", &quoted(&entry.name)),
+                    ("name", &quoted_name(&entry.name)),
                     ("kinds", &xml::listed(&used, "and")),
                 ],
             ),

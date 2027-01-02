@@ -37,7 +37,7 @@ use serde_json::Value;
 use sha2::Digest as _;
 
 use crate::operation::{Failure, Outcome, Request};
-use crate::support::{file_name_or_path, one_line, utf8_fault};
+use crate::support::{file_name_or_path, one_line, sentence_value, utf8_fault};
 use crate::vocabulary::{Family, Span, vocabulary};
 
 /// A number as JavaScript's `String()` renders it, which is the stored-value spelling
@@ -49,6 +49,7 @@ pub(super) use crate::number::js_number;
 /// sentence of the answer, so it is not a vocabulary mark.
 pub(crate) const PRODUCER: &str = "mahbot";
 
+pub(crate) mod chart;
 pub(crate) mod comments;
 pub(crate) mod create;
 mod date;
@@ -107,6 +108,18 @@ fn array_element(value: &Value) -> String {
     } else {
         js_string(value)
     }
+}
+
+/// Whether a request's value is a whole number at all, whatever its size: the test behind the
+/// refusal that says a value is not one. A number that is whole but names nothing is refused by the
+/// count it misses instead, which states the range the deck has.
+pub(super) fn whole_number(value: &Value) -> bool {
+    value.as_f64().is_some_and(whole_float)
+}
+
+/// Whether a JSON number is a whole number: finite and stating no fraction.
+pub(super) fn whole_float(number: f64) -> bool {
+    number.is_finite() && number.fract() == 0.0
 }
 
 /// Whether a value is one JavaScript treats as true, which is not the same as a value with content:
@@ -381,9 +394,15 @@ pub(super) fn span_bounds(span: &Span) -> String {
     }
 }
 
-/// A string as `JSON.stringify` renders it — the spelling a refusal quotes a name by.
+/// A string as `JSON.stringify` renders it — the spelling a refusal quotes a request value by.
 pub(super) fn quoted(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_default()
+}
+
+/// A document name quoted as the reading prints it: folded to one line inside plain quotes, with
+/// no JSON escape its printed spelling lacks.
+pub(super) fn quoted_name(value: &str) -> String {
+    format!("\"{}\"", sentence_value(value.to_owned()))
 }
 
 /// A JSON value as a positive whole number, as an edit address reads one: an integer in range, not
@@ -740,10 +759,17 @@ struct HeldPart {
 /// What reading one part's text found: no part, its text, or the refusal naming a part the package
 /// holds malformed or unsafe to rewrite, which a package-wide scan skips and a direct read
 /// propagates.
-enum PartText {
+enum PartText<'a> {
     Missing,
-    Text(String),
+    Text(&'a str),
     Held(Failure),
+}
+
+/// One user-facing note: its message, and the part it was raised about when removing that part
+/// retracts it.
+struct Note {
+    message: String,
+    part: Option<String>,
 }
 
 /// A package opened for editing, with the edits' notes and the call's work budget.
@@ -756,14 +782,13 @@ pub(crate) struct Editor {
     /// The parts that cannot be read back safely, with why: left as the package states them, and
     /// refused only when the operation reads or rewrites them.
     held: HashMap<String, package::HeldReason>,
-    /// The user-facing notes, once each, in the order first raised.
-    notes: Vec<String>,
+    /// The user-facing notes, once each, in the order first raised, with the part each belongs to
+    /// when a removal in the same call retracts it.
+    notes: Vec<Note>,
     /// The entries the answer carries in its loss field; each is a note as well.
     losses: Vec<String>,
     /// Whether any part's text was really changed.
     changed: bool,
-    /// Whether the call changed the package's content rather than only the markup around it.
-    touched: bool,
     /// The part text the call has walked, in UTF-16 code units — the unit a JavaScript string is
     /// counted in.
     work: u64,
@@ -780,11 +805,8 @@ pub(crate) struct Editor {
     /// The dialect each part was last read in, so repeated lookups for one part read its root
     /// once. A part stored or removed loses its entry.
     dialects: HashMap<String, Dialect>,
-    /// A whole-workbook computation a view-only edit already made for this call, with the generation
-    /// after that edit and the formula input. The caller guarantees its edits since the computation
-    /// were formula-neutral; [`Editor::refresh_formulas`] reuses the computation while that
-    /// generation stands.
-    computed: Option<(u64, crate::FormulaInput, crate::formula::Computed)>,
+    /// The workbook's edit state.
+    state: xlsx::WorkbookState,
 }
 
 impl Editor {
@@ -826,21 +848,37 @@ impl Editor {
             .iter()
             .any(|(part, _)| part.starts_with("_xmlsignatures/"));
         let package::Canonical { parts, held } = package::canonical_parts(opened.parts);
-        Ok(Self {
-            input: input.to_path_buf(),
+        Ok(Self::blank(
+            input.to_path_buf(),
+            parts,
+            held,
+            signed,
+            (family == Family::Pptx).then(|| Arc::new(opened.bytes)),
+        ))
+    }
+
+    /// An editor's state with no notes and no work spent.
+    fn blank(
+        input: PathBuf,
+        parts: Vec<(String, Vec<u8>)>,
+        held: HashMap<String, package::HeldReason>,
+        signed: bool,
+        source: Option<Arc<Vec<u8>>>,
+    ) -> Self {
+        Self {
+            input,
             parts,
             held,
             notes: Vec::new(),
             losses: Vec::new(),
             changed: false,
-            touched: false,
             work: 0,
             signed,
-            source: (family == Family::Pptx).then(|| Arc::new(opened.bytes)),
+            source,
             generation: 0,
             dialects: HashMap::new(),
-            computed: None,
-        })
+            state: xlsx::WorkbookState::default(),
+        }
     }
 
     /// The path the package was opened from.
@@ -849,16 +887,17 @@ impl Editor {
         &self.input
     }
 
-    /// The package's parts in archive order.
-    #[must_use]
-    pub(crate) fn parts(&self) -> &[(String, Vec<u8>)] {
-        &self.parts
-    }
-
     /// Whether the package holds a part under `name`.
     #[must_use]
     pub(crate) fn holds(&self, name: &str) -> bool {
         package::part_exists(&self.parts, name)
+    }
+
+    /// Whether the package holds `part` as text the rewrite can read back: a missing, held or
+    /// non-UTF-8 part is not.
+    #[must_use]
+    pub(crate) fn is_text(&self, part: &str) -> bool {
+        matches!(self.part_text(part), PartText::Text(_))
     }
 
     /// The dialect the part `part` is written in, read from its root's namespace and charging the
@@ -969,6 +1008,7 @@ impl Editor {
         match self.part_text(part) {
             PartText::Missing => Ok(None),
             PartText::Text(text) => {
+                let text = text.to_owned();
                 self.charge(code_units(&text))?;
                 Ok(Some(text))
             }
@@ -995,14 +1035,14 @@ impl Editor {
     fn text_of(&self, part: &str) -> Result<Option<String>, Failure> {
         match self.part_text(part) {
             PartText::Missing => Ok(None),
-            PartText::Text(text) => Ok(Some(text)),
+            PartText::Text(text) => Ok(Some(text.to_owned())),
             PartText::Held(failure) => Err(failure),
         }
     }
 
     /// One part's text, and why it has none: missing, held malformed or unsafe, or its bytes are
     /// not valid UTF-8.
-    fn part_text(&self, part: &str) -> PartText {
+    fn part_text(&self, part: &str) -> PartText<'_> {
         if let Some(reason) = self.held.get(part) {
             return PartText::Held(reason.failure(part));
         }
@@ -1010,7 +1050,7 @@ impl Editor {
             return PartText::Missing;
         };
         match std::str::from_utf8(bytes) {
-            Ok(text) => PartText::Text(text.to_owned()),
+            Ok(text) => PartText::Text(text),
             Err(error) => PartText::Held(package::malformed_failure(part, &utf8_fault(error))),
         }
     }
@@ -1164,7 +1204,23 @@ impl Editor {
         if self.parts.len() != before {
             self.changed = true;
             self.generation = self.generation.wrapping_add(1);
+            self.forget_part_notes(part);
         }
+    }
+
+    /// Drop the notes raised about a removed part, leaving a note another part or a plain note also
+    /// holds.
+    fn forget_part_notes(&mut self, part: &str) {
+        let mut dropped = Vec::new();
+        self.notes.retain(|note| {
+            if note.part.as_deref() == Some(part) {
+                dropped.push(note.message.clone());
+                false
+            } else {
+                true
+            }
+        });
+        self.losses.retain(|held| !dropped.contains(held));
     }
 
     /// The work this call has been charged, in UTF-16 code units.
@@ -1183,6 +1239,52 @@ impl Editor {
     /// How many times the package's parts have been stored or removed.
     pub(crate) fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// An editor over a package the caller already built in memory, for a creation that applies
+    /// edits after its own parts are assembled.
+    pub(crate) fn from_parts(parts: Vec<(String, Vec<u8>)>) -> Self {
+        Self::blank(PathBuf::new(), parts, HashMap::new(), false, None)
+    }
+
+    /// The package's parts, in their order.
+    pub(crate) fn into_parts(self) -> Vec<(String, Vec<u8>)> {
+        self.parts
+    }
+
+    /// The notes raised so far, in order.
+    #[cfg(test)]
+    fn notes(&self) -> Vec<String> {
+        self.notes.iter().map(|note| note.message.clone()).collect()
+    }
+
+    /// Take the notes and losses raised so far, leaving the editor's own lists empty.
+    pub(crate) fn take_notes(&mut self) -> (Vec<String>, Vec<String>) {
+        (
+            std::mem::take(&mut self.notes)
+                .into_iter()
+                .map(|note| note.message)
+                .collect(),
+            std::mem::take(&mut self.losses),
+        )
+    }
+
+    /// Attach `message` to `part`, so removing the part in the same call forgets it.
+    pub(crate) fn note_for(&mut self, part: &str, message: String, loss: bool) {
+        match self.notes.iter_mut().find(|note| note.message == message) {
+            Some(note) => {
+                if note.part.as_deref() != Some(part) {
+                    note.part = None;
+                }
+            }
+            None => self.notes.push(Note {
+                message: message.clone(),
+                part: Some(part.to_string()),
+            }),
+        }
+        if loss && !self.losses.contains(&message) {
+            self.losses.push(message);
+        }
     }
 
     /// Charge one walk over a part's text against the call's budget. The budget bounds the work a
@@ -1206,8 +1308,12 @@ impl Editor {
     /// Keep a user-facing note once, in the order first raised. `loss` marks a note the answer also
     /// carries in its loss field; the crate never infers one from the note's wording.
     pub(crate) fn note(&mut self, message: String, loss: bool) {
-        if !self.notes.contains(&message) {
-            self.notes.push(message.clone());
+        match self.notes.iter_mut().find(|note| note.message == message) {
+            Some(note) => note.part = None,
+            None => self.notes.push(Note {
+                message: message.clone(),
+                part: None,
+            }),
         }
         if loss && !self.losses.contains(&message) {
             self.losses.push(message);
@@ -1246,14 +1352,7 @@ impl Editor {
                 })
             })
             .collect();
-        let cached = match self.computed.take() {
-            Some((generation, saved_input, computed))
-                if generation == self.generation && saved_input == *input =>
-            {
-                Some(computed)
-            }
-            _ => None,
-        };
+        let cached = self.take_current_computed(input);
         let refreshed = match cached {
             Some(computed) => xlsx::refresh_from(&mut self.parts, &computed, remaining)?,
             None => xlsx::refresh(&mut self.parts, input, remaining)?,
@@ -1281,30 +1380,6 @@ impl Editor {
         Ok(refreshed)
     }
 
-    /// Record a change of the package's content — a value written or an address moved — rather than
-    /// only the markup around it.
-    pub(crate) fn mark_content(&mut self) {
-        self.touched = true;
-    }
-
-    /// Keep a whole-workbook computation made for this call at the current generation so the refresh
-    /// pass reuses it while no later store or removal stales it. The caller guarantees its edits
-    /// since the computation were formula-neutral: `set_filter` hides rows and rewrites filter
-    /// markup, which changes no formula value.
-    pub(crate) fn remember_computed(
-        &mut self,
-        input: &crate::FormulaInput,
-        computed: crate::formula::Computed,
-    ) {
-        self.computed = Some((self.generation, *input, computed));
-    }
-
-    /// Whether the call changed the package's content.
-    #[must_use]
-    pub(crate) fn content(&self) -> bool {
-        self.touched
-    }
-
     /// The finished package, with the signature note added when the file changed, together with the
     /// notes and losses the call raised, so an operation can answer with them.
     ///
@@ -1325,7 +1400,7 @@ impl Editor {
         })?;
         Ok(Finished {
             bytes,
-            notes: self.notes,
+            notes: self.notes.into_iter().map(|note| note.message).collect(),
             losses: self.losses,
         })
     }

@@ -177,7 +177,11 @@ fn styles_root(styles: &str) -> Option<StylesRoot> {
 /// # Errors
 ///
 /// The part has no `<styleSheet>` root to write into.
-fn insert_styles_child(styles: &str, name: &str, element: &str) -> Result<String, Failure> {
+pub(super) fn insert_styles_child(
+    styles: &str,
+    name: &str,
+    element: &str,
+) -> Result<String, Failure> {
     let Some(root) = styles_root(styles) else {
         return Err(Failure::internal(
             vocabulary()

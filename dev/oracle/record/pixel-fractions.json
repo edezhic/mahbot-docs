@@ -890,6 +890,14 @@
       "fraction": "0.000559"
     },
     {
+      "document": "xlsx/chart",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 22389,
+      "total_pixels": 1809600,
+      "fraction": "0.012372"
+    },
+    {
       "document": "xlsx/chart-sheet",
       "page": 1,
       "class": "text",
@@ -912,6 +920,22 @@
       "changed_pixels": 18402,
       "total_pixels": 1976364,
       "fraction": "0.009311"
+    },
+    {
+      "document": "xlsx/pivot",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 5280,
+      "total_pixels": 1809600,
+      "fraction": "0.002918"
+    },
+    {
+      "document": "xlsx/pivot",
+      "page": 2,
+      "class": "shapes",
+      "changed_pixels": 12198,
+      "total_pixels": 1809600,
+      "fraction": "0.006741"
     },
     {
       "document": "xlsx/print-area-header",

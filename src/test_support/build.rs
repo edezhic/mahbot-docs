@@ -5659,7 +5659,7 @@ fn slide_rel_id(number: usize) -> usize {
 
 /// A slide's own relationships: the layout it draws through and, for the first slide, its notes
 /// part.
-fn pptx_slide_rels(notes: bool) -> String {
+fn pptx_slide_rels(notes: bool, chart: bool) -> String {
     let mut rels = String::from(concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
         r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
@@ -5668,6 +5668,11 @@ fn pptx_slide_rels(notes: bool) -> String {
     if notes {
         rels.push_str(
             r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>"#,
+        );
+    }
+    if chart {
+        rels.push_str(
+            r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>"#,
         );
     }
     rels.push_str("</Relationships>");
@@ -5721,15 +5726,16 @@ const PPTX_NOTES_SLIDE_RELS: &str = concat!(
 /// A deck around `slides` slide parts, with the layout, master, theme and notes master every deck
 /// needs; `notes` is the first slide's notes-slide text, and its part is written only when given.
 fn pptx_package(slides: &[String], notes: Option<&str>) -> Vec<u8> {
-    pptx_package_around(slides, notes, None)
+    pptx_package_around(slides, notes, None, None)
 }
 
 /// The same deck, carrying `font` — the family, the EOT container and the key the deck states for it
-/// — as the one face it embeds, when given.
+/// — as the one face it embeds, when given, and `chart` as the first slide's chart part.
 fn pptx_package_around(
     slides: &[String],
     notes: Option<&str>,
     font: Option<(&str, &[u8], [u8; 16])>,
+    chart: Option<&str>,
 ) -> Vec<u8> {
     let ids = (1..=slides.len())
         .map(|number| {
@@ -5797,6 +5803,11 @@ fn pptx_package_around(
         content_types
             .push_str(r#"<Default Extension="fntdata" ContentType="application/x-fontdata"/>"#);
     }
+    if chart.is_some() {
+        content_types.push_str(&format!(
+            r#"<Override PartName="/ppt/charts/chart1.xml" ContentType="{PPTX_CHART_TYPE}"/>"#
+        ));
+    }
     content_types.push_str("</Types>");
 
     let root_rels = concat!(
@@ -5825,7 +5836,12 @@ fn pptx_package_around(
         r#"</Relationships>"#,
     );
     let slide_rels: Vec<String> = (1..=slides.len())
-        .map(|number| pptx_slide_rels(number == 1 && notes.is_some()))
+        .map(|number| {
+            pptx_slide_rels(
+                number == 1 && notes.is_some(),
+                number == 1 && chart.is_some(),
+            )
+        })
         .collect();
     let notes_slide = notes.map(pptx_notes_slide);
 
@@ -5887,6 +5903,9 @@ fn pptx_package_around(
     if let Some((_, bytes, _)) = font {
         parts.push(("ppt/fonts/font1.fntdata", bytes));
     }
+    if let Some(chart_xml) = chart {
+        parts.push(("ppt/charts/chart1.xml", chart_xml.as_bytes()));
+    }
     package(&parts)
 }
 
@@ -5923,7 +5942,7 @@ pub fn pptx_embedded_face() -> Vec<u8> {
         ),
         family,
     ));
-    pptx_package_around(&[slide], None, Some((family, &member, FIXTURE_KEY)))
+    pptx_package_around(&[slide], None, Some((family, &member, FIXTURE_KEY)), None)
 }
 
 /// The three slides [`pptx_basic`] is built from, with `extra` written into the first slide's shape
@@ -7675,6 +7694,32 @@ fn pptx_diagram_frame(id: &str) -> String {
         ),
         id,
     )
+}
+
+/// A deck whose slide draws one chart with two plots, a bar plot and a line plot.
+#[must_use]
+pub fn pptx_chart_combo() -> Vec<u8> {
+    let series = r#"<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Revenue</c:v></c:tx><c:cat><c:strLit><c:ptCount val="2"/><c:pt idx="0"><c:v>Jan</c:v></c:pt><c:pt idx="1"><c:v>Feb</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numLit></c:val></c:ser>"#;
+    let chart = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<c:chart><c:plotArea>"#,
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{series}"#,
+            r#"<c:axId val="1"/><c:axId val="2"/></c:barChart>"#,
+            r#"<c:lineChart><c:grouping val="standard"/>{series}"#,
+            r#"<c:axId val="1"/><c:axId val="2"/></c:lineChart>"#,
+            r#"</c:plotArea></c:chart></c:chartSpace>"#,
+        ),
+        series = series,
+    );
+    let slide = pptx_slide(&format!(
+        "{}{}",
+        pptx_text_shape(2, "Title", r#"<p:ph type="title"/>"#, "Combo"),
+        pptx_chart_frame("rId3"),
+    ));
+    pptx_package_around(&[slide], None, None, Some(&chart))
 }
 
 /// A deck with a table and a chart, a hidden slide, legacy comments with and without an author, a
@@ -25613,5 +25658,2043 @@ pub fn docx_with_crop_cap() -> Vec<u8> {
         &rels,
         &types,
         &[("word/media/image1.png", &image)],
+    )
+}
+
+// ── xlsx: charts and pivots ──────────────────────────────────────────────────────────────────
+
+const XLSX_PIVOT_TABLE_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml";
+const XLSX_PIVOT_CACHE_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml";
+const XLSX_PIVOT_RECORDS_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml";
+const XLSX_CHART_EX_TYPE: &str = "application/vnd.ms-office.chartex+xml";
+const XLSX_CHART_REL: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
+const XLSX_CHART_EX_REL: &str = "http://schemas.microsoft.com/office/2014/relationships/chartEx";
+const XLSX_CHART_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+const XLSX_CHART_EX_URI: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
+
+/// One relationship whose type is stated whole rather than under the `officeDocument` base.
+fn xlsx_full_rel(id: &str, kind: &str, target: &str) -> String {
+    format!(r#"<Relationship Id="{id}" Type="{kind}" Target="{target}"/>"#)
+}
+
+fn xlsx_full_rels(entries: &[(&str, &str, &str)]) -> String {
+    let mut rels = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+    for (id, kind, target) in entries {
+        rels.push_str(&xlsx_full_rel(id, kind, target));
+    }
+    rels.push_str("</Relationships>");
+    rels
+}
+
+fn xlsx_inline_cell(reference: &str, text: &str) -> String {
+    format!(r#"<c r="{reference}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>"#)
+}
+
+fn xlsx_number_cell(reference: &str, value: u32) -> String {
+    format!(r#"<c r="{reference}"><v>{value}</v></c>"#)
+}
+
+fn xlsx_row(number: u64, cells: &[String]) -> String {
+    format!(r#"<row r="{number}">{}</row>"#, cells.concat())
+}
+
+fn xlsx_sheet_with_rows(dimension: &str, rows: &str) -> String {
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+            r#"<dimension ref="{dimension}"/><sheetData>{rows}</sheetData></worksheet>"#,
+        ),
+        dimension = dimension,
+        rows = rows,
+    )
+}
+
+fn xlsx_chart_data_sheet() -> String {
+    let mut rows = String::from(
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Category</t></is></c><c r="B1" t="inlineStr"><is><t>Sales</t></is></c><c r="C1" t="inlineStr"><is><t>Cost</t></is></c><c r="D1" t="inlineStr"><is><t>Size</t></is></c><c r="E1" t="inlineStr"><is><t>Weight</t></is></c></row>"#,
+    );
+    for index in 0..27_u32 {
+        let row = index + 2;
+        let _ = write!(
+            rows,
+            r#"<row r="{row}"><c r="A{row}" t="inlineStr"><is><t>C{n}</t></is></c><c r="B{row}"><v>{b}</v></c><c r="C{row}"><v>{c}</v></c><c r="D{row}"><v>{d}</v></c><c r="E{row}"><v>{e}</v></c></row>"#,
+            n = index + 1,
+            b = 10 + index,
+            c = 100 + index,
+            d = 200 + index,
+            e = 300 + index,
+        );
+    }
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+            r#"<dimension ref="A1:E28"/><sheetData>{rows}</sheetData><drawing r:id="rId1"/></worksheet>"#,
+        ),
+        rows = rows,
+    )
+}
+
+fn xlsx_pivot_data_sheet() -> String {
+    concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<dimension ref="A1:C5"/><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Category</t></is></c><c r="B1" t="inlineStr"><is><t>Region</t></is></c><c r="C1" t="inlineStr"><is><t>Sales</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>Alpha</t></is></c><c r="B2" t="inlineStr"><is><t>East</t></is></c><c r="C2"><v>10</v></c></row>"#,
+        r#"<row r="3"><c r="A3" t="inlineStr"><is><t>Beta</t></is></c><c r="B3" t="inlineStr"><is><t>West</t></is></c><c r="C3"><v>20</v></c></row>"#,
+        r#"<row r="4"><c r="A4" t="inlineStr"><is><t>Alpha</t></is></c><c r="B4" t="inlineStr"><is><t>West</t></is></c><c r="C4"><v>30</v></c></row>"#,
+        r#"<row r="5"><c r="A5" t="inlineStr"><is><t>Gamma</t></is></c><c r="B5" t="inlineStr"><is><t>East</t></is></c><c r="C5"><v>40</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    )
+    .to_owned()
+}
+
+fn xlsx_chart_anchor(id: u32, name: &str, uri: &str, chart: &str) -> String {
+    xlsx_chart_anchor_at(u64::from(id.saturating_sub(2)) * 6, id, name, uri, chart)
+}
+
+fn xlsx_chart_anchor_at(from_row: u64, id: u32, name: &str, uri: &str, chart: &str) -> String {
+    let to_row = from_row + 5;
+    format!(
+        concat!(
+            r#"<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>{from_row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>"#,
+            r#"<xdr:to><xdr:col>5</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+            r#"<xdr:row>{to_row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>"#,
+            r#"<xdr:graphicFrame><xdr:nvGraphicFramePr>"#,
+            r#"<xdr:cNvPr id="{id}" name="{name}"/><xdr:cNvGraphicFramePr/>"#,
+            r#"</xdr:nvGraphicFramePr>"#,
+            r#"<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/></xdr:xfrm>"#,
+            r#"<a:graphic><a:graphicData uri="{uri}">{chart}</a:graphicData></a:graphic>"#,
+            r#"</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"#,
+        ),
+        id = id,
+        name = name,
+        from_row = from_row,
+        to_row = to_row,
+        uri = uri,
+        chart = chart,
+    )
+}
+
+fn xlsx_drawing(anchors: &[String]) -> String {
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{anchors}</xdr:wsDr>"#,
+        ),
+        anchors = anchors.concat(),
+    )
+}
+
+fn xlsx_str_ref(formula: &str, points: &[&str]) -> String {
+    let mut cache = String::new();
+    for (index, value) in points.iter().enumerate() {
+        let _ = write!(cache, r#"<c:pt idx="{index}"><c:v>{value}</c:v></c:pt>"#);
+    }
+    format!(r#"<c:strRef><c:f>{formula}</c:f><c:strCache>{cache}</c:strCache></c:strRef>"#)
+}
+
+fn xlsx_num_ref(formula: &str, points: &[u32]) -> String {
+    let mut cache = String::new();
+    for (index, value) in points.iter().enumerate() {
+        let _ = write!(cache, r#"<c:pt idx="{index}"><c:v>{value}</c:v></c:pt>"#);
+    }
+    format!(
+        r#"<c:numRef><c:f>{formula}</c:f><c:numCache><c:formatCode>General</c:formatCode>{cache}</c:numCache></c:numRef>"#
+    )
+}
+
+fn xlsx_classic_chart(title: Option<&str>, plot_area: &str, legend: bool) -> String {
+    let title = title.map_or_else(String::new, |text| {
+        format!(
+            r#"<c:title><c:tx><c:rich><a:p><a:r><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+        )
+    });
+    let legend = if legend {
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#
+    } else {
+        ""
+    };
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+            r#"<c:chart>{title}<c:plotArea>{plot_area}</c:plotArea>{legend}</c:chart></c:chartSpace>"#,
+        ),
+        title = title,
+        plot_area = plot_area,
+        legend = legend,
+    )
+}
+
+const XLSX_PIVOT_CACHE_FIELDS: &str = concat!(
+    r#"<cacheField name="Category" numFmtId="0"><sharedItems/></cacheField>"#,
+    r#"<cacheField name="Region" numFmtId="0"><sharedItems/></cacheField>"#,
+    r#"<cacheField name="Sales" numFmtId="0"><sharedItems/></cacheField>"#,
+);
+
+const XLSX_PIVOT_SEVEN_DATA_FIELDS: &str = concat!(
+    r#"<dataFields count="7">"#,
+    r#"<dataField name="Sum" fld="2" subtotal="sum"/>"#,
+    r#"<dataField name="Count" fld="2" subtotal="count"/>"#,
+    r#"<dataField name="CountNums" fld="2" subtotal="countNums"/>"#,
+    r#"<dataField name="Average" fld="2" subtotal="average"/>"#,
+    r#"<dataField name="Min" fld="2" subtotal="min"/>"#,
+    r#"<dataField name="Max" fld="2" subtotal="max"/>"#,
+    r#"<dataField name="Product" fld="2" subtotal="product"/>"#,
+    r#"</dataFields>"#,
+);
+
+fn xlsx_worksheet_source(reference: &str, sheet: &str) -> String {
+    format!(
+        r#"<cacheSource type="worksheet"><worksheetSource ref="{reference}" sheet="{sheet}"/></cacheSource>"#
+    )
+}
+
+fn xlsx_pivot_cache_definition(record_count: usize, source: &str, fields: &str) -> String {
+    let count = fields.matches("<cacheField").count();
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+            r#"recordCount="{record_count}" createdVersion="1" refreshedVersion="1" refreshOnLoad="0">"#,
+            r#"{source}<cacheFields count="{count}">{fields}</cacheFields></pivotCacheDefinition>"#,
+        ),
+        record_count = record_count,
+        source = source,
+        fields = fields,
+        count = count,
+    )
+}
+
+fn xlsx_pivot_definition(name: &str, cache_id: &str, location: &str, body: &str) -> String {
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+            r#"name="{name}" cacheId="{cache_id}">{location}{body}</pivotTableDefinition>"#,
+        ),
+        name = name,
+        cache_id = cache_id,
+        location = location,
+        body = body,
+    )
+}
+
+fn xlsx_pivot_table_rels(cache: &str) -> String {
+    let target = format!("../pivotCache/pivotCacheDefinition{cache}.xml");
+    xlsx_rels(&[("rId1", "pivotCacheDefinition", target.as_str())])
+}
+
+fn xlsx_pivot_cache_records() -> String {
+    concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="4">"#,
+        r#"<r><s v="Alpha"/><s v="East"/><n v="10"/></r>"#,
+        r#"<r><s v="Beta"/><s v="West"/><n v="20"/></r>"#,
+        r#"<r><s v="Alpha"/><s v="West"/><n v="30"/></r>"#,
+        r#"<r><s v="Gamma"/><s v="East"/><n v="40"/></r>"#,
+        r#"</pivotCacheRecords>"#,
+    )
+    .to_owned()
+}
+
+fn xlsx_pivot_definitions_with_seven_data_fields(
+    name: &str,
+    cache_id: &str,
+    location: &str,
+    fields: &str,
+) -> String {
+    xlsx_pivot_definition(
+        name,
+        cache_id,
+        location,
+        &format!("{fields}{seven}", seven = XLSX_PIVOT_SEVEN_DATA_FIELDS),
+    )
+}
+
+/// A workbook whose drawing names a classic chart, an extended chart and a 3-D chart, and whose
+/// second sheet draws the first chart again under another name.
+#[must_use]
+pub fn xlsx_chart_named() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+        r#"<sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Mirror" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/drawings/drawing2.xml", XLSX_DRAWING_TYPE),
+        ("/xl/charts/chart1.xml", XLSX_CHART_TYPE),
+        ("/xl/charts/chart2.xml", XLSX_CHART_TYPE),
+        ("/xl/charts/chartEx1.xml", XLSX_CHART_EX_TYPE),
+    ]);
+    let sheet_one = xlsx_chart_data_sheet();
+    let sheet_two = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData/><drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_one_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let sheet_two_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing2.xml")]);
+    let drawing_one = xlsx_drawing(&[
+        xlsx_chart_anchor_at(
+            28,
+            2,
+            "Sales chart",
+            XLSX_CHART_URI,
+            r#"<c:chart r:id="rId1"/>"#,
+        ),
+        xlsx_chart_anchor_at(
+            34,
+            3,
+            "Mystery",
+            XLSX_CHART_EX_URI,
+            r#"<cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" r:id="rId2"/>"#,
+        ),
+        xlsx_chart_anchor_at(
+            40,
+            4,
+            "Legacy 3D",
+            XLSX_CHART_URI,
+            r#"<c:chart r:id="rId3"/>"#,
+        ),
+    ]);
+    let drawing_one_rels = xlsx_full_rels(&[
+        ("rId1", XLSX_CHART_REL, "../charts/chart1.xml"),
+        ("rId2", XLSX_CHART_EX_REL, "../charts/chartEx1.xml"),
+        ("rId3", XLSX_CHART_REL, "../charts/chart2.xml"),
+    ]);
+    let drawing_two = xlsx_drawing(&[xlsx_chart_anchor(
+        2,
+        "Copy",
+        XLSX_CHART_URI,
+        r#"<c:chart r:id="rId1"/>"#,
+    )]);
+    let drawing_two_rels = xlsx_rels(&[("rId1", "chart", "../charts/chart1.xml")]);
+    let chart_one_series = format!(
+        r#"<c:ser><c:idx val="0"/><c:order val="0"/><c:tx>{name}</c:tx><c:cat>{cat}</c:cat><c:val>{val}</c:val></c:ser>"#,
+        name = xlsx_str_ref("Data!$B$1", &["Sales"]),
+        cat = xlsx_str_ref("Data!$A$2:$A$5", &["C1", "C2", "C3", "C4"]),
+        val = xlsx_num_ref("Data!$B$2:$B$5", &[10, 11, 12, 13]),
+    );
+    let chart_one_plot = format!(
+        r#"<c:barChart><c:barDir val="col"/>{series}</c:barChart>"#,
+        series = chart_one_series,
+    );
+    let chart_one = xlsx_classic_chart(Some("Quarterly report"), &chart_one_plot, false);
+    let chart_ex_one = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chartData/></cx:chartSpace>"#,
+    );
+    let chart_two_series = format!(
+        r#"<c:ser><c:idx val="0"/><c:order val="0"/><c:tx>{name}</c:tx><c:cat>{cat}</c:cat><c:val>{val}</c:val></c:ser>"#,
+        name = xlsx_str_ref("Data!$B$1", &["Sales"]),
+        cat = xlsx_str_ref("Data!$A$2:$A$5", &["C1", "C2", "C3", "C4"]),
+        val = xlsx_num_ref("Data!$B$2:$B$5", &[10, 11, 12, 13]),
+    );
+    let chart_two_plot = format!(
+        r#"<c:bar3DChart><c:barDir val="col"/>{series}</c:bar3DChart>"#,
+        series = chart_two_series,
+    );
+    let chart_two = xlsx_classic_chart(None, &chart_two_plot, false);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_one.as_bytes()),
+            ("xl/worksheets/sheet2.xml", sheet_two.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                sheet_one_rels.as_bytes(),
+            ),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                sheet_two_rels.as_bytes(),
+            ),
+            ("xl/drawings/drawing1.xml", drawing_one.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing_one_rels.as_bytes(),
+            ),
+            ("xl/drawings/drawing2.xml", drawing_two.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing2.xml.rels",
+                drawing_two_rels.as_bytes(),
+            ),
+            ("xl/charts/chart1.xml", chart_one.as_bytes()),
+            ("xl/charts/chartEx1.xml", chart_ex_one.as_bytes()),
+            ("xl/charts/chart2.xml", chart_two.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose report sheet names every pivot reading: each aggregation, a cross-tab, every
+/// unsupported feature, a missing source sheet, an unreadable cache, a broken part, a wide layout
+/// and a part that states no location.
+#[must_use]
+pub fn xlsx_pivots() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+        r#"<sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Report" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+    ]);
+    let sheet_one = xlsx_pivot_data_sheet();
+    let sheet_two = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData/></worksheet>"#,
+    );
+    let report_rels_entries: Vec<(String, String)> = (1..=9)
+        .map(|index| {
+            (
+                format!("rId{index}"),
+                format!("../pivotTables/pivotTable{index}.xml"),
+            )
+        })
+        .collect();
+    let report_rels = xlsx_rels(
+        &report_rels_entries
+            .iter()
+            .map(|(id, target)| (id.as_str(), "pivotTable", target.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let pivot_one = xlsx_pivot_definitions_with_seven_data_fields(
+        "Aggregations",
+        "1",
+        r#"<location ref="A1:H9"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" defaultSubtotal="0" showAll="0"/><pivotField dataField="1" showAll="0"/><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields>"#,
+    );
+    let pivot_two = xlsx_pivot_definition(
+        "CrossTab",
+        "2",
+        r#"<location ref="A11:C15"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisPage" defaultSubtotal="0" multipleItemSelectionAllowed="1"><items count="2"><item x="0"/><item x="1" h="1"/></items></pivotField><pivotField axis="axisCol" defaultSubtotal="0"/><pivotField dataField="1"/></pivotFields><colFields count="1"><field x="1"/></colFields><pageFields count="1"><pageField fld="0"/></pageFields><dataFields count="1"><dataField name="Sum" fld="2" subtotal="sum"/></dataFields>"#,
+    );
+    let pivot_three = xlsx_pivot_definition(
+        "Unsupported",
+        "3",
+        r#"<location ref="A18:B24"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" sortType="ascending" defaultSubtotal="0" sumSubtotal="1" formula="1"><autoSortScope/><pivotFilters/></pivotField><pivotField dataField="1"/><pivotField/></pivotFields><rowFields count="1"><field x="0"/></rowFields><dataFields count="1"><dataField name="Sum" fld="2" subtotal="sum"/></dataFields>"#,
+    );
+    let pivot_four = xlsx_pivot_definition(
+        "MissingSource",
+        "4",
+        r#"<location ref="A26:B30"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" defaultSubtotal="0"/><pivotField/><pivotField/></pivotFields><rowFields count="1"><field x="0"/></rowFields><dataFields count="1"><dataField name="Average" fld="2" subtotal="average"/></dataFields>"#,
+    );
+    let pivot_five = xlsx_pivot_definition(
+        "NoCache",
+        "5",
+        r#"<location ref="A32:B36"/>"#,
+        r#"<pivotFields count="2"><pivotField axis="axisRow" defaultSubtotal="0"/><pivotField/></pivotFields><rowFields count="1"><field x="0"/></rowFields><dataFields count="1"><dataField name="Count" fld="1" subtotal="count"/></dataFields>"#,
+    );
+    let pivot_six = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<pivotTableBroken xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"#,
+    );
+    let pivot_seven = xlsx_pivot_definitions_with_seven_data_fields(
+        "Wide",
+        "6",
+        r#"<location ref="A38:H46"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" defaultSubtotal="0"/><pivotField axis="axisCol" defaultSubtotal="0"/><pivotField dataField="1"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><colFields count="1"><field x="1"/></colFields><pageFields count="1"><pageField fld="0"/></pageFields>"#,
+    );
+    let pivot_eight = xlsx_pivot_definition("Malformed", "6", "", "");
+    let many_items: String = (0..=205)
+        .map(|index| format!(r#"<s v="Item{index:03}"/>"#))
+        .collect();
+    let many_selected: String = (0..=205)
+        .map(|index| {
+            if index == 205 {
+                format!(r#"<item x="{index}" h="1"/>"#)
+            } else {
+                format!(r#"<item x="{index}"/>"#)
+            }
+        })
+        .collect();
+    let pivot_nine = xlsx_pivot_definition(
+        "ManyItems",
+        "7",
+        r#"<location ref="A48:B52"/>"#,
+        &format!(
+            r#"<pivotFields count="3"><pivotField axis="axisPage" defaultSubtotal="0" multipleItemSelectionAllowed="1"><items count="206">{many_selected}</items></pivotField><pivotField/><pivotField/></pivotFields><pageFields count="1"><pageField fld="0"/></pageFields><dataFields count="1"><dataField name="Sum" fld="2" subtotal="sum"/></dataFields>"#
+        ),
+    );
+    let cache_seven_fields = format!(
+        r#"<cacheField name="Category" numFmtId="0"><sharedItems count="206">{many_items}</sharedItems></cacheField><cacheField name="Region" numFmtId="0"><sharedItems/></cacheField><cacheField name="Sales" numFmtId="0"><sharedItems/></cacheField>"#
+    );
+    let source = xlsx_worksheet_source("A1:C5", "Data");
+    let cache_seven = xlsx_pivot_cache_definition(0, &source, &cache_seven_fields);
+    let cache_one = xlsx_pivot_cache_definition(4, &source, XLSX_PIVOT_CACHE_FIELDS);
+    let cache_two_fields = concat!(
+        r#"<cacheField name="Category" numFmtId="0"><sharedItems count="2"><s v="Alpha"/><s v="Beta"/></sharedItems></cacheField>"#,
+        r#"<cacheField name="Region" numFmtId="0"><sharedItems/></cacheField>"#,
+        r#"<cacheField name="Sales" numFmtId="0"><sharedItems/></cacheField>"#,
+    );
+    // The cache fields no longer match the four columns the source names, so the reading refuses
+    // to recompute CrossTab.
+    let source_mismatch = xlsx_worksheet_source("A1:D5", "Data");
+    let cache_two = xlsx_pivot_cache_definition(4, &source_mismatch, cache_two_fields);
+    let cache_three_fields = concat!(
+        r#"<cacheField name="Category" numFmtId="0"><sharedItems><group/></sharedItems></cacheField>"#,
+        r#"<cacheField name="Region" numFmtId="0"><sharedItems/></cacheField>"#,
+        r#"<cacheField name="Sales" numFmtId="0"><sharedItems/><calculatedColumnFormula>B2*2</calculatedColumnFormula></cacheField>"#,
+    );
+    let cache_three = xlsx_pivot_cache_definition(
+        4,
+        r#"<cacheSource type="worksheet"><worksheetSource name="Table1" sheet="Data"/></cacheSource>"#,
+        cache_three_fields,
+    );
+    let cache_four = xlsx_pivot_cache_definition(
+        4,
+        &xlsx_worksheet_source("A1:B2", "Gone"),
+        XLSX_PIVOT_CACHE_FIELDS,
+    );
+    let pivot_one_rels = xlsx_pivot_table_rels("1");
+    let pivot_two_rels = xlsx_pivot_table_rels("2");
+    let pivot_three_rels = xlsx_pivot_table_rels("3");
+    let pivot_four_rels = xlsx_pivot_table_rels("4");
+    let pivot_seven_rels = xlsx_pivot_table_rels("6");
+    let pivot_eight_rels = xlsx_pivot_table_rels("6");
+    let pivot_nine_rels = xlsx_pivot_table_rels("7");
+    let mut overrides: Vec<(String, &str)> = vec![
+        ("/xl/worksheets/sheet1.xml".to_owned(), XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml".to_owned(), XLSX_WORKSHEET_TYPE),
+    ];
+    for index in 1..=9 {
+        overrides.push((
+            format!("/xl/pivotTables/pivotTable{index}.xml"),
+            XLSX_PIVOT_TABLE_TYPE,
+        ));
+    }
+    for cache in ["1", "2", "3", "4", "6"] {
+        overrides.push((
+            format!("/xl/pivotCache/pivotCacheDefinition{cache}.xml"),
+            XLSX_PIVOT_CACHE_TYPE,
+        ));
+        overrides.push((
+            format!("/xl/pivotCache/pivotCacheRecords{cache}.xml"),
+            XLSX_PIVOT_RECORDS_TYPE,
+        ));
+    }
+    overrides.push((
+        "/xl/pivotCache/pivotCacheDefinition7.xml".to_owned(),
+        XLSX_PIVOT_CACHE_TYPE,
+    ));
+    let records = xlsx_pivot_cache_records();
+    let content_types = xlsx_content_types(
+        &overrides
+            .iter()
+            .map(|(part, kind)| (part.as_str(), *kind))
+            .collect::<Vec<_>>(),
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_one.as_bytes()),
+            ("xl/worksheets/sheet2.xml", sheet_two.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                report_rels.as_bytes(),
+            ),
+            ("xl/pivotTables/pivotTable1.xml", pivot_one.as_bytes()),
+            ("xl/pivotTables/pivotTable2.xml", pivot_two.as_bytes()),
+            ("xl/pivotTables/pivotTable3.xml", pivot_three.as_bytes()),
+            ("xl/pivotTables/pivotTable4.xml", pivot_four.as_bytes()),
+            ("xl/pivotTables/pivotTable5.xml", pivot_five.as_bytes()),
+            ("xl/pivotTables/pivotTable6.xml", pivot_six.as_bytes()),
+            ("xl/pivotTables/pivotTable7.xml", pivot_seven.as_bytes()),
+            ("xl/pivotTables/pivotTable8.xml", pivot_eight.as_bytes()),
+            ("xl/pivotTables/pivotTable9.xml", pivot_nine.as_bytes()),
+            (
+                "xl/pivotTables/_rels/pivotTable1.xml.rels",
+                pivot_one_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotTables/_rels/pivotTable2.xml.rels",
+                pivot_two_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotTables/_rels/pivotTable3.xml.rels",
+                pivot_three_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotTables/_rels/pivotTable4.xml.rels",
+                pivot_four_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotTables/_rels/pivotTable7.xml.rels",
+                pivot_seven_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotTables/_rels/pivotTable8.xml.rels",
+                pivot_eight_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotTables/_rels/pivotTable9.xml.rels",
+                pivot_nine_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotCache/pivotCacheDefinition1.xml",
+                cache_one.as_bytes(),
+            ),
+            (
+                "xl/pivotCache/pivotCacheDefinition2.xml",
+                cache_two.as_bytes(),
+            ),
+            (
+                "xl/pivotCache/pivotCacheDefinition3.xml",
+                cache_three.as_bytes(),
+            ),
+            (
+                "xl/pivotCache/pivotCacheDefinition4.xml",
+                cache_four.as_bytes(),
+            ),
+            (
+                "xl/pivotCache/pivotCacheDefinition6.xml",
+                cache_one.as_bytes(),
+            ),
+            (
+                "xl/pivotCache/pivotCacheDefinition7.xml",
+                cache_seven.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheRecords1.xml", records.as_bytes()),
+            ("xl/pivotCache/pivotCacheRecords2.xml", records.as_bytes()),
+            ("xl/pivotCache/pivotCacheRecords3.xml", records.as_bytes()),
+            ("xl/pivotCache/pivotCacheRecords4.xml", records.as_bytes()),
+            ("xl/pivotCache/pivotCacheRecords6.xml", records.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose one sheet names more pivot tables than a reading reads, so the count line is
+/// exercised.
+#[must_use]
+pub fn xlsx_many_pivots() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let sheet = xlsx_pivot_data_sheet();
+    let mut rel_entries: Vec<(String, String)> = Vec::new();
+    let mut overrides: Vec<(String, &str)> =
+        vec![("/xl/worksheets/sheet1.xml".to_owned(), XLSX_WORKSHEET_TYPE)];
+    let mut parts: Vec<(String, Vec<u8>)> = vec![(
+        "xl/worksheets/sheet1.xml".to_owned(),
+        sheet.as_bytes().to_vec(),
+    )];
+    for index in 1..=33 {
+        rel_entries.push((
+            format!("rId{index}"),
+            format!("../pivotTables/pivotTable{index}.xml"),
+        ));
+        overrides.push((
+            format!("/xl/pivotTables/pivotTable{index}.xml"),
+            XLSX_PIVOT_TABLE_TYPE,
+        ));
+        let pivot =
+            xlsx_pivot_definition(&format!("P{index}"), "1", r#"<location ref="A1:B2"/>"#, "");
+        parts.push((
+            format!("xl/pivotTables/pivotTable{index}.xml"),
+            pivot.into_bytes(),
+        ));
+    }
+    overrides.push((
+        "/xl/pivotTables/pivotTable34.xml".to_owned(),
+        XLSX_PIVOT_TABLE_TYPE,
+    ));
+    let orphan = xlsx_pivot_definition("Orphan", "1", r#"<location ref="A1:B2"/>"#, "");
+    parts.push((
+        "xl/pivotTables/pivotTable34.xml".to_owned(),
+        orphan.into_bytes(),
+    ));
+    let sheet_rels_entries: Vec<(&str, &str, &str)> = rel_entries
+        .iter()
+        .map(|(id, target)| (id.as_str(), "pivotTable", target.as_str()))
+        .collect();
+    let sheet_rels = xlsx_rels(&sheet_rels_entries);
+    parts.push((
+        "xl/worksheets/_rels/sheet1.xml.rels".to_owned(),
+        sheet_rels.into_bytes(),
+    ));
+    let content_types = xlsx_content_types(
+        &overrides
+            .iter()
+            .map(|(part, kind)| (part.as_str(), *kind))
+            .collect::<Vec<_>>(),
+    );
+    let part_entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    xlsx_package_around(workbook, &workbook_rels, &content_types, &part_entries)
+}
+
+/// A workbook whose drawings hold the classic, scatter, bubble and 3-D charts and a broken part,
+/// with the first chart drawn on two sheets.
+#[must_use]
+pub fn xlsx_charts_edit() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+        r#"<sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Mirror" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/drawings/drawing2.xml", XLSX_DRAWING_TYPE),
+        ("/xl/charts/chart1.xml", XLSX_CHART_TYPE),
+        ("/xl/charts/chart2.xml", XLSX_CHART_TYPE),
+        ("/xl/charts/chart3.xml", XLSX_CHART_TYPE),
+        ("/xl/charts/chart4.xml", XLSX_CHART_TYPE),
+        ("/xl/charts/chart5.xml", XLSX_CHART_TYPE),
+    ]);
+    let sheet_one = xlsx_chart_data_sheet();
+    let sheet_two = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData/><drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_one_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let sheet_two_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing2.xml")]);
+    let drawing_one = xlsx_drawing(&[
+        xlsx_chart_anchor(2, "Stacked", XLSX_CHART_URI, r#"<c:chart r:id="rId1"/>"#),
+        xlsx_chart_anchor(3, "Scatter", XLSX_CHART_URI, r#"<c:chart r:id="rId2"/>"#),
+        xlsx_chart_anchor(4, "Bubbles", XLSX_CHART_URI, r#"<c:chart r:id="rId3"/>"#),
+        xlsx_chart_anchor(5, "Legacy 3D", XLSX_CHART_URI, r#"<c:chart r:id="rId4"/>"#),
+        xlsx_chart_anchor(6, "Broken", XLSX_CHART_URI, r#"<c:chart r:id="rId5"/>"#),
+    ]);
+    let drawing_one_rels = xlsx_rels(&[
+        ("rId1", "chart", "../charts/chart1.xml"),
+        ("rId2", "chart", "../charts/chart2.xml"),
+        ("rId3", "chart", "../charts/chart3.xml"),
+        ("rId4", "chart", "../charts/chart4.xml"),
+        ("rId5", "chart", "../charts/chart5.xml"),
+    ]);
+    let drawing_two = xlsx_drawing(&[xlsx_chart_anchor(
+        2,
+        "Copy",
+        XLSX_CHART_URI,
+        r#"<c:chart r:id="rId1"/>"#,
+    )]);
+    let drawing_two_rels = xlsx_rels(&[("rId1", "chart", "../charts/chart1.xml")]);
+    let stacked_series = format!(
+        concat!(
+            r#"<c:ser><c:idx val="0"/><c:order val="0"/>"#,
+            r#"<c:tx>{name}</c:tx><c:cat>{cat}</c:cat><c:val>{val}</c:val>"#,
+            r#"<c:invertIfNegative val="0"/><c:dLbls><c:showLegendKey val="0"/></c:dLbls></c:ser>"#,
+        ),
+        name = xlsx_str_ref("Data!$B$1", &["Sales"]),
+        cat = xlsx_str_ref("Data!$A$2:$A$5", &["C1", "C2", "C3", "C4"]),
+        val = xlsx_num_ref("Data!$B$2:$B$5", &[10, 11, 12, 13]),
+    );
+    let stacked_plot = format!(
+        concat!(
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="stacked"/>"#,
+            r#"<c:varyColors val="0"/>{series}"#,
+            r#"<c:gapWidth val="50"/><c:axId val="1001"/><c:axId val="1002"/></c:barChart>"#,
+            r#"<c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+            r#"<c:delete val="0"/><c:axPos val="b"/><c:crossAx val="1002"/></c:catAx>"#,
+            r#"<c:valAx><c:axId val="1002"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+            r#"<c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1001"/></c:valAx>"#,
+        ),
+        series = stacked_series,
+    );
+    let stacked = xlsx_classic_chart(Some("Stacked"), &stacked_plot, true);
+    let scatter_plot = format!(
+        concat!(
+            r#"<c:scatterChart><c:scatterStyle val="lineMarker"/>"#,
+            r#"<c:ser><c:idx val="0"/><c:order val="0"/><c:tx>{name}</c:tx>"#,
+            r#"<c:xVal>{x}</c:xVal><c:yVal>{y}</c:yVal></c:ser></c:scatterChart>"#,
+        ),
+        name = xlsx_str_ref("Data!$B$1", &["Sales"]),
+        x = xlsx_num_ref("Data!$A$2:$A$3", &[1, 2]),
+        y = xlsx_num_ref("Data!$B$2:$B$3", &[10, 11]),
+    );
+    let scatter = xlsx_classic_chart(None, &scatter_plot, false);
+    let bubble_plot = format!(
+        concat!(
+            r#"<c:bubbleChart><c:ser><c:idx val="0"/><c:order val="0"/>"#,
+            r#"<c:tx>{name}</c:tx><c:xVal>{x}</c:xVal><c:yVal>{y}</c:yVal>"#,
+            r#"<c:bubbleSize>{size}</c:bubbleSize></c:ser></c:bubbleChart>"#,
+        ),
+        name = xlsx_str_ref("Data!$B$1", &["Sales"]),
+        x = xlsx_num_ref("Data!$A$2:$A$3", &[1, 2]),
+        y = xlsx_num_ref("Data!$B$2:$B$3", &[10, 11]),
+        size = xlsx_num_ref("Data!$C$2:$C$3", &[100, 101]),
+    );
+    let bubbles = xlsx_classic_chart(None, &bubble_plot, false);
+    let legacy_plot = format!(
+        r#"<c:bar3DChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx>{name}</c:tx><c:cat>{cat}</c:cat><c:val>{val}</c:val></c:ser></c:bar3DChart>"#,
+        name = xlsx_str_ref("Data!$B$1", &["Sales"]),
+        cat = xlsx_str_ref("Data!$A$2:$A$5", &["C1", "C2", "C3", "C4"]),
+        val = xlsx_num_ref("Data!$B$2:$B$5", &[10, 11, 12, 13]),
+    );
+    let legacy = xlsx_classic_chart(None, &legacy_plot, false);
+    let broken = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_one.as_bytes()),
+            ("xl/worksheets/sheet2.xml", sheet_two.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                sheet_one_rels.as_bytes(),
+            ),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                sheet_two_rels.as_bytes(),
+            ),
+            ("xl/drawings/drawing1.xml", drawing_one.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing_one_rels.as_bytes(),
+            ),
+            ("xl/drawings/drawing2.xml", drawing_two.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing2.xml.rels",
+                drawing_two_rels.as_bytes(),
+            ),
+            ("xl/charts/chart1.xml", stacked.as_bytes()),
+            ("xl/charts/chart2.xml", scatter.as_bytes()),
+            ("xl/charts/chart3.xml", bubbles.as_bytes()),
+            ("xl/charts/chart4.xml", legacy.as_bytes()),
+            ("xl/charts/chart5.xml", broken.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose drawing repeats one chart reference inside a single anchor and whose second
+/// chart shadows its chart namespace inside a foreign-namespaced title.
+#[must_use]
+pub fn xlsx_chart_malformed() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/charts/chart1.xml", XLSX_CHART_TYPE),
+        ("/xl/charts/chart2.xml", XLSX_CHART_TYPE),
+    ]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<dimension ref="A1:B4"/><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Category</t></is></c><c r="B1" t="inlineStr"><is><t>Sales</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>C1</t></is></c><c r="B2"><v>10</v></c></row>"#,
+        r#"<row r="3"><c r="A3" t="inlineStr"><is><t>C2</t></is></c><c r="B3"><v>11</v></c></row>"#,
+        r#"<row r="4"><c r="A4" t="inlineStr"><is><t>C3</t></is></c><c r="B4"><v>12</v></c></row>"#,
+        r#"</sheetData><drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let drawing = xlsx_drawing(&[
+        xlsx_chart_anchor(
+            2,
+            "Double",
+            XLSX_CHART_URI,
+            r#"<c:chart r:id="rId1"/><c:chart r:id="rId1"/>"#,
+        ),
+        xlsx_chart_anchor(3, "Hostile", XLSX_CHART_URI, r#"<c:chart r:id="rId2"/>"#),
+    ]);
+    let drawing_rels = xlsx_rels(&[
+        ("rId1", "chart", "../charts/chart1.xml"),
+        ("rId2", "chart", "../charts/chart2.xml"),
+    ]);
+    let plot = format!(
+        concat!(
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>"#,
+            r#"<c:ser><c:idx val="0"/><c:order val="0"/><c:tx>{name}</c:tx>"#,
+            r#"<c:cat>{cat}</c:cat><c:val>{val}</c:val></c:ser>"#,
+            r#"<c:axId val="1"/><c:axId val="2"/></c:barChart>"#,
+        ),
+        name = xlsx_str_ref("Data!$B$1", &["Sales"]),
+        cat = xlsx_str_ref("Data!$A$2:$A$4", &["C1", "C2", "C3"]),
+        val = xlsx_num_ref("Data!$B$2:$B$4", &[10, 11, 12]),
+    );
+    let chart_one = xlsx_classic_chart(Some("Double"), &plot, false);
+    let chart_two = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<c:chart><c:plotArea>{plot}</c:plotArea>"#,
+            r#"<x:title xmlns:x="urn:foreign"><c:tx><c:rich><a:p><a:r><a:t>Foreign</a:t></a:r></a:p></c:rich></c:tx></x:title>"#,
+            r#"<c:title><c:tx><c:rich><a:p><a:r><a:t>Old</a:t></a:r></a:p></c:rich></c:tx></c:title>"#,
+            r#"</c:chart></c:chartSpace>"#,
+        ),
+        plot = plot,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing_rels.as_bytes(),
+            ),
+            ("xl/charts/chart1.xml", chart_one.as_bytes()),
+            ("xl/charts/chart2.xml", chart_two.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose chart references defined names rather than sheet ranges.
+#[must_use]
+pub fn xlsx_chart_unresolved() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/charts/chart1.xml", XLSX_CHART_TYPE),
+    ]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData/><drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let drawing = xlsx_drawing(&[xlsx_chart_anchor(
+        2,
+        "Defined",
+        XLSX_CHART_URI,
+        r#"<c:chart r:id="rId1"/>"#,
+    )]);
+    let drawing_rels = xlsx_rels(&[("rId1", "chart", "../charts/chart1.xml")]);
+    let plot = format!(
+        r#"<c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx>{name}</c:tx><c:cat>{cat}</c:cat><c:val>{val}</c:val></c:ser></c:barChart>"#,
+        name = xlsx_str_ref("Names", &["Sales"]),
+        cat = xlsx_str_ref("SalesCats", &["C1", "C2"]),
+        val = xlsx_num_ref("Sales", &[10, 20]),
+    );
+    let chart = xlsx_classic_chart(None, &plot, false);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing_rels.as_bytes(),
+            ),
+            ("xl/charts/chart1.xml", chart.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook holding the most chart parts a package may hold, so adding another is refused.
+#[must_use]
+pub fn xlsx_many_charts() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"#,
+    );
+    let chart = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<c:chart><c:plotArea><c:barChart><c:barDir val="col"/>"#,
+        r#"<c:ser><c:idx val="0"/><c:order val="0"/></c:ser>"#,
+        r#"</c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
+    );
+    let mut overrides: Vec<(String, &str)> =
+        vec![("/xl/worksheets/sheet1.xml".to_owned(), XLSX_WORKSHEET_TYPE)];
+    let mut parts: Vec<(String, Vec<u8>)> = vec![(
+        "xl/worksheets/sheet1.xml".to_owned(),
+        sheet.as_bytes().to_vec(),
+    )];
+    for index in 1..=64 {
+        overrides.push((format!("/xl/charts/chart{index}.xml"), XLSX_CHART_TYPE));
+        parts.push((
+            format!("xl/charts/chart{index}.xml"),
+            chart.as_bytes().to_vec(),
+        ));
+    }
+    let content_types = xlsx_content_types(
+        &overrides
+            .iter()
+            .map(|(part, kind)| (part.as_str(), *kind))
+            .collect::<Vec<_>>(),
+    );
+    let part_entries: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    xlsx_package_around(workbook, &workbook_rels, &content_types, &part_entries)
+}
+
+/// A workbook whose report sheet displays a pivot over the data sheet exactly as the engine
+/// recomputes it.
+#[must_use]
+pub fn xlsx_pivot_edit() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Report" sheetId="2" r:id="rId2"/></sheets>"#,
+        r#"<pivotCaches count="1"><pivotCache cacheId="1" r:id="rId3"/></pivotCaches>"#,
+        r#"</workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        (
+            "rId3",
+            "pivotCacheDefinition",
+            "pivotCache/pivotCacheDefinition1.xml",
+        ),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/pivotTables/pivotTable1.xml", XLSX_PIVOT_TABLE_TYPE),
+        (
+            "/xl/pivotCache/pivotCacheDefinition1.xml",
+            XLSX_PIVOT_CACHE_TYPE,
+        ),
+        (
+            "/xl/pivotCache/pivotCacheRecords1.xml",
+            XLSX_PIVOT_RECORDS_TYPE,
+        ),
+    ]);
+    let data = xlsx_pivot_data_sheet();
+    let report_rows = [
+        xlsx_row(
+            3,
+            &[
+                xlsx_inline_cell("B3", "East"),
+                xlsx_inline_cell("C3", "West"),
+            ],
+        ),
+        xlsx_row(
+            4,
+            &[
+                xlsx_inline_cell("A4", "Category"),
+                xlsx_inline_cell("B4", "Sales (sum)"),
+                xlsx_inline_cell("C4", "Sales (sum)"),
+                xlsx_inline_cell("D4", "Grand Total"),
+            ],
+        ),
+        xlsx_row(
+            5,
+            &[
+                xlsx_inline_cell("A5", "Alpha"),
+                xlsx_number_cell("B5", 10),
+                xlsx_number_cell("C5", 30),
+                xlsx_number_cell("D5", 40),
+            ],
+        ),
+        xlsx_row(
+            6,
+            &[
+                xlsx_inline_cell("A6", "Beta"),
+                xlsx_number_cell("B6", 0),
+                xlsx_number_cell("C6", 20),
+                xlsx_number_cell("D6", 20),
+            ],
+        ),
+        xlsx_row(
+            7,
+            &[
+                xlsx_inline_cell("A7", "Gamma"),
+                xlsx_number_cell("B7", 40),
+                xlsx_number_cell("C7", 0),
+                xlsx_number_cell("D7", 40),
+            ],
+        ),
+        xlsx_row(
+            8,
+            &[
+                xlsx_inline_cell("A8", "Grand Total"),
+                xlsx_number_cell("B8", 50),
+                xlsx_number_cell("C8", 50),
+                xlsx_number_cell("D8", 100),
+            ],
+        ),
+    ]
+    .concat();
+    let report = xlsx_sheet_with_rows("A3:D8", &report_rows);
+    let report_rels = xlsx_rels(&[("rId1", "pivotTable", "../pivotTables/pivotTable1.xml")]);
+    let pivot = xlsx_pivot_definition(
+        "SalesPivot",
+        "1",
+        r#"<location ref="A3:D8" firstHeaderRow="0" firstDataRow="2" firstDataCol="1"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" defaultSubtotal="0" showAll="0"/><pivotField axis="axisCol" defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><colFields count="1"><field x="1"/></colFields><dataFields count="1"><dataField name="Sales (sum)" fld="2" baseField="0" baseItem="0" subtotal="sum"/></dataFields>"#,
+    );
+    let pivot_rels = xlsx_pivot_table_rels("1");
+    let source = xlsx_worksheet_source("A1:C5", "Data");
+    let cache = xlsx_pivot_cache_definition(4, &source, XLSX_PIVOT_CACHE_FIELDS);
+    let cache_rels = xlsx_rels(&[("rId1", "pivotCacheRecords", "pivotCacheRecords1.xml")]);
+    let records = xlsx_pivot_cache_records();
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/worksheets/sheet2.xml", report.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                report_rels.as_bytes(),
+            ),
+            ("xl/pivotTables/pivotTable1.xml", pivot.as_bytes()),
+            (
+                "xl/pivotTables/_rels/pivotTable1.xml.rels",
+                pivot_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheDefinition1.xml", cache.as_bytes()),
+            (
+                "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels",
+                cache_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheRecords1.xml", records.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook holding malformed pivot table and cache parts beside a sheet an edit can change
+/// without touching them.
+#[must_use]
+pub fn xlsx_pivot_malformed_parts() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Report" sheetId="2" r:id="rId2"/>"#,
+        r#"<sheet name="Other" sheetId="3" r:id="rId3"/></sheets>"#,
+        r#"<pivotCaches count="1"><pivotCache cacheId="1" r:id="rId4"/></pivotCaches>"#,
+        r#"</workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "worksheet", "worksheets/sheet3.xml"),
+        (
+            "rId4",
+            "pivotCacheDefinition",
+            "pivotCache/pivotCacheDefinition1.xml",
+        ),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet3.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/pivotTables/pivotTable1.xml", XLSX_PIVOT_TABLE_TYPE),
+        (
+            "/xl/pivotCache/pivotCacheDefinition1.xml",
+            XLSX_PIVOT_CACHE_TYPE,
+        ),
+        (
+            "/xl/pivotCache/pivotCacheRecords1.xml",
+            XLSX_PIVOT_RECORDS_TYPE,
+        ),
+    ]);
+    let data = xlsx_pivot_data_sheet();
+    let report = xlsx_sheet_with_rows("A1:A1", "");
+    let report_rels = xlsx_rels(&[
+        ("rId1", "pivotTable", "../pivotTables/pivotTable1.xml"),
+        ("rId2", "pivotTable", "../pivotTables/pivotTable2.xml"),
+    ]);
+    let other = xlsx_sheet_with_rows("A1:A1", &xlsx_row(1, &[xlsx_inline_cell("A1", "Other")]));
+    let malformed_pivot = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<pivotTable xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" cacheId="1">"#,
+        r#"<location ref="A1:B2""#,
+    );
+    let malformed_cache = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#,
+    );
+    let records = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="0"/>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/worksheets/sheet2.xml", report.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                report_rels.as_bytes(),
+            ),
+            ("xl/worksheets/sheet3.xml", other.as_bytes()),
+            ("xl/pivotTables/pivotTable1.xml", malformed_pivot.as_bytes()),
+            (
+                "xl/pivotCache/pivotCacheDefinition1.xml",
+                malformed_cache.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheRecords1.xml", records.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose report holds a pivot with a base-field reference and hidden items and another
+/// whose displayed filter can be cleared, both sharing one cache.
+#[must_use]
+pub fn xlsx_pivot_shift() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Report" sheetId="2" r:id="rId2"/></sheets>"#,
+        r#"<pivotCaches count="1"><pivotCache cacheId="1" r:id="rId3"/></pivotCaches>"#,
+        r#"</workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        (
+            "rId3",
+            "pivotCacheDefinition",
+            "pivotCache/pivotCacheDefinition1.xml",
+        ),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/pivotTables/pivotTable1.xml", XLSX_PIVOT_TABLE_TYPE),
+        ("/xl/pivotTables/pivotTable2.xml", XLSX_PIVOT_TABLE_TYPE),
+        (
+            "/xl/pivotCache/pivotCacheDefinition1.xml",
+            XLSX_PIVOT_CACHE_TYPE,
+        ),
+        (
+            "/xl/pivotCache/pivotCacheRecords1.xml",
+            XLSX_PIVOT_RECORDS_TYPE,
+        ),
+    ]);
+    let data_rows = [
+        xlsx_row(
+            1,
+            &[
+                xlsx_inline_cell("A1", "Category"),
+                xlsx_inline_cell("B1", "Region"),
+                xlsx_inline_cell("C1", "Quarter"),
+                xlsx_inline_cell("D1", "Sales"),
+            ],
+        ),
+        xlsx_row(
+            2,
+            &[
+                xlsx_inline_cell("A2", "Alpha"),
+                xlsx_inline_cell("B2", "East"),
+                xlsx_inline_cell("C2", "Q1"),
+                xlsx_number_cell("D2", 10),
+            ],
+        ),
+        xlsx_row(
+            3,
+            &[
+                xlsx_inline_cell("A3", "Beta"),
+                xlsx_inline_cell("B3", "West"),
+                xlsx_inline_cell("C3", "Q1"),
+                xlsx_number_cell("D3", 20),
+            ],
+        ),
+        xlsx_row(
+            4,
+            &[
+                xlsx_inline_cell("A4", "Alpha"),
+                xlsx_inline_cell("B4", "West"),
+                xlsx_inline_cell("C4", "Q2"),
+                xlsx_number_cell("D4", 30),
+            ],
+        ),
+        xlsx_row(
+            5,
+            &[
+                xlsx_inline_cell("A5", "Gamma"),
+                xlsx_inline_cell("B5", "East"),
+                xlsx_inline_cell("C5", "Q2"),
+                xlsx_number_cell("D5", 40),
+            ],
+        ),
+    ]
+    .concat();
+    let data = xlsx_sheet_with_rows("A1:D5", &data_rows);
+    let report = xlsx_sheet_with_rows("A1:A1", "");
+    let report_rels = xlsx_rels(&[
+        ("rId1", "pivotTable", "../pivotTables/pivotTable1.xml"),
+        ("rId2", "pivotTable", "../pivotTables/pivotTable2.xml"),
+    ]);
+    let shift_pivot = xlsx_pivot_definition(
+        "ShiftPivot",
+        "1",
+        r#"<location ref="A3:F9" firstHeaderRow="0" firstDataRow="2" firstDataCol="1"/>"#,
+        concat!(
+            r#"<pivotFields count="4"><pivotField axis="axisRow" defaultSubtotal="0" showAll="0"/>"#,
+            r#"<pivotField axis="axisPage" defaultSubtotal="0" showAll="0" multipleItemSelectionAllowed="1"><items count="2"><item x="0"/><item x="1" h="1"/></items></pivotField>"#,
+            r#"<pivotField axis="axisCol" defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/></pivotFields>"#,
+            r#"<rowFields count="1"><field x="0"/></rowFields><colFields count="1"><field x="2"/></colFields>"#,
+            r#"<pageFields count="1"><pageField fld="1"/></pageFields>"#,
+            r#"<dataFields count="3"><dataField name="Sales (sum)" fld="3" baseField="1" baseItem="1" subtotal="sum"/>"#,
+            r#"<dataField name="Overflow" fld="3" baseField="18446744073709551615" baseItem="0" subtotal="sum"/>"#,
+            r#"<dataField name="Saturated" fld="18446744073709551615" baseField="0" baseItem="0" subtotal="sum"/></dataFields>"#,
+        ),
+    );
+    let clear_pivot = xlsx_pivot_definition(
+        "ClearPivot",
+        "1",
+        r#"<location ref="H3:L9" firstHeaderRow="0" firstDataRow="2" firstDataCol="1"/>"#,
+        concat!(
+            r#"<pivotFields count="4"><pivotField axis="axisCol" defaultSubtotal="0" showAll="0"/>"#,
+            r#"<pivotField axis="axisRow" defaultSubtotal="0" showAll="0" multipleItemSelectionAllowed="1"><items count="2"><item x="0"/><item x="1" h="1"/></items></pivotField>"#,
+            r#"<pivotField defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/></pivotFields>"#,
+            r#"<rowFields count="1"><field x="1"/></rowFields><colFields count="1"><field x="0"/></colFields>"#,
+            r#"<pageFields count="1"><pageField fld="1"/></pageFields>"#,
+            r#"<dataFields count="1"><dataField name="Sales (sum)" fld="3" baseField="0" baseItem="0" subtotal="sum"/></dataFields>"#,
+        ),
+    );
+    let pivot_rels = xlsx_pivot_table_rels("1");
+    let source = xlsx_worksheet_source("A1:D5", "Data");
+    let cache_fields = concat!(
+        r#"<cacheField name="Category" numFmtId="0"><sharedItems count="3"><s v="Alpha"/><s v="Beta"/><s v="Gamma"/></sharedItems></cacheField>"#,
+        r#"<cacheField name="Region" numFmtId="0"><sharedItems count="2"><s v="East"/><s v="West"/></sharedItems></cacheField>"#,
+        r#"<cacheField name="Quarter" numFmtId="0"><sharedItems count="2"><s v="Q1"/><s v="Q2"/></sharedItems></cacheField>"#,
+        r#"<cacheField name="Sales" numFmtId="0"><sharedItems/></cacheField>"#,
+    );
+    let cache = xlsx_pivot_cache_definition(4, &source, cache_fields);
+    let cache_rels = xlsx_rels(&[("rId1", "pivotCacheRecords", "pivotCacheRecords1.xml")]);
+    let records = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="4">"#,
+        r#"<r><s v="Alpha"/><s v="East"/><s v="Q1"/><n v="10"/></r>"#,
+        r#"<r><s v="Beta"/><s v="West"/><s v="Q1"/><n v="20"/></r>"#,
+        r#"<r><s v="Alpha"/><s v="West"/><s v="Q2"/><n v="30"/></r>"#,
+        r#"<r><s v="Gamma"/><s v="East"/><s v="Q2"/><n v="40"/></r>"#,
+        r#"</pivotCacheRecords>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/worksheets/sheet2.xml", report.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                report_rels.as_bytes(),
+            ),
+            ("xl/pivotTables/pivotTable1.xml", shift_pivot.as_bytes()),
+            ("xl/pivotTables/pivotTable2.xml", clear_pivot.as_bytes()),
+            (
+                "xl/pivotTables/_rels/pivotTable1.xml.rels",
+                pivot_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotTables/_rels/pivotTable2.xml.rels",
+                pivot_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheDefinition1.xml", cache.as_bytes()),
+            (
+                "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels",
+                cache_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheRecords1.xml", records.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose pivot source holds two category labels that shorten to the same display cap.
+#[must_use]
+pub fn xlsx_pivot_ambiguous() -> Vec<u8> {
+    let width = crate::vocabulary::vocabulary()
+        .limits
+        .pivot_selection_item_chars_max;
+    let shared = "a".repeat(width);
+    let first = format!("{shared}One");
+    let second = format!("{shared}Two");
+    let data_rows = [
+        xlsx_row(
+            1,
+            &[
+                xlsx_inline_cell("A1", "Category"),
+                xlsx_inline_cell("B1", "Region"),
+                xlsx_inline_cell("C1", "Sales"),
+            ],
+        ),
+        xlsx_row(
+            2,
+            &[
+                xlsx_inline_cell("A2", &first),
+                xlsx_inline_cell("B2", "East"),
+                xlsx_number_cell("C2", 10),
+            ],
+        ),
+        xlsx_row(
+            3,
+            &[
+                xlsx_inline_cell("A3", &second),
+                xlsx_inline_cell("B3", "West"),
+                xlsx_number_cell("C3", 20),
+            ],
+        ),
+        xlsx_row(
+            4,
+            &[
+                xlsx_inline_cell("A4", &first),
+                xlsx_inline_cell("B4", "West"),
+                xlsx_number_cell("C4", 30),
+            ],
+        ),
+        xlsx_row(
+            5,
+            &[
+                xlsx_inline_cell("A5", "Gamma"),
+                xlsx_inline_cell("B5", "East"),
+                xlsx_number_cell("C5", 40),
+            ],
+        ),
+    ]
+    .concat();
+    let data = xlsx_sheet_with_rows("A1:C5", &data_rows);
+    let report = xlsx_sheet_with_rows("A1", "");
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Report" sheetId="2" r:id="rId2"/></sheets>"#,
+        r#"<pivotCaches count="1"><pivotCache cacheId="1" r:id="rId3"/></pivotCaches>"#,
+        r#"</workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        (
+            "rId3",
+            "pivotCacheDefinition",
+            "pivotCache/pivotCacheDefinition1.xml",
+        ),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/pivotTables/pivotTable1.xml", XLSX_PIVOT_TABLE_TYPE),
+        (
+            "/xl/pivotCache/pivotCacheDefinition1.xml",
+            XLSX_PIVOT_CACHE_TYPE,
+        ),
+        (
+            "/xl/pivotCache/pivotCacheRecords1.xml",
+            XLSX_PIVOT_RECORDS_TYPE,
+        ),
+    ]);
+    let report_rels = xlsx_rels(&[("rId1", "pivotTable", "../pivotTables/pivotTable1.xml")]);
+    let pivot = xlsx_pivot_definition(
+        "SalesPivot",
+        "1",
+        r#"<location ref="A3:D8" firstHeaderRow="0" firstDataRow="2" firstDataCol="1"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" defaultSubtotal="0" showAll="0"/><pivotField axis="axisCol" defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><colFields count="1"><field x="1"/></colFields><dataFields count="1"><dataField name="Sales (sum)" fld="2" baseField="0" baseItem="0" subtotal="sum"/></dataFields>"#,
+    );
+    let pivot_rels = xlsx_pivot_table_rels("1");
+    let source = xlsx_worksheet_source("A1:C5", "Data");
+    let cache = xlsx_pivot_cache_definition(4, &source, XLSX_PIVOT_CACHE_FIELDS);
+    let cache_rels = xlsx_rels(&[("rId1", "pivotCacheRecords", "pivotCacheRecords1.xml")]);
+    let records = xlsx_pivot_cache_records();
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/worksheets/sheet2.xml", report.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                report_rels.as_bytes(),
+            ),
+            ("xl/pivotTables/pivotTable1.xml", pivot.as_bytes()),
+            (
+                "xl/pivotTables/_rels/pivotTable1.xml.rels",
+                pivot_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheDefinition1.xml", cache.as_bytes()),
+            (
+                "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels",
+                cache_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheRecords1.xml", records.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose report sheet holds two pivots sharing one cache, so removing one leaves the
+/// cache and the other pivot alone.
+#[must_use]
+pub fn xlsx_pivots_shared() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Report" sheetId="2" r:id="rId2"/></sheets>"#,
+        r#"<pivotCaches count="1"><pivotCache cacheId="1" r:id="rId3"/></pivotCaches>"#,
+        r#"</workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        (
+            "rId3",
+            "pivotCacheDefinition",
+            "pivotCache/pivotCacheDefinition1.xml",
+        ),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/pivotTables/pivotTable1.xml", XLSX_PIVOT_TABLE_TYPE),
+        ("/xl/pivotTables/pivotTable2.xml", XLSX_PIVOT_TABLE_TYPE),
+        (
+            "/xl/pivotCache/pivotCacheDefinition1.xml",
+            XLSX_PIVOT_CACHE_TYPE,
+        ),
+        (
+            "/xl/pivotCache/pivotCacheRecords1.xml",
+            XLSX_PIVOT_RECORDS_TYPE,
+        ),
+    ]);
+    let data = xlsx_pivot_data_sheet();
+    let report_rows = [
+        xlsx_row(
+            3,
+            &[
+                xlsx_inline_cell("A3", "Category"),
+                xlsx_inline_cell("B3", "Sales (sum)"),
+                xlsx_inline_cell("G3", "Category"),
+                xlsx_inline_cell("H3", "Sales (sum)"),
+            ],
+        ),
+        xlsx_row(
+            4,
+            &[
+                xlsx_inline_cell("A4", "Alpha"),
+                xlsx_number_cell("B4", 40),
+                xlsx_inline_cell("G4", "Alpha"),
+                xlsx_number_cell("H4", 40),
+            ],
+        ),
+        xlsx_row(
+            5,
+            &[
+                xlsx_inline_cell("A5", "Beta"),
+                xlsx_number_cell("B5", 20),
+                xlsx_inline_cell("G5", "Beta"),
+                xlsx_number_cell("H5", 20),
+            ],
+        ),
+        xlsx_row(
+            6,
+            &[
+                xlsx_inline_cell("A6", "Gamma"),
+                xlsx_number_cell("B6", 40),
+                xlsx_inline_cell("G6", "Gamma"),
+                xlsx_number_cell("H6", 40),
+            ],
+        ),
+        xlsx_row(
+            7,
+            &[
+                xlsx_inline_cell("A7", "Grand Total"),
+                xlsx_number_cell("B7", 100),
+                xlsx_inline_cell("G7", "Grand Total"),
+                xlsx_number_cell("H7", 100),
+            ],
+        ),
+    ]
+    .concat();
+    let report = xlsx_sheet_with_rows("A3:H7", &report_rows);
+    let report_rels = xlsx_rels(&[
+        ("rId1", "pivotTable", "../pivotTables/pivotTable1.xml"),
+        ("rId2", "pivotTable", "../pivotTables/pivotTable2.xml"),
+    ]);
+    let left = xlsx_pivot_definition(
+        "Left",
+        "1",
+        r#"<location ref="A3:B7" firstHeaderRow="0" firstDataRow="1" firstDataCol="1"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><dataFields count="1"><dataField name="Sales (sum)" fld="2" baseField="0" baseItem="0" subtotal="sum"/></dataFields>"#,
+    );
+    let right = xlsx_pivot_definition(
+        "Right",
+        "1",
+        r#"<location ref="G3:H7" firstHeaderRow="0" firstDataRow="1" firstDataCol="1"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><dataFields count="1"><dataField name="Sales (sum)" fld="2" baseField="0" baseItem="0" subtotal="sum"/></dataFields>"#,
+    );
+    let left_rels = xlsx_pivot_table_rels("1");
+    let right_rels = xlsx_pivot_table_rels("1");
+    let source = xlsx_worksheet_source("A1:C5", "Data");
+    let cache = xlsx_pivot_cache_definition(4, &source, XLSX_PIVOT_CACHE_FIELDS);
+    let cache_rels = xlsx_rels(&[("rId1", "pivotCacheRecords", "pivotCacheRecords1.xml")]);
+    let records = xlsx_pivot_cache_records();
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/worksheets/sheet2.xml", report.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                report_rels.as_bytes(),
+            ),
+            ("xl/pivotTables/pivotTable1.xml", left.as_bytes()),
+            ("xl/pivotTables/pivotTable2.xml", right.as_bytes()),
+            (
+                "xl/pivotTables/_rels/pivotTable1.xml.rels",
+                left_rels.as_bytes(),
+            ),
+            (
+                "xl/pivotTables/_rels/pivotTable2.xml.rels",
+                right_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheDefinition1.xml", cache.as_bytes()),
+            (
+                "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels",
+                cache_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheRecords1.xml", records.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose sheet lays out grid data with a classic column chart anchored beneath it: the
+/// chart references the sheet's cells, its series carries a cache, and the sheet states its page.
+#[must_use]
+pub fn xlsx_chart_record() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/charts/chart1.xml", XLSX_CHART_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    let mut rows = String::from(concat!(
+        r#"<row r="1" ht="15" customHeight="1"><c r="A1" t="inlineStr"><is><t>Month</t></is></c>"#,
+        r#"<c r="B1" t="inlineStr"><is><t>Sales</t></is></c></row>"#,
+        r#"<row r="2" ht="15" customHeight="1"><c r="A2" t="inlineStr"><is><t>Jan</t></is></c><c r="B2"><v>10</v></c></row>"#,
+        r#"<row r="3" ht="15" customHeight="1"><c r="A3" t="inlineStr"><is><t>Feb</t></is></c><c r="B3"><v>20</v></c></row>"#,
+        r#"<row r="4" ht="15" customHeight="1"><c r="A4" t="inlineStr"><is><t>Mar</t></is></c><c r="B4"><v>30</v></c></row>"#,
+        r#"<row r="5" ht="15" customHeight="1"><c r="A5" t="inlineStr"><is><t>Total</t></is></c>"#,
+        r#"<c r="B5"><f>SUM(B2:B4)</f><v>60</v></c></row>"#,
+    ));
+    for row in 6..=19 {
+        let _ = write!(rows, r#"<row r="{row}" ht="15" customHeight="1"/>"#);
+    }
+    let sheet = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+            r#"<dimension ref="A1:B5"/><sheetViews><sheetView workbookViewId="0"/></sheetViews>"#,
+            r#"<sheetFormatPr defaultRowHeight="15"/>"#,
+            r#"<cols><col min="1" max="6" width="12" customWidth="1"/></cols>"#,
+            r#"<sheetData>{rows}</sheetData>"#,
+            r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#,
+            r#"<pageSetup paperSize="9" orientation="portrait"/>"#,
+            r#"<drawing r:id="rId1"/></worksheet>"#,
+        ),
+        rows = rows,
+    );
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let anchor = concat!(
+        r#"<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+        r#"<xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>"#,
+        r#"<xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff>"#,
+        r#"<xdr:row>18</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>"#,
+        r#"<xdr:graphicFrame><xdr:nvGraphicFramePr>"#,
+        r#"<xdr:cNvPr id="2" name="Sales chart"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>"#,
+        r#"<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/></xdr:xfrm>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">"#,
+        r#"<c:chart r:id="rId1"/></a:graphicData></a:graphic>"#,
+        r#"</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"#,
+    )
+    .to_string();
+    let drawing = xlsx_drawing(&[anchor]);
+    let drawing_rels = xlsx_rels(&[("rId1", "chart", "../charts/chart1.xml")]);
+    let name = xlsx_str_ref("Data!$B$1", &["Sales"]);
+    let cat = xlsx_str_ref("Data!$A$2:$A$4", &["Jan", "Feb", "Mar"]);
+    let val = xlsx_num_ref("Data!$B$2:$B$4", &[10, 20, 30]);
+    let series = format!(
+        concat!(
+            r#"<c:ser><c:idx val="0"/><c:order val="0"/><c:tx>{name}</c:tx>"#,
+            r#"<c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr>"#,
+            r#"<c:cat>{cat}</c:cat><c:val>{val}</c:val></c:ser>"#,
+        ),
+        name = name,
+        cat = cat,
+        val = val,
+    );
+    let plot = format!(
+        concat!(
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>"#,
+            r#"<c:varyColors val="0"/>{series}"#,
+            r#"<c:axId val="111"/><c:axId val="222"/></c:barChart>"#,
+            r#"<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+            r#"<c:delete val="0"/><c:axPos val="b"/><c:crossAx val="222"/><c:crosses val="autoZero"/>"#,
+            r#"<c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>"#,
+            r#"<c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/><c:max val="40"/><c:min val="0"/></c:scaling>"#,
+            r#"<c:delete val="0"/><c:axPos val="l"/><c:crossAx val="111"/><c:crosses val="autoZero"/>"#,
+            r#"<c:crossBetween val="between"/><c:majorUnit val="10"/></c:valAx>"#,
+        ),
+        series = series,
+    );
+    let chart = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r>"#,
+            r#"<a:rPr lang="en-US" sz="1400" b="1"/><a:t>Quarterly sales</a:t></a:r></a:p></c:rich></c:tx>"#,
+            r#"<c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#,
+            r#"<c:plotArea><c:layout/>{plot}</c:plotArea>"#,
+            r#"<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>"#,
+        ),
+        plot = plot,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+            (
+                "xl/drawings/_rels/drawing1.xml.rels",
+                drawing_rels.as_bytes(),
+            ),
+            ("xl/charts/chart1.xml", chart.as_bytes()),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose report sheet displays a pivot table over its source data: the source cells,
+/// the cache definition and records, the pivot table part and the displayed result cells.
+#[must_use]
+pub fn xlsx_pivot_record() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Report" sheetId="2" r:id="rId2"/></sheets>"#,
+        r#"<pivotCaches count="1"><pivotCache cacheId="1" r:id="rId3"/></pivotCaches>"#,
+        r#"</workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        (
+            "rId3",
+            "pivotCacheDefinition",
+            "pivotCache/pivotCacheDefinition1.xml",
+        ),
+        ("rId4", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/pivotTables/pivotTable1.xml", XLSX_PIVOT_TABLE_TYPE),
+        (
+            "/xl/pivotCache/pivotCacheDefinition1.xml",
+            XLSX_PIVOT_CACHE_TYPE,
+        ),
+        (
+            "/xl/pivotCache/pivotCacheRecords1.xml",
+            XLSX_PIVOT_RECORDS_TYPE,
+        ),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    let data = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<dimension ref="A1:C6"/><sheetViews><sheetView workbookViewId="0"/></sheetViews>"#,
+        r#"<sheetFormatPr defaultRowHeight="15"/>"#,
+        r#"<cols><col min="1" max="3" width="14" customWidth="1"/></cols>"#,
+        r#"<sheetData>"#,
+        r#"<row r="1" ht="15" customHeight="1"><c r="A1" t="inlineStr"><is><t>Category</t></is></c>"#,
+        r#"<c r="B1" t="inlineStr"><is><t>Region</t></is></c>"#,
+        r#"<c r="C1" t="inlineStr"><is><t>Sales</t></is></c></row>"#,
+        r#"<row r="2" ht="15" customHeight="1"><c r="A2" t="inlineStr"><is><t>Alpha</t></is></c>"#,
+        r#"<c r="B2" t="inlineStr"><is><t>East</t></is></c><c r="C2"><v>10</v></c></row>"#,
+        r#"<row r="3" ht="15" customHeight="1"><c r="A3" t="inlineStr"><is><t>Beta</t></is></c>"#,
+        r#"<c r="B3" t="inlineStr"><is><t>West</t></is></c><c r="C3"><v>20</v></c></row>"#,
+        r#"<row r="4" ht="15" customHeight="1"><c r="A4" t="inlineStr"><is><t>Alpha</t></is></c>"#,
+        r#"<c r="B4" t="inlineStr"><is><t>West</t></is></c><c r="C4"><v>30</v></c></row>"#,
+        r#"<row r="5" ht="15" customHeight="1"><c r="A5" t="inlineStr"><is><t>Gamma</t></is></c>"#,
+        r#"<c r="B5" t="inlineStr"><is><t>East</t></is></c><c r="C5"><v>40</v></c></row>"#,
+        r#"<row r="6" ht="15" customHeight="1"><c r="C6"><f>SUM(C2:C5)</f><v>100</v></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#,
+        r#"<pageSetup paperSize="9" orientation="portrait"/></worksheet>"#,
+    );
+    let report = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<dimension ref="A3:B7"/><sheetViews><sheetView workbookViewId="0"/></sheetViews>"#,
+        r#"<sheetFormatPr defaultRowHeight="15"/>"#,
+        r#"<cols><col min="1" max="2" width="14" customWidth="1"/></cols>"#,
+        r#"<sheetData>"#,
+        r#"<row r="3" ht="15" customHeight="1"><c r="A3" t="inlineStr"><is><t>Category</t></is></c>"#,
+        r#"<c r="B3" t="inlineStr"><is><t>Sales (sum)</t></is></c></row>"#,
+        r#"<row r="4" ht="15" customHeight="1"><c r="A4" t="inlineStr"><is><t>Alpha</t></is></c>"#,
+        r#"<c r="B4"><v>40</v></c></row>"#,
+        r#"<row r="5" ht="15" customHeight="1"><c r="A5" t="inlineStr"><is><t>Beta</t></is></c>"#,
+        r#"<c r="B5"><v>20</v></c></row>"#,
+        r#"<row r="6" ht="15" customHeight="1"><c r="A6" t="inlineStr"><is><t>Gamma</t></is></c>"#,
+        r#"<c r="B6"><v>40</v></c></row>"#,
+        r#"<row r="7" ht="15" customHeight="1"><c r="A7" t="inlineStr"><is><t>Grand Total</t></is></c>"#,
+        r#"<c r="B7"><v>100</v></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#,
+        r#"<pageSetup paperSize="9" orientation="portrait"/></worksheet>"#,
+    );
+    let report_rels = xlsx_rels(&[("rId1", "pivotTable", "../pivotTables/pivotTable1.xml")]);
+    let pivot = xlsx_pivot_definition(
+        "SalesPivot",
+        "1",
+        r#"<location ref="A3:B7" firstHeaderRow="0" firstDataRow="1" firstDataCol="1"/>"#,
+        r#"<pivotFields count="3"><pivotField axis="axisRow" defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/><pivotField defaultSubtotal="0" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><dataFields count="1"><dataField name="Sales (sum)" fld="2" baseField="0" baseItem="0" subtotal="sum"/></dataFields>"#,
+    );
+    let pivot_rels = xlsx_pivot_table_rels("1");
+    let source = xlsx_worksheet_source("A1:C5", "Data");
+    let cache = xlsx_pivot_cache_definition(4, &source, XLSX_PIVOT_CACHE_FIELDS);
+    let cache_rels = xlsx_rels(&[("rId1", "pivotCacheRecords", "pivotCacheRecords1.xml")]);
+    let records = xlsx_pivot_cache_records();
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/worksheets/sheet2.xml", report.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                report_rels.as_bytes(),
+            ),
+            ("xl/pivotTables/pivotTable1.xml", pivot.as_bytes()),
+            (
+                "xl/pivotTables/_rels/pivotTable1.xml.rels",
+                pivot_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheDefinition1.xml", cache.as_bytes()),
+            (
+                "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels",
+                cache_rels.as_bytes(),
+            ),
+            ("xl/pivotCache/pivotCacheRecords1.xml", records.as_bytes()),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose sheet relationship names a chart part the package does not hold, so a new
+/// chart must not take that part number.
+#[must_use]
+pub fn xlsx_chart_dangling_relationship() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+        r#"<sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let content_types = xlsx_content_types(&[("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE)]);
+    let sheet = xlsx_pivot_data_sheet();
+    let sheet_rels = xlsx_rels(&[("rId1", "chart", "../charts/chart1.xml")]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+        ],
+    )
+}
+
+/// A deck whose slide relationship names a chart part the package does not hold, so a new chart
+/// must not take that part number.
+#[must_use]
+pub fn pptx_chart_dangling_relationship() -> Vec<u8> {
+    let shape = pptx_text_shape(2, "Title", r#"<p:ph type="title"/>"#, "Title");
+    let slide = PptxSlide::new(pptx_slide(&shape)).with_rels(pptx_rel(
+        "rId3",
+        "chart",
+        "../charts/chart1.xml",
+    ));
+    pptx_deck(&[slide], "", "", &[])
+}
+
+/// A workbook whose pivot sheet relationship, pivot table relationships and workbook cache
+/// relationships name missing pivot parts, so a new pivot must not take any of their part numbers.
+#[must_use]
+pub fn xlsx_pivot_dangling_targets() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Report" sheetId="2" r:id="rId2"/>"#,
+        r#"<sheet name="Other" sheetId="3" r:id="rId3"/></sheets>"#,
+        r#"<pivotCaches count="2"><pivotCache cacheId="1" r:id="rId4"/>"#,
+        r#"<pivotCache cacheId="2" r:id="rId5"/></pivotCaches></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "worksheet", "worksheets/sheet3.xml"),
+        (
+            "rId4",
+            "pivotCacheDefinition",
+            "pivotCache/pivotCacheDefinition1.xml",
+        ),
+        (
+            "rId5",
+            "pivotCacheDefinition",
+            "pivotCache/pivotCacheDefinition4.xml",
+        ),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet3.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/pivotTables/pivotTable2.xml", XLSX_PIVOT_TABLE_TYPE),
+    ]);
+    let data = xlsx_pivot_data_sheet();
+    let report = xlsx_sheet_with_rows("A1:A1", "");
+    let report_rels = xlsx_rels(&[
+        ("rId1", "pivotTable", "../pivotTables/pivotTable3.xml"),
+        ("rId2", "pivotTable", "../pivotTables/pivotTable2.xml"),
+    ]);
+    let other = xlsx_sheet_with_rows("A1:A1", &xlsx_row(1, &[xlsx_inline_cell("A1", "Other")]));
+    let existing = xlsx_pivot_definition(
+        "Existing",
+        "1",
+        r#"<location ref="A1:B2"/>"#,
+        r#"<pivotFields count="1"><pivotField axis="axisRow"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><dataFields count="1"><dataField name="Sum" fld="0" subtotal="sum"/></dataFields>"#,
+    );
+    let existing_rels = xlsx_rels(&[
+        (
+            "rId1",
+            "pivotCacheDefinition",
+            "../pivotCache/pivotCacheDefinition5.xml",
+        ),
+        (
+            "rId2",
+            "pivotCacheRecords",
+            "../pivotCache/pivotCacheRecords6.xml",
+        ),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/worksheets/sheet2.xml", report.as_bytes()),
+            (
+                "xl/worksheets/_rels/sheet2.xml.rels",
+                report_rels.as_bytes(),
+            ),
+            ("xl/worksheets/sheet3.xml", other.as_bytes()),
+            ("xl/pivotTables/pivotTable2.xml", existing.as_bytes()),
+            (
+                "xl/pivotTables/_rels/pivotTable2.xml.rels",
+                existing_rels.as_bytes(),
+            ),
+        ],
     )
 }

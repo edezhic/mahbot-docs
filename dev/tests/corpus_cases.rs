@@ -89,6 +89,12 @@ const XLSX_EDITS: &[&str] = &[
     "set_filter",
     "remove_filter",
     "set_hidden",
+    "add_chart",
+    "edit_chart",
+    "remove_chart",
+    "add_pivot",
+    "edit_pivot",
+    "remove_pivot",
 ];
 const PPTX_EDITS: &[&str] = &[
     "replace_text",
@@ -108,6 +114,9 @@ const PPTX_EDITS: &[&str] = &[
     "add_comment",
     "edit_comment",
     "remove_comment",
+    "add_chart",
+    "edit_chart",
+    "remove_chart",
 ];
 
 /// The names a request spells with `$prefix/`, without the prefix.

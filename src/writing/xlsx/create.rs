@@ -85,7 +85,7 @@ use serde_json::Value;
 use super::super::create as shared;
 use super::super::date::now_w3cdtf_millis;
 use super::super::description::apply_create;
-use super::super::{package, quoted, refuse_unknown_properties, stringified};
+use super::super::{package, quoted_name, refuse_unknown_properties, stringified};
 use super::{
     Rect, Refreshed, STYLES, STYLES_CONTENT_TYPE, STYLES_REL_TYPE, WORKBOOK, WORKBOOK_RELS,
     WORKSHEET_CONTENT_TYPE, WORKSHEET_REL_TYPE, check_sheet_name, merge_rect, rect_label,
@@ -123,13 +123,16 @@ pub(super) fn main_ns() -> &'static str {
 /// [`crate::writing::formula_input`]: the moment and the seed the created workbook's formulas are
 /// computed with.
 pub(crate) fn create(request: &Request, output: &Path, formula: &crate::FormulaInput) -> Outcome {
-    let result = run(request, output, formula);
-    let notes = result
-        .as_ref()
-        .map_or_else(|_| Vec::new(), Refreshed::notes);
-    let mut outcome = shared::single_output(output, result.map(|_| ()));
-    outcome.notes = notes;
-    outcome
+    match run(request, output, formula) {
+        Ok((refreshed, notes, losses)) => {
+            let mut outcome = Outcome::produced(vec![output.to_path_buf()]);
+            outcome.notes = refreshed.notes();
+            outcome.notes.extend(notes);
+            outcome.losses = losses;
+            outcome
+        }
+        Err(failure) => shared::single_output(output, Err(failure)),
+    }
 }
 
 /// The body: check the request in this arm's order, build every part, refresh the workbook's
@@ -138,7 +141,7 @@ fn run(
     request: &Request,
     output: &Path,
     formula: &crate::FormulaInput,
-) -> Result<Refreshed, Failure> {
+) -> Result<(Refreshed, Vec<String>, Vec<String>), Failure> {
     // A Word-only shape is refused before the sheet list is read.
     shared::refuse_word_only(request, Family::Xlsx)?;
     refuse_unknown_properties(
@@ -161,9 +164,32 @@ fn run(
     // A created formula cell states its `<f>` and nothing else; the value it shows is the one the
     // whole workbook computes.
     apply_create(&mut parts, request.values.get("metadata"))?;
+    let mut editor = super::super::Editor::from_parts(parts);
+    for sheet in &sheets {
+        for chart in sheet.charts {
+            super::chart::add_chart(&mut editor, &chart_edit(&sheet.name, chart), formula)?;
+        }
+    }
+    let (_, pending) = editor.take_chart_caches();
+    if !pending.is_empty() {
+        super::chart::recompute_caches(&mut editor, formula, &pending)?;
+    }
+    let (notes, losses) = editor.take_notes();
+    let mut parts = editor.into_parts();
     let refreshed = super::refresh::refresh_within_budget(&mut parts, formula)?;
     shared::write_parts(output, &parts)?;
-    Ok(refreshed)
+    Ok((refreshed, notes, losses))
+}
+
+/// One sheet chart as an `add_chart` edit naming the sheet it belongs to.
+fn chart_edit(sheet: &str, chart: &Value) -> Value {
+    let mut object = match chart {
+        Value::Object(object) => object.clone(),
+        _ => serde_json::Map::new(),
+    };
+    object.insert("op".to_string(), Value::String("add_chart".to_string()));
+    object.insert("sheet".to_string(), Value::String(sheet.to_string()));
+    Value::Object(object)
 }
 
 /// One sheet of the workbook being built, each of its three fields checked in the pass that owns
@@ -176,6 +202,8 @@ struct Sheet<'a> {
     rows: Option<&'a Value>,
     /// The ranges the sheet merges, each checked and named the way a range is named.
     merges: Vec<Rect>,
+    /// The charts the sheet draws, each an `add_chart` request without its sheet.
+    charts: &'a [Value],
 }
 
 /// The sheets the request states, in the order it states them.
@@ -190,6 +218,7 @@ fn sheets(request: &Request) -> Result<Vec<Sheet<'_>>, Failure> {
                 merges: merge_rects(&name, sheet.merges)?,
                 name,
                 rows: sheet.rows,
+                charts: sheet.charts,
             })
         })
         .collect()
@@ -203,6 +232,7 @@ struct Mapped<'a> {
     name: Cow<'a, Value>,
     rows: Option<&'a Value>,
     merges: &'a [Value],
+    charts: &'a [Value],
 }
 
 /// The sheet list, one sheet at a time, in the order it is mapped.
@@ -234,7 +264,7 @@ fn mapped(request: &Request) -> Result<Vec<Mapped<'_>>, Failure> {
         if let Some(object) = object {
             refuse_unknown_properties(
                 object,
-                &["name", "rows", "merges"],
+                &["name", "rows", "merges", "charts"],
                 &format!("sheet {number}"),
             )?;
         }
@@ -249,6 +279,37 @@ fn mapped(request: &Request) -> Result<Vec<Mapped<'_>>, Failure> {
                 ));
             }
         };
+        let charts = match object.and_then(|object| object.get("charts")) {
+            None => &[][..],
+            Some(Value::Array(charts)) => {
+                for (position, chart) in charts.iter().enumerate() {
+                    let index = position.saturating_add(1).to_string();
+                    let Some(chart_object) = chart.as_object() else {
+                        return Err(Failure::usage(marks.format(
+                            "edit_chart_object",
+                            &[("index", &index), ("value", &stringified(Some(chart)))],
+                        )));
+                    };
+                    let chart_keys: Vec<&str> = super::allowed_keys("add_chart")
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|key| *key != "sheet")
+                        .collect();
+                    refuse_unknown_properties(
+                        chart_object,
+                        &chart_keys,
+                        &format!("chart {index}"),
+                    )?;
+                }
+                charts.as_slice()
+            }
+            Some(value) => {
+                return Err(Failure::usage(marks.format(
+                    "edit_chart_list",
+                    &[("value", &stringified(Some(value)))],
+                )));
+            }
+        };
         // `sheet.name === undefined ? \`Sheet${i + 1}\` : sheet.name`: a name of any other kind,
         // null included, is left for the name check rather than defaulted over.
         let name = object.and_then(|object| object.get("name")).map_or_else(
@@ -259,6 +320,7 @@ fn mapped(request: &Request) -> Result<Vec<Mapped<'_>>, Failure> {
             name,
             rows: object.and_then(|object| object.get("rows")),
             merges,
+            charts,
         });
     }
     Ok(mapped)
@@ -292,7 +354,7 @@ fn checked_names(sheets: &[Mapped<'_>]) -> Result<Vec<String>, Failure> {
 fn merge_rects(name: &str, ranges: &[Value]) -> Result<Vec<Rect>, Failure> {
     // Each range's own refusal is prefixed with the place it was written, so a merge
     // fault names the sheet in quotes where a name fault names it by its position.
-    let where_ = format!("sheet {}: ", quoted(name));
+    let where_ = format!("sheet {}: ", quoted_name(name));
     let rects: Vec<Rect> = ranges
         .iter()
         .map(|range| merge_rect(Some(range), &where_))

@@ -28,12 +28,15 @@
 //! - No part of a malformed package makes this module panic: a part whose rows, cells or root
 //!   cannot be read is refused with the vocabulary's own sentence.
 //!
+mod cell;
+mod chart;
 mod comments;
 mod conditional;
 mod create;
 mod hyperlink;
 mod names;
 mod page;
+mod pivot;
 mod refresh;
 mod refs;
 mod rules;
@@ -54,7 +57,8 @@ use serde_json::Value;
 
 use super::opc::{is_digits, relationships};
 use super::{
-    Editor, code_units, edit_text, interpolated, js_number, number_text, quoted, stringified,
+    Editor, code_units, code_units_of, edit_text, interpolated, js_number, number_text,
+    over_budget, quoted, quoted_name, stringified,
 };
 use crate::formula::{is_word_character, stored_prefix, verbatim};
 use crate::operation::Failure;
@@ -80,6 +84,192 @@ use crate::package::family::{
     XLSX_STYLES_REL_TYPE as STYLES_REL_TYPE, XLSX_TABLES_PREFIX,
     XLSX_WORKSHEET_REL_TYPE as WORKSHEET_REL_TYPE, XLSX_WORKSHEETS_PREFIX,
 };
+
+/// The workbook-only computation, content and recompute schedule a workbook edit carries.
+#[derive(Default)]
+pub(super) struct WorkbookState {
+    /// The whole-workbook computation last made or reused for this call, with the generation it
+    /// stands for and the formula input; `refresh_formulas` reuses it while that generation stands.
+    computed: Option<(u64, crate::FormulaInput, crate::formula::Computed)>,
+    /// The chart parts scheduled for a cache recompute once the call's edits land.
+    charts: HashMap<String, ChartSchedule>,
+    /// The pivot table parts scheduled for a recompute, with the generation they were scheduled at.
+    pivots: HashMap<String, u64>,
+    /// Bumped by every content change, so a chart schedule sees cell edits rather than any write.
+    content_generation: u64,
+    /// Whether the call changed the package's content rather than only the markup around it.
+    touched: bool,
+    /// Whether the call changed cell values, which a stale-chart or stale-pivot note states.
+    cells: bool,
+}
+
+/// One chart part's pending cache recompute.
+struct ChartSchedule {
+    /// The chart was written from the current sheet values.
+    fresh: bool,
+    /// The chart's cache must be refreshed whatever the call changed.
+    force: bool,
+    /// The content generation when the chart was written.
+    content_at: u64,
+}
+
+impl Editor {
+    /// The whole-workbook computation over the package's parts as they stand, with `input`,
+    /// reusing a computation already held for this generation and charging the walk to the call's
+    /// budget.
+    ///
+    /// # Errors
+    ///
+    /// The walk takes the call past the vocabulary's edit-work bound.
+    pub(crate) fn computed(
+        &mut self,
+        input: &crate::FormulaInput,
+    ) -> Result<crate::formula::Computed, Failure> {
+        let cached = self
+            .state
+            .computed
+            .as_ref()
+            .filter(|(generation, saved_input, _)| {
+                *generation == self.generation && saved_input == input
+            })
+            .map(|(_, _, computed)| computed.clone());
+        if let Some(computed) = cached {
+            return Ok(computed);
+        }
+        let work = self.parts.iter().fold(0u64, |sum, (_, bytes)| {
+            sum.saturating_add(u64::try_from(code_units_of(bytes)).unwrap_or(u64::MAX))
+        });
+        self.work = self.work.saturating_add(work);
+        if self.work > vocabulary().limits.edit_work_max_code_units {
+            return Err(over_budget(self.work));
+        }
+        let mut package = crate::formula::MemoryPackage::new(self.parts.as_slice());
+        let computed = crate::formula::compute(&mut package, input);
+        let generation = self.generation;
+        self.state.computed = Some((generation, *input, computed.clone()));
+        Ok(computed)
+    }
+
+    /// Record the computation already held as valid for the parts as they now stand, for a caller
+    /// whose writes since were formula-neutral.
+    pub(crate) fn mark_computed_current(&mut self) {
+        let current = self.generation;
+        if let Some((generation, _, _)) = &mut self.state.computed {
+            *generation = current;
+        }
+    }
+
+    /// Take the computation already held when it matches `input` and the parts as they now stand.
+    pub(crate) fn take_current_computed(
+        &mut self,
+        input: &crate::FormulaInput,
+    ) -> Option<crate::formula::Computed> {
+        let generation = self.generation;
+        let state = &mut self.state;
+        match state.computed.take() {
+            Some((saved, saved_input, computed))
+                if saved == generation && saved_input == *input =>
+            {
+                Some(computed)
+            }
+            other => {
+                state.computed = other;
+                None
+            }
+        }
+    }
+
+    /// Mark `part` as a chart part whose cache the call recomputes when the call leaves the sheet
+    /// values different from what the chart was written with.
+    pub(crate) fn schedule_chart_cache(&mut self, part: &str, fresh: bool, force: bool) {
+        let state = &mut self.state;
+        let content_at = state.content_generation;
+        state.charts.insert(
+            part.to_string(),
+            ChartSchedule {
+                fresh,
+                force,
+                content_at,
+            },
+        );
+    }
+
+    /// Take the chart parts scheduled for a cache recompute: every scheduled part, for the notes,
+    /// and those whose cache the call left stale.
+    pub(crate) fn take_chart_caches(&mut self) -> (Vec<String>, Vec<String>) {
+        let state = &mut self.state;
+        let content_generation = state.content_generation;
+        let touched = state.touched;
+        let mut all: Vec<String> = Vec::new();
+        let mut stale_parts: Vec<String> = Vec::new();
+        for (part, schedule) in state.charts.drain() {
+            let needs = schedule.force
+                || if schedule.fresh {
+                    schedule.content_at != content_generation
+                } else {
+                    touched
+                };
+            if needs {
+                stale_parts.push(part.clone());
+            }
+            all.push(part);
+        }
+        all.sort();
+        stale_parts.sort();
+        (all, stale_parts)
+    }
+
+    /// Mark `part` as a pivot table part whose display and cache the call recomputes after its last
+    /// edit; its schedule is fresh while no part has been written since.
+    pub(crate) fn schedule_pivot_recompute(&mut self, part: &str) {
+        let generation = self.generation;
+        self.state.pivots.insert(part.to_string(), generation);
+    }
+
+    /// Take the pivot table parts scheduled for a recompute: every scheduled part, for the notes,
+    /// and those whose schedule a later write made stale.
+    pub(crate) fn take_pivot_recomputes(&mut self) -> (Vec<String>, Vec<String>) {
+        let generation = self.generation;
+        let state = &mut self.state;
+        let mut all: Vec<String> = Vec::new();
+        let mut stale_parts: Vec<String> = Vec::new();
+        for (part, at) in state.pivots.drain() {
+            if at != generation {
+                stale_parts.push(part.clone());
+            }
+            all.push(part);
+        }
+        all.sort();
+        stale_parts.sort();
+        (all, stale_parts)
+    }
+
+    /// Record a change of the package's content — a value written or an address moved — rather than
+    /// only the markup around it.
+    pub(crate) fn mark_content(&mut self) {
+        let state = &mut self.state;
+        state.touched = true;
+        state.content_generation = state.content_generation.wrapping_add(1);
+    }
+
+    /// Record a change of the workbook's cells that schedules stale recomputes without making the
+    /// call read as a cell edit to the stale-cache notes.
+    pub(crate) fn mark_display_changed(&mut self) {
+        let state = &mut self.state;
+        state.content_generation = state.content_generation.wrapping_add(1);
+    }
+
+    /// Record a change to the workbook's cell values.
+    pub(crate) fn mark_cells(&mut self) {
+        self.mark_content();
+        self.state.cells = true;
+    }
+
+    /// Whether the call changed cell values.
+    pub(crate) fn cells_changed(&self) -> bool {
+        self.state.cells
+    }
+}
 
 /// The spreadsheet drawing's own namespace, from the vocabulary, and the directories a workbook
 /// keeps a picture's bytes and the drawing that anchors it in. Word and PowerPoint spell the
@@ -120,12 +310,6 @@ static PIVOT_TABLE_PART: LazyLock<Regex> = LazyLock::new(|| {
         r"^{XLSX_PIVOT_TABLES_PREFIX}pivotTable[^/]*\.xml$"
     ))
     .expect("a pivot table's own part name must be a pattern")
-});
-static PIVOT_CACHE_PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r"^{XLSX_PIVOT_CACHE_PREFIX}pivotCache(?:Definition|Records)[^/]*\.xml$"
-    ))
-    .expect("a pivot cache's own part name must be a pattern")
 });
 /// The pivot cache definition, the only cache part a reference edit reads.
 static PIVOT_CACHE_DEFINITION_PART: LazyLock<Regex> = LazyLock::new(|| {
@@ -233,6 +417,41 @@ fn allowed_keys(op: &str) -> Option<Vec<&'static str>> {
         "set_filter" => vec!["sheet", "range", "table", "criteria", "apply"],
         "remove_filter" => vec!["sheet", "table"],
         "set_hidden" => vec!["sheet", "rows", "columns", "hidden"],
+        "add_chart" => vec![
+            "sheet",
+            "cell",
+            "width",
+            "height",
+            "kind",
+            "grouping",
+            "title",
+            "legend",
+            "name",
+            "range",
+            "header_row",
+            "header_column",
+            "categories",
+            "series",
+        ],
+        "edit_chart" => vec![
+            "sheet",
+            "chart",
+            "kind",
+            "grouping",
+            "title",
+            "legend",
+            "range",
+            "header_row",
+            "header_column",
+            "categories",
+            "series",
+        ],
+        "remove_chart" => vec!["sheet", "chart"],
+        "add_pivot" => vec![
+            "sheet", "cell", "name", "source", "rows", "columns", "values", "filters",
+        ],
+        "edit_pivot" => vec!["sheet", "pivot", "rows", "columns", "values", "filters"],
+        "remove_pivot" => vec!["sheet", "pivot"],
         _ => return None,
     })
 }
@@ -262,11 +481,6 @@ pub(super) fn edit_with(
     edits: &[Value],
     formula: &crate::FormulaInput,
 ) -> Result<(), Failure> {
-    let names = editor.part_names();
-    let charts = names.iter().any(|name| CHART_PART.is_match(name));
-    let pivots = names
-        .iter()
-        .any(|name| PIVOT_TABLE_PART.is_match(name) || PIVOT_CACHE_PART.is_match(name));
     // The styles part is taken into hand only by the edits that write a style: the part the
     // workbook's own relationships name, a root a child can be written into, and a part the
     // workbook does not name yet (best effort here, while a styles-writing edit refuses a workbook
@@ -281,6 +495,9 @@ pub(super) fn edit_with(
         };
         let keys = allowed_keys(operation);
         super::refuse_edit_properties(edit, keys.as_deref(), extra)?;
+        if let Some(sheet) = edit.get("sheet").and_then(Value::as_str) {
+            pivot::refuse_edit_inside_display(editor, sheet, operation, edit)?;
+        }
         match operation {
             "set_cell" => set_cell(editor, edit, &mut styles_name)?,
             "clear_cell" => clear_cell(editor, edit)?,
@@ -320,6 +537,12 @@ pub(super) fn edit_with(
             "set_filter" => view::set_filter(editor, edit, formula)?,
             "remove_filter" => view::remove_filter(editor, edit)?,
             "set_hidden" => view::set_hidden(editor, edit)?,
+            "add_chart" => chart::add_chart(editor, edit, formula)?,
+            "edit_chart" => chart::edit_chart(editor, edit, formula)?,
+            "remove_chart" => chart::remove_chart(editor, edit)?,
+            "add_pivot" => pivot::add_pivot(editor, edit, formula)?,
+            "edit_pivot" => pivot::edit_pivot(editor, edit, formula)?,
+            "remove_pivot" => pivot::remove_pivot(editor, edit)?,
             _ => {
                 // The operation surface refuses an unknown edit name before dispatch, so reaching
                 // this is an engine defect.
@@ -327,16 +550,35 @@ pub(super) fn edit_with(
             }
         }
     }
+    // The charts and pivots this call changed read the sheets as the whole call leaves them: their
+    // caches and displayed cells are computed now, after the last edit has landed.
+    let (pending_charts, stale_charts) = editor.take_chart_caches();
+    if !stale_charts.is_empty() {
+        chart::recompute_caches(editor, formula, &stale_charts)?;
+    }
+    let (pending_pivots, stale_pivots) = editor.take_pivot_recomputes();
+    if !stale_pivots.is_empty() {
+        pivot::recompute(editor, formula, &stale_pivots)?;
+    }
     // A chart or a pivot that reads the edited cells keeps the cached values it was written with:
     // its references move, but nothing recomputes its cache. Informational rather than a loss — the
-    // condition only knows the sheet's content changed, not that a chart reads those cells.
-    let content = editor.content();
-    let marks = &vocabulary().marks;
-    if content && charts {
-        editor.note(marks.get("edit_chart_note").to_string(), false);
-    }
-    if content && pivots {
-        editor.note(marks.get("edit_pivot_note").to_string(), false);
+    // condition only knows the sheet's content changed, not that a chart reads those cells. A
+    // chart or pivot this call itself changed is recomputed above, and is not noted.
+    if editor.cells_changed() {
+        let names = editor.part_names();
+        let marks = &vocabulary().marks;
+        let stale_chart = names
+            .iter()
+            .any(|name| CHART_PART.is_match(name) && !pending_charts.contains(name));
+        if stale_chart {
+            editor.note(marks.get("edit_chart_note").to_string(), false);
+        }
+        let stale_pivot = names
+            .iter()
+            .any(|name| PIVOT_TABLE_PART.is_match(name) && !pending_pivots.contains(name));
+        if stale_pivot {
+            editor.note(marks.get("edit_pivot_note").to_string(), false);
+        }
     }
     Ok(())
 }
@@ -603,11 +845,10 @@ pub(super) fn ensure_unprotected(sheet: &str, name: &str) -> Result<(), Failure>
     if !sheet_is_protected(sheet) {
         return Ok(());
     }
-    Err(Failure::usage(
-        vocabulary()
-            .marks
-            .format("edit_sheet_protected", &[("name", &quoted(name))]),
-    ))
+    Err(Failure::usage(vocabulary().marks.format(
+        "edit_sheet_protected",
+        &[("name", &quoted_name(name))],
+    )))
 }
 
 /// How many elements a sheet part holds at each address, in the order the addresses were first
@@ -1078,10 +1319,11 @@ fn sheet_part(editor: &mut Editor, name: Option<&str>) -> Result<SheetRef, Failu
     });
     let Some(index) = index else {
         let has = listed_sheet_names(sheets.iter().map(|sheet| sheet.name.as_str()));
-        let quoted_name = name.map_or_else(|| marks.get("edit_absent_value").to_string(), quoted);
+        let shown_name =
+            name.map_or_else(|| marks.get("edit_absent_value").to_string(), quoted_name);
         return Err(Failure::usage(marks.format(
             "edit_sheet_missing",
-            &[("name", &quoted_name), ("sheets", &has)],
+            &[("name", &shown_name), ("sheets", &has)],
         )));
     };
     let entry = sheets[index].clone();
@@ -1103,19 +1345,19 @@ fn sheet_part(editor: &mut Editor, name: Option<&str>) -> Result<SheetRef, Failu
             } else {
                 "edit_sheet_not_worksheet"
             },
-            &[("name", &quoted(&sheet_name))],
+            &[("name", &quoted_name(&sheet_name))],
         )));
     }
     if !editor.holds(&entry.part) {
         return Err(Failure::usage(if entry.named {
             marks.format(
                 "edit_sheet_part_missing",
-                &[("name", &quoted(&sheet_name)), ("part", &entry.part)],
+                &[("name", &quoted_name(&sheet_name)), ("part", &entry.part)],
             )
         } else {
             marks.format(
                 "edit_sheet_no_part",
-                &[("name", &quoted(&sheet_name)), ("part", &entry.part)],
+                &[("name", &quoted_name(&sheet_name)), ("part", &entry.part)],
             )
         }));
     }
@@ -1462,6 +1704,34 @@ fn copy_quoted(characters: &[char], index: usize, out: &mut String) -> usize {
     index
 }
 
+/// One scalar cell's value, as the `<c>` markup states it.
+pub(super) enum CellScalar<'a> {
+    Number(String),
+    Bool(bool),
+    Text(&'a str),
+    Error(&'a str),
+}
+
+/// The `<c>` markup for one scalar value at `reference`, with its style attribute `attribute`.
+pub(super) fn scalar_cell_xml(reference: &str, attribute: &str, value: &CellScalar<'_>) -> String {
+    match value {
+        CellScalar::Number(number) => {
+            format!("<c r=\"{reference}\"{attribute}><v>{number}</v></c>")
+        }
+        CellScalar::Bool(flag) => format!(
+            "<c r=\"{reference}\"{attribute} t=\"b\"><v>{}</v></c>",
+            u8::from(*flag)
+        ),
+        CellScalar::Text(text) => format!(
+            "<c r=\"{reference}\"{attribute} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
+            escaped_x_string(text)
+        ),
+        CellScalar::Error(error) => {
+            format!("<c r=\"{reference}\"{attribute} t=\"e\"><v>{error}</v></c>")
+        }
+    }
+}
+
 /// The `<c>` a value makes at `reference`, with the style a `number_format` chose or the cell's
 /// own. Every attribute but the style is dropped: a `cm`/`vm` metadata reference names a value the
 /// cell no longer holds. (A refresh, which rewrites a value in place rather than making a new cell,
@@ -1493,18 +1763,21 @@ pub(super) fn value_cell(
         ));
     }
     match value {
-        Value::Number(number) => Ok(format!(
-            "<c r=\"{reference}\"{attribute}><v>{}</v></c>",
-            number_text(number)
+        Value::Number(number) => Ok(scalar_cell_xml(
+            reference,
+            &attribute,
+            &CellScalar::Number(number_text(number)),
         )),
-        Value::Bool(flag) => Ok(format!(
-            "<c r=\"{reference}\"{attribute} t=\"b\"><v>{}</v></c>",
-            u8::from(*flag)
+        Value::Bool(flag) => Ok(scalar_cell_xml(
+            reference,
+            &attribute,
+            &CellScalar::Bool(*flag),
         )),
         Value::String(text) if omit_empty && text.is_empty() => Ok(String::new()),
-        Value::String(text) => Ok(format!(
-            "<c r=\"{reference}\"{attribute} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-            escaped_x_string(text)
+        Value::String(text) => Ok(scalar_cell_xml(
+            reference,
+            &attribute,
+            &CellScalar::Text(text),
         )),
         _ => Err(Failure::usage(vocabulary().marks.format(
             "edit_value_kind",
@@ -1619,14 +1892,14 @@ fn set_cell(
         grown_styles = grown;
         // A write that landed on the value the cell already held changed no content.
         if written != sheet_text {
-            editor.mark_content();
+            editor.mark_cells();
         }
         let Some(change) = &link_change else {
             return Ok(written);
         };
         let linked = hyperlink::apply_change(editor, &written, &rect, change, &mut rels, &part)?;
         if linked != written {
-            editor.mark_content();
+            editor.mark_cells();
         }
         Ok(linked)
     })?;
@@ -1795,11 +2068,11 @@ fn clear_cell(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         if !cleared_any && !linked {
             return Err(Failure::usage(vocabulary().marks.format(
                 "edit_cell_not_in_sheet",
-                &[("cell", &cell_text), ("sheet", &quoted(&name))],
+                &[("cell", &cell_text), ("sheet", &quoted_name(&name))],
             )));
         }
         if cleared_any {
-            editor.mark_content();
+            editor.mark_cells();
         }
         if !linked {
             return Ok(cleared);
@@ -1809,7 +2082,7 @@ fn clear_cell(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         rels_read = true;
         let (updated, note) = hyperlink::clear_link(&cleared, &rect, &mut rels, &part)?;
         if updated != cleared {
-            editor.mark_content();
+            editor.mark_cells();
         }
         split = note;
         Ok(updated)

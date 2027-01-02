@@ -33,8 +33,9 @@ use super::refs::{self, Edit};
 use super::{
     DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, DRAWINGS_DIRECTORY, MEDIA_DIRECTORY, RANGE, SheetList,
     WORKBOOK, WORKBOOK_RELS, WORKSHEET_CONTENT_TYPE, WORKSHEET_REL_TYPE, WorkbookSheet,
-    check_sheet_name, grid_rect, insert_worksheet_child, js_number, merge_rect, quoted, rect_label,
-    rects_overlap, same_rect, sheet_edit, sheet_merges, sheet_part, stringified, xdr_ns,
+    check_sheet_name, grid_rect, insert_worksheet_child, js_number, merge_rect, quoted_name,
+    rect_label, rects_overlap, same_rect, sheet_edit, sheet_merges, sheet_part, stringified,
+    xdr_ns,
 };
 use crate::operation::Failure;
 use crate::package::family::{REL_BASE, REL_IMAGE, XLSX_WORKSHEETS_PREFIX};
@@ -93,7 +94,7 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
                 marks.format(
                     "edit_merge_already",
                     &[
-                        ("sheet", &quoted(&name)),
+                        ("sheet", &quoted_name(&name)),
                         ("label", &label),
                         ("ref", &reference),
                     ],
@@ -104,15 +105,16 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
                     &[
                         ("label", &label),
                         ("ref", &reference),
-                        ("sheet", &quoted(&name)),
+                        ("sheet", &quoted_name(&name)),
                     ],
                 )
             }));
         }
         if merges.unreadable > 0 {
-            return Err(Failure::usage(
-                marks.format("edit_merge_unreadable", &[("sheet", &quoted(&name))]),
-            ));
+            return Err(Failure::usage(marks.format(
+                "edit_merge_unreadable",
+                &[("sheet", &quoted_name(&name))],
+            )));
         }
         let Some(block) = merges.block else {
             return insert_worksheet_child(
@@ -181,7 +183,11 @@ pub(super) fn unmerge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Fai
             };
             return Err(Failure::usage(marks.format(
                 "edit_unmerge_not_merge",
-                &[("label", &label), ("sheet", &quoted(&name)), ("refs", &has)],
+                &[
+                    ("label", &label),
+                    ("sheet", &quoted_name(&name)),
+                    ("refs", &has),
+                ],
             )));
         };
         let Some(block) = &merges.block else {
@@ -232,7 +238,7 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         .any(|entry| entry.name.to_lowercase() == name.to_lowercase())
     {
         return Err(Failure::usage(
-            marks.format("edit_sheet_exists", &[("name", &quoted(&name))]),
+            marks.format("edit_sheet_exists", &[("name", &quoted_name(&name))]),
         ));
     }
     let workbook = workbook.unwrap_or_default();
@@ -299,7 +305,7 @@ pub(super) fn rename_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
     });
     if clash {
         return Err(Failure::usage(
-            marks.format("edit_sheet_exists", &[("name", &quoted(&next))]),
+            marks.format("edit_sheet_exists", &[("name", &quoted_name(&next))]),
         ));
     }
     if next == sheet.name {
@@ -413,7 +419,7 @@ pub(super) fn delete_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
     let name = sheet.name;
     if entries.len() <= 1 {
         return Err(Failure::usage(
-            marks.format("edit_only_sheet", &[("sheet", &quoted(&name))]),
+            marks.format("edit_only_sheet", &[("sheet", &quoted_name(&name))]),
         ));
     }
     let rest: Vec<&WorkbookSheet> = entries
@@ -423,9 +429,10 @@ pub(super) fn delete_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
         .map(|(_, entry)| entry)
         .collect();
     if !sheet_hidden(&entries[at]) && rest.iter().all(|entry| sheet_hidden(entry)) {
-        return Err(Failure::usage(
-            marks.format("edit_only_visible_sheet", &[("sheet", &quoted(&name))]),
-        ));
+        return Err(Failure::usage(marks.format(
+            "edit_only_visible_sheet",
+            &[("sheet", &quoted_name(&name))],
+        )));
     }
     // The first visible sheet an index landing on a hidden one moves to; a workbook whose remaining
     // sheets are all hidden keeps index 0.
@@ -469,7 +476,7 @@ pub(super) fn delete_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
     editor.rewrite(WORKBOOK, &sheet.workbook, &remapped.xml);
     if remapped.dropped {
         editor.note(
-            marks.format("edit_scoped_names_gone", &[("sheet", &quoted(&name))]),
+            marks.format("edit_scoped_names_gone", &[("sheet", &quoted_name(&name))]),
             false,
         );
     }
@@ -479,13 +486,15 @@ pub(super) fn delete_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
         editor.part_edit(WORKBOOK_RELS, |rels| Ok(without_relationship(rels, id)))?;
     }
     super::comments::delete_sheet_parts(editor, &part, &rest)?;
+    super::pivot::on_sheet_deleted(editor, &name, &part)?;
+    super::chart::delete_sheet_charts(editor, &part)?;
     if !rest.iter().any(|entry| entry.part == part) {
         editor.remove(&part);
         editor.remove(&rels_part_for(&part));
         remove_override(editor, &part)?;
     }
     // Values left the workbook, so a chart or a pivot reading them keeps what it had.
-    editor.mark_content();
+    editor.mark_cells();
     let outcome =
         refs::rewrite_workbook(editor, &Edit::DeleteSheet { sheet: &name }, Some(&order))?;
     outcome.emit(editor, "sheet deletion");
@@ -524,7 +533,10 @@ pub(super) fn move_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failur
     if to == from_u64.saturating_add(1) {
         return Err(Failure::usage(marks.format(
             "edit_move_same_position",
-            &[("sheet", &quoted(&sheet.name)), ("to", &to.to_string())],
+            &[
+                ("sheet", &quoted_name(&sheet.name)),
+                ("to", &to.to_string()),
+            ],
         )));
     }
     let remap = |index: u64| -> u64 {
@@ -594,10 +606,6 @@ pub(super) fn move_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failur
 ///
 /// The sheet, the cell or the picture cannot be read, the sheet names a drawing part the package
 /// does not have, or a part cannot be written.
-#[expect(
-    clippy::too_many_lines,
-    reason = "declaring, anchoring and writing a picture happen in one arm"
-)]
 pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let marks = &vocabulary().marks;
     let sheet = sheet_part(editor, edit.get("sheet").and_then(Value::as_str))?;
@@ -624,62 +632,13 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
     editor.part_edit(CONTENT_TYPES, |types| {
         with_override(types, &media, image.content_type)
     })?;
-    let declared = xml::writable_root_child_in_scope(
+    let drawing_part = ensure_drawing(
+        editor,
+        &sheet.name,
+        &sheet.part,
         &sheet_xml,
-        "drawing",
-        "spreadsheetml",
-        &xml::root_prefix(&sheet_xml),
-        "the sheet part",
+        "edit_image_no_drawing",
     )?;
-    let drawing_part = if let Some(declared) = &declared {
-        let target = match relationship_id(&declared.text) {
-            Some(id) => {
-                let rels = editor
-                    .read(&rels_part_for(&sheet.part))?
-                    .unwrap_or_default();
-                relationship_map(&rels).get(id).cloned()
-            }
-            None => None,
-        };
-        let resolved = target.map(|target| resolve_part(part_directory(&sheet.part), &target));
-        match resolved.filter(|part| editor.holds(part)) {
-            Some(part) => part,
-            None => {
-                return Err(Failure::usage(marks.format(
-                    "edit_image_no_drawing",
-                    &[("sheet", &quoted(&sheet.name))],
-                )));
-            }
-        }
-    } else {
-        let names = editor.part_names();
-        let number = numbered_parts(&names, &format!("{DRAWINGS_DIRECTORY}drawing"))
-            .iter()
-            .map(|(number, _)| *number)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1);
-        let part = format!("{DRAWINGS_DIRECTORY}drawing{number}.xml");
-        editor.part_edit(CONTENT_TYPES, |types| {
-            with_override(types, &part, DRAWING_CONTENT_TYPE)
-        })?;
-        editor.add(&part, new_drawing_root(&sheet_xml))?;
-        let drawing_id = add_relationship(editor, &sheet.part, DRAWING_REL_TYPE, &part)?.id;
-        let (namespaced, rel_prefix) =
-            with_relationship_namespace_charged(editor, &sheet_xml, "worksheet")?;
-        let with_element = insert_worksheet_child(
-            &namespaced,
-            "drawing",
-            &format!(
-                "<drawing{} {rel_prefix}:id=\"{drawing_id}\"/>",
-                rel_prefix.declaration()
-            ),
-        )?;
-        let with_element =
-            super::rules::normalize_sheet_charged(editor, &with_element, &sheet.part)?;
-        editor.rewrite(&sheet.part, &sheet_xml, &with_element);
-        part
-    };
     let relationship = add_relationship(
         editor,
         &drawing_part,
@@ -726,9 +685,70 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
     Ok(())
 }
 
+/// The drawing part the sheet declares, or a new part the sheet gains a relationship and a
+/// `<drawing>` element for.
+pub(super) fn ensure_drawing(
+    editor: &mut Editor,
+    sheet_name: &str,
+    sheet_part: &str,
+    sheet_xml: &str,
+    no_drawing_mark: &str,
+) -> Result<String, Failure> {
+    let marks = &vocabulary().marks;
+    let declared = xml::writable_root_child_in_scope(
+        sheet_xml,
+        "drawing",
+        "spreadsheetml",
+        &xml::root_prefix(sheet_xml),
+        "the sheet part",
+    )?;
+    if let Some(declared) = &declared {
+        let target = match relationship_id(&declared.text) {
+            Some(id) => {
+                let rels = editor.read(&rels_part_for(sheet_part))?.unwrap_or_default();
+                relationship_map(&rels).get(id).cloned()
+            }
+            None => None,
+        };
+        let resolved = target.map(|target| resolve_part(part_directory(sheet_part), &target));
+        return match resolved.filter(|part| editor.holds(part)) {
+            Some(part) => Ok(part),
+            None => Err(Failure::usage(
+                marks.format(no_drawing_mark, &[("sheet", &quoted_name(sheet_name))]),
+            )),
+        };
+    }
+    let names = editor.part_names();
+    let number = numbered_parts(&names, &format!("{DRAWINGS_DIRECTORY}drawing"))
+        .iter()
+        .map(|(number, _)| *number)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let part = format!("{DRAWINGS_DIRECTORY}drawing{number}.xml");
+    editor.part_edit(CONTENT_TYPES, |types| {
+        with_override(types, &part, DRAWING_CONTENT_TYPE)
+    })?;
+    editor.add(&part, new_drawing_root(sheet_xml))?;
+    let drawing_id = add_relationship(editor, sheet_part, DRAWING_REL_TYPE, &part)?.id;
+    let (namespaced, rel_prefix) =
+        with_relationship_namespace_charged(editor, sheet_xml, "worksheet")?;
+    let with_element = insert_worksheet_child(
+        &namespaced,
+        "drawing",
+        &format!(
+            "<drawing{} {rel_prefix}:id=\"{drawing_id}\"/>",
+            rel_prefix.declaration()
+        ),
+    )?;
+    let with_element = super::rules::normalize_sheet_charged(editor, &with_element, sheet_part)?;
+    editor.rewrite(sheet_part, sheet_xml, &with_element);
+    Ok(part)
+}
+
 /// An empty drawing root in the sheet's own dialect, so a picture added to a sheet that has no
 /// drawing yet writes its relationship and its markup in the same spelling.
-fn new_drawing_root(sheet_xml: &str) -> String {
+pub(super) fn new_drawing_root(sheet_xml: &str) -> String {
     let (xdr_uri, a_uri, rel_uri) = match xml::root_element(sheet_xml) {
         Some(root) => {
             let dialect = Dialect::of_root(&root);

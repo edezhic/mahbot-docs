@@ -830,7 +830,7 @@ fn addressed_cell(xml_text: &str, edit: &Value, slide: &str) -> Result<Option<Sp
     // number the table does not hold is refused below with the count it does hold.
     for key in ["table", "row", "cell"] {
         let value = edit.get(key).filter(|value| !value.is_null());
-        if let Some(value) = value.filter(|value| !super::whole_number(value)) {
+        if let Some(value) = value.filter(|value| !super::super::whole_number(value)) {
             return Err(Failure::usage(marks.format(
                 "edit_pptx_not_whole",
                 &[("key", key), ("value", &stringified(Some(value)))],

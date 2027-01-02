@@ -2502,11 +2502,11 @@ mod tests {
         assert!(failure.is_usage(), "{failure:?}");
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("word/header1.xml") && note.contains("nests past")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 
@@ -3598,11 +3598,11 @@ mod tests {
         assert!(failure.reason.contains("word/comments.xml"), "{failure:?}");
         assert!(
             editor
-                .notes
+                .notes()
                 .iter()
                 .any(|note| note.contains("word/_rels/comments.xml.rels")),
             "{:?}",
-            editor.notes
+            editor.notes()
         );
     }
 

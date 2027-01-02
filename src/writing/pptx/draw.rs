@@ -96,26 +96,13 @@ fn relationships_open() -> String {
 }
 
 /// A `<p:extLst>` of a slide part, which a shape tree keeps last.
-static EXTENSION_LIST: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::tag_pattern("p:extLst"));
-
-/// The id a shape this call adds takes: one past the highest the slide already numbers, so the
-/// shape is the slide's last and never renames one it holds.
-fn next_shape_id(xml_text: &str) -> u64 {
-    static ID: LazyLock<Arc<Regex>> =
-        LazyLock::new(|| xml::pattern("<p:cNvPr\\b[^>]*\\bid=\"(\\d+)\"".to_string()));
-    let highest = ID
-        .captures_iter(xml_text)
-        .filter_map(|captures| captures.get(1))
-        .filter_map(|found| found.as_str().parse::<u64>().ok())
-        .max()
-        .unwrap_or(0);
-    highest.max(1).saturating_add(1)
-}
+pub(super) static EXTENSION_LIST: LazyLock<Arc<Regex>> =
+    LazyLock::new(|| xml::tag_pattern("p:extLst"));
 
 /// Where a new shape goes in a slide: the end of the slide's shape tree's own content, before the
 /// tree's trailing `<p:extLst>`, which `CT_GroupShape` keeps last. `None` when the part holds no
 /// shape tree — there is then nowhere for a shape to go. A self-closing `<p:spTree/>` is not one.
-fn shape_tree_end(xml_text: &str) -> Option<usize> {
+pub(super) fn shape_tree_end(xml_text: &str) -> Option<usize> {
     let tree = tag_spans(xml_text, &super::text::SLIDE_SHAPE_TREE)
         .into_iter()
         .find(|span| !span.self_closing)?;
@@ -566,7 +553,7 @@ pub(super) fn add_slide_image(editor: &mut Editor, edit: &Value) -> Result<(), F
                     .to_string(),
             ));
         };
-        let shape_id = next_shape_id(&namespaced);
+        let shape_id = xml::next_shape_id(&namespaced, "p");
         let slide = slide_size(editor);
         let placement = image_placement(&image, edit, slide)?;
         if outside_slide(placement, slide) {
@@ -754,7 +741,7 @@ pub(super) fn add_slide_table(editor: &mut Editor, edit: &Value) -> Result<(), F
                 marks.get("edit_pptx_no_shape_tree_table").to_string(),
             ));
         };
-        let shape_id = next_shape_id(xml_text);
+        let shape_id = xml::next_shape_id(xml_text, "p");
         let slide = slide_size(editor);
         let lines = usize::from(!headers.is_empty()).saturating_add(rows.len());
         // An unnamed table spans the width a created deck lays its own content out in — the flow's

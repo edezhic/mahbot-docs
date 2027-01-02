@@ -505,6 +505,14 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "underline",
                 "the `underline` property a format names, the format's own key rather than a printed word",
             ),
+            (
+                "series",
+                "the `series` field a chart edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "title",
+                "the `title` field a chart edit reads, format knowledge rather than a printed word",
+            ),
         ],
     ),
     (
@@ -833,6 +841,26 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         )],
     ),
     (
+        "src/writing/chart/edit.rs",
+        &[(
+            "title",
+            "the `c:title` element's own name, format knowledge rather than a printed word",
+        )],
+    ),
+    (
+        "src/writing/chart/mod.rs",
+        &[
+            (
+                "series",
+                "the `series` request key, format knowledge rather than a printed noun",
+            ),
+            (
+                "title",
+                "the `title` request key, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
         "src/writing/xlsx/mod.rs",
         &[
             (
@@ -858,6 +886,14 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
             (
                 "text",
                 "a text field name an edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "series",
+                "the `series` field a chart edit reads, format knowledge rather than a printed word",
+            ),
+            (
+                "title",
+                "the `title` field a chart edit reads, format knowledge rather than a printed word",
             ),
         ],
     ),
@@ -1856,6 +1892,7 @@ fn half_sources() -> Vec<(Producer, String)> {
                 "picture",
                 "support",
                 "names",
+                "pivot",
                 "xlsx_rule",
             ][..],
         ),
@@ -1867,6 +1904,7 @@ fn half_sources() -> Vec<(Producer, String)> {
                 "package",
                 "support",
                 "names",
+                "pivot",
                 "numfmt",
                 "number",
                 "numbering",

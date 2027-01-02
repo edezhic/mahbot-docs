@@ -443,6 +443,8 @@ pub fn documents() -> &'static [Document] {
         DOCX_CHART_UNREADABLE,
         DOCX_CHART_EXTENDED,
         XLSX_CHART_SHEET,
+        XLSX_CHART,
+        XLSX_PIVOT,
         PPTX_DIAGRAM,
         PPTX_DIAGRAM_NO_CACHE,
         PPTX_MODEL,
@@ -2109,6 +2111,34 @@ pub const XLSX_CHART_SHEET: Document = Document {
     id: "xlsx/chart-sheet",
     format: Format::Xlsx,
     source: Source::Direct(document_engine::test_support::build::xlsx_chart_sheet_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A workbook whose sheet draws a classic column chart over its grid data.
+pub const XLSX_CHART: Document = Document {
+    id: "xlsx/chart",
+    format: Format::Xlsx,
+    source: Source::Direct(document_engine::test_support::build::xlsx_chart_record),
+    steps: &[],
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A workbook whose sheet displays a pivot table over its source data.
+pub const XLSX_PIVOT: Document = Document {
+    id: "xlsx/pivot",
+    format: Format::Xlsx,
+    source: Source::Direct(document_engine::test_support::build::xlsx_pivot_record),
     steps: &[],
     formula: NO_INPUT,
     volatile_cells: &[],

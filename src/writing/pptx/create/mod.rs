@@ -87,7 +87,9 @@ use serde_json::Value;
 use super::super::image::{
     DEFAULT_IMAGE_WIDTH, Picture as PictureFile, Pixels, image_size, read_create_image,
 };
-use super::super::{create, js_round, js_trim, js_truthy, package, scalar_text, table_cell};
+use super::super::{
+    Editor, create, js_round, js_trim, js_truthy, package, scalar_text, table_cell,
+};
 use super::draw::{TITLE_POINTS, TITLE_SHAPE};
 use super::{EMU_PER_INCH, FIRST_SLIDE_ID};
 use crate::deck::{BODY_WIDTH_INCHES, TITLE_INCHES};
@@ -99,7 +101,8 @@ use crate::support::rels_part_for;
 
 use crate::operation::{Failure, Outcome, Request};
 use crate::vocabulary::{
-    Family, NamedSlideSize, SlideSize, pptx_default_size, pptx_sizes, vocabulary,
+    Family, NamedSlideSize, SlideSize, chart_default_height_fraction, pptx_default_size,
+    pptx_sizes, slide_position_fraction, slide_size_fraction, vocabulary,
 };
 
 use shapes::Object;
@@ -200,6 +203,14 @@ fn emu(inches: f64) -> f64 {
 struct Deck {
     slides: Vec<Slide>,
     size: SlideSize,
+    charts: Vec<PendingChart>,
+}
+
+/// One chart block waiting for its slide's parts to exist.
+struct PendingChart {
+    slide: u64,
+    insert_after: usize,
+    block: serde_json::Map<String, Value>,
 }
 
 /// The inches a slide of this size lays its content out in: the title's frame and the flow's own
@@ -312,7 +323,9 @@ fn build(request: &Request) -> Result<Deck, Failure> {
         y: flow.start,
         drawn: false,
         flow,
+        size,
         image_max,
+        charts: Vec::new(),
     };
     for block in content {
         // The Word-only scan has already faulted on a block that is null, so every value left here
@@ -369,6 +382,14 @@ fn build(request: &Request) -> Result<Deck, Failure> {
                 )?;
                 walk.notes(object)?;
             }
+            Some("chart") => {
+                let mut keys: Vec<&str> = vec!["type"];
+                if let Some(allowed) = super::allowed_keys("add_chart") {
+                    keys.extend(allowed.iter().copied().filter(|key| *key != "slide"));
+                }
+                crate::writing::refuse_unknown_properties(object, &keys, "a chart block")?;
+                walk.chart(object)?;
+            }
             _ => {}
         }
     }
@@ -379,6 +400,7 @@ fn build(request: &Request) -> Result<Deck, Failure> {
     Ok(Deck {
         slides: walk.slides,
         size,
+        charts: walk.charts,
     })
 }
 
@@ -389,7 +411,9 @@ struct Walk {
     y: f64,
     drawn: bool,
     flow: Flow,
+    size: SlideSize,
     image_max: Pixels,
+    charts: Vec<PendingChart>,
 }
 
 impl Walk {
@@ -659,6 +683,88 @@ impl Walk {
         Ok(())
     }
 
+    /// A chart block: it takes its place in the flow, advances the flow past its frame, and is
+    /// applied once the package's parts exist.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a slide's EMU side is far below 2^53"
+    )]
+    fn chart(&mut self, block: &serde_json::Map<String, Value>) -> Result<(), Failure> {
+        if self.slides.is_empty() {
+            self.fresh();
+        }
+        let width_inches = self.size.width_emu as f64 / EMU_PER_INCH;
+        let height_inches = self.size.height_emu as f64 / EMU_PER_INCH;
+        let position = slide_position_fraction();
+        let size = slide_size_fraction();
+        let height_fraction = super::chart::chart_fraction(
+            block.get("height_fraction"),
+            "height_fraction",
+            size,
+            *chart_default_height_fraction(),
+        )?;
+        let height = height_fraction * height_inches;
+        let gap = self.flow.down(0.2);
+        self.room(height + gap);
+        let x_fraction = super::chart::chart_fraction(
+            block.get("x_fraction"),
+            "x_fraction",
+            position,
+            self.flow.left / width_inches,
+        )?;
+        let y_fraction = super::chart::chart_fraction(
+            block.get("y_fraction"),
+            "y_fraction",
+            position,
+            self.y / height_inches,
+        )?;
+        let width_fraction = super::chart::chart_fraction(
+            block.get("width_fraction"),
+            "width_fraction",
+            size,
+            self.flow.width / width_inches,
+        )?;
+        let stated_y = block
+            .get("y_fraction")
+            .is_some_and(|value| !value.is_null());
+        let mut chart = block.clone();
+        for (key, value) in [
+            ("x_fraction", x_fraction),
+            ("y_fraction", y_fraction),
+            ("width_fraction", width_fraction),
+            ("height_fraction", height_fraction),
+        ] {
+            if block.get(key).is_none_or(Value::is_null) {
+                chart.insert(key.to_string(), Value::from(value));
+            }
+        }
+        let bottom = y_fraction * height_inches + height;
+        self.y = if stated_y {
+            self.y.max(bottom) + gap
+        } else {
+            self.y + height + gap
+        };
+        self.drawn = true;
+        let slide = self.slide().number;
+        let drawn = self
+            .slide()
+            .objects
+            .iter()
+            .filter(|object| !matches!(object, Object::Notes(_)))
+            .count();
+        let earlier = self
+            .charts
+            .iter()
+            .filter(|chart| chart.slide == slide)
+            .count();
+        self.charts.push(PendingChart {
+            slide,
+            insert_after: drawn.saturating_add(earlier),
+            block: chart,
+        });
+        Ok(())
+    }
+
     /// A notes block: it draws nothing, and it still takes a position in the object list.
     fn notes(&mut self, block: &serde_json::Map<String, Value>) -> Result<(), Failure> {
         if self.slides.is_empty() {
@@ -690,11 +796,19 @@ pub(super) fn counted(count: usize, offset: u64) -> u64 {
 
 /// Carry out a `create` request for a presentation.
 pub(crate) fn create(request: &Request, output: &Path) -> Outcome {
-    create::single_output(output, run(request, output))
+    match run(request, output) {
+        Ok((notes, losses)) => {
+            let mut outcome = Outcome::produced(vec![output.to_path_buf()]);
+            outcome.notes = notes;
+            outcome.losses = losses;
+            outcome
+        }
+        Err(failure) => create::single_output(output, Err(failure)),
+    }
 }
 
 /// The body: build the deck, assemble its parts, hand them through the post-pass and write it.
-fn run(request: &Request, output: &Path) -> Result<(), Failure> {
+fn run(request: &Request, output: &Path) -> Result<(Vec<String>, Vec<String>), Failure> {
     // A Word-only shape is refused before the size or a block's fields are read.
     create::refuse_word_only(request, Family::Pptx)?;
     crate::writing::refuse_unknown_properties(
@@ -702,16 +816,23 @@ fn run(request: &Request, output: &Path) -> Result<(), Failure> {
         &["format", "formula", "metadata", "content", "size"],
         "the create request",
     )?;
-    let mut parts = assemble(build(request)?);
+    let (mut parts, notes, losses) = assemble(build(request)?)?;
     crate::writing::description::apply_create(&mut parts, request.values.get("metadata"))?;
-    create::write_parts(output, &parts)
+    create::write_parts(output, &parts)?;
+    Ok((notes, losses))
 }
 
 /// The archive's parts, in the order the library writes them. The deck is taken by value because
 /// this is its only reader: a picture's bytes move into the part that holds them rather than being
 /// copied, so a deck's pictures are held once while the archive is built.
-fn assemble(deck: Deck) -> Vec<(String, Vec<u8>)> {
-    let Deck { slides, size } = deck;
+type Assembled = (Vec<(String, Vec<u8>)>, Vec<String>, Vec<String>);
+
+fn assemble(deck: Deck) -> Result<Assembled, Failure> {
+    let Deck {
+        slides,
+        size,
+        charts,
+    } = deck;
     let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
     push(
         &mut parts,
@@ -763,8 +884,26 @@ fn assemble(deck: Deck) -> Vec<(String, Vec<u8>)> {
         }
     }
     captured(&mut parts, parts::Group::Masters);
+    let mut chart_notes = Vec::new();
+    let mut chart_losses = Vec::new();
+    if !charts.is_empty() {
+        let mut editor = Editor::from_parts(parts);
+        for chart in charts {
+            let mut edit = chart.block;
+            edit.remove("type");
+            edit.insert("op".to_string(), Value::String("add_chart".to_string()));
+            edit.insert("slide".to_string(), Value::from(chart.slide));
+            super::chart::add_chart_at(
+                &mut editor,
+                &Value::Object(edit),
+                Some(chart.insert_after),
+            )?;
+        }
+        (chart_notes, chart_losses) = editor.take_notes();
+        parts = editor.into_parts();
+    }
     complete::pass(&mut parts, noted);
-    parts
+    Ok((parts, chart_notes, chart_losses))
 }
 
 /// Append one part written from the deck.

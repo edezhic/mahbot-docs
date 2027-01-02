@@ -1466,7 +1466,7 @@ fn shift_sheet(
             false,
         );
     }
-    editor.mark_content();
+    editor.mark_cells();
     Ok(if shifted_part {
         moved
     } else {
@@ -1678,7 +1678,7 @@ pub(super) fn insert_row(editor: &mut Editor, edit: &Value) -> Result<(), Failur
         if row_max == 0 {
             return Err(Failure::usage(marks.format(
                 "edit_sheet_no_rows_insert",
-                &[("sheet", &super::quoted(&name))],
+                &[("sheet", &super::quoted_name(&name))],
             )));
         }
         if row > row_max.saturating_add(1) {
@@ -1693,7 +1693,7 @@ pub(super) fn insert_row(editor: &mut Editor, edit: &Value) -> Result<(), Failur
             return Err(Failure::usage(marks.format(
                 "edit_sheet_last_row",
                 &[
-                    ("sheet", &super::quoted(&name)),
+                    ("sheet", &super::quoted_name(&name)),
                     ("max", &sheet_row_max().to_string()),
                 ],
             )));
@@ -1739,9 +1739,10 @@ pub(super) fn delete_row(editor: &mut Editor, edit: &Value) -> Result<(), Failur
         let marks = &vocabulary().marks;
         let (row_max, _) = used_range(xml_text, &part)?;
         if row_max == 0 {
-            return Err(Failure::usage(
-                marks.format("edit_sheet_no_rows", &[("sheet", &super::quoted(&name))]),
-            ));
+            return Err(Failure::usage(marks.format(
+                "edit_sheet_no_rows",
+                &[("sheet", &super::quoted_name(&name))],
+            )));
         }
         if row > row_max {
             return Err(Failure::usage(marks.format(
@@ -1806,7 +1807,7 @@ pub(super) fn insert_column(editor: &mut Editor, edit: &Value) -> Result<(), Fai
         if column_max == 0 {
             return Err(Failure::usage(marks.format(
                 "edit_sheet_no_columns_insert",
-                &[("sheet", &super::quoted(&name))],
+                &[("sheet", &super::quoted_name(&name))],
             )));
         }
         if column
@@ -1826,7 +1827,7 @@ pub(super) fn insert_column(editor: &mut Editor, edit: &Value) -> Result<(), Fai
             return Err(Failure::usage(marks.format(
                 "edit_sheet_last_column",
                 &[
-                    ("sheet", &super::quoted(&name)),
+                    ("sheet", &super::quoted_name(&name)),
                     ("last", &super::last_column_name()),
                 ],
             )));
@@ -1870,7 +1871,7 @@ pub(super) fn delete_column(editor: &mut Editor, edit: &Value) -> Result<(), Fai
         if column_max == 0 {
             return Err(Failure::usage(marks.format(
                 "edit_sheet_no_columns",
-                &[("sheet", &super::quoted(&name))],
+                &[("sheet", &super::quoted_name(&name))],
             )));
         }
         if column > u64::try_from(column_max).unwrap_or(u64::MAX) {

@@ -368,6 +368,20 @@ pub struct Limits {
     pub chart_points_max: usize,
     /// The most texts one chart part's reading prints.
     pub chart_texts_max: usize,
+    /// The most fields a pivot table's layout states.
+    pub pivot_fields_max: usize,
+    /// The most pivot tables one package's reading describes.
+    pub pivot_tables_max: usize,
+    /// The most records a pivot table's source range holds.
+    pub pivot_records_max: usize,
+    /// The most cells a pivot table's source range may cover.
+    pub pivot_source_cells_max: usize,
+    /// The most items one pivot filter may select.
+    pub pivot_selection_items_max: usize,
+    /// The most characters one selected pivot item's label prints.
+    pub pivot_selection_item_chars_max: usize,
+    /// The most cells one pivot table's displayed grid may cover.
+    pub pivot_display_cells_max: usize,
     /// The longest number-format code a format may state.
     pub number_format_code_max: usize,
     /// The most placeholders one number format may hold.
@@ -1608,6 +1622,102 @@ rule_view!(
     Vec<String>,
     "scalar_kinds",
     "The JSON kinds a workbook cell or a PDF form value may be."
+);
+rule_view!(
+    pub(crate) chart_kinds,
+    Vec<String>,
+    "chart_kinds",
+    "The classic chart kinds a chart operation may name."
+);
+rule_view!(
+    pub(crate) chart_groupings,
+    Vec<String>,
+    "chart_groupings",
+    "The groupings a chart kind that has one may state."
+);
+rule_view!(
+    pub(crate) pivot_aggregations,
+    Vec<String>,
+    "pivot_aggregations",
+    "The aggregations a pivot value may name."
+);
+rule_view!(
+    pub(crate) pivot_aggregation_xml,
+    Vec<[String; 2]>,
+    "pivot_aggregation_xml",
+    "Each pivot aggregation's request token and the OOXML subtotal value it is written as."
+);
+rule_view!(
+    pub(crate) pivot_cache_version,
+    String,
+    "pivot_cache_version",
+    "The format version a created pivot cache and table state."
+);
+rule_view!(
+    pub(crate) chart_default_cell,
+    String,
+    "chart_default_cell",
+    "The cell a created sheet chart sits at when the request states none."
+);
+rule_view!(
+    pub(crate) chart_default_width_points,
+    u64,
+    "chart_default_width_points",
+    "The width a created chart gets when the request states none."
+);
+rule_view!(
+    pub(crate) chart_default_height_points,
+    u64,
+    "chart_default_height_points",
+    "The height a created chart gets when the request states none."
+);
+rule_view!(
+    pub(crate) chart_default_legend,
+    bool,
+    "chart_default_legend",
+    "Whether a created chart shows a legend when the request states none."
+);
+rule_view!(
+    pub(crate) chart_default_x_fraction,
+    f64,
+    "chart_default_x_fraction",
+    "The left edge a created slide chart gets when the request states none."
+);
+rule_view!(
+    pub(crate) chart_default_y_fraction,
+    f64,
+    "chart_default_y_fraction",
+    "The top edge a created slide chart gets when the request states none."
+);
+rule_view!(
+    pub(crate) chart_default_width_fraction,
+    f64,
+    "chart_default_width_fraction",
+    "The width a created slide chart gets when the request states none."
+);
+rule_view!(
+    pub(crate) chart_default_height_fraction,
+    f64,
+    "chart_default_height_fraction",
+    "The height a created slide chart gets when the request states none."
+);
+rule_view!(
+    pub(crate) chart_name_prefix,
+    String,
+    "chart_name_prefix",
+    "The prefix a chart's generated name takes before its number."
+);
+rule_view!(
+    pub(crate) pivot_default_cell,
+    String,
+    "pivot_default_cell",
+    "The cell a created pivot table sits at when the request states none."
+);
+rule_view!(
+    pub(crate) pivot_name_prefix,
+    String,
+    "pivot_name_prefix",
+    "The prefix a pivot table's generated name takes before its number."
 );
 
 // The presentation edit's rules: the bounds, lists and geometry `writing/pptx` reads a request and

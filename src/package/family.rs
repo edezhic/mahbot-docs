@@ -104,6 +104,9 @@ pub(crate) const REL_COMMENTS: &str = "/comments";
 pub(crate) const REL_DRAWING: &str = "/drawing";
 pub(crate) const REL_CHART: &str = "/chart";
 pub(crate) const REL_CHART_EX: &str = "/chartEx";
+pub(crate) const REL_PIVOT_TABLE: &str = "/pivotTable";
+pub(crate) const REL_PIVOT_CACHE_DEFINITION: &str = "/pivotCacheDefinition";
+pub(crate) const REL_PIVOT_CACHE_RECORDS: &str = "/pivotCacheRecords";
 pub(crate) const REL_SLIDE_LAYOUT: &str = "/slideLayout";
 pub(crate) const REL_SLIDE_MASTER: &str = "/slideMaster";
 pub(crate) const REL_SLIDE: &str = "/slide";
@@ -136,6 +139,8 @@ pub(crate) const XLSX_STYLES_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 pub(crate) const XLSX_WORKSHEET_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
+pub(crate) const XLSX_SHARED_STRINGS_REL_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings";
 pub(crate) const DRAWING_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
 pub(crate) const XLSX_COMMENTS_REL_TYPE: &str =
@@ -224,6 +229,8 @@ pub(crate) const XLSX_SHEET_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
 pub(crate) const XLSX_STYLES_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
+pub(crate) const XLSX_SHARED_STRINGS_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
 pub(crate) const DRAWING_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.drawing+xml";
 pub(crate) const XLSX_COMMENTS_CONTENT_TYPE: &str =
@@ -231,6 +238,14 @@ pub(crate) const XLSX_COMMENTS_CONTENT_TYPE: &str =
 pub(crate) const XLSX_THREADED_COMMENTS_CONTENT_TYPE: &str =
     "application/vnd.ms-excel.threadedcomments+xml";
 pub(crate) const XLSX_PERSON_CONTENT_TYPE: &str = "application/vnd.ms-excel.person+xml";
+pub(crate) const CHART_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+pub(crate) const PIVOT_TABLE_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml";
+pub(crate) const PIVOT_CACHE_DEFINITION_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml";
+pub(crate) const PIVOT_CACHE_RECORDS_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml";
 
 pub(crate) const PPTX_PRESENTATION_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";

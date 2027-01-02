@@ -661,6 +661,10 @@ The committed cell decisions are:
   expected, the Treasury bill day count, `ADDRESS`'s sheet separator, and an error argument the
   reference answers with a value or `#VALUE!`. Each decision states its own reason, and the file is
   the record.
+- **`xlsx/pivot` `Report!A2:B7`** — `reference`, `reference-quirk`. The reference regenerates the
+  pivot table from its cache on load rather than drawing the stored displayed cells, so its table
+  starts one row higher, labels the grand total `Total Result` and holds no cell at the stored
+  table's last row; the engine answers the stored displayed cells.
 
 ## Running it
 

@@ -2561,7 +2561,7 @@ mod tests {
             &part_text,
         )
         .expect("an anchored picture in a cell");
-        let reported = editor.notes.join("\n");
+        let reported = editor.notes().join("\n");
         assert!(
             reported.contains("cannot place") && !reported.contains("lands at"),
             "{reported}"
@@ -2602,7 +2602,7 @@ mod tests {
             &part_text,
         )
         .expect("an anchored inner picture");
-        let notes = editor.notes.join("\n");
+        let notes = editor.notes().join("\n");
         assert!(notes.contains("36 by 72"), "{notes}");
     }
 

@@ -22,6 +22,9 @@ pub(crate) enum UnshownKind {
     Chart,
     /// A sheet that is one chart over a whole tab, whose chart the reading did not describe.
     ChartSheet,
+    /// A pivot table the reading could not place or print: its part is unreferenced, or the sheet
+    /// that names it could not be read.
+    Pivot,
     /// A SmartArt diagram the half did not show or draw: a reading counts the part at document
     /// level, a renderer names it on the page that holds it.
     Diagram,
@@ -111,6 +114,7 @@ impl UnshownKind {
         match self {
             Self::Chart => Words::Both(marks.get("unshown_chart"), "render_unshown_chart"),
             Self::ChartSheet => Words::Reading(marks.get("unshown_chart_sheet")),
+            Self::Pivot => Words::Reading(marks.get("unshown_pivot")),
             Self::Diagram => Words::Both(marks.get("unshown_diagram"), "render_unshown_diagram"),
             Self::Object => Words::Both(marks.get("unshown_object"), "render_unshown_object"),
             Self::Model => Words::Render("render_unshown_model"),

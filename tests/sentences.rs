@@ -128,8 +128,178 @@ const SENTENCES: &[(&str, &str)] = &[
         "the sheet part holds a <c> opened and never closed, so its cells cannot be read",
     ),
     (
+        "edit_chart_data_both",
+        "a chart is created from a range or from series, not both",
+    ),
+    (
+        "edit_chart_data_missing",
+        "a chart needs a range or series and categories",
+    ),
+    (
+        "edit_chart_categories_unexpected",
+        "a {kind} chart takes no categories, got: {value}",
+    ),
+    (
+        "edit_chart_combo",
+        "chart {chart} combines several plots, so its kind, series and grouping cannot be changed",
+    ),
+    (
+        "edit_chart_existing_kind",
+        "chart {chart} has kind {kind}, which the engine cannot change; only 2-D {kinds} can be changed",
+    ),
+    (
+        "edit_chart_grouping_refused",
+        "a {kind} chart does not take a grouping, got {grouping}",
+    ),
+    (
+        "edit_chart_grouping_unknown",
+        "unknown chart grouping {grouping}: the groupings are {groupings}",
+    ),
+    (
+        "edit_chart_headers_boolean",
+        "header_row and header_column must be true or false, got: {value}",
+    ),
+    (
+        "edit_chart_kind_missing",
+        "a chart needs a kind: the kinds are {kinds}",
+    ),
+    (
+        "edit_chart_kind_refused",
+        "chart kind {kind} is refused because {reason}; the kinds are {kinds}",
+    ),
+    (
+        "edit_chart_kind_unknown",
+        "unknown chart kind {kind}: the kinds are {kinds}",
+    ),
+    (
+        "edit_chart_legend_boolean",
+        "legend must be true or false, got: {value}",
+    ),
+    (
+        "edit_chart_list",
+        "a sheet's charts must be a list, got: {value}",
+    ),
+    ("edit_chart_loss", "changing the chart dropped {feature}"),
+    ("edit_chart_loss_axes", "its axes"),
+    ("edit_chart_loss_grouping", "its {grouping} grouping"),
+    ("edit_chart_loss_plot", "its plot settings"),
+    ("edit_chart_loss_reference", "its series' cached values"),
+    ("edit_chart_loss_series_style", "its series styling"),
+    ("edit_chart_loss_sizes", "its series' sizes"),
+    ("edit_chart_loss_x_values", "its series' x values"),
+    (
+        "edit_chart_missing",
+        "there is no chart {chart} on {where}: it has {charts}",
+    ),
+    (
+        "edit_chart_name_duplicate",
+        "a chart named {name} already exists in this document: it has {names}",
+    ),
+    ("edit_chart_name_empty", "a chart name must not be empty"),
+    (
         "edit_chart_note",
-        "[the workbook's charts kept their cached values — nothing recomputes them, so a chart that reads the changed cells keeps the values it had]",
+        "[charts this call did not change kept their cached values — the changed cells are not recomputed into them, so a chart that reads those cells keeps the values it had]",
+    ),
+    (
+        "edit_chart_object",
+        "a chart {index} must be an object, got: {value}",
+    ),
+    (
+        "edit_chart_oversized",
+        "the chart part {part} holds a point index past the engine's bound of {max} points per series",
+    ),
+    (
+        "edit_chart_parts_count",
+        "the document would hold {count} charts, more than the {max} one package may hold",
+    ),
+    (
+        "edit_chart_points_count",
+        "the chart's {role} holds {count} points, more than the {max} one series may hold",
+    ),
+    (
+        "edit_chart_range_bubble",
+        "a bubble chart's range needs two value columns per series after the categories, got {count}",
+    ),
+    (
+        "edit_chart_range_empty",
+        "the chart range {range} holds no data",
+    ),
+    (
+        "edit_chart_reason_out_of_scope",
+        "it is a 3-D, stock, surface, pie-of-pie or extended kind the engine does not produce",
+    ),
+    ("edit_chart_reason_unknown", "the engine does not know it"),
+    (
+        "edit_chart_series_count",
+        "the chart states {count} series, more than the {max} one chart may hold",
+    ),
+    (
+        "edit_chart_series_length",
+        "series {index}: {role} has {count} points, while {other} has {expected}",
+    ),
+    (
+        "edit_chart_series_list",
+        "a chart's series must be a list, got: {value}",
+    ),
+    (
+        "edit_chart_series_none",
+        "a {kind} chart needs at least one series",
+    ),
+    (
+        "edit_chart_series_object",
+        "a chart's series {index} must be an object, got: {value}",
+    ),
+    (
+        "edit_chart_series_one",
+        "a {kind} chart takes one series, got {count}",
+    ),
+    (
+        "edit_chart_series_role_missing",
+        "a {kind} chart's series {index} states no {role}",
+    ),
+    (
+        "edit_chart_series_role_unexpected",
+        "a {kind} chart's series {index} states {role}, which a {kind} chart does not take",
+    ),
+    (
+        "edit_chart_series_values_both",
+        "series {index} states both values and y",
+    ),
+    (
+        "edit_chart_series_no_numeric",
+        "the {kind} chart's series {index} holds no numeric values",
+    ),
+    (
+        "edit_chart_shared",
+        "[chart {chart} is also drawn by {where}, so only this reference was detached and the chart part was kept]",
+    ),
+    (
+        "edit_chart_side_span",
+        "a chart's width and height must be {bounds} points, got: {side}",
+    ),
+    (
+        "edit_chart_source_shape",
+        "{what} must be a list of values or an A1 range, got: {value}",
+    ),
+    (
+        "edit_chart_source_list",
+        "{what} must be a list of values, got: {value}",
+    ),
+    (
+        "edit_chart_no_drawing",
+        "sheet {sheet} names a drawing part the package does not hold, so the chart was not added",
+    ),
+    (
+        "edit_chart_drawing_no_close",
+        "the drawing part {part} has no closing tag to place a chart in",
+    ),
+    (
+        "edit_chart_unreadable",
+        "the chart part {part} cannot be read as a chart",
+    ),
+    (
+        "edit_chart_whole_sheet",
+        "chart {chart} is the chart sheet {sheet}: it cannot be edited or removed without removing the sheet",
     ),
     (
         "edit_color_digits",
@@ -257,10 +427,6 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_docx_bridged",
         "the text {find} reaches across a {markup} in the file: a {markup} is markup of its own, not text an edit addresses, so writing across it would leave it with nothing to belong to — name a fragment on one side of it",
-    ),
-    (
-        "edit_number_minimum",
-        "{what} must be a whole number of at least 1, got: {value}",
     ),
     (
         "edit_docx_cell_outside",
@@ -713,12 +879,12 @@ const SENTENCES: &[(&str, &str)] = &[
         "hiding {count} rows passes the {max} rows one edit may hide",
     ),
     (
-        "edit_hide_all_rows",
-        "hiding these rows would leave every row of {sheet} hidden",
-    ),
-    (
         "edit_hidden_selection",
         "set_hidden needs rows or columns, got none",
+    ),
+    (
+        "edit_hide_all_rows",
+        "hiding these rows would leave every row of {sheet} hidden",
     ),
     (
         "edit_hyperlink_alone",
@@ -905,6 +1071,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "a number format must be at most {max} characters, got: {length}",
     ),
     (
+        "edit_number_minimum",
+        "{what} must be a whole number of at least 1, got: {value}",
+    ),
+    (
         "edit_only_sheet",
         "sheet {sheet} is the workbook's only sheet, and a workbook keeps at least one",
     ),
@@ -921,8 +1091,141 @@ const SENTENCES: &[(&str, &str)] = &[
         "the part {name} cannot be rewritten to the engine's spelling: {reason}",
     ),
     (
+        "edit_pivot_aggregation_unknown",
+        "unknown pivot aggregation {aggregation}: the aggregations are {aggregations}",
+    ),
+    (
+        "edit_pivot_cache_shared",
+        "[the pivot cache is also used by {pivots}, so it was kept]",
+    ),
+    (
+        "edit_pivot_columns_list",
+        "columns must be a list of field names, got: {value}",
+    ),
+    (
+        "edit_pivot_default_cell",
+        "a pivot table needs a cell to sit at",
+    ),
+    (
+        "edit_pivot_display_occupied",
+        "a pivot table cannot be created over {cells}, which holds values",
+    ),
+    (
+        "edit_pivot_display_cells_max",
+        "the pivot table display would cover {count} cells, more than the {max} one pivot may cover",
+    ),
+    (
+        "edit_pivot_field_unknown",
+        "the source range {range} has no field {field}: it has {fields}",
+    ),
+    (
+        "edit_pivot_fields_max",
+        "a pivot table may state at most {max} fields, got {count}",
+    ),
+    (
+        "edit_pivot_fields_none",
+        "a pivot table needs at least one field in rows, columns or values",
+    ),
+    (
+        "edit_pivot_filter_shape",
+        "a pivot filter must be a field name or a {field, items} object, got: {value}",
+    ),
+    (
+        "edit_pivot_filters_list",
+        "filters must be a list, got: {value}",
+    ),
+    ("edit_pivot_grand_total", "Grand Total"),
+    (
+        "edit_pivot_grow_occupied",
+        "changing the pivot table {name} would grow its displayed area into {cells}, which holds values",
+    ),
+    (
+        "edit_pivot_inside_display",
+        "the cell {cell} is inside the displayed area {range} of the pivot table {name}; change the pivot table instead",
+    ),
+    (
+        "edit_pivot_item_ambiguous",
+        "field {field} has more than one value shortened to {item}; name the whole value: its values are {items}",
+    ),
+    (
+        "edit_pivot_item_unknown",
+        "field {field} has no value {item}: its values are {items}",
+    ),
+    (
+        "edit_pivot_items_shape",
+        "a pivot filter's items must be a list, got: {value}",
+    ),
+    (
+        "edit_pivot_layout_missing",
+        "a pivot change states rows, columns and values",
+    ),
+    (
+        "edit_pivot_missing",
+        "there is no pivot table {pivot} on {where}: it has {names}",
+    ),
+    (
+        "edit_pivot_name_duplicate",
+        "a pivot table named {name} already exists: the workbook has {names}",
+    ),
+    (
+        "edit_pivot_name_empty",
+        "a pivot table name must not be empty",
+    ),
+    (
         "edit_pivot_note",
-        "[the workbook's pivot tables kept their cached values — nothing recomputes them, so a pivot that reads the changed cells keeps the values it had]",
+        "[pivot tables this call did not change kept their cached values — the changed cells are not recomputed into them, so a pivot that reads those cells keeps the values it had]",
+    ),
+    (
+        "edit_pivot_recompute_skipped",
+        "[the pivot table {name} was not recomputed: {reason}]",
+    ),
+    (
+        "edit_pivot_records_max",
+        "the pivot source {range} holds {count} records, more than the {max} one pivot may hold",
+    ),
+    (
+        "edit_pivot_rows_list",
+        "rows must be a list of field names, got: {value}",
+    ),
+    (
+        "edit_pivot_selection_max",
+        "a pivot filter may select at most {max} items, got {count}",
+    ),
+    (
+        "edit_pivot_sheet_deleted",
+        "[the pivot table {name} was removed with its sheet {sheet}]",
+    ),
+    (
+        "edit_pivot_shrink_cleared",
+        "[the pivot table {name} no longer displays {range}; the cells it covered were cleared]",
+    ),
+    (
+        "edit_pivot_source_cells_max",
+        "the pivot source {range} covers {count} cells, more than the {max} one pivot may read",
+    ),
+    (
+        "edit_pivot_source_deleted",
+        "[the pivot table {name} on {sheet} was removed because its source sheet {source} was deleted; its displayed values in {range} were removed]",
+    ),
+    (
+        "edit_pivot_source_missing",
+        "a pivot table needs a source range",
+    ),
+    (
+        "edit_pivot_tables_max",
+        "the workbook would hold {count} pivot tables, more than the {max} one package may hold",
+    ),
+    (
+        "edit_pivot_unsupported",
+        "cannot change the pivot table {name}: it carries {features}, which the engine does not compute; it can be removed",
+    ),
+    (
+        "edit_pivot_value_shape",
+        "a pivot value needs a field and an aggregation, got: {value}",
+    ),
+    (
+        "edit_pivot_values_list",
+        "values must be a list of field and aggregation objects, got: {value}",
     ),
     (
         "edit_pptx_add_after_unlisted",
@@ -1094,6 +1397,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_pptx_no_row",
         "no row {row} in table {table}: it has {count} row(s)",
+    ),
+    (
+        "edit_pptx_no_shape_tree_chart",
+        "the slide has no shape tree to place a chart in",
     ),
     (
         "edit_pptx_no_shape_tree_image",
@@ -1879,6 +2186,39 @@ const SENTENCES: &[(&str, &str)] = &[
         "pdf_text_size",
         "\"size\" must be {bounds} points, got {value}",
     ),
+    ("pivot_aggregation_average", "average value"),
+    ("pivot_aggregation_count", "count of values"),
+    ("pivot_aggregation_count_numbers", "count of numbers"),
+    ("pivot_aggregation_maximum", "maximum"),
+    ("pivot_aggregation_minimum", "minimum"),
+    ("pivot_aggregation_product", "product value"),
+    ("pivot_aggregation_sum", "sum"),
+    ("list_none", "(none)"),
+    ("pivot_noun_item", "item(s)"),
+    ("pivot_reason_cache", "a cache the engine cannot read"),
+    ("pivot_reason_calculated_fields", "calculated fields"),
+    ("pivot_reason_grouping", "field grouping"),
+    (
+        "pivot_reason_part",
+        "a pivot table part that cannot be read",
+    ),
+    ("pivot_reason_sorting", "sorting"),
+    (
+        "pivot_reason_source",
+        "a source that is not a worksheet range",
+    ),
+    (
+        "pivot_reason_source_sheet",
+        "a source sheet the workbook does not hold",
+    ),
+    (
+        "pivot_reason_source_columns",
+        "a source range whose columns no longer match the cache's fields",
+    ),
+    ("pivot_reason_subtotals", "field subtotals"),
+    ("pivot_reason_value_filters", "value or label filters"),
+    ("pivot_selection_excess", ", {count} more {noun}"),
+    ("pivot_value_item", "{field} ({aggregation})"),
     ("pptx_layout_entry", "{position}. {name}"),
     ("pptx_layout_unnamed", "(no name)"),
     (
@@ -2012,6 +2352,7 @@ const SENTENCES: &[(&str, &str)] = &[
         "write_part_duplicate",
         "the package states the part {name} twice",
     ),
+    ("xlsx_none", "none"),
     ("xlsx_phrase_alert_message", "text alert message"),
     ("xlsx_phrase_alert_object", "an alert object"),
     ("xlsx_phrase_alert_style", "an alert style of {styles}"),
@@ -2070,6 +2411,16 @@ const SHARED: &[(&str, &str, &str)] = &[
         "edit_merge_none",
         "edit_name_none",
         "both list an empty set as `none` — a sheet with no merges and a workbook with no defined names",
+    ),
+    (
+        "xlsx_none",
+        "edit_merge_none",
+        "both list an empty set as `none` — a selection with no items and a sheet with no merges",
+    ),
+    (
+        "xlsx_none",
+        "edit_name_none",
+        "both list an empty set as `none` — a selection with no items and a workbook with no defined names",
     ),
     (
         "office_metadata_text",

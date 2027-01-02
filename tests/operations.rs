@@ -61,6 +61,29 @@ fn fixture(directory: &Path, document: Document) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// `bytes` as a ZIP package without `dropped`, every other part carried byte for byte.
+fn without_part(bytes: &[u8], dropped: &str) -> Vec<u8> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a ZIP archive");
+    let mut out = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut out);
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 0..archive.len() {
+            let mut file = archive.by_index(index).expect("an entry");
+            let name = file.name().expect("a part name").into_owned();
+            if name == dropped {
+                continue;
+            }
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut data).expect("the entry bytes");
+            writer.start_file(name, options).expect("a part name");
+            std::io::Write::write_all(&mut writer, &data).expect("the part bytes");
+        }
+        writer.finish().expect("the archive closes");
+    }
+    out.into_inner()
+}
+
 /// The `Kind` a produced file of `family` must be detected as.
 const fn kind_of(family: Family) -> Kind {
     match family {
@@ -638,6 +661,196 @@ fn a_malformed_touched_part_is_refused_with_its_part_and_fault() {
             failure.reason
         );
     }
+}
+
+#[test]
+fn malformed_pivot_parts_do_not_abort_an_unrelated_sheet_edit() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("pivot-malformed.xlsx");
+    std::fs::write(&path, build::xlsx_pivot_malformed_parts()).expect("the fixture is written");
+    for (index, edit) in [
+        json!({ "op": "insert_column", "sheet": "Data", "column": "B" }),
+        json!({ "op": "rename_sheet", "sheet": "Other", "name": "Renamed" }),
+        json!({ "op": "delete_sheet", "sheet": "Other" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = request_with(
+            "xlsx_edit",
+            json!({ "input": path.to_string_lossy(), "edits": [edit] }),
+            &out,
+            &format!("edited-{index}"),
+        );
+        let outcome = execute(&request);
+        assert_eq!(outcome.failure, None, "{outcome:?}");
+        assert!(outcome.outputs.first().is_some_and(|path| path.exists()));
+    }
+}
+
+#[test]
+fn a_new_pivot_skips_a_part_number_a_dangling_relationship_names() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("pivot-malformed.xlsx");
+    std::fs::write(&path, build::xlsx_pivot_malformed_parts()).expect("the fixture is written");
+    let request = request_with(
+        "xlsx_edit",
+        json!({
+            "input": path.to_string_lossy(),
+            "edits": [{
+                "op": "add_pivot",
+                "sheet": "Other",
+                "cell": "A3",
+                "source": "Data!A1:C5",
+                "rows": ["Category"],
+                "values": [{ "field": "Sales", "aggregation": "sum" }],
+            }],
+        }),
+        &out,
+        "pivot-generated",
+    );
+    let outcome = execute(&request);
+    assert_eq!(outcome.failure, None, "{outcome:?}");
+    let produced = outcome.outputs.first().expect("the produced file");
+    let bytes = std::fs::read(produced).expect("the output");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a ZIP archive");
+    for part in [
+        "xl/pivotTables/pivotTable3.xml",
+        "xl/pivotCache/pivotCacheDefinition3.xml",
+        "xl/pivotCache/pivotCacheRecords3.xml",
+    ] {
+        assert!(
+            archive.file_names().flatten().any(|name| name == part),
+            "{part}"
+        );
+    }
+}
+
+#[test]
+fn a_new_chart_skips_a_part_number_a_dangling_relationship_names() {
+    let (_directory, inputs, out) = workspace();
+    for (name, bytes, operation, edit, chart_part) in [
+        (
+            "chart-dangling.xlsx",
+            build::xlsx_chart_dangling_relationship(),
+            "xlsx_edit",
+            json!({
+                "op": "add_chart",
+                "sheet": "Data",
+                "cell": "E1",
+                "kind": "column",
+                "categories": ["Alpha", "Beta"],
+                "series": [{ "name": "Sales", "values": [10, 20] }],
+            }),
+            "xl/charts/chart2.xml",
+        ),
+        (
+            "chart-dangling.pptx",
+            build::pptx_chart_dangling_relationship(),
+            "pptx_edit",
+            json!({
+                "op": "add_chart",
+                "slide": 1,
+                "kind": "column",
+                "categories": ["Alpha", "Beta"],
+                "series": [{ "name": "Sales", "values": [10, 20] }],
+            }),
+            "ppt/charts/chart2.xml",
+        ),
+    ] {
+        let path = inputs.join(name);
+        std::fs::write(&path, bytes).expect("the fixture is written");
+        let request = request_with(
+            operation,
+            json!({ "input": path.to_string_lossy(), "edits": [edit] }),
+            &out,
+            name,
+        );
+        let outcome = execute(&request);
+        assert_eq!(outcome.failure, None, "{name}: {outcome:?}");
+        let produced = outcome.outputs.first().expect("the produced file");
+        let bytes = std::fs::read(produced).expect("the output");
+        let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a ZIP archive");
+        assert!(
+            archive
+                .file_names()
+                .flatten()
+                .any(|part| part == chart_part),
+            "{name}: {chart_part}"
+        );
+    }
+}
+
+#[test]
+fn a_new_pivot_skips_every_dangling_part_target() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("pivot-dangling.xlsx");
+    std::fs::write(&path, build::xlsx_pivot_dangling_targets()).expect("the fixture is written");
+    let request = request_with(
+        "xlsx_edit",
+        json!({
+            "input": path.to_string_lossy(),
+            "edits": [{
+                "op": "add_pivot",
+                "sheet": "Other",
+                "cell": "A3",
+                "source": "Data!A1:C5",
+                "rows": ["Category"],
+                "values": [{ "field": "Sales", "aggregation": "sum" }],
+            }],
+        }),
+        &out,
+        "pivot-dangling",
+    );
+    let outcome = execute(&request);
+    assert_eq!(outcome.failure, None, "{outcome:?}");
+    let produced = outcome.outputs.first().expect("the produced file");
+    let bytes = std::fs::read(produced).expect("the output");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a ZIP archive");
+    for part in [
+        "xl/pivotTables/pivotTable7.xml",
+        "xl/pivotCache/pivotCacheDefinition7.xml",
+        "xl/pivotCache/pivotCacheRecords7.xml",
+    ] {
+        assert!(
+            archive.file_names().flatten().any(|name| name == part),
+            "{part}"
+        );
+    }
+}
+
+#[test]
+fn a_row_shift_leaves_record_count_alone_without_a_records_part() {
+    let (_directory, inputs, out) = workspace();
+    let path = inputs.join("pivot-no-records.xlsx");
+    let bytes = without_part(
+        &build::xlsx_pivot_shift(),
+        "xl/pivotCache/pivotCacheRecords1.xml",
+    );
+    std::fs::write(&path, bytes).expect("the fixture is written");
+    let request = request_with(
+        "xlsx_edit",
+        json!({
+            "input": path.to_string_lossy(),
+            "edits": [{ "op": "insert_row", "sheet": "Data", "row": 2 }],
+        }),
+        &out,
+        "pivot-no-records",
+    );
+    let outcome = execute(&request);
+    assert_eq!(outcome.failure, None, "{outcome:?}");
+    let produced = outcome.outputs.first().expect("the produced file");
+    let bytes = std::fs::read(produced).expect("the output");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a ZIP archive");
+    let mut cache = String::new();
+    std::io::Read::read_to_string(
+        &mut archive
+            .by_name("xl/pivotCache/pivotCacheDefinition1.xml")
+            .expect("the cache definition"),
+        &mut cache,
+    )
+    .expect("the cache text");
+    assert!(cache.contains(r#"recordCount="4""#), "{cache}");
 }
 
 #[test]

@@ -17,8 +17,6 @@
 /// The column letters of a cell address, the one implementation both halves spell one through.
 pub(crate) use crate::support::column_letters;
 
-use crate::support::mark;
-
 /// `header` then one indented line per entry — every reader builds its blocks from this.
 pub(crate) fn text_lines(header: &str, lines: &[String]) -> String {
     let indented = lines
@@ -112,13 +110,19 @@ pub(crate) fn slide_label(template: &str, number: &str) -> String {
 // A chart's field labels (`Title:`, `Text:`, `Label:`) are deliberately not `docx_marks` patterns —
 // ordinary words a document's own text can hold.
 
-/// The header a chart's content prints under: `Chart (<kind>):`, or `Chart:` for a part
-/// that names no kind.
-pub(crate) fn chart_header(kind: Option<&str>) -> String {
-    kind.map_or_else(
-        || mark("chart_header").to_owned(),
-        |kind| note("chart_header_kind", &[("kind", kind)]),
-    )
+/// The header a chart's content prints under: its number, its drawing name when the document
+/// states one, and its kind when the part names one.
+pub(crate) fn chart_header(number: usize, name: Option<&str>, kind: Option<&str>) -> String {
+    let number = number.to_string();
+    match (name, kind) {
+        (Some(name), Some(kind)) => note(
+            "chart_header_name_kind",
+            &[("number", &number), ("name", name), ("kind", kind)],
+        ),
+        (Some(name), None) => note("chart_header_name", &[("number", &number), ("name", name)]),
+        (None, Some(kind)) => note("chart_header_kind", &[("number", &number), ("kind", kind)]),
+        (None, None) => note("chart_header", &[("number", &number)]),
+    }
 }
 
 /// The label a series' values print under: `Series "<name>":`, or the series' number when

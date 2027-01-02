@@ -1948,18 +1948,20 @@ fn an_extended_chart_reads_recorded_layout_facts_and_values() {
         panic!("the extended-chart document reads");
     };
     for expected in [
-        "Chart (histogram chart):",
-        "Chart (waterfall chart):",
-        "Chart (box-and-whisker chart):",
-        "Chart (Pareto line chart):",
-        "Chart (funnel chart):",
-        "Chart (treemap chart):",
-        "Chart (sunburst chart):",
-        "Chart (line chart):",
-        "Chart (scatter chart):",
-        "Chart (bubble chart):",
-        "Chart (bar chart):",
-        "Chart (stacked column chart):",
+        "Chart 1 (histogram chart):",
+        "Chart 2 (waterfall chart):",
+        "Chart 3 (box-and-whisker chart):",
+        "Chart 4 (Pareto line chart):",
+        "Chart 5 (funnel chart):",
+        "Chart 6 (treemap chart):",
+        "Chart 7 (sunburst chart):",
+        "Chart 8 (line chart):",
+        "Chart 9 (scatter chart):",
+        "Chart 10 (bubble chart):",
+        "Chart 11 (bar chart):",
+        "Chart 12 (stacked column chart):",
+        "Chart 13:",
+        "Chart 14 (histogram chart):",
         "Levels: 2",
         "Binning: bin count 5, closed on the left, underflow automatic, overflow automatic",
         "Subtotals: 1, 3",
@@ -1970,10 +1972,6 @@ fn an_extended_chart_reads_recorded_layout_facts_and_values() {
     ] {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
     }
-    assert!(
-        text.contains("\nChart:\n"),
-        "a part recording no layout has no kind:\n{text}"
-    );
 }
 
 #[test]
@@ -1996,8 +1994,10 @@ fn a_reference_into_another_workbook_names_it_and_says_it_is_not_read() {
         "a workbook the package carries is named as that workbook: {text}"
     );
     assert!(
-        unshown.contains(&"2 chart(s) not shown".to_string()),
-        "an uncached chart stays in the not-shown report: {unshown:?}"
+        !unshown
+            .iter()
+            .any(|line| line.contains("chart(s) not shown")),
+        "a described chart is not counted unshown: {unshown:?}"
     );
 }
 

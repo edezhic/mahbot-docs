@@ -993,6 +993,48 @@
       "reason": "The reference lays its chart out with its own chart engine, so the two charts' marks, labels and frame differ. The chart page is judged on its existence, its size, its declared chart frame and that it is not blank; the pixel fraction is recorded."
     },
     {
+      "key": "xlsx/chart/1/fill/colour",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays the chart out with its own chart engine, so the two charts' title, axis labels, plot-area frame and bars differ; the sheet's cells and its declared page agree. The pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart/1/fill/extra",
+      "count": 13,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays the chart out with its own chart engine, so the two charts' title, axis labels, plot-area frame and bars differ; the sheet's cells and its declared page agree. The pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart/1/fill/missing",
+      "count": 6,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays the chart out with its own chart engine, so the two charts' title, axis labels, plot-area frame and bars differ; the sheet's cells and its declared page agree. The pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart/1/fill/resized",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "The reference lays the chart out with its own chart engine, so the two charts' title, axis labels, plot-area frame and bars differ; the sheet's cells and its declared page agree. The pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart/1/text/moved",
+      "count": 7,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The reference lays the chart out with its own chart engine, so the two charts' title, axis labels, plot-area frame and bars differ; the sheet's cells and its declared page agree. The pixel fraction is recorded."
+    },
+    {
+      "key": "xlsx/chart/1/text/resized",
+      "count": 6,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The reference lays the chart out with its own chart engine, so the two charts' title, axis labels, plot-area frame and bars differ; the sheet's cells and its declared page agree. The pixel fraction is recorded."
+    },
+    {
       "key": "xlsx/comment-cell/1/fill/extra",
       "count": 2,
       "cause": "declared-departure",
@@ -1052,6 +1094,34 @@
       "cause": "words-agree",
       "category": "out-of-scope",
       "reason": "The created workbook states one default style but names it on no cell, so the reference lays its cells out in its plain ten-point fallback while the engine uses the workbook's stated eleven-point default; every visible word agrees and only the size differs."
+    },
+    {
+      "key": "xlsx/pivot/2/fill/missing",
+      "count": 12,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference regenerates the pivot table from its cache on load rather than drawing the stored displayed cells: it moves the table up a row, labels the grand total its own way and draws its own table borders. The engine draws the workbook's own displayed cells."
+    },
+    {
+      "key": "xlsx/pivot/2/text/extra",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference regenerates the pivot table from its cache on load rather than drawing the stored displayed cells: it moves the table up a row, labels the grand total its own way and draws its own table borders. The engine draws the workbook's own displayed cells."
+    },
+    {
+      "key": "xlsx/pivot/2/text/missing",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference regenerates the pivot table from its cache on load rather than drawing the stored displayed cells: it moves the table up a row, labels the grand total its own way and draws its own table borders. The engine draws the workbook's own displayed cells."
+    },
+    {
+      "key": "xlsx/pivot/2/text/moved",
+      "count": 4,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference regenerates the pivot table from its cache on load rather than drawing the stored displayed cells: it moves the table up a row, labels the grand total its own way and draws its own table borders. The engine draws the workbook's own displayed cells."
     },
     {
       "key": "xlsx/workbook/1/page-size",

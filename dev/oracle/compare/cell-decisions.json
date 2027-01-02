@@ -819,6 +819,13 @@
       "reason": "S2 is the cell below the errored dynamic array's anchor: the file states a value of its own there and no result reaches it, so the engine answers the file's 0. The reference reads the anchor's declaration as one array over S1:S2 and answers #NAME? in both, so the disagreement is its missing FILTER rather than the value the file states.",
       "side": "reference",
       "cause": "function"
+    },
+    {
+      "document": "xlsx/pivot",
+      "cell": "Report!A2:B7",
+      "reason": "The reference regenerates the pivot table from its cache on load rather than drawing the stored displayed cells: its table starts one row higher, labels the grand total Total Result and holds no cell at the stored table's last row. The engine answers the stored displayed cells.",
+      "side": "reference",
+      "cause": "reference-quirk"
     }
   ]
 }

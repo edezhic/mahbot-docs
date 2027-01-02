@@ -589,6 +589,12 @@ const XLSX_EDITS: &[&str] = &[
     "set_filter",
     "remove_filter",
     "set_hidden",
+    "add_chart",
+    "edit_chart",
+    "remove_chart",
+    "add_pivot",
+    "edit_pivot",
+    "remove_pivot",
 ];
 
 /// Every `pptx_edit` sub-operation.
@@ -610,6 +616,9 @@ const PPTX_EDITS: &[&str] = &[
     "add_comment",
     "edit_comment",
     "remove_comment",
+    "add_chart",
+    "edit_chart",
+    "remove_chart",
 ];
 
 /// One family's edit vocabulary.

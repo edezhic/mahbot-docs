@@ -25,8 +25,8 @@ use crate::package::family::{
     IMAGE_JPEG_CONTENT_TYPE, IMAGE_PNG_CONTENT_TYPE, IMAGE_WEBP_CONTENT_TYPE,
 };
 use crate::support::{
-    attribute_any_quote_matching, file_name_or_path, next_free_number, numbered_parts,
-    part_directory, rels_part_for, value,
+    attribute_any_quote_matching, file_name_or_path, is_rels_part, next_free_number,
+    numbered_parts, part_directory, rels_owner, rels_part_for, resolve_part, value,
 };
 use crate::vocabulary::vocabulary;
 use crate::writing::xml;
@@ -68,6 +68,11 @@ static RELATIONSHIP_ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
 /// One `<Relationship>` of a `.rels` part, read by the shared relationship reader.
 use crate::package::rels::Relationship;
 
+/// One `<Default>` declaration of `[Content_Types].xml`.
+static DEFAULT_ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"<Default\b[^>]*>").expect("a content-type default must be a pattern")
+});
+
 /// Whether `value` is digits and only digits.
 pub(super) fn is_digits(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
@@ -85,6 +90,34 @@ pub(super) fn relationships(xml_text: &str) -> Vec<Relationship> {
 /// Each relationship of a `.rels` part by its id.
 pub(super) fn relationship_map(rels: &str) -> HashMap<String, String> {
     crate::package::rels::targets(&relationships(rels))
+}
+
+/// Every part name a relationship anywhere in the package resolves to, held or not: a new part
+/// must not take a name a dangling relationship already targets.
+///
+/// # Errors
+///
+/// The walk takes the call past its work budget.
+pub(super) fn relationship_targets(editor: &mut Editor) -> Result<HashSet<String>, Failure> {
+    let mut targets = HashSet::new();
+    for part in editor.part_names() {
+        if !is_rels_part(&part) {
+            continue;
+        }
+        let Some(text) = editor.scan(&part)? else {
+            continue;
+        };
+        let Some(owner) = rels_owner(&part) else {
+            continue;
+        };
+        let base = part_directory(&owner);
+        for relation in relationships(&text) {
+            if !relation.external {
+                targets.insert(resolve_part(base, &relation.target));
+            }
+        }
+    }
+    Ok(targets)
 }
 
 /// `rels` without every relationship whose id is `id`, or `rels` unchanged when it states none.
@@ -115,6 +148,57 @@ pub(super) fn without_relationships(rels: &str, matches: impl Fn(&Relationship) 
     }
     out.push_str(&rels[cursor..]);
     out
+}
+
+/// Store `updated` in place of `before` as a relationship list: a list left holding no
+/// relationship is removed rather than left empty.
+pub(super) fn store_relationships(
+    editor: &mut Editor,
+    rels_part: &str,
+    before: &str,
+    updated: &str,
+) {
+    if updated == before {
+        return;
+    }
+    if relationships(updated).is_empty() {
+        editor.remove(rels_part);
+    } else {
+        editor.rewrite(rels_part, before, updated);
+    }
+}
+
+/// Remove the `<Default>` declaration for `extension` when no remaining part carries that extension.
+///
+/// # Errors
+///
+/// The walk over the content-type list takes the call past its work budget.
+pub(super) fn prune_default(editor: &mut Editor, extension: &str) -> Result<(), Failure> {
+    let suffix = format!(".{}", extension.to_ascii_lowercase());
+    if editor
+        .part_names()
+        .iter()
+        .any(|name| name.to_ascii_lowercase().ends_with(&suffix))
+    {
+        return Ok(());
+    }
+    let Some(text) = editor.read(CONTENT_TYPES)? else {
+        return Ok(());
+    };
+    let updated = DEFAULT_ELEMENT.replace_all(&text, |found: &regex::Captures<'_>| {
+        let element = found.get(0).map_or("", |found| found.as_str());
+        if xml::attribute_value(element, "Extension")
+            .is_some_and(|found| found.eq_ignore_ascii_case(extension))
+        {
+            String::new()
+        } else {
+            element.to_string()
+        }
+    });
+    if updated != text {
+        editor.rewrite(CONTENT_TYPES, &text, &updated);
+    }
+    Ok(())
 }
 
 /// The target of a relationship, relative to the part that owns it.
